@@ -25,6 +25,10 @@ For an example of a running stack, see the [full Docker Compose example](compose
 | [Downloads and review](docs/downloads-and-review.md) | Providers, fallback sources, approvals, and retries |
 | [Development](docs/development.md) | Tests, isolated rehearsals, and release portability |
 
+## Development
+
+BeetList was developed with extensive assistance from [OpenAI Codex](https://openai.com/codex/).
+
 ## License
 
 BeetList is available under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE). Third-party components retain their own licenses.
