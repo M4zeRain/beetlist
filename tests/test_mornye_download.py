@@ -1,0 +1,159 @@
+import os
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from stub_downloader import SILENCE_FLAC
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TRACK_ID = "2vpkLvyod4DAhOe57yWmmb"
+
+MORNYE_FIXTURE = """
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+
+url, destination, *flags = sys.argv[1:]
+scenario = os.environ["MORNYE_FIXTURE_SCENARIO"]
+if scenario.startswith("fallback-"):
+    assert flags == [
+        "--service", "ext:tidal-web", "ext:qobuz-web", "ext:deezer", "ext:amazon",
+        "--quality", "LOSSLESS", "--no-fallback", "--json", "--timeout", "90",
+    ]
+else:
+    assert flags == ["--service", "ext:qobuz-web", "--quality", "LOSSLESS", "--no-fallback", "--json"]
+staging = Path(destination)
+audio = staging / "track.flac"
+audio.write_bytes({audio_bytes!r})
+audio.with_suffix(".lrc").write_text("lyrics", encoding="utf-8")
+(staging / "extra.flac").write_bytes({audio_bytes!r})
+
+if scenario == "progress":
+    print("Download starting: fixture", file=sys.stderr, flush=True)
+    time.sleep(0.25)
+    print("⬇  fixture  ·  25%  ·  1.0 MB / 4.0 MB", file=sys.stderr, flush=True)
+    release = staging.parent / ".fixture-release"
+    deadline = time.monotonic() + 5
+    while not release.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert release.exists(), "progress was not observed before the download finished"
+track = {{
+    "id": url.rsplit("/", 1)[-1],
+    "status": "downloaded",
+    "provider": "ext:amazon" if scenario.startswith("fallback-") else "ext:qobuz-web",
+    "file_path": str(audio),
+}}
+if scenario == "skipped":
+    track["status"] = "skipped"
+elif scenario == "provider-failed":
+    track.update(status="failed", error="HTTP 404 Not Found")
+elif scenario == "wrong-id":
+    track["id"] = "another-track"
+elif scenario == "wrong-provider":
+    track["provider"] = "ext:other"
+elif scenario == "outside":
+    track["file_path"] = str(staging.parent.parent / "existing.flac")
+
+tracks = [track]
+if scenario.startswith("fallback-"):
+    tracks = [
+        {{"id": track["id"], "status": "failed", "provider": provider, "error": "Provider failed"}}
+        for provider in ("ext:tidal-web", "ext:qobuz-web", "ext:deezer")
+    ] + tracks
+    if scenario == "fallback-other-id":
+        tracks[0]["id"] = "another-track"
+    elif scenario == "fallback-all-failed":
+        tracks[0]["error"] = "Not found on tidal"
+        tracks[1]["error"] = "Track not available"
+        tracks[2]["error"] = "HTTP 503 for https://provider.example/download?secret=private"
+        track.update(status="failed", error="verification paused after a failed attempt — next try in 5 min")
+    elif scenario == "fallback-two-downloads":
+        tracks[0].update(status="downloaded", file_path=str(staging / "extra.flac"))
+
+if scenario == "invalid-json":
+    print("Download completed!")
+else:
+    print(json.dumps({{"schema_version": 1, "tracks": tracks}}))
+
+sys.exit(1 if scenario in ("nonzero", "provider-failed", "fallback-all-failed") else 0)
+"""
+
+
+class MornyeDownloadTests(unittest.TestCase):
+    def setUp(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import spotiflac_download
+
+        self.downloader = spotiflac_download
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.staging = root / "staging"
+        self.staging.mkdir()
+        self.existing = self.staging / "existing.flac"
+        self.existing.write_bytes(SILENCE_FLAC)
+
+        fixture = root / "mornye"
+        fixture.write_text(
+            "#!/usr/bin/env python3\n" + MORNYE_FIXTURE.format(audio_bytes=SILENCE_FLAC),
+            encoding="utf-8",
+        )
+        fixture.chmod(0o755)
+        self.enterContext(patch.object(self.downloader, "HOST_DOWNLOAD_DIR", self.staging))
+        self.enterContext(patch.dict(os.environ, {
+            "BEETLIST_DOWNLOADER_EXECUTABLE": str(ROOT / "app" / "mornye_download.py"),
+            "BEETLIST_MORNYE_EXECUTABLE": str(fixture),
+            "BEETLIST_MORNYE_PROVIDERS": "ext:qobuz-web",
+        }))
+
+    def test_promotes_only_reported_audio_and_lyrics_through_beetlist_hook(self):
+        with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": "downloaded"}):
+            [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50)
+
+        self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+        lyrics = audio.with_suffix(".lrc")
+        self.assertEqual(lyrics.read_text(encoding="utf-8"), "lyrics")
+        self.assertEqual(self.downloader.list_run_files(), {self.existing, audio, lyrics})
+
+    def test_passes_the_provider_order_and_accepts_a_later_provider(self):
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+            "MORNYE_FIXTURE_SCENARIO": "fallback-amazon",
+        }):
+            [audio] = self.downloader.download_track(TRACK_ID)
+        self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+
+    def test_rejects_mixed_track_ids_and_multiple_successes(self):
+        for scenario, diagnostic in (
+            ("fallback-other-id", "different Spotify track"),
+            ("fallback-two-downloads", "ambiguous download results"),
+        ):
+            with self.subTest(scenario=scenario), patch.dict(os.environ, {
+                "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+                "MORNYE_FIXTURE_SCENARIO": scenario,
+            }):
+                with self.assertRaisesRegex(RuntimeError, diagnostic):
+                    self.downloader.download_track(TRACK_ID)
+                self.assertEqual(list(self.staging.iterdir()), [self.existing])
+
+    def test_failure_does_not_promote_files_even_if_mornye_wrote_audio(self):
+        scenarios = {
+            "nonzero": "Mornye exited with status 1",
+            "skipped": "Mornye did not report a new download",
+            "provider-failed": "HTTP 404 Not Found",
+            "wrong-id": "different Spotify track",
+            "wrong-provider": "unexpected provider",
+            "outside": "outside its staging files",
+            "invalid-json": "did not return valid JSON",
+        }
+        for scenario, diagnostic in scenarios.items():
+            with self.subTest(scenario=scenario):
+                with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": scenario}):
+                    with self.assertRaisesRegex(RuntimeError, diagnostic):
+                        self.downloader.download_track(TRACK_ID)
+                self.assertEqual(list(self.staging.iterdir()), [self.existing])
+                self.assertEqual(self.existing.read_bytes(), SILENCE_FLAC)

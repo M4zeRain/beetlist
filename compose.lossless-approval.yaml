@@ -1,0 +1,8 @@
+services:
+  beetlist:
+    volumes:
+      - type: bind
+        source: ${BEETLIST_TRASH_HOST_DIR:?Set the host path to the recoverable trash directory}/upgraded-lossy
+        target: /mnt/media/library/music/beets/_trash/upgraded-lossy
+        bind:
+          create_host_path: false

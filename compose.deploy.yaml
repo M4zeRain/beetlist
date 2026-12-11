@@ -1,0 +1,108 @@
+name: beetlist
+services:
+  beetlist:
+    image: ${BEETLIST_RUNTIME_IMAGE:-}
+    build:
+      context: .
+      target: runtime
+    depends_on:
+      downloader:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    environment:
+      BEETSDIR: /opt/appdata/beets
+      BEETLIST_PUBLISH_AUDIO_QUALITY: "1"
+      BEETLIST_BEETS_DB: ${BEETLIST_BEETS_DB:-/opt/appdata/beets/library.db}
+      BEETLIST_DOWNLOAD_DIR: /exchange/staging
+      BEETLIST_DOWNLOADER_EXECUTABLE: /app/app/mornye_worker.py
+      BEETLIST_EXCLUDED_PATHS_FILE: /opt/appdata/music-sync/config/excluded-paths.txt
+    volumes:
+      - type: bind
+        source: ${BEETLIST_CONFIG_HOST_DIR:?Set BEETLIST_CONFIG_HOST_DIR to the BeetList config directory}
+        target: /opt/appdata/music-sync/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set BEETLIST_STATE_HOST_DIR to the BeetList state directory}
+        target: /opt/appdata/music-sync/state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_BEETS_HOST_DIR:?Set BEETLIST_BEETS_HOST_DIR to the beets data and config directory}
+        target: /opt/appdata/beets
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_MEDIA_HOST_DIR:?Set BEETLIST_MEDIA_HOST_DIR to the beets media directory}
+        target: /mnt/media/library/music/beets/media
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_HOST_DIR:?Set BEETLIST_PLAYLIST_HOST_DIR to the playlist output directory}
+        target: /mnt/media/library/music/beets/playlists
+        bind:
+          create_host_path: false
+      - type: volume
+        source: exchange
+        target: /exchange
+
+  downloader:
+    image: ${BEETLIST_DOWNLOADER_IMAGE:-}
+    build:
+      context: .
+      target: downloader
+    network_mode: "${BEETLIST_DOWNLOAD_NETWORK_MODE:-${BEETLIST_DOWNLOAD_VPN_CONTAINER:+container:}${BEETLIST_DOWNLOAD_VPN_CONTAINER:-none}}"
+    restart: unless-stopped
+    read_only: true
+    shm_size: 256m
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /worker:mode=0700,uid=1000,gid=1000,size=512m
+    environment:
+      BEETLIST_MORNYE_PROVIDERS: ${BEETLIST_MORNYE_PROVIDERS:-ext:qobuz-web}
+      HOME: /worker/home
+      MORNYE_DATA_DIR: /worker/mornye
+    volumes:
+      - type: bind
+        source: ${BEETLIST_MORNYE_BUNDLE_DIR:?Set BEETLIST_MORNYE_BUNDLE_DIR to the verified Mornye bundles directory}
+        target: /bundles
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: exchange
+        target: /exchange
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p "$$HOME"
+        python - <<'PYTHON'
+        import socket
+        from pathlib import Path
+
+        from mornye_bundles import install_bundles
+
+        if not any(name != "lo" for _, name in socket.if_nameindex()):
+            raise SystemExit("The downloader has no network interface. Set BEETLIST_DOWNLOAD_NETWORK_MODE "
+                             "or supply a downloader network through Compose.")
+        install_bundles(Path("/bundles"))
+        PYTHON
+        Xvfb :99 -screen 0 1280x900x24 -nolisten tcp &
+        sleep 1
+        export DISPLAY=:99
+        exec python /beetlist/app/mornye_worker.py --serve
+    healthcheck:
+      test: ["CMD", "python", "/beetlist/app/mornye_worker.py", "--healthy"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 20s
+
+volumes:
+  exchange:

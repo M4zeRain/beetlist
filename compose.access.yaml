@@ -1,0 +1,22 @@
+name: beetlist-access
+services:
+  access:
+    build:
+      context: .
+      target: runtime
+    command: ["python", "app/check_playlist_access.py"]
+    read_only: true
+    environment:
+      SPOTIFY_TOKEN_FILE: /probe/state/spotify_token.json
+    volumes:
+      - type: bind
+        source: ${BEETLIST_ACCESS_DIR:?Set BEETLIST_ACCESS_DIR to a dedicated test directory}/config
+        target: /opt/appdata/music-sync/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_ACCESS_DIR:?Set BEETLIST_ACCESS_DIR to a dedicated test directory}/state
+        target: /probe/state
+        bind:
+          create_host_path: false

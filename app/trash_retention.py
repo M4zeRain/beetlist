@@ -1,0 +1,201 @@
+"""Move confirmed orphans to recoverable trash and expire tracked archives."""
+
+import logging
+from datetime import datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from stat import S_IMODE
+
+from failure_backoff import now_utc
+from orphan_maintenance import candidate_audio, orphan_candidates, sidecar_paths
+from replacement_apply import audio_digest, copy_audio
+from runtime_paths import MEDIA_DIR, TRASH_DIR
+from state_store import _read_json, _write_json
+from track_replacements import has_pending_replacement
+
+
+LOG = logging.getLogger(__name__)
+RETENTION_BY_REASON = {
+    "orphan_trash": "orphan_trash_days",
+    "superseded_by_replacement": "incorrect_copy_days",
+    "superseded_by_upgrade": "superseded_copy_days",
+}
+
+
+def safe_path(path: Path, root: Path) -> bool:
+    return path != root and path.is_relative_to(root) and path.resolve() == path
+
+
+def orphan_archive_root(trash_dir: Path) -> Path:
+    return trash_dir / "orphaned"
+
+
+def configured_expiry(row: dict, retention: dict) -> datetime | None:
+    days = retention.get(RETENTION_BY_REASON.get(row.get("archive_reason")))
+    if days is None or not row.get("archived_at"):
+        return None
+    archived_at = datetime.fromisoformat(row["archived_at"])
+    return archived_at + timedelta(days=days) if archived_at.utcoffset() is not None else None
+
+
+def move_orphan(path: Path, removed_at: datetime, *, trash_dir: Path = TRASH_DIR) -> bool:
+    root = orphan_archive_root(trash_dir)
+    key = sha256(f"{path}\0{removed_at.isoformat()}".encode()).hexdigest()
+    folder = root / key
+    receipt = folder / "archive.json"
+    if not safe_path(receipt, root):
+        raise ValueError("The orphan archive path is not a regular path within trash.")
+
+    journal = _read_json(receipt)
+    relative = path.relative_to(MEDIA_DIR).as_posix()
+    if journal is None:
+        if candidate_audio(str(path)) is None or path.resolve() != path or has_pending_replacement(path):
+            return False
+        # A same-stem audio copy may still need the same sidecar.
+        has_other_audio = any(
+            item != path and item.stem == path.stem and candidate_audio(str(item)) is not None
+            for item in path.parent.iterdir()
+        )
+        sources = [path]
+        if not has_other_audio:
+            sources.extend(item for item in sidecar_paths(path) if item.is_file() and item.resolve() == item)
+        if folder.exists():
+            if any(folder.iterdir()):
+                raise ValueError("The orphan archive destination is already occupied.")
+        else:
+            folder.mkdir(mode=0o700, parents=True)
+        journal = {"original_file": relative, "orphaned_at": removed_at.isoformat(),
+                   "files": {item.name: audio_digest(item) for item in sources}}
+        _write_json(receipt, journal)
+
+    if journal.get("original_file") != relative or path.name not in journal.get("files", {}):
+        raise ValueError("The orphan archive record does not match the library file.")
+    if journal.get("archived_at"):
+        return False
+
+    original_paths = []
+    for name, digest in journal["files"].items():
+        source, archive = path.parent / name, folder / name
+        if not safe_path(source, MEDIA_DIR) or not safe_path(archive, folder) or Path(name).name != name:
+            raise ValueError("An orphan archive file is outside the expected directory.")
+        if not archive.exists():
+            copy_audio(source, archive, mode=S_IMODE(source.stat().st_mode))
+        if not archive.is_file() or audio_digest(archive) != digest:
+            raise ValueError("An orphan archive file differs from its recorded checksum.")
+        if source.exists() and (not source.is_file() or audio_digest(source) != digest):
+            raise ValueError("The original changed during orphan archiving.")
+        original_paths.append(source)
+
+    for source in sorted(original_paths, key=lambda source: source == path):
+        source.unlink(missing_ok=True)
+    _write_json(receipt, {**journal, "archived_at": now_utc().isoformat()})
+    return True
+
+
+def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TRASH_DIR) -> int:
+    cutoff = now_utc() - timedelta(days=grace_days)
+    due = [(Path(path), removed) for path, removed in orphan_candidates(config_file).items() if removed <= cutoff]
+    if not due:
+        return 0
+    root = orphan_archive_root(trash_dir)
+    if not safe_path(root, trash_dir):
+        raise ValueError("The orphan trash directory is a symbolic link.")
+    if not root.is_dir():
+        root.mkdir()
+    marker = root / ".ndignore"
+    if not safe_path(marker, root):
+        raise ValueError("The orphan trash ignore marker is a symbolic link.")
+    try:
+        with marker.open("xb"):
+            pass
+    except FileExistsError:
+        if not marker.is_file() or marker.read_bytes().strip():
+            raise ValueError("The orphan trash directory needs an empty Navidrome ignore marker.")
+
+    moved = 0
+    for path, removed in due:
+        try:
+            moved += move_orphan(path, removed, trash_dir=trash_dir)
+        except (OSError, ValueError, RuntimeError):
+            LOG.exception("Could not move an eligible orphan into recoverable trash.")
+    return moved
+
+
+def managed_orphan(file: Path, trash_dir: Path) -> dict | None:
+    root = orphan_archive_root(trash_dir)
+    if not file.is_relative_to(root) or not safe_path(file, root):
+        return None
+    relative = file.relative_to(root)
+    if len(relative.parts) != 2 or len(relative.parts[0]) != 64:
+        return None
+    if not all(char in "0123456789abcdef" for char in relative.parts[0]):
+        return None
+    receipt = file.parent / "archive.json"
+    if not safe_path(receipt, root):
+        return None
+    try:
+        record = _read_json(receipt)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    original = record.get("original_file")
+    if (not isinstance(original, str) or Path(original).name != file.name
+            or not safe_path(MEDIA_DIR / original, MEDIA_DIR) or not record.get("archived_at")
+            or file.name not in record.get("files", {})):
+        return None
+    return record
+
+
+def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, trash_dir: Path, state_root: Path) -> int:
+    confirmed = orphan_candidates(config_file) if retention.get("orphan_trash_days") is not None else {}
+    deleted = 0
+    for row in report.get("tracks", []):
+        try:
+            expiry = configured_expiry(row, retention)
+            if expiry is None or expiry > now_utc():
+                continue
+            reason = row["archive_reason"]
+            root = state_root if reason == "superseded_by_replacement" else trash_dir
+            archive = root / row["file"]
+            managed_root = {
+                "orphan_trash": trash_dir / "orphaned",
+                "superseded_by_upgrade": trash_dir / "upgraded-lossy",
+                "superseded_by_replacement": state_root / "replacement-originals",
+            }[reason]
+            if not safe_path(archive, managed_root) or not archive.is_file():
+                continue
+
+            if reason == "orphan_trash":
+                record = managed_orphan(archive, trash_dir)
+                # If the track has been restored to the library, keep its recoverable copy.
+                if record is None:
+                    continue
+                original = MEDIA_DIR / record["original_file"]
+                removed_at = confirmed.get(str(original))
+                if original.exists() or removed_at is None or removed_at.isoformat() != record["orphaned_at"]:
+                    continue
+                files = []
+                for name, digest in record["files"].items():
+                    member = archive.parent / name
+                    if Path(name).name != name or not safe_path(member, archive.parent) or (
+                        member.exists() and (not member.is_file() or audio_digest(member) != digest)
+                    ):
+                        raise ValueError("An expired orphan archive differs from its recorded files.")
+                    files.append(member)
+                for member in sorted(files, key=lambda member: member == archive):
+                    member.unlink(missing_ok=True)
+                (archive.parent / "archive.json").unlink()
+            else:
+                replacement = MEDIA_DIR / row["replacement_file"]
+                if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
+                    continue
+                archive.unlink()
+                if reason == "superseded_by_replacement":
+                    (archive.parent / "archive.json").unlink(missing_ok=True)
+            deleted += 1
+            if reason in {"orphan_trash", "superseded_by_replacement"} and not any(archive.parent.iterdir()):
+                archive.parent.rmdir()
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            LOG.exception("Could not delete an expired archive.")
+    return deleted

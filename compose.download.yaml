@@ -1,0 +1,31 @@
+name: beetlist-download
+services:
+  pilot:
+    build:
+      context: .
+      target: download-pilot
+    network_mode: "container:${BEETLIST_DOWNLOAD_VPN_CONTAINER:?Set BEETLIST_DOWNLOAD_VPN_CONTAINER to the running network container for the pilot}"
+    read_only: true
+    shm_size: 256m
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /pilot:mode=0700,uid=1000,gid=1000,size=256m
+    environment:
+      HOME: /pilot/home
+      MORNYE_DATA_DIR: /pilot/mornye
+    volumes:
+      - type: bind
+        source: ${BEETLIST_MORNYE_BUNDLE_DIR:?Set BEETLIST_MORNYE_BUNDLE_DIR to the verified Mornye bundles directory}
+        target: /bundles
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p "$$HOME"
+        Xvfb :99 -screen 0 1280x900x24 -nolisten tcp &
+        sleep 1
+        export DISPLAY=:99
+        exec python /beetlist/tests/compose_download_pilot.py

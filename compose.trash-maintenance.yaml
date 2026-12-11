@@ -1,0 +1,10 @@
+services:
+  beetlist:
+    environment:
+      BEETLIST_MANAGE_TRASH: "1"
+    volumes:
+      - type: bind
+        source: ${BEETLIST_TRASH_HOST_DIR:?Set the host path to the recoverable trash directory}/orphaned
+        target: /mnt/media/library/music/beets/_trash/orphaned
+        bind:
+          create_host_path: false

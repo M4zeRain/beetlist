@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+from pathlib import Path
+from datetime import datetime, timedelta, timezone
+import argparse
+import json
+import re
+import shutil
+
+from audio_formats import AUDIO_EXTS, LYRIC_EXTS, lyrics_sidecar_paths
+from orphan_settings import load_orphan_grace_days
+from playlist_config import configured_playlist_id, load_playlists
+from state_store import playlist_track_ids, reconciliation_lock
+from runtime_paths import MEDIA_DIR, ORPHAN_STATE_FILE, TRASH_DIR
+from runtime_paths import PLAYLIST_CONFIG as CONFIG_FILE
+from runtime_paths import PLAYLIST_STATE_DIR as STATE_DIR
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(dt: datetime) -> str:
+    return dt.isoformat()
+
+
+def parse_iso(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def load_json(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def playlist_states(config_file: Path | None = None) -> list[tuple[bool, dict]] | None:
+    states = []
+    for playlist in load_playlists(config_file or CONFIG_FILE):
+        enabled = playlist.get("enabled", True)
+        playlist_id = configured_playlist_id(playlist)
+        if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
+            raise ValueError("Invalid configured playlist ID")
+        state = load_json(STATE_DIR / f"{playlist_id}.json")
+        if not enabled and not state:
+            continue
+        if not isinstance(state, dict) or not isinstance(state.get("tracks"), list):
+            return None
+        if "orphan_membership" in state and not isinstance(state["orphan_membership"], list):
+            return None
+        states.append((enabled, state))
+    return states
+
+
+def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
+    states = playlist_states(config_file)
+    if not states:
+        return {}
+
+    active_ids = set()
+    active_paths = set()
+    for _, state in states:
+        membership = state.get("orphan_membership")
+        active_ids.update(membership if membership is not None else playlist_track_ids(state["tracks"]))
+        active_paths.update(track["path"] for track in state.get("resolved", []) if track.get("path"))
+
+    candidates: dict[str, datetime] = {}
+    protected = set(active_paths)
+    for enabled, state in states:
+        if not enabled:
+            continue
+        for path, track in state.get("resolved_history", {}).items():
+            memberships = track.get("memberships", {})
+            if active_ids.intersection(memberships):
+                protected.add(path)
+            for value in memberships.values():
+                if not value:
+                    continue
+                try:
+                    removed_at = parse_iso(value)
+                    if removed_at.utcoffset() is not None:
+                        candidates[path] = max(candidates.get(path, removed_at), removed_at)
+                except (TypeError, ValueError):
+                    continue
+    return {path: date for path, date in candidates.items() if path not in protected}
+
+
+def library_audio_files() -> list[Path]:
+    results: list[Path] = []
+    for path in MEDIA_DIR.rglob("*"):
+        if path.is_file() and path.suffix.lower() in AUDIO_EXTS:
+            results.append(path)
+    return results
+
+
+def sidecar_paths(audio_path: Path) -> list[Path]:
+    return [path for path in lyrics_sidecar_paths(audio_path) if path.is_file()]
+
+
+def rel_to_media(path: Path) -> Path:
+    return path.relative_to(MEDIA_DIR)
+
+
+def rel_to_trash(path: Path) -> Path:
+    return TRASH_DIR / rel_to_media(path)
+
+
+def load_orphan_state() -> dict:
+    data = load_json(ORPHAN_STATE_FILE)
+    return data if isinstance(data, dict) else {}
+
+
+def candidate_audio(path: str) -> Path | None:
+    audio = Path(path)
+    if (not audio.is_relative_to(MEDIA_DIR) or audio.suffix.lower() not in AUDIO_EXTS
+            or ".." in audio.parts or audio.is_symlink() or not audio.is_file()):
+        return None
+    if not audio.resolve().is_relative_to(MEDIA_DIR.resolve()):
+        return None
+    return audio
+
+
+def audit_orphans(grace_days: int | None = None) -> dict:
+    if grace_days is None:
+        grace_days = load_orphan_grace_days(CONFIG_FILE)
+    previous = load_orphan_state()
+    orphan_state = {
+        path: {"orphaned_at": iso(removed_at)}
+        for path, removed_at in orphan_candidates().items()
+        if candidate_audio(path) is not None
+    }
+    save_json(ORPHAN_STATE_FILE, orphan_state)
+
+    referenced = {
+        track["path"]
+        for _, state in playlist_states() or []
+        for track in state.get("resolved", [])
+        if track.get("path")
+    }
+    library_files = set(map(str, library_audio_files()))
+    cutoff = now_utc() - timedelta(days=grace_days)
+    return {
+        "referenced": len(referenced),
+        "library_audio_files": len(library_files),
+        "protected": len(referenced.intersection(library_files)),
+        "currently_orphaned": len(orphan_state),
+        "newly_orphaned": len(orphan_state.keys() - previous.keys()),
+        "expired": sum(parse_iso(meta["orphaned_at"]) <= cutoff for meta in orphan_state.values()),
+        "grace_days": grace_days,
+    }
+
+
+def move_with_sidecars_to_trash(audio_path: Path) -> list[Path]:
+    moved: list[Path] = []
+
+    targets = [audio_path] + sidecar_paths(audio_path)
+    for src in targets:
+        dst = rel_to_trash(src)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+        moved.append(dst)
+
+    return moved
+
+
+def trash_expired_orphans(grace_days: int | None = None, dry_run: bool = False) -> dict:
+    if grace_days is None:
+        grace_days = load_orphan_grace_days(CONFIG_FILE)
+    orphan_state = load_orphan_state()
+    confirmed = orphan_candidates()
+    if dry_run:
+        orphan_state = {path: {"orphaned_at": iso(date)} for path, date in confirmed.items()}
+    cutoff = now_utc() - timedelta(days=grace_days)
+
+    moved_files = 0
+    moved_sidecars = 0
+    removed_from_state = 0
+    to_remove_from_state: list[str] = []
+
+    for path_str, meta in orphan_state.items():
+        observed_removal = confirmed.get(path_str)
+        if observed_removal is None or observed_removal > cutoff:
+            continue
+        if meta.get("orphaned_at") != iso(observed_removal):
+            continue
+
+        audio_path = candidate_audio(path_str)
+        if audio_path is None:
+            continue
+
+        if dry_run:
+            print(f"Would move to trash: {audio_path}")
+            for sidecar in sidecar_paths(audio_path):
+                print(f"Would move sidecar: {sidecar}")
+            continue
+
+        moved = move_with_sidecars_to_trash(audio_path)
+        for item in moved:
+            if item.suffix.lower() in AUDIO_EXTS:
+                moved_files += 1
+            elif item.suffix.lower() in LYRIC_EXTS:
+                moved_sidecars += 1
+
+        to_remove_from_state.append(path_str)
+        removed_from_state += 1
+
+    for path_str in to_remove_from_state:
+        orphan_state.pop(path_str, None)
+
+    if not dry_run:
+        save_json(ORPHAN_STATE_FILE, orphan_state)
+
+    return {
+        "moved_audio_files": moved_files,
+        "moved_sidecars": moved_sidecars,
+        "removed_from_orphan_state": removed_from_state,
+        "grace_days": grace_days,
+        "dry_run": dry_run,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    audit_parser = subparsers.add_parser("audit")
+    audit_parser.add_argument("--grace-days", type=int)
+
+    trash_parser = subparsers.add_parser("trash-expired")
+    trash_parser.add_argument("--grace-days", type=int)
+    trash_parser.add_argument("--dry-run", action="store_true")
+
+    args = parser.parse_args()
+    if args.grace_days is not None and args.grace_days < 0:
+        parser.error("--grace-days must be nonnegative")
+
+    if args.command == "audit":
+        with reconciliation_lock():
+            stats = audit_orphans(grace_days=args.grace_days)
+        print(json.dumps(stats, indent=2))
+        return
+
+    if args.command == "trash-expired":
+        with reconciliation_lock():
+            grace_days = args.grace_days if args.grace_days is not None else load_orphan_grace_days(CONFIG_FILE)
+            if not args.dry_run:
+                audit_orphans(grace_days=grace_days)
+            stats = trash_expired_orphans(
+                grace_days=grace_days,
+                dry_run=args.dry_run,
+            )
+        print(json.dumps(stats, indent=2))
+        return
+
+
+if __name__ == "__main__":
+    main()

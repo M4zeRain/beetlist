@@ -1,0 +1,11 @@
+services:
+  dashboard:
+    environment:
+      BEETLIST_PLAYLIST_DIR: /playlist-exports
+    volumes:
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_HOST_DIR:?Set the BeetList playlist output directory}
+        target: /playlist-exports
+        read_only: true
+        bind:
+          create_host_path: false

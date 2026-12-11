@@ -1,0 +1,4 @@
+requests
+pyyaml
+mutagen
+python-dotenv

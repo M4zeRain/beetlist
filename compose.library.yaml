@@ -1,0 +1,63 @@
+name: beetlist-library
+services:
+  library:
+    build:
+      context: .
+      target: runtime
+    command:
+      - sh
+      - -ec
+      - |
+        if [ ! -s /pilot/beets/library.db ]; then
+          echo "Missing beets database backup at /pilot/beets/library.db" >&2
+          exit 1
+        fi
+        umask 077
+        cat /probe/state/spotify_token.json > "$$SPOTIFY_TOKEN_FILE"
+        exec python app/monitor.py --once --library-only
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      SQLITE_TMPDIR: /tmp
+      SPOTIFY_TOKEN_FILE: /tmp/spotify_token.json
+      BEETLIST_BEETS_CONFIG: /pilot-beets.yaml
+      BEETSDIR: /pilot/beets
+      BEETLIST_STATE_DIR: /pilot/state
+      BEETLIST_EXCLUDED_PATHS_FILE: ${BEETLIST_EXCLUDED_PATHS_FILE:-}
+    configs:
+      - source: pilot-beets
+        target: /pilot-beets.yaml
+    volumes:
+      - type: bind
+        source: ${BEETLIST_ACCESS_DIR:?Set BEETLIST_ACCESS_DIR to the Spotify access test directory}/config
+        target: /opt/appdata/music-sync/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_ACCESS_DIR:?Set BEETLIST_ACCESS_DIR to the Spotify access test directory}/state
+        target: /probe/state
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_LIBRARY_TEST_DIR:?Set BEETLIST_LIBRARY_TEST_DIR to a dedicated test directory}
+        target: /pilot
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_LIBRARY_TEST_DIR:?Set BEETLIST_LIBRARY_TEST_DIR to a dedicated test directory}/playlists
+        target: /mnt/media/library/music/beets/playlists
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_LIBRARY_MEDIA_DIR:?Set BEETLIST_LIBRARY_MEDIA_DIR to the test library media directory}
+        target: /mnt/media/library/music/beets/media
+        read_only: true
+        bind:
+          create_host_path: false
+
+configs:
+  pilot-beets:
+    file: ./beets.pilot.yaml

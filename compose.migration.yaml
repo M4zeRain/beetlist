@@ -1,0 +1,71 @@
+name: beetlist-migration
+services:
+  capture:
+    extends:
+      file: compose.playlist.yaml
+      service: capture
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        cat /probe/state/spotify_token.json > "$$SPOTIFY_TOKEN_FILE"
+        exec python tests/compose_playlist_pilot.py capture --snapshot-file /handoff/playlist.json
+    volumes:
+      - type: bind
+        source: ${BEETLIST_MIGRATION_DIR:?Set BEETLIST_MIGRATION_DIR to the rehearsal directory}/handoff
+        target: /handoff
+        bind:
+          create_host_path: false
+
+  migration:
+    build:
+      context: .
+      target: playlist-capture
+    command:
+      - sh
+      - -ec
+      - |
+        log=/mnt/media/library/music/beets/playlists/rehearsal.log
+        status=0
+        python tests/compose_playlist_pilot.py migration --snapshot-file /handoff/playlist.json > "$$log" 2>&1 || status=$$?
+        cat "$$log" >&2
+        exit "$$status"
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /pilot:mode=0700,uid=1000,gid=1000,size=256m
+    environment:
+      SQLITE_TMPDIR: /tmp
+      BEETLIST_EXCLUDED_PATHS_FILE: /backup/excluded-paths.txt
+    volumes:
+      - type: bind
+        source: ${BEETLIST_MIGRATION_DIR:?Set BEETLIST_MIGRATION_DIR to the rehearsal directory}/library.db
+        target: /backup/library.db
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_MIGRATION_DIR:?Set BEETLIST_MIGRATION_DIR to the rehearsal directory}/handoff
+        target: /handoff
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_MIGRATION_EXCLUSIONS_FILE:-${BEETLIST_MIGRATION_DIR:?Set BEETLIST_MIGRATION_DIR to the rehearsal directory}/excluded-paths.txt}
+        target: /backup/excluded-paths.txt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_MIGRATION_MEDIA_DIR:?Set BEETLIST_MIGRATION_MEDIA_DIR to the rehearsal media directory}
+        target: /mnt/media/library/music/beets/media
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_MIGRATION_DIR:?Set BEETLIST_MIGRATION_DIR to the rehearsal directory}/playlists
+        target: /mnt/media/library/music/beets/playlists
+        bind:
+          create_host_path: false

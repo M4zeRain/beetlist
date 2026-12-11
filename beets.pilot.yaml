@@ -1,0 +1,3 @@
+library: /pilot/beets/library.db
+directory: /mnt/media/library/music/beets/media
+plugins: []

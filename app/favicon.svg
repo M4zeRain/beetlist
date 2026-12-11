@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   viewBox="0 0 64 64"
+   version="1.1"
+   id="svg2"
+   sodipodi:docname="favicon.svg"
+   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs2" />
+  <sodipodi:namedview
+     id="namedview2"
+     pagecolor="#505050"
+     bordercolor="#eeeeee"
+     borderopacity="1"
+     inkscape:showpageshadow="0"
+     inkscape:pageopacity="0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#505050"
+     inkscape:zoom="6.9140625"
+     inkscape:cx="29.722034"
+     inkscape:cy="37.676836"
+     inkscape:window-width="1920"
+     inkscape:window-height="1166"
+     inkscape:window-x="-11"
+     inkscape:window-y="-11"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="g4" />
+  <g
+     id="g2"
+     transform="matrix(1.1745581,0,0,1.1745581,-5.6731385,-10.473486)">
+    <path
+       d="M 32,29 C 23,28 18,21 18,13 c 8,0 14,5 15,13 3,-9 9,-13 17,-13 -1,9 -7,15 -17,16 z"
+       fill="#81e39e"
+       id="path1" />
+    <path
+       d="m 32,27 c 10,0 17,6 17,14 0,7 -6,10 -12,12 l -7,7 1,-7 C 22,52 15,48 15,41 15,33 22,27 32,27 Z"
+       fill="#e973a7"
+       id="path2" />
+  </g>
+  <g
+     id="g4"
+     style="display:inline;fill:#1db954;fill-opacity:1;stroke:#1db954;stroke-width:0.99999;stroke-dasharray:none;stroke-opacity:1"
+     transform="matrix(2.4347485,0,0,2.4347485,5.3299962,0.24875095)">
+    <path
+       d="M 20.893477,20.713335 17.292867,23.2852 V 18.14147 Z"
+       fill="#000000"
+       stroke="#000000"
+       stroke-width="1.5"
+       stroke-linecap="round"
+       stroke-linejoin="round"
+       id="path1-4"
+       style="fill:#1db954;fill-opacity:1;stroke:#000000;stroke-width:1.02874;stroke-dasharray:none;stroke-opacity:1" />
+    <g
+       id="g22"
+       transform="translate(-0.09219,3.713335)">
+      <path
+         d="M 2,17 H 14"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path22"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#000000;stroke-width:3;stroke-dasharray:none;stroke-opacity:1" />
+      <path
+         d="M 2,17 H 14"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path4"
+         style="fill:#1db954;fill-opacity:1;stroke:#1db954;stroke-width:0.6;stroke-dasharray:none;stroke-opacity:1" />
+    </g>
+    <g
+       id="g23"
+       transform="translate(0,1.4628075)">
+      <path
+         d="m 1.90781,13.591989 h 18"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path21-4"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#000000;stroke-width:3;stroke-dasharray:none;stroke-opacity:1" />
+      <path
+         d="m 1.90781,13.591989 h 18"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path3-8"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#1db954;stroke-width:0.6;stroke-dasharray:none;stroke-opacity:1" />
+    </g>
+    <g
+       id="g24"
+       transform="translate(0,-1.6111902)">
+      <path
+         d="M 2,11 H 20"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path21"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#000000;stroke-width:3;stroke-dasharray:none;stroke-opacity:1" />
+      <path
+         d="M 2,11 H 20"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path3"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#1db954;stroke-width:0.6;stroke-dasharray:none;stroke-opacity:1" />
+    </g>
+    <g
+       id="g25"
+       transform="translate(0,-1.2771769)">
+      <path
+         d="M 2,5 H 20"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path20"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#000000;stroke-width:3;stroke-dasharray:none;stroke-opacity:1" />
+      <path
+         d="M 2,5 H 20"
+         stroke="#000000"
+         stroke-width="1.5"
+         stroke-linecap="round"
+         stroke-linejoin="round"
+         id="path2-8"
+         style="display:inline;fill:#1db954;fill-opacity:1;stroke:#1db954;stroke-width:0.6;stroke-dasharray:none;stroke-opacity:1" />
+    </g>
+  </g>
+</svg>

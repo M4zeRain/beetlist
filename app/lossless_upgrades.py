@@ -1,0 +1,368 @@
+"""Stage FLAC upgrade candidates for lossy playlist files."""
+
+import fcntl
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from mutagen import MutagenError
+from mutagen.flac import FLAC
+from mutagen.oggopus import OggOpus
+
+from audio_quality import read_lossy_tracks
+from audio_queue import describe_work, pending_retry
+from failure_backoff import now_utc
+from download_history import clear_completed_history, download_attempt, record_audio_successes, success_entry, success_playlists
+from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
+from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
+from spotiflac_download import download_track
+import state_store
+from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
+from tag_writer import write_track_metadata
+from track_replacements import has_pending_replacement
+from snapshot_requests import snapshot_request_file
+from upgrade_review import staged_lossless_reviews
+from ytptube_fallback import download_fallback
+
+
+LOG = logging.getLogger(__name__)
+RETRY_INTERVAL = timedelta(days=7)
+
+
+def resolved_tracks(config_file: Path, playlist_id: str | None = None) -> Iterator[dict]:
+    for playlist in load_enabled_playlists(config_file):
+        current_id = configured_playlist_id(playlist)
+        if playlist_id is not None and current_id != playlist_id:
+            continue
+        state = load_playlist_state(current_id)
+        if state:
+            yield from state.get("resolved", [])
+
+
+def tagged_fallback(path: Path, track_id: str) -> bool:
+    if path.suffix.casefold() != ".opus":
+        return False
+    try:
+        tags = OggOpus(path)
+    except (OSError, MutagenError):
+        return False
+    return (
+        tags.get("spotify_track_id") == [track_id]
+        and tags.get("BEETLIST_DOWNLOAD_SOURCE") == ["ytptube"]
+        and tags.get("BEETLIST_UPGRADE_NEEDED") == ["1"]
+    )
+
+
+def indexed_lossy_paths() -> set[Path]:
+    try:
+        return {Path(os.path.normpath(MEDIA_DIR / track["path"])) for track in read_lossy_tracks()}
+    except (OSError, sqlite3.Error):
+        LOG.debug("Could not read the beets lossy inventory. Checking explicitly tagged fallbacks.")
+        return set()
+
+
+def is_lossy_copy(path: Path, track_id: str, lossy_paths: set[Path]) -> bool:
+    if not path.is_relative_to(MEDIA_DIR.resolve()):
+        return False
+    try:
+        if path.resolve() != path or not path.is_file():
+            return False
+    except (OSError, RuntimeError):
+        return False
+    return path in lossy_paths or tagged_fallback(path, track_id)
+
+
+def stage_candidate(
+    track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
+) -> Path:
+    [audio] = download_track(track["spotify_track_id"], duration_ms=duration, provider_outcomes=provider_outcomes)
+    try:
+        if audio.suffix.casefold() != ".flac":
+            raise RuntimeError("The lossless downloader did not return FLAC audio.")
+
+        before = FLAC(audio)
+        expected_isrc = (track.get("isrc") or "").upper()
+        reported_isrc = {value.upper() for value in before.get("isrc", []) if value}
+        if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
+            raise RuntimeError("The lossless candidate has a different ISRC.")
+
+        return publish_candidate(audio, folder, track)
+    finally:
+        remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
+
+
+def publish_candidate(audio: Path, folder: Path, track: dict | None = None) -> Path:
+    candidate = folder / f"candidate{audio.suffix.lower()}"
+    with TemporaryDirectory(dir=folder) as directory:
+        staged = Path(directory) / candidate.name
+        shutil.copyfile(audio, staged)
+        if track is not None:
+            write_track_metadata(staged, track)
+        candidate.hardlink_to(staged)
+    return candidate
+
+
+def remove_candidate_download(audio: Path, directory_pattern: str) -> None:
+    ready_dir = audio.parent
+    if ready_dir.parent == DOWNLOAD_DIR and re.fullmatch(directory_pattern, ready_dir.name):
+        try:
+            shutil.rmtree(ready_dir)
+        except OSError:
+            LOG.warning("Could not remove temporary candidate download %s", ready_dir)
+
+
+def stage_replacement_candidate(
+    track: dict, folder: Path, provider_outcomes: list[dict], *, source_url: str | None = None,
+    search_replacement: bool = False, original: Path | None = None,
+) -> Path:
+    try:
+        return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes)
+    except (RuntimeError, subprocess.SubprocessError, MutagenError) as lossless_error:
+        try:
+            audio = download_fallback(track, provider_outcomes, source_url=source_url,
+                                      search_replacement=search_replacement, original=original)
+        except Exception as fallback_error:
+            raise RuntimeError(f"{lossless_error}; YTPTube fallback failed: {fallback_error}") from fallback_error
+        if audio is None:
+            raise
+    try:
+        # The connector has already validated and tagged the Opus.
+        return publish_candidate(audio, folder)
+    finally:
+        remove_candidate_download(audio, r"ytptube-[A-Za-z0-9_]+")
+
+
+def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
+    root = STATE_ROOT / "lossless-upgrades"
+    if not root.is_dir():
+        return
+    with reconciliation_lock():
+        for record_path in root.glob("*/retry.json"):
+            folder = record_path.parent
+            if not re.fullmatch(r"[A-Za-z0-9]{22}", folder.name) or folder.resolve() != folder:
+                continue
+            record = _read_json(record_path) or {}
+            if record.get("status") != "applied" or record.get("archive_reason") != "superseded_by_upgrade":
+                continue
+            extra = {"attempted_at", "next_attempt_at", "error", "current_path", "candidate", "providers", "original_signature"} & record.keys()
+            if not extra:
+                continue
+            if not all(Path(record.get(key) or "/").is_file() for key in ("archived_path", "replacement_path")):
+                continue
+            archive = Path(record["archived_path"])
+            if archive.is_relative_to(TRASH_DIR) and record.get("archived_at"):
+                track = {"title": record.get("title") or archive.stem, "artists": [record["artist"]] if record.get("artist") else []}
+                event_id = "superseded_by_upgrade:" + archive.relative_to(TRASH_DIR).as_posix()
+                playlists = success_playlists(config_file, {folder.name}, library_path=record["replacement_path"])[folder.name]
+                entry = success_entry("upgrade", event_id, track, record["archived_at"], record.get("providers") or [],
+                                      playlist_ids=playlists or None)
+                record_audio_successes([entry], config_file)
+            (folder / "candidate.flac").unlink(missing_ok=True)
+            clear_completed_history("upgrade", {folder.name})
+            _write_json(record_path, {key: value for key, value in record.items() if key not in extra})
+
+
+def upgrade_archive_path(original: Path, approval_id: str) -> Path:
+    relative = original.relative_to(MEDIA_DIR)
+    folder = TRASH_DIR / "upgraded-lossy"
+    if folder.resolve() != folder:
+        raise ValueError("The upgrade archive directory is a symbolic link.")
+    archive = folder / approval_id / relative
+    if archive.resolve() != archive:
+        raise ValueError("The upgrade archive path is a symbolic link.")
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    marker = folder / ".ndignore"
+    if marker.is_symlink():
+        raise ValueError("The Navidrome ignore marker is a symbolic link.")
+    try:
+        with marker.open("xb"):
+            pass
+    except FileExistsError:
+        if not marker.is_file() or marker.read_bytes().strip():
+            raise ValueError("The upgrade archive needs an empty Navidrome ignore marker.")
+    return archive
+
+
+def apply_queued_upgrade(config_file: Path) -> bool:
+    from replacement_apply import apply_candidate
+
+    marker = snapshot_request_file()
+    if marker is None:
+        return False
+    for request in sorted(marker.parent.glob("approve-upgrade-*.json")):
+        name = re.fullmatch(r"approve-upgrade-([A-Za-z0-9]{22})\.json", request.name)
+        if name is None or request.is_symlink():
+            continue
+        track_id = name[1]
+        with reconciliation_lock(), (request.parent / ".upgrade-approvals.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            approved = _read_json(request) or {}
+            if not approved or pending_retry(approved.get("apply_retry_at"), now_utc()):
+                continue
+            folder = STATE_ROOT / "lossless-upgrades" / track_id
+            candidate = folder / "candidate.flac"
+            retry_path = folder / "retry.json"
+            try:
+                if folder.resolve() != folder or retry_path.is_symlink() or candidate.is_symlink():
+                    raise ValueError("The reviewed upgrade is a symbolic link.")
+                retry = _read_json(retry_path) or {}
+                if retry.get("status") == "applied":
+                    request.unlink(missing_ok=True)
+                    continue
+                original = Path(approved["original_path"])
+                approval_id = approved["approval_id"]
+                if (approved.get("track_id") != track_id or retry.get("spotify_track_id") != track_id
+                        or retry.get("status") != "staged" or retry.get("candidate") != candidate.name
+                        or retry.get("current_path") != str(original)
+                        or not re.fullmatch(r"[a-f0-9]{32}", approval_id)
+                        or not original.is_relative_to(MEDIA_DIR) or original.resolve() != original):
+                    raise ValueError("The approved upgrade no longer matches the staged track.")
+
+                archive = upgrade_archive_path(original, approval_id)
+                if not archive.exists():
+                    review = next(staged_lossless_reviews(config_file, track_id=track_id, enabled_only=True), None)
+                    if review is None or not is_lossy_copy(original, track_id, indexed_lossy_paths()):
+                        raise ValueError("No enabled playlist uses the reviewed lossy copy.")
+                    if has_pending_replacement(original):
+                        raise ValueError("The original has a pending incorrect-track replacement.")
+                    signature = retry.get("original_signature")
+                    if signature:
+                        info = original.stat()
+                        if signature != [info.st_ino, info.st_size, info.st_mtime_ns]:
+                            raise ValueError("The lossy copy changed after review was staged.")
+
+                audio = FLAC(candidate)
+                title = next(iter(audio.get("title", [])), original.stem)
+                artists = audio.get("artist", [])
+                with active_audio("applying_upgrade", {"spotify_track_id": track_id, "title": title, "artists": artists}):
+                    target = apply_candidate(candidate, original, archive, track_id, approved["approved_sha256"])
+                _write_json(retry_path, {
+                    **retry, "status": "applied", "archived_at": now_utc().isoformat(),
+                    "archive_reason": "superseded_by_upgrade", "archived_path": str(archive),
+                    "replacement_path": str(target), "title": title, "artist": artists[0] if artists else "",
+                })
+                request.unlink(missing_ok=True)
+                LOG.info("Applied reviewed FLAC upgrade for %s", track_id)
+                return True
+            except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error):
+                approved["apply_retry_at"] = (now_utc() + timedelta(minutes=5)).isoformat()
+                _write_json(request, approved)
+                LOG.exception("Could not apply the reviewed FLAC upgrade for %s", track_id)
+    return False
+
+
+def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
+    now = datetime.now(timezone.utc)
+    rows = {}
+    root = STATE_ROOT / "lossless-upgrades"
+    with reconciliation_lock():
+        lossy_paths = indexed_lossy_paths()
+        for playlist in load_enabled_playlists(config):
+            saved = load_playlist_state(configured_playlist_id(playlist)) or {}
+            name = saved.get("name") or playlist["name"]
+            for track in saved.get("resolved", []):
+                track_id, path = track.get("spotify_track_id"), track.get("path")
+                duration = track.get("duration_ms")
+                if (not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id)
+                        or not isinstance(path, str) or not path or type(duration) is not int or duration < 1):
+                    continue
+                key = (track_id, path)
+                if key in rows:
+                    if name not in rows[key]["playlists"]:
+                        rows[key]["playlists"].append(name)
+                    continue
+                folder = root / track_id
+                if folder.is_symlink() or not is_lossy_copy(Path(path), track_id, lossy_paths):
+                    continue
+                retry = _read_json(folder / "retry.json") or {}
+                if retry.get("status") == "applied":
+                    continue
+                candidate = folder / "candidate.flac"
+                if candidate.is_symlink():
+                    continue
+                retry_at = pending_retry(retry.get("next_attempt_at"), now)
+                status = (
+                    "staged" if candidate.is_file()
+                    else "replacement_pending" if has_pending_replacement(Path(path))
+                    else "manual_only" if not automatic_enabled
+                    else "retry_wait" if retry_at else "next_pass"
+                )
+                rows[key] = describe_work(track, "upgrade", [name], status, retry_at if status == "retry_wait" else None)
+        _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
+                                                                        "tracks": list(rows.values())})
+
+
+def upgrade_candidates(
+    config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool,
+) -> Iterator[tuple[dict, Path, dict]]:
+    root = STATE_ROOT / "lossless-upgrades"
+    lossy_paths = indexed_lossy_paths()
+    for track in resolved_tracks(config_file, playlist_id):
+        track_id = track.get("spotify_track_id")
+        duration = track.get("duration_ms")
+        if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+            continue
+        if type(duration) is not int or duration < 1:
+            continue
+        folder = root / track_id
+        candidate = folder / "candidate.flac"
+        if folder.is_symlink() or candidate.exists() or candidate.is_symlink():
+            continue
+        retry = _read_json(folder / "retry.json") or {}
+        if retry.get("status") == "applied":
+            continue
+        if retry and not bypass_retry and now < datetime.fromisoformat(retry["next_attempt_at"]):
+            continue
+        saved_path = track.get("path")
+        if not isinstance(saved_path, str) or not saved_path:
+            continue
+        path = Path(saved_path)
+        if is_lossy_copy(path, track_id, lossy_paths) and not has_pending_replacement(path):
+            yield track, folder, retry
+
+
+def stage_due_upgrade(
+    config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
+    bypass_retry: bool = False,
+) -> Path | None:
+    """Make at most one lossless attempt and keep the current library copy."""
+    now = now or datetime.now(timezone.utc)
+    with reconciliation_lock():
+        matches = upgrade_candidates(config_file, playlist_id, now, bypass_retry)
+        if bypass_retry:
+            # Give untried and least recently tried tracks a turn on repeated manual checks.
+            matches = iter(sorted(matches, key=lambda match: match[2].get("attempted_at") or ""))
+        for track, folder, _ in matches:
+            track_id = track["spotify_track_id"]
+            retry_file = folder / "retry.json"
+            original = Path(track["path"]).stat()
+            attempt = {
+                "original_signature": [original.st_ino, original.st_size, original.st_mtime_ns],
+                "spotify_track_id": track_id,
+                "current_path": track["path"],
+                "attempted_at": now.isoformat(),
+                "next_attempt_at": (now + RETRY_INTERVAL).isoformat(),
+                "status": "attempted",
+            }
+            _write_json(retry_file, attempt)
+            try:
+                with download_attempt("upgrade", track, config_file=config_file) as history:
+                    candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=history["providers"])
+                    history["status"] = "staged"
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
+                _write_json(retry_file, {**attempt, "status": "failed", "error": str(error)[:350]})
+                LOG.warning("Lossless upgrade attempt for %s failed: %s", track_id, error)
+                return None
+
+            _write_json(retry_file, {**attempt, "status": "staged", "candidate": candidate.name,
+                                     "providers": history["providers"]})
+            LOG.info("Staged lossless candidate for %s at %s", track_id, candidate)
+            return candidate
+    return None

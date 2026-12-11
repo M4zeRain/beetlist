@@ -1,0 +1,43 @@
+services:
+  gluetun:
+    image: ${BEETLIST_GLUETUN_IMAGE:-qmcgaw/gluetun:v3.41.3}
+    restart: unless-stopped
+    healthcheck:
+      start_period: 75s
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: private internet access
+      VPN_TYPE: openvpn
+      OPENVPN_PROTOCOL: ${BEETLIST_PIA_OPENVPN_PROTOCOL:-udp}
+      OPENVPN_ENDPOINT_PORT: ${BEETLIST_PIA_OPENVPN_PORT:-}
+      SERVER_REGIONS: ${BEETLIST_PIA_REGIONS:?Set BEETLIST_PIA_REGIONS to the permitted PIA regions}
+      OPENVPN_FLAGS: ${BEETLIST_PIA_OPENVPN_FLAGS:-}
+    secrets:
+      - openvpn_user
+      - openvpn_password
+    volumes:
+      - gluetun-data:/gluetun
+    networks:
+      - vpn
+
+  downloader:
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+
+networks:
+  vpn:
+
+volumes:
+  gluetun-data:
+
+secrets:
+  openvpn_user:
+    file: ${BEETLIST_PIA_USER_FILE:?Set BEETLIST_PIA_USER_FILE to the PIA username file}
+  openvpn_password:
+    file: ${BEETLIST_PIA_PASSWORD_FILE:?Set BEETLIST_PIA_PASSWORD_FILE to the PIA password file}

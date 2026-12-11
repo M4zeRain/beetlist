@@ -1,0 +1,21 @@
+services:
+  dashboard:
+    volumes:
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set the BeetList state directory}/track-replacements
+        target: /status/track-replacements
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set the BeetList state directory}/lossless-upgrades
+        target: /status/lossless-upgrades
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set the BeetList state directory}/fallback-reviews
+        target: /status/fallback-reviews
+        read_only: true
+        bind:
+          create_host_path: false

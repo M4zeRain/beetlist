@@ -1,0 +1,8 @@
+services:
+  beetlist:
+    volumes:
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_COVERS_HOST_DIR:?Set the host path to the supplied playlist covers}
+        target: /settings/playlist-covers
+        bind:
+          create_host_path: false

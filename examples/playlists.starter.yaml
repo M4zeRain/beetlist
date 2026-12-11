@@ -1,0 +1,6 @@
+playlists:
+  - name: example
+    playlist_id: YOUR_SPOTIFY_PLAYLIST_ID
+    m3u_name: Example.m3u8
+    enabled: false
+    library_only: true

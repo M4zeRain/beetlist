@@ -1,0 +1,3579 @@
+<!doctype html>
+<html lang="en" data-theme="spotify">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playlist status · BeetList</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+  <script>
+    try {
+      const savedTheme = localStorage.getItem("beetlist-theme");
+      if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+    } catch {
+      // The default palette is available when browser storage is disabled.
+    }
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #121212;
+      --surface: #1d1d1d;
+      --code-surface: #333;
+      --line: #393939;
+      --text: #f5f5f5;
+      --muted: #b7b7b7;
+      --accent: #1ed760;
+      --success: #66e391;
+      --warning: #f4cd8a;
+      --danger: #ffaba4;
+      --missing-fill: #ef626d;
+      font-family: system-ui, sans-serif;
+    }
+
+    :root[data-theme="beetlist"] {
+      --background: #151812;
+      --surface: #1d2119;
+      --code-surface: #33392d;
+      --line: #333a2c;
+      --text: #f0f3e8;
+      --muted: #acb6a2;
+      --accent: #c4ed89;
+      --success: #c4ed89;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); }
+    main { max-width: 70rem; margin: auto; padding: 3.5rem 1.5rem; }
+    h1 { margin: .25rem 0 0; font-size: clamp(2rem, 5vw, 3.25rem); letter-spacing: -.05em; }
+    h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+    p { margin: 0; }
+    .brand { color: var(--accent); font-weight: 650; }
+    .heading {
+      display: grid;
+      grid-template-areas: "title transfer controls";
+      grid-template-columns: minmax(0, 1fr) minmax(12rem, 1fr) auto;
+      align-items: end;
+      gap: 1.25rem;
+    }
+    .heading:has(.live-transfer[hidden]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title controls"; }
+    .heading-title { grid-area: title; min-width: 0; }
+    .muted, .timestamp { color: var(--muted); font-size: .875rem; }
+    .controls { grid-area: controls; display: grid; justify-items: end; gap: .6rem; }
+    .header-status {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: .2rem .8rem;
+      max-inline-size: min(27rem, 42vw);
+      text-align: end;
+    }
+    .spotify-cooldown, .replacement-duration-warning { color: var(--warning); }
+    .theme-picker { display: flex; align-items: center; gap: .5rem; }
+    .theme-picker[hidden] { display: none; }
+    .header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
+    .logout { margin: 0; }
+    .header-actions button, .track-toolbar button, .track-pagination button {
+      font: inherit;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--muted);
+      border-radius: .45rem;
+      padding: .3rem .55rem;
+      cursor: pointer;
+    }
+    .theme-picker select {
+      font: inherit;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--muted);
+      border-radius: .45rem;
+      padding: .3rem .55rem;
+    }
+    .theme-picker select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    #open-review-queue { display: inline-flex; align-items: center; gap: .35rem; }
+    #open-review-queue[hidden], #review-count[hidden] { display: none; }
+    #review-count {
+      display: inline-grid; place-items: center; min-width: 1.3rem; min-height: 1.3rem;
+      padding: 0 .25rem; border-radius: 999px; background: var(--accent); color: var(--background);
+      font-size: .75rem; font-weight: 700;
+    }
+    #review-preview audio { width: 100%; margin-top: .35rem; }
+    .notice { margin-top: 1.5rem; color: var(--warning); }
+    .playlists { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; gap: .75rem; }
+    .playlists[hidden] { display: none; }
+    .playlist { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; padding: 1.15rem 1.25rem; cursor: pointer; }
+    .row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(15rem, 24%) repeat(4, 4.5rem) max-content;
+      min-block-size: 4rem;
+      gap: 1rem;
+      align-items: start;
+    }
+    .name, .run, .metric { display: grid; gap: .25rem; min-width: 0; }
+    .playlist-card-actions { display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; }
+    .playlist-card-actions button { min-block-size: 1.9rem; }
+    .playlist-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .65rem; }
+    .playlist-cover { display: grid; gap: .15rem; justify-items: center; color: var(--muted); text-decoration: none; }
+    .playlist-cover-square {
+      display: grid;
+      position: relative;
+      place-items: center;
+      inline-size: 2.65rem;
+      aspect-ratio: 1;
+      overflow: hidden;
+      border-radius: .35rem;
+      background: var(--code-surface);
+    }
+    .playlist-cover-square img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: contain; }
+    .playlist-cover-source { font-size: .65rem; }
+    .playlist-link { color: inherit; text-decoration-color: var(--muted); text-underline-offset: .15em; }
+    .playlist-link:hover { color: var(--accent); }
+    .playlist-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .alias { justify-self: start; }
+    .alias, .lyrics-extension {
+      background: var(--code-surface);
+      color: var(--muted);
+      font-size: .75rem;
+      border-radius: .25rem;
+      padding: .12rem .35rem;
+      overflow-wrap: anywhere;
+    }
+    .dashboard-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .3rem 1rem;
+      margin-top: 1.25rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .dashboard-nav a {
+      padding: .55rem .15rem;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      text-decoration: none;
+    }
+    .dashboard-nav a[aria-current="page"] { color: var(--text); border-color: var(--accent); }
+    .dashboard-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .activity-review {
+      margin-top: 1.5rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+      gap: .75rem;
+    }
+    .activity-runs { margin-top: 1.5rem; }
+    .audio-automation { margin-top: 1.05rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+    .audio-automation h3 { margin: 0 0 .45rem; }
+    #audio-automation-form { margin-top: .7rem; }
+    #audio-automation-form fieldset { border: 0; padding: 0; margin: .75rem 0 .3rem; min-width: 0; }
+    #audio-automation-form button { margin-top: .65rem; }
+    #orphan-settings-form { display: grid; gap: .6rem; margin-top: .65rem; justify-items: start; }
+    #orphan-settings-form[hidden] { display: none; }
+    #orphan-settings-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    #orphan-settings-form fieldset .interval-fields { margin-top: .4rem; }
+    .download-history {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: start;
+      gap: .45rem .8rem;
+    }
+    .download-history-details ul { padding-inline-start: 1.2rem; margin-block: .2rem 0; }
+    .activity-empty { margin-top: .65rem; }
+    .activity-run-list { list-style: none; padding: 0; margin: .65rem 0 0; }
+    .activity-run {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: baseline;
+      gap: .3rem 1rem;
+      padding: .8rem 0;
+      border-top: 1px solid var(--line);
+      overflow-wrap: anywhere;
+    }
+    .activity-run-summary { display: grid; gap: .2rem; }
+    .activity-run-meta { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
+    #settings-view { margin-top: 1.5rem; }
+    #settings-view:not([hidden]) { display: grid; gap: .75rem; }
+    .interval-fields {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: .6rem;
+      border: 0;
+      margin: 0;
+      padding: 0;
+    }
+    .interval-fields label { display: grid; gap: .2rem; }
+    .interval-fields[hidden] { display: none; }
+    #playlist-interval-form:not([hidden]) { display: grid; justify-items: start; gap: .55rem; margin-block: .8rem; }
+    .playlist-schedule-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: end;
+      gap: .6rem 1rem;
+      inline-size: 100%;
+    }
+    .playlist-schedule-picker { display: grid; justify-items: start; gap: .2rem; }
+    .playlist-schedule-layout .interval-fields[hidden] { display: flex; visibility: hidden; }
+    @media (max-width: 34rem) {
+      .playlist-schedule-layout { grid-template-columns: minmax(0, 1fr); }
+    }
+    #playlist-interval-form select, .interval-fields input, .playlist-alias-editor input {
+      padding: .3rem .45rem;
+      border: 1px solid var(--muted);
+      border-radius: .4rem;
+      color: var(--text);
+      background: var(--background);
+      font: inherit;
+    }
+    .interval-fields input { inline-size: 4.5rem; }
+    #playlist-interval-form select { max-inline-size: 100%; }
+    .playlist-alias-row { display: flex; flex-wrap: wrap; align-items: end; gap: .4rem .6rem; inline-size: 100%; }
+    .playlist-alias-editor { display: grid; gap: .2rem; flex: 0 1 20rem; min-inline-size: 0; }
+    .playlist-alias-editor input { min-inline-size: 0; inline-size: 100%; }
+    .dashboard-panel {
+      display: grid;
+      justify-items: start;
+      align-content: start;
+      gap: .55rem;
+      padding: 1.15rem 1.25rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+    }
+    .value.lossy { color: var(--warning); }
+    .value, .timestamp { font-variant-numeric: tabular-nums; }
+    .value { font-weight: 650; }
+    .state { display: flex; align-items: center; gap: .45rem; font-weight: 650; }
+    .state[data-state]:not([data-state=""])::before {
+      content: "";
+      flex: 0 0 .45rem;
+      block-size: .45rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    [data-state="completed"], .value.resolved { color: var(--success); }
+    [data-state="failed"], .value.missing { color: var(--danger); }
+    [data-state="running"], [data-state="interrupted"] { color: var(--warning); }
+    .playlist-details-button {
+      display: inline-flex;
+      align-items: center;
+      gap: .45rem;
+      padding: .25rem .5rem;
+      border: 1px solid var(--line);
+      border-radius: .3rem;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: .8rem;
+      cursor: pointer;
+    }
+    .playlist-details-button::after {
+      content: "";
+      inline-size: .4rem;
+      block-size: .4rem;
+      border: solid currentColor;
+      border-width: 0 1px 1px 0;
+      transform: rotate(45deg);
+    }
+    .playlist-details-button[aria-expanded="true"]::after { transform: rotate(225deg); }
+    .playlist-details {
+      margin-top: .9rem;
+      padding-top: .85rem;
+      border-top: 1px solid var(--line);
+      cursor: auto;
+    }
+    .playlist-details:not([hidden]) {
+      display: grid;
+      grid-template-columns: minmax(0, 18rem) minmax(0, 1fr);
+      gap: .9rem 1.5rem;
+    }
+    .playlist-detail-label { margin-bottom: .3rem; }
+    .spotify-check-values { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .85rem; }
+    .spotify-check-values > * { white-space: nowrap; }
+    .spotify-check-outcome { display: inline-flex; align-items: baseline; gap: .35rem; }
+    .spotify-check-outcome[hidden] { display: none; }
+    .spotify-check-outcome::before {
+      content: "";
+      flex: 0 0 .4rem;
+      block-size: .4rem;
+      border-radius: 50%;
+      background: currentColor;
+      align-self: center;
+    }
+    .spotify-check-outcome[data-outcome="succeeded"] { color: var(--success); }
+    .spotify-check-outcome[data-outcome="failed"] { color: var(--danger); }
+    .spotify-check-outcome[data-outcome="rate_limited"] { color: var(--warning); }
+    .view-tracks {
+      justify-self: start;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font: inherit;
+      font-size: .75rem;
+      text-decoration: underline;
+      text-underline-offset: .15em;
+      cursor: pointer;
+    }
+    .view-tracks:hover { color: var(--text); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    dialog {
+      width: min(35rem, calc(100% - 2rem));
+      max-height: 80vh;
+      padding: 1.25rem;
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+      color: var(--text);
+      background: var(--surface);
+    }
+    #playlist-settings, #add-playlist-dialog { width: min(38rem, calc(100% - 2rem)); }
+    #add-playlist-form { display: grid; gap: .75rem; margin-top: .75rem; }
+    #add-playlist-form input { width: 100%; }
+    .scrolling-dialog {
+      width: min(52rem, calc(100% - 2rem));
+      max-height: min(85dvh, calc(100% - 2rem));
+    }
+    .scrolling-dialog[open] { display: flex; flex-direction: column; }
+    .scrolling-dialog > :not(.scrolling-tracks) { flex-shrink: 0; }
+    .scrolling-tracks { min-height: 3rem; overflow-y: auto; overscroll-behavior: contain; }
+    .scrolling-tracks:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    dialog::backdrop { background: rgb(0 0 0 / 65%); }
+    .dialog-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+    .dialog-heading p { margin-top: .2rem; }
+    .dialog-heading button, .dashboard-panel button, .playlist-browse-action button {
+      font: inherit;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--muted);
+      border-radius: .45rem;
+      padding: .3rem .55rem;
+      cursor: pointer;
+    }
+    .playlist-browse-action { margin-top: .6rem; }
+    .track-toolbar, .track-pagination {
+      display: flex;
+      align-items: end;
+      flex-wrap: wrap;
+      gap: .55rem;
+      margin-block-start: .75rem;
+    }
+    .track-toolbar label { display: grid; flex: 1 1 12rem; min-inline-size: 0; gap: .2rem; }
+    .track-toolbar input {
+      inline-size: 100%;
+      padding: .3rem .45rem;
+      border: 1px solid var(--muted);
+      border-radius: .4rem;
+      color: var(--text);
+      background: var(--background);
+      font: inherit;
+    }
+    .track-pagination[hidden] { display: none; }
+    .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .35rem .85rem; }
+    .track-title-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: .15rem .65rem;
+      overflow-wrap: anywhere;
+    }
+    .track-row-actions { display: grid; align-content: start; justify-items: end; gap: .25rem; text-align: end; }
+    .track-row-actions .view-tracks { justify-self: end; text-align: end; }
+    @media (max-width: 34rem) {
+      .track-row { grid-template-columns: minmax(0, 1fr) minmax(0, 7rem); }
+    }
+    .replacement-option { display: flex; align-items: start; gap: .55rem; }
+    .replacement-copy { min-width: 0; overflow-wrap: anywhere; }
+    .replacement-history { margin-block-start: .45rem; }
+    .replacement-history summary { cursor: pointer; }
+    .replacement-history ol { margin: .4rem 0 0; padding-inline-start: 1.4rem; }
+    .replacement-history ol > li + li { margin-block-start: .5rem; }
+    .replacement-history ul { margin: .15rem 0 0; padding-inline-start: 1.2rem; }
+    .replacement-option input { margin-top: .25rem; }
+    #replacement-form { margin-top: .7rem; }
+    #replacement-form input, .replacement-source-editor input {
+      box-sizing: border-box;
+      width: 100%;
+      padding: .3rem .45rem;
+      border: 1px solid var(--muted);
+      border-radius: .4rem;
+      color: var(--text);
+      background: var(--background);
+      font: inherit;
+    }
+    #replacement-form .playlist-actions { margin-top: .55rem; }
+    .replacement-row-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .7rem; }
+    .replacement-row-actions[hidden] { display: none; }
+    .replacement-row-actions a { white-space: nowrap; }
+    .replacement-source-editor { margin-block: .4rem; }
+    .replacement-source-editor input { width: 100%; }
+    .track-pagination button:disabled { opacity: .5; cursor: default; }
+    #tracks-summary { margin-block-start: .65rem; }
+    #tracks-summary[hidden] { display: none; }
+    #browse-tracks { margin-block-start: .75rem; }
+    .help-content { margin-top: .75rem; padding-inline-end: .65rem; line-height: 1.55; }
+    .help-content ul { padding-inline-start: 1.3rem; }
+    .help-content li + li, .help-content p + p { margin-top: .35rem; }
+    .help-content a { color: var(--accent); text-underline-offset: .15em; }
+    .help-content section { border-top: 1px solid var(--line); padding-block: .9rem; }
+    .help-content section h3 { margin: 0 0 .4rem; }
+    .missing-tracks { margin: .85rem 0 0; padding: 0; list-style: none; }
+    .missing-tracks > li { padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+    .missing-tracks .muted { margin-top: .2rem; }
+    .track-review-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
+    #playlist-recent-changes { margin-top: .9rem; }
+    #playlist-recent-changes summary { cursor: pointer; }
+    #playlist-recent-notice { margin-top: .45rem; }
+    #playlist-recent-list { margin-top: .4rem; }
+    #incorrect-archives { margin-top: .85rem; }
+    #incorrect-archives summary { cursor: pointer; }
+    .missing-policy { margin-top: .85rem; }
+    .retry-pending, .orphan-waiting, .value.incorrect, .track-incorrect { color: var(--warning); }
+    .orphan-eligible { color: var(--danger); }
+    .orphan-file { font-size: .75rem; }
+    .trash-section { margin-top: 1.25rem; }
+    .trash-section h3 { margin: 0; font-size: .95rem; }
+    .trash-section .missing-tracks { margin-top: .35rem; }
+    .track-balance {
+      block-size: .375rem;
+      margin-top: .9rem;
+      border-radius: 1rem;
+      background: linear-gradient(to right,
+        var(--accent) 0 var(--resolved-share),
+        var(--warning) var(--resolved-share) var(--matched-share),
+        var(--missing-fill) var(--matched-share) 100%);
+    }
+    .live-transfer {
+      grid-area: transfer;
+      display: grid;
+      align-self: end;
+      min-width: 0;
+      gap: .3rem;
+      padding: .8rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+    }
+    .live-transfer[hidden] { display: none; }
+    .transfer-track, .transfer-detail { overflow-wrap: anywhere; }
+    .transfer-progress { inline-size: 100%; block-size: .45rem; margin: .15rem 0; accent-color: var(--accent); }
+
+    @media (max-width: 46rem) {
+      .heading { grid-template-areas: "title controls" "transfer transfer"; grid-template-columns: minmax(0, 1fr) auto; }
+    }
+    @media (max-width: 58rem) {
+      .row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
+      .playlist-identity { grid-column: span 3; }
+      .run { grid-column: 1 / -1; }
+      .playlist-card-actions { grid-column: 4; grid-row: 1; }
+    }
+    @media (max-width: 40rem) {
+      main { padding: 2rem 1rem; }
+      .heading { align-items: start; gap: .9rem; }
+      .header-status { max-inline-size: 10rem; text-align: end; }
+      .activity-run { grid-template-columns: minmax(0, 1fr); }
+      .playlist-details:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+    }
+    .playlist-action-groups:not([hidden]) { display: grid; gap: .6rem; }
+    .playlist-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+    #library-quality-count { margin-top: .45rem; }
+    .playlist-actions[hidden] { display: none; }
+    .playlist-settings-button { padding: .18rem .48rem; font-size: 1.05rem; line-height: 1.2; }
+    .playlist-mode { display: flex; flex-wrap: wrap; column-gap: .4rem; }
+    .playlist-mode > :nth-child(2)::before { content: "·"; margin-right: .4rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="heading">
+      <div class="heading-title">
+        <p class="brand">BeetList</p>
+        <h1 id="dashboard-heading" tabindex="-1">Playlist status</h1>
+      </div>
+      <section class="live-transfer" id="live-transfer" aria-labelledby="transfer-heading" hidden>
+        <h2 id="transfer-heading" role="status">Active download</h2>
+        <p class="transfer-track" id="transfer-track"></p>
+        <p class="muted transfer-detail" id="transfer-playlist"></p>
+        <progress class="transfer-progress" id="transfer-progress" aria-label="Download progress"></progress>
+        <p class="muted transfer-detail" id="transfer-detail"></p>
+      </section>
+      <div class="controls">
+        <div class="header-actions">
+          <button type="button" id="open-help" aria-haspopup="dialog"><span aria-hidden="true">ⓘ</span> Help</button>
+          <button type="button" id="open-review-queue" aria-label="Track reviews" aria-haspopup="dialog" hidden>
+            <span aria-hidden="true">🔔︎</span><span id="review-count" aria-hidden="true" hidden></span>
+          </button>
+          <!-- account controls -->
+        </div>
+        <div class="header-status">
+          <p class="timestamp" id="spotify-requests" hidden></p>
+          <p class="timestamp spotify-cooldown" id="spotify-backoff" role="status" hidden></p>
+          <p class="timestamp" id="updated"></p>
+        </div>
+      </div>
+    </header>
+    <nav class="dashboard-nav" aria-label="BeetList">
+      <a href="#playlists" id="nav-playlists" aria-current="page">Playlists</a>
+      <a href="#activity" id="nav-activity">Activity</a>
+      <a href="#settings" id="nav-settings">Settings</a>
+    </nav>
+    <p class="notice" id="notice" role="status">Loading BeetList status…</p>
+    <div id="playlist-view">
+      <div class="header-actions" id="browse-tracks">
+        <button id="open-track-search" type="button" aria-haspopup="dialog">Search tracks</button>
+        <button id="open-add-playlist" type="button" aria-haspopup="dialog" hidden>Add playlist</button>
+      </div>
+      <p id="add-playlist-feedback" class="muted" role="status"></p>
+      <p class="muted playlists" id="playlist-empty" hidden>No playlists configured.</p>
+      <ul class="playlists" id="playlist-list" aria-label="Playlists"></ul>
+    </div>
+    <div id="activity-view" hidden>
+      <div class="header-actions">
+        <button id="open-audio-queue" type="button" aria-haspopup="dialog">View queued track actions</button>
+        <button id="open-fallback-reviews" type="button" aria-haspopup="dialog">Review fallback downloads</button>
+        <button id="open-download-history" type="button" aria-haspopup="dialog">View download attempt history</button>
+        <button id="open-successful-audio" type="button" aria-haspopup="dialog">View successful downloads</button>
+      </div>
+      <section class="activity-runs" aria-labelledby="activity-runs-heading">
+        <h2 id="activity-runs-heading">Latest playlist runs</h2>
+        <p class="muted activity-empty" id="activity-runs-empty" hidden>No playlist runs recorded yet.</p>
+        <ol class="activity-run-list" id="activity-runs-list" hidden></ol>
+      </section>
+      <div class="activity-review">
+        <section class="dashboard-panel">
+          <h2>Orphans and trash</h2>
+          <button id="open-orphans" type="button">View orphans and trash</button>
+        </section>
+        <section class="dashboard-panel">
+          <h2>Incorrect tracks</h2>
+          <button id="open-incorrect-tracks" type="button" aria-haspopup="dialog">View incorrect tracks</button>
+        </section>
+        <section class="dashboard-panel">
+          <h2>Superseded copies</h2>
+          <button id="open-upgrade-archives" type="button">View superseded copies</button>
+        </section>
+        <section class="dashboard-panel">
+          <h2>Lossy tracks</h2>
+          <button id="library-quality" type="button">View lossy tracks</button>
+          <p class="muted" id="library-quality-count" hidden></p>
+        </section>
+      </div>
+    </div>
+    <div id="settings-view" hidden>
+      <section class="dashboard-panel" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading">Appearance</h2>
+        <label class="theme-picker" id="theme-picker" hidden>
+          Theme
+          <select id="theme" aria-describedby="theme-help">
+            <option value="spotify">Green on black</option>
+            <option value="beetlist">BeetList</option>
+          </select>
+        </label>
+        <label class="theme-picker" id="track-page-size-picker" hidden>
+          Tracks per page
+          <select id="track-page-size" aria-describedby="theme-help">
+            <option value="10">10</option>
+            <option value="20">20</option>
+            <option value="50" selected>50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+        <p class="muted" id="theme-help">Display preferences are saved in this browser.</p>
+      </section>
+      <section class="dashboard-panel" aria-labelledby="automation-heading">
+        <h2 id="automation-heading">Automation</h2>
+        <p id="default-interval-current" class="muted">Loading the default metadata refresh interval…</p>
+        <p class="muted" id="default-interval-help">Applies to playlists that use the default schedule.</p>
+        <form id="default-interval-form" aria-describedby="default-interval-help" hidden>
+          <fieldset class="interval-fields" aria-label="Default metadata refresh interval">
+            <label class="muted">Days <input type="number" name="days" min="0" max="24855" required></label>
+            <label class="muted">Hours <input type="number" name="hours" min="0" max="23" required></label>
+            <label class="muted">Minutes <input type="number" name="minutes" min="0" max="59" required></label>
+            <button type="submit" disabled>Save interval</button>
+          </fieldset>
+        </form>
+        <p class="muted" id="default-interval-result" role="status" hidden></p>
+        <button id="open-full-refresh" type="button" hidden disabled>Refresh all playlists</button>
+        <p class="muted" id="bulk-refresh-result" role="status" hidden></p>
+        <section class="audio-automation" aria-labelledby="audio-automation-heading">
+          <h3 id="audio-automation-heading">Audio jobs</h3>
+          <p class="muted" id="audio-automation-summary">Loading audio settings…</p>
+          <form id="audio-automation-form" hidden>
+            <fieldset aria-label="Automatic audio check interval">
+              <legend>Check for audio work every</legend>
+              <div class="interval-fields">
+                <label class="muted">Days <input type="number" name="days" min="0" max="24855" required></label>
+                <label class="muted">Hours <input type="number" name="hours" min="0" max="23" required></label>
+                <label class="muted">Minutes <input type="number" name="minutes" min="0" max="59" required></label>
+              </div>
+            </fieldset>
+            <p class="muted">Applies to automatic missing downloads and upgrade checks. After three failures, a missing track waits seven days before it is eligible for another automatic attempt. A manual retry skips the current wait. If it fails, it still counts toward the next seven-day wait.</p>
+            <fieldset aria-label="Attempt history retention">
+              <legend>Keep the most recent attempts</legend>
+              <div class="interval-fields">
+                <label class="muted">Download attempts <input type="number" name="download_history_limit" min="1" max="1000" required></label>
+                <label class="muted">Per incorrect-track report <input type="number" name="replacement_history_limit" min="1" max="100" required></label>
+                <label class="muted">Successful downloads <input type="number" name="success_history_limit" min="1" max="1000" required></label>
+              </div>
+            </fieldset>
+            <p class="muted">Lowering a limit removes older history entries when the monitor next reads the settings. Archived audio remains available in Superseded copies.</p>
+            <button type="submit" disabled>Save audio settings</button>
+          </form>
+          <p class="muted" id="audio-automation-result" role="status" hidden></p>
+        </section>
+        <section class="audio-automation" aria-labelledby="fallback-settings-heading">
+          <h3 id="fallback-settings-heading">Download fallback</h3>
+          <p class="muted" id="fallback-settings-result" role="status">Loading fallback settings…</p>
+          <form id="fallback-settings-form" hidden>
+            <p><label><input type="checkbox" name="search_enabled"> Search with YTPTube for missing tracks when lossless providers fail</label></p>
+            <p><label><input type="checkbox" name="auto_import"> Import automatically without review</label></p>
+            <p class="muted">Copies awaiting review are listed in Activity.</p>
+            <p><label><input type="checkbox" name="replacement_search_enabled"> Search with YTPTube for incorrect tracks without a saved source URL</label></p>
+            <p class="muted">Search runs after lossless providers fail. Replacements always require approval.</p>
+            <button type="submit">Save fallback settings</button>
+          </form>
+        </section>
+        <section class="audio-automation" aria-labelledby="orphan-settings-heading">
+          <h3 id="orphan-settings-heading">Orphans and trash</h3>
+          <p class="muted" id="orphan-settings-help">Confirmed orphaned tracks move to recoverable trash after the grace period.</p>
+          <p class="muted" id="orphan-settings-current" role="status">Loading the orphan grace period…</p>
+          <form id="orphan-settings-form" aria-describedby="orphan-settings-help" hidden>
+            <div class="interval-fields">
+              <label class="muted">Orphan grace period (days) <input type="number" name="grace_days" min="0" required></label>
+            </div>
+            <fieldset aria-describedby="trash-retention-help">
+              <legend>Days before permanent deletion</legend>
+              <p id="trash-retention-help" class="muted">The clock starts when a copy is archived. Leave a field blank to keep that group until you remove it.</p>
+              <div class="interval-fields">
+                <label class="muted">Orphans in trash <input type="number" name="orphan_trash_days" min="1" placeholder="Keep"></label>
+                <label class="muted">Replaced incorrect copies <input type="number" name="incorrect_copy_days" min="1" placeholder="Keep"></label>
+                <label class="muted">Superseded lossy copies <input type="number" name="superseded_copy_days" min="1" placeholder="Keep"></label>
+              </div>
+            </fieldset>
+            <button type="submit" disabled>Save trash settings</button>
+          </form>
+          <p class="muted" id="orphan-settings-result" role="status" hidden></p>
+        </section>
+      </section>
+    </div>
+    <dialog class="scrolling-dialog" id="review-queue-dialog" aria-labelledby="review-queue-heading">
+      <header class="dialog-heading">
+        <h2 id="review-queue-heading">Tracks to review</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted" id="review-queue-notice" role="status"></p>
+      <div id="review-preview" hidden>
+        <p id="review-preview-title"></p>
+        <audio id="review-audio" controls preload="none" aria-labelledby="review-preview-title"></audio>
+      </div>
+      <ul class="missing-tracks scrolling-tracks" id="review-queue-list" tabindex="0"></ul>
+    </dialog>
+    <dialog class="scrolling-dialog" id="fallback-reviews-dialog" aria-labelledby="fallback-reviews-heading">
+      <header class="dialog-heading">
+        <h2 id="fallback-reviews-heading">Fallback downloads</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted" id="fallback-reviews-result" role="status"></p>
+      <ul class="missing-tracks scrolling-tracks" id="fallback-reviews-list" tabindex="0"></ul>
+    </dialog>
+    <dialog class="scrolling-dialog" id="help-dialog" aria-labelledby="help-heading">
+      <header class="dialog-heading">
+        <h2 id="help-heading">BeetList help</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <article class="scrolling-tracks help-content">
+        <nav id="help-contents" aria-label="Help contents">
+          <ul>
+            <li><a href="#help-modes">Playlist modes</a></li>
+            <li><a href="#help-metadata">Metadata refresh</a></li>
+            <li><a href="#help-tracks">Browse and search tracks</a></li>
+            <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
+            <li><a href="#help-trash">Orphans and trash</a></li>
+          </ul>
+        </nav>
+
+        <section>
+          <h3 id="help-modes" tabindex="-1">Playlist modes</h3>
+          <p>On Playlists, select <strong>Add playlist</strong> and paste a Spotify playlist link or ID. The playlist starts in <strong>Library only</strong> with the default metadata refresh interval. Its original title appears after the first successful check. The export name and CLI alias default to the playlist ID. You can enter your own alias, generate one from the export name when adding the playlist, or use <strong>Generate from playlist name</strong> in playlist settings once its title is available.</p>
+          <p>Open the pencil menu on a playlist to change its mode. <strong>Save changes</strong> applies edits and keeps settings open. <strong>Cancel</strong> restores the saved settings and also keeps the dialog open. If you close the dialog with unsaved edits, BeetList asks whether to discard them or continue editing.</p>
+          <ul>
+            <li><strong>Sync enabled</strong> checks for playlist changes, matches tracks in your beets library, and retries eligible missing downloads.</li>
+            <li><strong>Library only</strong> checks for playlist changes and matches existing audio. Missing downloads and reported replacements wait for <strong>Sync enabled</strong>. Lossless upgrade checks can still run.</li>
+            <li><strong>Disabled</strong> pauses checks, matching, downloads, and upgrades for this playlist. Its saved results and export remain available. Work already running can finish.</li>
+          </ul>
+          <p>Expand <strong>Recent changes</strong> in playlist settings to see up to 10 downloads, upgrades, replacements, or orphan events connected to that playlist. The list uses saved successful audio history and the current orphan report.</p>
+        </section>
+
+        <section>
+          <h3 id="help-metadata" tabindex="-1">Metadata refresh</h3>
+          <p>Choose the default interval, a custom interval, or <strong>Manual only</strong>. The default lives under <strong>Settings → Automation</strong>.</p>
+          <p><strong>Check for track changes</strong> checks the playlist snapshot and renews its temporary cover link. It refreshes the saved track list when the snapshot changes. <strong>Refresh metadata</strong> rereads the full track list and cover information even when the snapshot is unchanged. Both update saved matches. If a check finds a newly added missing track in a synced playlist, BeetList queues a download without waiting for the scheduled audio check.</p>
+          <p>BeetList caches the current Spotify cover beside the exported playlist so the dashboard and music servers can use the same JPEG. Metadata checks update the copy when Spotify returns a new cover. The last good copy stays available if the link expires or the next image fetch fails. A JPEG you provide stays in place until you remove it. Select <strong>Delete local playlist cover</strong> in playlist settings to remove the supplied JPEG and the exported cover. This leaves the source playlist’s cover intact. Use <strong>Refresh metadata</strong> to fetch it again.</p>
+          <p><strong>Refresh all playlists</strong> in Settings includes manual-only playlists and skips disabled ones. The confirmation shows an estimate of the API requests. If the provider imposes a cooldown, pending checks wait until the retry time.</p>
+        </section>
+
+        <section>
+          <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
+          <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists.</p>
+          <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
+          <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
+          <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View incorrect tracks</strong> to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
+          <p>For a resolved track that contains the wrong audio, select <strong>Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording on YouTube, YouTube Music, SoundCloud, or Bandcamp, paste its link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it if the lossless providers fail. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Reopen the report and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
+        </section>
+
+        <section>
+          <h3 id="help-downloads" tabindex="-1">Downloads and lossless upgrades</h3>
+          <p>Audio jobs use saved playlist data, so they can run during a metadata API cooldown. Scheduled audio checks run every 30 minutes by default. Change the interval and the history limits under <strong>Settings → Automation → Audio jobs</strong>. Manually queued actions can run sooner when the monitor is free. Changing to <strong>Sync enabled</strong> makes waiting work eligible, and any job already running can finish first.</p>
+          <ol>
+            <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The first two failures leave a missing track eligible for the next audio pass. From the third failure onward it waits seven days between automatic attempts. A manual retry skips the current wait. If it fails, it still counts toward the next seven-day wait.</li>
+            <li><strong>Incorrect-track replacements.</strong> The monitor attempts one eligible queued replacement per audio pass. Staging and applying a replacement require at least one <strong>Sync enabled</strong> playlist using that copy for the same track. Approved replacements wait if all such playlists are <strong>Library only</strong> or <strong>Disabled</strong>. If BeetList has already archived the original, it finishes applying the replacement even when sync is paused.</li>
+            <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Automatic upgrade attempts wait seven days before trying that track again. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. A manual attempt also starts a fresh seven-day retry window. A staged candidate prevents another attempt.</li>
+          </ol>
+          <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
+          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. It moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
+          <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
+          <p>Open <strong>Activity → View queued track actions</strong> to see which tracks are eligible, waiting for a retry, running, or ready for review. The upgrade section shows when the monitor last checked audio files for upgrade eligibility.</p>
+          <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
+          <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
+          <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
+        </section>
+
+        <section>
+          <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
+          <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash.</p>
+          <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
+          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the time remaining and the date. Before an orphan moves to trash, its earliest deletion date is an estimate. In <strong>View incorrect tracks</strong>, expand <strong>Archived incorrect copies</strong> to see the countdown for originals whose replacements were applied.</p>
+          <p>Open <strong>Activity → View superseded copies</strong> to see recoverable originals from lossless upgrades and reviewed replacements. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
+        </section>
+      </article>
+    </dialog>
+    <dialog id="bulk-refresh-dialog" aria-labelledby="bulk-refresh-heading" aria-describedby="bulk-refresh-impact">
+      <header class="dialog-heading">
+        <h2 id="bulk-refresh-heading">Refresh all playlists?</h2>
+      </header>
+      <p class="missing-policy" id="bulk-refresh-impact"></p>
+      <p class="notice">A full refresh can trigger a cooldown. If the provider rate limits the batch, BeetList will pause and resume after the cooldown.</p>
+      <p class="muted missing-policy" id="bulk-refresh-cooldown" hidden></p>
+      <form method="dialog" class="playlist-actions missing-policy">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="refresh">Queue full refresh</button>
+      </form>
+    </dialog>
+    <dialog class="scrolling-dialog" id="tracks-dialog" aria-labelledby="tracks-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="tracks-heading">Search tracks</h2>
+          <p class="muted" id="tracks-scope"></p>
+        </div>
+        <form method="dialog"><button>Close</button></form>
+      </header>
+      <form class="track-toolbar" id="tracks-form" role="search" aria-label="Search saved tracks">
+        <label class="muted">Title, artist, or album
+          <input type="search" name="query" maxlength="160" autofocus>
+        </label>
+        <button type="submit">Search</button>
+      </form>
+      <p class="muted" id="tracks-summary" role="status" hidden></p>
+      <p class="muted" id="incorrect-retention-note" hidden></p>
+      <div class="scrolling-tracks" id="track-results-scroll" hidden>
+        <ul class="missing-tracks" id="track-results" aria-label="Saved track results" tabindex="0" hidden></ul>
+        <details id="incorrect-archives" hidden>
+          <summary>Archived incorrect copies</summary>
+          <div id="incorrect-archive-list"></div>
+        </details>
+      </div>
+      <div class="track-pagination" id="track-pagination" hidden>
+        <button type="button" id="tracks-previous">Previous</button>
+        <button type="button" id="tracks-next">Next</button>
+      </div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="audio-queue-dialog" aria-labelledby="audio-queue-heading">
+      <header class="dialog-heading">
+        <h2 id="audio-queue-heading">Queued track actions</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="notice" id="audio-queue-notice" role="status" hidden></p>
+      <div class="scrolling-tracks" id="audio-queue-content" tabindex="0"></div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="download-history-dialog" aria-labelledby="download-history-heading">
+      <header class="dialog-heading">
+        <h2 id="download-history-heading">Download attempt history</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted" id="download-history-message" role="status"></p>
+      <div class="scrolling-tracks">
+        <ol class="missing-tracks" id="download-history-list" aria-label="Recent download attempts"></ol>
+      </div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="replacement-dialog" aria-labelledby="replacement-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="replacement-heading">Report incorrect track</h2>
+          <p class="muted" id="replacement-title"></p>
+        </div>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted missing-policy">BeetList stages a replacement for review when at least one playlist using this copy for the track has sync enabled. Your current files stay in place.</p>
+      <p class="notice" id="replacement-notice" role="status"></p>
+      <div class="scrolling-tracks" id="replacement-options" role="radiogroup" aria-label="Library copy"></div>
+      <form id="replacement-form" hidden>
+        <div id="replacement-new-source">
+          <label for="replacement-source">Fallback source URL (optional)</label>
+          <input id="replacement-source" type="text" inputmode="url"
+                 autocomplete="off" maxlength="2048" aria-describedby="replacement-source-help">
+          <p class="muted" id="replacement-source-help">Enter a single track link from YouTube, YouTube Music, SoundCloud, or Bandcamp. BeetList uses it if the lossless providers fail.</p>
+        </div>
+        <div class="playlist-actions">
+          <button type="submit" id="replacement-submit" disabled>Queue replacement</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="missing-dialog" aria-labelledby="missing-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="missing-heading">Missing tracks</h2>
+          <p id="missing-playlist" class="muted"></p>
+        </div>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted missing-policy" id="missing-policy" hidden>Automatic downloads are paused in library-only mode.</p>
+      <p class="notice" id="missing-notice" role="status" hidden></p>
+      <ul class="missing-tracks" id="missing-tracks"></ul>
+    </dialog>
+    <dialog class="scrolling-dialog" id="orphan-dialog" aria-labelledby="orphan-heading">
+      <header class="dialog-heading">
+        <h2 id="orphan-heading">Orphans and trash</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted missing-policy" id="orphan-policy">Files in trash are recoverable.</p>
+      <p class="muted missing-policy" id="orphan-generated"></p>
+      <p class="notice" id="orphan-notice" role="status" hidden></p>
+      <div class="scrolling-tracks" id="orphan-tracks" role="region" aria-labelledby="orphan-heading" tabindex="0" hidden></div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="lossy-dialog" aria-labelledby="lossy-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="lossy-heading">Lossy tracks in library</h2>
+          <p id="lossy-scope" class="muted"></p>
+        </div>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="notice" id="lossy-notice" role="status" hidden></p>
+      <ul class="missing-tracks scrolling-tracks" id="lossy-tracks" aria-label="Lossy tracks" tabindex="0" hidden></ul>
+    </dialog>
+    <dialog id="add-playlist-dialog" aria-labelledby="add-playlist-heading">
+      <header class="dialog-heading">
+        <h2 id="add-playlist-heading">Add playlist</h2>
+        <button type="button" id="close-add-playlist">Close</button>
+      </header>
+      <form id="add-playlist-form">
+        <label class="muted playlist-alias-editor">Spotify playlist link or ID
+          <input type="text" name="source" required maxlength="2048" autofocus autocomplete="off">
+        </label>
+        <label class="muted playlist-alias-editor">Export name <span>(optional)</span>
+          <input type="text" name="export_name" maxlength="200" aria-describedby="playlist-export-hint">
+        </label>
+        <p id="playlist-export-hint" class="muted">Names the M3U8 file. Leave blank to use the playlist ID.</p>
+        <div class="playlist-alias-row">
+          <label class="muted playlist-alias-editor">CLI alias <span>(optional)</span>
+            <input type="text" name="alias" maxlength="128" placeholder="Uses playlist ID">
+          </label>
+          <button type="button" id="new-alias-from-name" disabled>Generate from export name</button>
+        </div>
+        <p class="muted">New playlists use Library only and the default metadata refresh interval.</p>
+        <div class="playlist-actions"><button type="submit">Add playlist</button></div>
+        <p class="muted" id="add-playlist-result" role="status" hidden></p>
+      </form>
+    </dialog>
+    <dialog id="playlist-settings" aria-labelledby="playlist-settings-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="playlist-settings-heading">Playlist settings</h2>
+          <p class="muted" id="settings-playlist"></p>
+        </div>
+        <button type="button" id="playlist-settings-close">Close</button>
+      </header>
+      <p class="muted" id="settings-schedule"></p>
+      <div class="playlist-browse-action">
+        <button type="button" id="browse-playlist-tracks" aria-haspopup="dialog">Browse tracks</button>
+      </div>
+      <form id="playlist-interval-form" hidden>
+        <div class="playlist-alias-row">
+          <label class="muted playlist-alias-editor">CLI alias
+            <input type="text" name="alias" required>
+          </label>
+          <div class="playlist-actions">
+            <button type="button" id="playlist-alias-from-id">Use playlist ID</button>
+            <button type="button" id="playlist-alias-from-title">Generate from playlist name</button>
+          </div>
+        </div>
+        <label class="muted playlist-schedule-picker">Sync mode
+          <select name="sync_mode">
+            <option value="sync">Sync enabled</option>
+            <option value="library">Library only</option>
+            <option value="disabled">Disabled</option>
+          </select>
+        </label>
+        <div class="playlist-schedule-layout">
+          <label class="muted playlist-schedule-picker">Metadata refresh interval
+            <select name="schedule">
+              <option value="default">Use default</option>
+              <option value="manual">Manual only</option>
+              <option value="custom">Refresh every</option>
+            </select>
+          </label>
+          <fieldset class="interval-fields" aria-label="Custom metadata refresh interval" hidden disabled>
+            <label class="muted">Days <input type="number" name="days" min="0" max="24855" required></label>
+            <label class="muted">Hours <input type="number" name="hours" min="0" max="23" required></label>
+            <label class="muted">Minutes <input type="number" name="minutes" min="0" max="59" required></label>
+          </fieldset>
+        </div>
+        <div class="playlist-actions">
+          <button type="submit" disabled>Save changes</button>
+          <button type="button" id="playlist-interval-cancel">Cancel</button>
+        </div>
+        <p class="muted" id="playlist-interval-result" role="status" hidden></p>
+      </form>
+      <div class="playlist-action-groups" id="playlist-actions">
+        <div class="playlist-actions" role="group" aria-label="Playlist metadata">
+          <button type="button" data-action="check-spotify">Check for track changes</button>
+          <button type="button" data-action="refresh-spotify">Refresh metadata</button>
+        </div>
+        <div class="playlist-actions" role="group" aria-label="Downloads and upgrades">
+          <button type="button" data-action="download">Retry missing downloads</button>
+          <button type="button" data-action="retry-replacements">Retry incorrect tracks</button>
+          <button type="button" data-action="upgrade">Check lossless upgrades</button>
+        </div>
+      </div>
+      <p class="notice" id="settings-result" role="status" hidden></p>
+      <div class="playlist-action-groups" id="playlist-cover-actions" hidden>
+        <div class="playlist-actions">
+          <button type="button" id="delete-playlist-cover">Delete local playlist cover</button>
+        </div>
+        <p class="muted" id="playlist-cover-result" role="status" hidden></p>
+      </div>
+      <details id="playlist-recent-changes" hidden>
+        <summary>Recent changes</summary>
+        <p class="muted" id="playlist-recent-notice" role="status" hidden></p>
+        <ul class="missing-tracks" id="playlist-recent-list" aria-label="Recent playlist changes" hidden></ul>
+      </details>
+    </dialog>
+    <dialog id="discard-playlist-dialog" aria-labelledby="discard-playlist-heading" aria-describedby="discard-playlist-message">
+      <header class="dialog-heading">
+        <h2 id="discard-playlist-heading">Discard unsaved changes?</h2>
+      </header>
+      <p class="muted missing-policy" id="discard-playlist-message">Your playlist settings edits will be lost.</p>
+      <form method="dialog" class="playlist-actions missing-policy">
+        <button type="submit" value="continue" autofocus>Continue editing</button>
+        <button type="submit" value="discard">Discard changes</button>
+      </form>
+    </dialog>
+    <noscript><p class="notice">Enable JavaScript to view live playlist status.</p></noscript>
+  </main>
+  <script>
+    const themePicker = document.querySelector("#theme");
+    themePicker.value = document.documentElement.dataset.theme;
+    if (!themePicker.value) themePicker.selectedIndex = 0;
+    document.querySelector("#theme-picker").hidden = false;
+    themePicker.addEventListener("change", () => {
+      document.documentElement.dataset.theme = themePicker.value;
+      try {
+        localStorage.setItem("beetlist-theme", themePicker.value);
+      } catch {
+        // The current page still uses the selected palette.
+      }
+    });
+
+    const helpDialog = document.querySelector("#help-dialog");
+    const helpContent = helpDialog.querySelector(".help-content");
+    document.querySelector("#open-help").addEventListener("click", () => {
+      helpDialog.showModal();
+      helpContent.scrollTop = 0;
+    });
+    document.querySelector("#help-contents").addEventListener("click", event => {
+      const link = event.target.closest("a");
+      if (!link) return;
+      event.preventDefault();
+      const heading = document.getElementById(link.hash.slice(1));
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    });
+
+    const list = document.querySelector("#playlist-list");
+    const playlistEmpty = document.querySelector("#playlist-empty");
+    const dashboardHeading = document.querySelector("#dashboard-heading");
+    const activityRuns = document.querySelector("#activity-runs-list");
+    const activityRunsEmpty = document.querySelector("#activity-runs-empty");
+    const dashboardViews = [
+      { hash: "#playlists", view: "#playlist-view", link: "#nav-playlists", title: "Playlist status" },
+      { hash: "#activity", view: "#activity-view", link: "#nav-activity", title: "Activity" },
+      { hash: "#settings", view: "#settings-view", link: "#nav-settings", title: "Settings" },
+    ];
+
+    function showDashboardView() {
+      const selected = dashboardViews.find(entry => entry.hash === window.location.hash) ?? dashboardViews[0];
+      for (const entry of dashboardViews) {
+        const current = entry === selected;
+        document.querySelector(entry.view).hidden = !current;
+        const link = document.querySelector(entry.link);
+        if (current) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      dashboardHeading.textContent = selected.title;
+      document.title = selected.title + " · BeetList";
+    }
+
+    showDashboardView();
+    window.addEventListener("hashchange", () => {
+      showDashboardView();
+      dashboardHeading.focus();
+    });
+    const notice = document.querySelector("#notice");
+    const updated = document.querySelector("#updated");
+    const libraryQuality = document.querySelector("#library-quality");
+    const libraryQualityCount = document.querySelector("#library-quality-count");
+    const spotifyRequests = document.querySelector("#spotify-requests");
+    const spotifyCooldown = document.querySelector("#spotify-backoff");
+    const lossyDialog = document.querySelector("#lossy-dialog");
+    const lossyScope = document.querySelector("#lossy-scope");
+    const lossyNotice = document.querySelector("#lossy-notice");
+    const lossyTracksList = document.querySelector("#lossy-tracks");
+    libraryQuality.addEventListener("click", () => openLossyTracks(null, libraryQuality));
+    const actionsEnabled = Boolean(document.querySelector("#playlist-actions-enabled"));
+    const settingsDialog = document.querySelector("#playlist-settings");
+    const settingsActions = document.querySelector("#playlist-actions");
+    settingsActions.hidden = !actionsEnabled;
+    const settingsResult = document.querySelector("#settings-result");
+    const csrfInput = document.querySelector(".logout input[name=csrfmiddlewaretoken]");
+    const bulkRefreshButton = document.querySelector("#open-full-refresh");
+    const bulkRefreshDialog = document.querySelector("#bulk-refresh-dialog");
+    const bulkRefreshImpact = document.querySelector("#bulk-refresh-impact");
+    const bulkRefreshCooldown = document.querySelector("#bulk-refresh-cooldown");
+    const bulkRefreshResult = document.querySelector("#bulk-refresh-result");
+    let bulkRefreshPlaylists = [];
+    let bulkRefreshPending = false;
+    let activeSpotifyCooldown;
+    bulkRefreshButton.hidden = !actionsEnabled;
+
+    bulkRefreshButton.addEventListener("click", () => {
+      const count = bulkRefreshPlaylists.length;
+      const estimates = bulkRefreshPlaylists.map(row => row.full_refresh_request_estimate);
+      const known = estimates.filter(Number.isSafeInteger);
+      const requests = known.reduce((sum, estimate) => sum + estimate, 0);
+      const scope = "Refresh cover art and track lists for " + number.format(count) +
+        (count === 1 ? " enabled playlist" : " enabled playlists") + ", including manual-only playlists.";
+      bulkRefreshImpact.textContent = scope + (known.length === count
+        ? " Estimated metadata API requests based on saved playlist sizes: " + number.format(requests) + "."
+        : " The full request count is unknown because some playlist sizes are unavailable.");
+      bulkRefreshCooldown.hidden = !activeSpotifyCooldown;
+      bulkRefreshCooldown.textContent = activeSpotifyCooldown ?? "";
+      bulkRefreshDialog.returnValue = "";
+      bulkRefreshDialog.showModal();
+    });
+
+    bulkRefreshDialog.addEventListener("close", async () => {
+      if (bulkRefreshDialog.returnValue !== "refresh") return;
+      bulkRefreshPending = true;
+      bulkRefreshButton.disabled = true;
+      bulkRefreshResult.hidden = false;
+      bulkRefreshResult.textContent = "Queuing…";
+      try {
+        const response = await fetch("/api/refresh-spotify", {
+          method: "POST",
+          headers: { "X-CSRFToken": csrfInput.value },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) throw new Error("Could not queue refresh");
+        bulkRefreshResult.textContent = "Full refresh queued for all enabled playlists.";
+      } catch {
+        bulkRefreshResult.textContent = "Could not queue the full refresh. Try again.";
+      } finally {
+        bulkRefreshPending = false;
+        bulkRefreshButton.disabled = bulkRefreshPlaylists.length === 0;
+      }
+    });
+    const browsePlaylistTracks = document.querySelector("#browse-playlist-tracks");
+    const playlistSettingsClose = document.querySelector("#playlist-settings-close");
+    const discardPlaylistDialog = document.querySelector("#discard-playlist-dialog");
+    const playlistIntervalForm = document.querySelector("#playlist-interval-form");
+    const playlistIntervalFields = playlistIntervalForm.querySelector("fieldset");
+    const playlistIntervalResult = document.querySelector("#playlist-interval-result");
+    const playlistIntervalSave = playlistIntervalForm.querySelector('button[type="submit"]');
+    const playlistIntervalCancel = document.querySelector("#playlist-interval-cancel");
+    const playlistScheduleSelect = playlistIntervalForm.elements.schedule;
+    const playlistSyncMode = playlistIntervalForm.elements.sync_mode;
+    const playlistAliasInput = playlistIntervalForm.elements.alias;
+    const playlistAliasFromId = document.querySelector("#playlist-alias-from-id");
+    const playlistAliasFromTitle = document.querySelector("#playlist-alias-from-title");
+    let initialPlaylistSchedule;
+    let playlistIntervalSaving = false;
+    const intervalForm = document.querySelector("#default-interval-form");
+    const intervalCurrent = document.querySelector("#default-interval-current");
+    const intervalResult = document.querySelector("#default-interval-result");
+    const intervalSave = intervalForm.querySelector("button");
+    const intervalFields = intervalForm.querySelector("fieldset");
+    let scheduleEditable = false;
+    let activeInterval;
+    let savedInterval;
+    let intervalDirty = false;
+    const expandedPlaylists = new Set();
+    let settingsPlaylist;
+
+    function pollSchedule(period) {
+      if (period === 0) return "Manual checks only";
+      if (!(period > 0)) return "Uses the default metadata refresh interval";
+      const [amount, unit] = [[86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]]
+        .find(([seconds]) => period % seconds === 0);
+      const count = period / amount;
+      return "Checks for changes every " + count + " " + unit + (count === 1 ? "" : "s");
+    }
+
+    function showDefaultInterval(seconds) {
+      if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+        intervalCurrent.textContent = "The default metadata refresh interval is unavailable.";
+        return;
+      }
+      if (seconds !== activeInterval) {
+        activeInterval = seconds;
+        intervalCurrent.textContent = "Default schedule · " + pollSchedule(seconds);
+        if (!intervalDirty && savedInterval === undefined) {
+          fillInterval(intervalForm, seconds);
+        }
+      }
+      if (savedInterval === seconds) {
+        savedInterval = undefined;
+        intervalResult.textContent = "The monitor is using the saved interval.";
+      }
+    }
+
+    function fillInterval(form, seconds) {
+      form.elements.days.value = Math.floor(seconds / 86400);
+      form.elements.hours.value = Math.floor(seconds / 3600) % 24;
+      form.elements.minutes.value = Math.floor(seconds / 60) % 60;
+    }
+
+    function intervalSeconds(form) {
+      const { days, hours, minutes } = form.elements;
+      return days.valueAsNumber * 86400 + hours.valueAsNumber * 3600 + minutes.valueAsNumber * 60;
+    }
+
+    function playlistScheduleDraft() {
+      const mode = playlistScheduleSelect.value;
+      if (mode !== "custom") return mode;
+      const { days, hours, minutes } = playlistIntervalForm.elements;
+      return [mode, days.value, hours.value, minutes.value].join("/");
+    }
+
+    function playlistDraftChanged() {
+      return !playlistIntervalForm.hidden && (
+        playlistAliasInput.value.trim() !== settingsPlaylist?.name ||
+        playlistSyncMode.value !== syncMode(settingsPlaylist) ||
+        playlistScheduleDraft() !== initialPlaylistSchedule
+      );
+    }
+
+    function resetPlaylistDraft() {
+      const override = settingsPlaylist.poll_interval_seconds;
+      playlistIntervalResult.hidden = true;
+      playlistAliasInput.value = settingsPlaylist.name;
+      playlistSyncMode.value = syncMode(settingsPlaylist);
+      playlistScheduleSelect.value = override === 0 ? "manual" : override > 0 ? "custom" : "default";
+      fillInterval(playlistIntervalForm, override > 0 ? override : activeInterval ?? 1800);
+      initialPlaylistSchedule = playlistScheduleDraft();
+      updatePlaylistIntervalFields();
+    }
+
+    function updatePlaylistIntervalFields() {
+      const custom = playlistScheduleSelect.value === "custom";
+      playlistIntervalFields.hidden = !custom;
+      playlistIntervalFields.disabled = !custom || playlistIntervalSaving;
+      playlistAliasInput.disabled = playlistIntervalSaving;
+      playlistAliasFromId.disabled = playlistIntervalSaving ||
+        playlistAliasInput.value === settingsPlaylist?.playlist_id;
+      const suggestedAlias = aliasFromName(settingsPlaylist?.display_name);
+      playlistAliasFromTitle.disabled = playlistIntervalSaving || !suggestedAlias ||
+        settingsPlaylist?.display_name === settingsPlaylist?.playlist_id || suggestedAlias === playlistAliasInput.value;
+      playlistScheduleSelect.disabled = playlistIntervalSaving;
+      playlistSyncMode.disabled = playlistIntervalSaving;
+      playlistIntervalCancel.disabled = playlistIntervalSaving;
+      browsePlaylistTracks.disabled = playlistIntervalSaving;
+      playlistSettingsClose.disabled = playlistIntervalSaving;
+      playlistIntervalSave.disabled = playlistIntervalSaving || !playlistDraftChanged();
+    }
+
+    async function saveSettings(endpoint, changes) {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+        body: JSON.stringify(changes),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (response.status === 401) signInAgain();
+      if (!response.ok) {
+        const message = response.status === 409 ? (await response.json()).error : "Could not save changes. Try again.";
+        throw new Error(message);
+      }
+    }
+
+    function aliasFromName(name = "") {
+      return Array.from(name.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "")
+        .replace(/\s+/gu, "-").replace(/[^\p{L}\p{N}-]/gu, "")
+        .replace(/-+/g, "-").replace(/^-|-$/g, ""))
+        .slice(0, 128).join("").replace(/-$/, "");
+    }
+
+    const addPlaylistButton = document.querySelector("#open-add-playlist");
+    const addPlaylistDialog = document.querySelector("#add-playlist-dialog");
+    const addPlaylistForm = document.querySelector("#add-playlist-form");
+    const addPlaylistClose = document.querySelector("#close-add-playlist");
+    const addPlaylistSave = addPlaylistForm.querySelector('button[type="submit"]');
+    const addPlaylistResult = document.querySelector("#add-playlist-result");
+    const addPlaylistFeedback = document.querySelector("#add-playlist-feedback");
+    const newAliasFromName = document.querySelector("#new-alias-from-name");
+    const newExportName = addPlaylistForm.elements.export_name;
+    let addingPlaylist = false;
+
+    function newPlaylistAlias() {
+      return aliasFromName(newExportName.value.replace(/\.m3u8$/i, ""));
+    }
+
+    function updateAddPlaylistFields() {
+      addPlaylistSave.disabled = addingPlaylist;
+      addPlaylistClose.disabled = addingPlaylist;
+      for (const input of addPlaylistForm.querySelectorAll("input")) input.readOnly = addingPlaylist;
+      newAliasFromName.disabled = addingPlaylist || !newPlaylistAlias();
+    }
+
+    addPlaylistButton.addEventListener("click", () => {
+      addPlaylistForm.reset();
+      addPlaylistResult.hidden = true;
+      addPlaylistFeedback.textContent = "";
+      updateAddPlaylistFields();
+      addPlaylistDialog.showModal();
+    });
+    addPlaylistClose.addEventListener("click", () => addPlaylistDialog.close());
+    addPlaylistDialog.addEventListener("cancel", event => {
+      if (addingPlaylist) event.preventDefault();
+    });
+    newExportName.addEventListener("input", updateAddPlaylistFields);
+    newAliasFromName.addEventListener("click", () => {
+      addPlaylistForm.elements.alias.value = newPlaylistAlias();
+      addPlaylistForm.elements.alias.focus();
+    });
+    addPlaylistForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (addingPlaylist) return;
+      addingPlaylist = true;
+      updateAddPlaylistFields();
+      addPlaylistResult.hidden = false;
+      addPlaylistResult.textContent = "Adding playlist…";
+      try {
+        const response = await fetch("/api/playlists", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: JSON.stringify(Object.fromEntries(new FormData(addPlaylistForm))),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) {
+          const outcome = await response.json();
+          throw new Error(outcome.error);
+        }
+        addPlaylistDialog.close();
+        addPlaylistFeedback.textContent = "Playlist added.";
+      } catch (error) {
+        addPlaylistResult.textContent = error.name === "Error" && error.message
+          ? error.message : "Could not add the playlist. Try again.";
+      } finally {
+        addingPlaylist = false;
+        updateAddPlaylistFields();
+      }
+    });
+
+    playlistIntervalForm.addEventListener("input", updatePlaylistIntervalFields);
+    playlistAliasFromId.addEventListener("click", () => {
+      playlistAliasInput.value = settingsPlaylist.playlist_id;
+      updatePlaylistIntervalFields();
+      playlistAliasInput.focus();
+    });
+    playlistAliasFromTitle.addEventListener("click", () => {
+      playlistAliasInput.value = aliasFromName(settingsPlaylist.display_name);
+      updatePlaylistIntervalFields();
+      playlistAliasInput.focus();
+    });
+    function requestPlaylistSettingsClose() {
+      if (playlistIntervalSaving) return;
+      if (playlistDraftChanged()) {
+        discardPlaylistDialog.returnValue = "";
+        discardPlaylistDialog.showModal();
+      } else {
+        settingsDialog.close();
+      }
+    }
+
+    playlistIntervalCancel.addEventListener("click", resetPlaylistDraft);
+    playlistSettingsClose.addEventListener("click", requestPlaylistSettingsClose);
+    settingsDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      requestPlaylistSettingsClose();
+    });
+    discardPlaylistDialog.addEventListener("close", () => {
+      if (discardPlaylistDialog.returnValue === "discard" && settingsDialog.open) {
+        resetPlaylistDraft();
+        settingsDialog.close();
+      }
+    });
+    playlistIntervalForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (playlistIntervalSave.disabled) return;
+      const playlist = settingsPlaylist;
+      const mode = playlistScheduleSelect.value;
+      const seconds = mode === "custom" ? intervalSeconds(playlistIntervalForm) : mode === "manual" ? 0 : null;
+      const alias = playlistAliasInput.value.trim();
+      const syncModeDraft = playlistSyncMode.value;
+      const scheduleChanged = playlistScheduleDraft() !== initialPlaylistSchedule;
+      playlistIntervalResult.hidden = false;
+      if (!alias) {
+        playlistIntervalResult.textContent = "Enter a playlist alias.";
+        return;
+      }
+      if (scheduleChanged && mode === "custom" &&
+          (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 2147483647)) {
+        playlistIntervalResult.textContent = "Enter a valid interval of at least one minute.";
+        return;
+      }
+      playlistIntervalSaving = true;
+      updatePlaylistIntervalFields();
+      playlistIntervalResult.textContent = "Saving…";
+      try {
+        const changes = {};
+        if (alias !== playlist.name) changes.alias = alias;
+        if (scheduleChanged) changes.interval_seconds = seconds;
+        if (syncModeDraft !== syncMode(playlist)) {
+          changes.enabled = syncModeDraft !== "disabled";
+          if (changes.enabled) changes.library_only = syncModeDraft === "library";
+        }
+        await saveSettings("/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/settings", changes);
+        if (changes.alias !== undefined) playlist.name = alias;
+        if (changes.enabled !== undefined) playlist.enabled = changes.enabled;
+        if (changes.library_only !== undefined) playlist.library_only = changes.library_only;
+        if (scheduleChanged) playlist.poll_interval_seconds = seconds;
+        if (settingsPlaylist === playlist && settingsDialog.open) {
+          showSavedPlaylistSettings(playlist);
+          resetPlaylistDraft();
+          playlistIntervalResult.hidden = false;
+          playlistIntervalResult.textContent = "Changes saved.";
+        }
+      } catch (error) {
+        if (settingsPlaylist === playlist) playlistIntervalResult.textContent = error.message;
+      } finally {
+        playlistIntervalSaving = false;
+        updatePlaylistIntervalFields();
+      }
+    });
+
+    intervalForm.addEventListener("input", () => {
+      intervalDirty = true;
+      intervalSave.disabled = activeInterval === undefined;
+    });
+
+    intervalForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const seconds = intervalSeconds(intervalForm);
+      intervalResult.hidden = false;
+      if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 2147483647) {
+        intervalResult.textContent = "Enter a valid interval of at least one minute.";
+        return;
+      }
+      intervalFields.disabled = true;
+      intervalSave.disabled = true;
+      intervalResult.textContent = "Saving…";
+      try {
+        await saveSettings("/api/settings/spotify-interval", { interval_seconds: seconds });
+        savedInterval = seconds;
+        intervalDirty = false;
+        intervalResult.textContent = "Saved. The monitor will pick it up on its next poll.";
+        showDefaultInterval(activeInterval);
+      } catch {
+        intervalSave.disabled = false;
+        intervalResult.textContent = "Could not save the interval. Try again.";
+      } finally {
+        intervalFields.disabled = false;
+      }
+    });
+
+    const orphanSettingsForm = document.querySelector("#orphan-settings-form");
+    const orphanSettingsFields = [...orphanSettingsForm.querySelectorAll("input")];
+    let savedOrphanSettings;
+    const orphanSettingsSave = orphanSettingsForm.querySelector("button");
+    const orphanSettingsCurrent = document.querySelector("#orphan-settings-current");
+    const orphanSettingsResult = document.querySelector("#orphan-settings-result");
+    let orphanSettingsLoading = false;
+    let orphanSettingsSaving = false;
+
+    function gracePeriodLabel(days) {
+      return number.format(days) + (days === 1 ? " day" : " days");
+    }
+
+    function showOrphanSettings(settings) {
+      savedOrphanSettings = {};
+      for (const input of orphanSettingsFields) {
+        savedOrphanSettings[input.name] = settings[input.name] ?? null;
+        input.max = settings.max_grace_days;
+        input.value = savedOrphanSettings[input.name] ?? "";
+      }
+      orphanSettingsForm.hidden = !settings.editable;
+      orphanSettingsCurrent.textContent = settings.editable ? "" :
+        "Current grace period · " + gracePeriodLabel(settings.grace_days);
+      orphanSettingsCurrent.hidden = settings.editable;
+      updateOrphanSettingsControls();
+    }
+
+    function orphanSettingsDraft() {
+      return Object.fromEntries(orphanSettingsFields.map(input =>
+        [input.name, input.value === "" ? null : input.valueAsNumber]));
+    }
+
+    function updateOrphanSettingsControls() {
+      for (const input of orphanSettingsFields) input.readOnly = orphanSettingsSaving;
+      const draft = orphanSettingsDraft();
+      orphanSettingsSave.disabled = orphanSettingsSaving || !orphanSettingsForm.checkValidity() ||
+        orphanSettingsFields.every(input => draft[input.name] === savedOrphanSettings?.[input.name]);
+    }
+
+    async function loadOrphanSettings() {
+      if (window.location.hash !== "#settings" || savedOrphanSettings !== undefined || orphanSettingsLoading) return;
+      orphanSettingsLoading = true;
+      try {
+        const response = await fetch("/api/settings/orphan-policy", { signal: AbortSignal.timeout(6000) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        showOrphanSettings(await response.json());
+      } catch {
+        orphanSettingsCurrent.textContent = "The orphan grace period is unavailable. Reopen Settings to retry.";
+      } finally {
+        orphanSettingsLoading = false;
+      }
+    }
+
+    window.addEventListener("hashchange", loadOrphanSettings);
+    loadOrphanSettings();
+    orphanSettingsForm.addEventListener("input", updateOrphanSettingsControls);
+    orphanSettingsForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (orphanSettingsSave.disabled) return;
+      const draft = orphanSettingsDraft();
+      const enablesEarlierDeletion = Object.entries(draft).some(([key, days]) =>
+        key !== "grace_days" && days !== null && (savedOrphanSettings[key] === null || days < savedOrphanSettings[key]));
+      if (enablesEarlierDeletion &&
+          !window.confirm("Apply the new retention periods? Existing archives past those periods can be permanently deleted on the next maintenance pass.")) return;
+      orphanSettingsSaving = true;
+      updateOrphanSettingsControls();
+      orphanSettingsResult.hidden = false;
+      orphanSettingsResult.textContent = "Saving…";
+      try {
+        const response = await fetch("/api/settings/orphan-policy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: JSON.stringify(draft),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        showOrphanSettings(await response.json());
+        orphanSettingsResult.textContent = "Trash settings saved. The next orphan report will use them.";
+      } catch {
+        orphanSettingsResult.textContent = "Could not save trash settings. Try again.";
+      } finally {
+        orphanSettingsSaving = false;
+        updateOrphanSettingsControls();
+      }
+    });
+
+    const fallbackSettingsForm = document.querySelector("#fallback-settings-form");
+    const fallbackSettingsResult = document.querySelector("#fallback-settings-result");
+    const fallbackSearch = fallbackSettingsForm.elements.search_enabled;
+    const fallbackImport = fallbackSettingsForm.elements.auto_import;
+    const fallbackReplacementSearch = fallbackSettingsForm.elements.replacement_search_enabled;
+    const fallbackSave = fallbackSettingsForm.querySelector("button");
+    let fallbackSettingsLoaded = false;
+    let fallbackSettingsBusy = false;
+
+    async function updateFallbackSettings(method = "GET") {
+      if (fallbackSettingsBusy) return;
+      fallbackSettingsBusy = true;
+      const saving = method === "POST";
+      const options = { method, signal: AbortSignal.timeout(6000) };
+      if (saving) {
+        options.headers = { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value };
+        options.body = JSON.stringify({
+          search_enabled: fallbackSearch.checked,
+          auto_import: fallbackImport.checked,
+          replacement_search_enabled: fallbackReplacementSearch.checked,
+        });
+      }
+      fallbackSearch.disabled = fallbackImport.disabled = fallbackReplacementSearch.disabled = fallbackSave.disabled = true;
+      try {
+        const response = await fetch("/api/settings/fallback", options);
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const settings = await response.json();
+        fallbackSettingsLoaded = true;
+        fallbackSettingsForm.hidden = !settings.editable;
+        fallbackSearch.checked = settings.search_enabled;
+        fallbackImport.checked = settings.auto_import;
+        fallbackReplacementSearch.checked = settings.replacement_search_enabled;
+        fallbackSettingsResult.textContent = settings.editable ? (saving ? "Fallback settings saved." : "") :
+          "Editing fallback settings requires SQLite settings.";
+      } catch {
+        fallbackSettingsResult.textContent = saving ? "Could not save fallback settings." : "Could not load fallback settings.";
+      } finally {
+        fallbackSettingsBusy = false;
+        fallbackSearch.disabled = fallbackReplacementSearch.disabled = fallbackSave.disabled = false;
+        fallbackImport.disabled = !fallbackSearch.checked;
+      }
+    }
+
+    function loadFallbackSettings() {
+      if (window.location.hash === "#settings" && !fallbackSettingsLoaded) updateFallbackSettings();
+    }
+
+    window.addEventListener("hashchange", loadFallbackSettings);
+    loadFallbackSettings();
+    fallbackSearch.addEventListener("change", () => {
+      fallbackImport.disabled = !fallbackSearch.checked;
+      if (fallbackImport.disabled) fallbackImport.checked = false;
+    });
+    fallbackSettingsForm.addEventListener("submit", event => {
+      event.preventDefault();
+      updateFallbackSettings("POST");
+    });
+
+    const audioSettingsForm = document.querySelector("#audio-automation-form");
+    const audioSettingsSummary = document.querySelector("#audio-automation-summary");
+    const audioSettingsResult = document.querySelector("#audio-automation-result");
+    const audioSettingsSave = audioSettingsForm.querySelector("button");
+    let audioSettingsLoaded = false;
+    let audioSettingsLoading = false;
+
+    async function loadAudioAutomation() {
+      if (window.location.hash !== "#settings" || audioSettingsLoaded || audioSettingsLoading) return;
+      audioSettingsLoading = true;
+      try {
+        const response = await fetch("/api/settings/audio-automation", { signal: AbortSignal.timeout(6000) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const settings = await response.json();
+        if (settings.editable) {
+          fillInterval(audioSettingsForm, settings.interval_seconds);
+          audioSettingsForm.elements.download_history_limit.value = settings.download_history_limit;
+          audioSettingsForm.elements.replacement_history_limit.value = settings.replacement_history_limit;
+          audioSettingsForm.elements.success_history_limit.value = settings.success_history_limit;
+          audioSettingsForm.hidden = false;
+          audioSettingsSummary.hidden = true;
+        } else {
+          audioSettingsSummary.textContent = "Audio settings can be edited with SQLite configuration.";
+        }
+        audioSettingsLoaded = true;
+      } catch {
+        audioSettingsSummary.textContent = "Audio settings are unavailable. Reopen Settings to retry.";
+      } finally {
+        audioSettingsLoading = false;
+      }
+    }
+    window.addEventListener("hashchange", loadAudioAutomation);
+    loadAudioAutomation();
+
+    audioSettingsForm.addEventListener("input", () => { audioSettingsSave.disabled = false; });
+    audioSettingsForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const seconds = intervalSeconds(audioSettingsForm);
+      audioSettingsResult.hidden = false;
+      if (!Number.isSafeInteger(seconds) || seconds < 60 || seconds > 2147483647) {
+        audioSettingsResult.textContent = "Enter an interval of at least one minute.";
+        return;
+      }
+      const fields = audioSettingsForm.elements;
+      const settings = {
+        interval_seconds: seconds,
+        download_history_limit: fields.download_history_limit.valueAsNumber,
+        replacement_history_limit: fields.replacement_history_limit.valueAsNumber,
+        success_history_limit: fields.success_history_limit.valueAsNumber,
+      };
+      audioSettingsSave.disabled = true;
+      audioSettingsForm.querySelectorAll("fieldset").forEach(fieldset => { fieldset.disabled = true; });
+      audioSettingsResult.textContent = "Saving…";
+      try {
+        await saveSettings("/api/settings/audio-automation", settings);
+        audioSettingsResult.textContent = "Saved. The monitor will use these settings on its next check.";
+      } catch (error) {
+        audioSettingsSave.disabled = false;
+        audioSettingsResult.textContent = error.message;
+      } finally {
+        audioSettingsForm.querySelectorAll("fieldset").forEach(fieldset => { fieldset.disabled = false; });
+      }
+    });
+
+    function showSpotifyUsage(node, usage, { countOnly = false } = {}) {
+      node.hidden = false;
+      node.removeAttribute("title");
+      if (!Number.isSafeInteger(usage?.count)) {
+        node.textContent = countOnly ? "No data yet" : "Metadata API requests · No data yet";
+        return;
+      }
+
+      const noun = usage.count === 1 ? "request" : "requests";
+      const count = number.format(usage.count);
+      node.textContent = countOnly ? count : count + " metadata API " + noun + " in the past 24 hours";
+      const startedAt = new Date(usage.started_at);
+      if (Date.now() - startedAt.getTime() < 86400000) {
+        node.title = "Tracking began " + shortTime.format(startedAt);
+      }
+    }
+
+    function showSpotifyCooldown(backoff) {
+      const retryAt = new Date(backoff?.retry_until);
+      spotifyCooldown.hidden = !Number.isFinite(retryAt.getTime());
+      activeSpotifyCooldown = spotifyCooldown.hidden ? null : "Metadata API cooldown until " + shortTime.format(retryAt);
+      if (spotifyCooldown.hidden) return;
+      if (spotifyCooldown.textContent !== activeSpotifyCooldown) spotifyCooldown.textContent = activeSpotifyCooldown;
+      spotifyCooldown.title = backoff.reason === "unspecified" ? "" : backoff.reason;
+    }
+
+    function syncMode(playlist) {
+      if (playlist?.enabled === false) return "disabled";
+      return playlist?.library_only ? "library" : "sync";
+    }
+
+    function playlistActionDisabled(playlist, action) {
+      return playlist.enabled === false || (action === "download" && playlist.library_only);
+    }
+
+    function showSavedPlaylistSettings(playlist) {
+      document.querySelector("#settings-playlist").textContent = playlist.display_name ?? playlist.name;
+      const override = playlist.poll_interval_seconds;
+      document.querySelector("#settings-schedule").textContent = playlist.enabled === false
+        ? "Metadata refresh is paused." : pollSchedule(override ?? activeInterval);
+      for (const button of settingsActions.querySelectorAll("button[data-action]")) {
+        button.disabled = playlistActionDisabled(playlist, button.dataset.action);
+      }
+      settingsResult.textContent = playlist.enabled === false ? "All playlist actions are paused." :
+        playlist.library_only ? "Downloads are paused in library-only mode." : "";
+      settingsResult.hidden = !actionsEnabled || !settingsResult.textContent;
+    }
+
+    const recentChanges = document.querySelector("#playlist-recent-changes");
+    const recentNotice = document.querySelector("#playlist-recent-notice");
+    const recentList = document.querySelector("#playlist-recent-list");
+    let recentRequest;
+
+    recentChanges.addEventListener("toggle", async () => {
+      recentRequest?.abort();
+      if (!recentChanges.open || !settingsDialog.open || !settingsPlaylist) return;
+      recentRequest = new AbortController();
+      const { signal } = recentRequest;
+      const playlistId = encodeURIComponent(settingsPlaylist.playlist_id);
+      recentList.replaceChildren();
+      recentList.hidden = true;
+      recentNotice.hidden = false;
+      recentNotice.textContent = "Loading recent changes…";
+      try {
+        const response = await fetch(`/api/playlists/${playlistId}/recent-changes`, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        });
+        if (signal.aborted) return;
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) throw new Error("Recent playlist changes are unavailable");
+        const { changes } = await response.json();
+        if (signal.aborted) return;
+        const labels = {missing: "Downloaded", upgrade: "Upgraded to FLAC", replacement: "Replaced", orphaned: "Orphaned"};
+        for (const change of changes) {
+          const item = element("li");
+          item.append(element("strong", [change.title, change.artists?.join(", ")].filter(Boolean).join(" · ")));
+          const date = element("time", shortTime.format(new Date(change.completed_at)));
+          date.dateTime = change.completed_at;
+          const detail = element("p", (labels[change.kind] ?? "Changed") + " · ", "muted");
+          detail.append(date);
+          item.append(detail);
+          recentList.append(item);
+        }
+        recentList.hidden = changes.length === 0;
+        recentNotice.hidden = changes.length > 0;
+        recentNotice.textContent = "No recent changes recorded for this playlist.";
+      } catch {
+        if (!signal.aborted) recentNotice.textContent = "Recent changes are unavailable. Collapse and reopen to retry.";
+      }
+    });
+
+    function openPlaylistSettings(playlist) {
+      recentRequest?.abort();
+      recentChanges.open = false;
+      recentChanges.hidden = !csrfInput;
+      settingsPlaylist = { ...playlist };
+      playlistIntervalForm.hidden = !scheduleEditable;
+      showSavedPlaylistSettings(playlist);
+      coverResult.textContent = "";
+      showPlaylistCoverActions(playlist.local_cover);
+      resetPlaylistDraft();
+      settingsDialog.showModal();
+    }
+
+    const coverActions = document.querySelector("#playlist-cover-actions");
+    const coverDelete = document.querySelector("#delete-playlist-cover");
+    const coverResult = document.querySelector("#playlist-cover-result");
+    let coverDeleteSaving = false;
+
+    function showPlaylistCoverActions(cover) {
+      const wasPending = settingsPlaylist.local_cover?.deletion === "pending";
+      settingsPlaylist.local_cover = cover;
+      coverDelete.hidden = !cover?.available && cover?.deletion !== "pending";
+      coverDelete.disabled = coverDeleteSaving || cover?.deletion === "pending";
+      if (cover?.deletion === "pending") {
+        coverResult.textContent = "Local cover deletion queued.";
+      } else if (cover?.deletion === "failed") {
+        coverResult.textContent = "Could not delete the local cover. Check the monitor log before retrying.";
+      } else if (wasPending) {
+        coverResult.textContent = "Local cover deleted. Use Refresh metadata to fetch the source cover.";
+      }
+      coverResult.hidden = !coverResult.textContent;
+      coverActions.hidden = !actionsEnabled || (coverDelete.hidden && coverResult.hidden);
+    }
+
+    coverDelete.addEventListener("click", async () => {
+      if (!settingsPlaylist || coverDelete.disabled ||
+          !window.confirm("Delete the local playlist cover? This removes the exported JPEG and any supplied JPEG. The source playlist’s cover stays in place.")) return;
+      const playlist = settingsPlaylist;
+      coverDeleteSaving = coverDelete.disabled = true;
+      coverResult.textContent = "Queuing…";
+      coverResult.hidden = false;
+      try {
+        const response = await fetch("/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/delete-cover", {
+          method: "POST",
+          headers: { "X-CSRFToken": csrfInput.value },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error((await response.json()).error);
+        if (settingsPlaylist === playlist && settingsDialog.open) {
+          showPlaylistCoverActions({ ...playlist.local_cover, deletion: "pending" });
+        }
+      } catch (error) {
+        if (settingsPlaylist === playlist && settingsDialog.open) {
+          coverResult.textContent = error.message || "Could not queue cover deletion. Try again.";
+        }
+      } finally {
+        coverDeleteSaving = false;
+        coverDelete.disabled = settingsPlaylist?.local_cover?.deletion === "pending";
+      }
+    });
+
+    settingsActions.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-action]");
+      if (!button || !settingsPlaylist || playlistActionDisabled(settingsPlaylist, button.dataset.action)) return;
+      const playlist = settingsPlaylist;
+      button.disabled = true;
+      settingsResult.hidden = false;
+      settingsResult.textContent = "Queuing…";
+      try {
+        const csrf = document.querySelector(".logout input[name=csrfmiddlewaretoken]").value;
+        const endpoint = "/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/" + button.dataset.action;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "X-CSRFToken": csrf },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) throw new Error("Could not queue the action");
+        if (button.dataset.action === "retry-replacements") {
+          const { queued } = await response.json();
+          if (settingsPlaylist === playlist) {
+            settingsResult.textContent = queued
+              ? `${number.format(queued)} replacement ${queued === 1 ? "retry" : "retries"} queued.`
+              : "No replacement requests need a retry.";
+          }
+          return;
+        }
+        if (settingsPlaylist === playlist) {
+          const messages = {
+            "check-spotify": "Track change check queued. BeetList will honor any active cooldown.",
+            "refresh-spotify": "Full metadata refresh queued. BeetList will honor any active cooldown.",
+          };
+          settingsResult.textContent = messages[button.dataset.action] ??
+            "Queued using the last saved playlist. This check skips track retry waits.";
+        }
+      } catch {
+        if (settingsPlaylist === playlist) settingsResult.textContent = "Could not queue the action. Try again.";
+      } finally {
+        button.disabled = playlistActionDisabled(settingsPlaylist, button.dataset.action);
+      }
+    });
+
+    settingsDialog.addEventListener("close", () => {
+      recentRequest?.abort();
+      if (settingsPlaylist) findPlaylistControl(settingsPlaylist.playlist_id, "settings")?.focus({ preventScroll: true });
+    });
+
+    const orphanDialog = document.querySelector("#orphan-dialog");
+    const orphanHeading = document.querySelector("#orphan-heading");
+    const orphanNotice = document.querySelector("#orphan-notice");
+    const orphanGenerated = document.querySelector("#orphan-generated");
+    const orphanPolicy = document.querySelector("#orphan-policy");
+    const orphanTracks = document.querySelector("#orphan-tracks");
+    document.querySelector("#open-orphans").addEventListener("click", () => openTrashView(false));
+    document.querySelector("#open-upgrade-archives").addEventListener("click", () => openTrashView(true));
+    const missingDialog = document.querySelector("#missing-dialog");
+    const missingPlaylist = document.querySelector("#missing-playlist");
+    const missingNotice = document.querySelector("#missing-notice");
+    const missingPolicy = document.querySelector("#missing-policy");
+    const missingTracks = document.querySelector("#missing-tracks");
+    const tracksDialog = document.querySelector("#tracks-dialog");
+    const tracksForm = document.querySelector("#tracks-form");
+    const tracksSummary = document.querySelector("#tracks-summary");
+    const trackResults = document.querySelector("#track-results");
+    const trackPageSizeSelect = document.querySelector("#track-page-size");
+    try {
+      const saved = localStorage.getItem("beetlist-track-page-size");
+      if ([...trackPageSizeSelect.options].some(option => option.value === saved)) {
+        trackPageSizeSelect.value = saved;
+      }
+    } catch {
+      // The default remains available if browser storage is blocked.
+    }
+    document.querySelector("#track-page-size-picker").hidden = false;
+    trackPageSizeSelect.addEventListener("change", () => {
+      try {
+        localStorage.setItem("beetlist-track-page-size", trackPageSizeSelect.value);
+      } catch {
+        // The current page still uses the selected page size.
+      }
+    });
+    const trackPagination = document.querySelector("#track-pagination");
+    const tracksPrevious = document.querySelector("#tracks-previous");
+    const tracksNext = document.querySelector("#tracks-next");
+    const replacementSourceHelp = document.querySelector("#replacement-source-help");
+    const replacementDialog = document.querySelector("#replacement-dialog");
+    const replacementOptions = document.querySelector("#replacement-options");
+    const replacementNotice = document.querySelector("#replacement-notice");
+    const replacementForm = document.querySelector("#replacement-form");
+    const replacementSource = document.querySelector("#replacement-source");
+    const replacementSubmit = document.querySelector("#replacement-submit");
+    let replacementRequest;
+    let replacementEndpoint;
+    let replacementChanged = false;
+    const trackOutcome = {
+      resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect",
+      unknown: "No saved match result", mixed: "Results vary by playlist",
+    };
+    let tracksPlaylist;
+    let tracksTrigger;
+    let trackRequest;
+    let trackQuery;
+    let trackFilter;
+    let trackOffset;
+    let trackPageSize;
+    const trackResultsScroll = document.querySelector("#track-results-scroll");
+    const incorrectRetentionNote = document.querySelector("#incorrect-retention-note");
+    const incorrectArchives = document.querySelector("#incorrect-archives");
+    const incorrectArchiveList = document.querySelector("#incorrect-archive-list");
+    let incorrectArchiveRequest;
+    let incorrectArchiveReport;
+
+    function updateIncorrectArchives() {
+      const search = trackQuery?.toLocaleLowerCase() ?? "";
+      const archived = (incorrectArchiveReport?.tracks ?? []).filter(track =>
+        track.archive_reason === "superseded_by_replacement" && track.delete_at &&
+        [track.title, ...track.artists].join(" ").toLocaleLowerCase().includes(search));
+      archived.sort((left, right) => new Date(left.delete_at) - new Date(right.delete_at));
+      incorrectArchives.hidden = !archived.length;
+      incorrectArchiveList.replaceChildren();
+      if (archived.length) {
+        incorrectArchiveList.append(trashList(archived, incorrectArchiveReport.maintenance_enabled));
+      }
+      trackResultsScroll.hidden = trackResults.hidden && incorrectArchives.hidden;
+    }
+
+    async function loadIncorrectRetention(playlist) {
+      incorrectArchiveRequest?.abort();
+      incorrectArchiveRequest = new AbortController();
+      const { signal } = incorrectArchiveRequest;
+      try {
+        const response = await fetch("/api/orphans", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (!response.ok || signal.aborted || !tracksDialog.open) return;
+        const report = await response.json();
+        if (signal.aborted || !tracksDialog.open) return;
+        const days = report.retention?.incorrect_copy_days;
+        if (Number.isSafeInteger(days)) {
+          incorrectRetentionNote.textContent =
+            "The " + gracePeriodLabel(days) + " retention period starts after an approved replacement is applied.";
+          incorrectRetentionNote.hidden = false;
+        }
+        if (!playlist) {
+          incorrectArchiveReport = report;
+          updateIncorrectArchives();
+        }
+      } catch {
+        // The saved track results remain available if the trash report cannot be read.
+      }
+    }
+
+    document.querySelector("#open-track-search").addEventListener("click", event => openTracks(null, event.currentTarget));
+    document.querySelector("#open-incorrect-tracks").addEventListener("click",
+      event => openTracks(null, event.currentTarget, "incorrect"));
+    browsePlaylistTracks.addEventListener("click", event => openTracks(settingsPlaylist, event.currentTarget));
+    tracksForm.addEventListener("submit", event => {
+      event.preventDefault();
+      trackQuery = tracksForm.elements.query.value.trim();
+      loadTracks(0);
+    });
+    tracksPrevious.addEventListener("click", () => loadTracks(Math.max(0, trackOffset - trackPageSize), true));
+    tracksNext.addEventListener("click", () => loadTracks(trackOffset + trackPageSize, true));
+    tracksDialog.addEventListener("close", () => {
+      if (tracksDialog.open) return;
+      trackRequest?.abort();
+      incorrectArchiveRequest?.abort();
+      const trigger = tracksTrigger?.isConnected ? tracksTrigger :
+        findPlaylistControl(tracksPlaylist?.playlist_id, "incorrect");
+      trigger?.focus({ preventScroll: true });
+    });
+
+    function openTracks(playlist, trigger, filter = "") {
+      tracksPlaylist = playlist;
+      tracksTrigger = trigger;
+      trackQuery = "";
+      trackFilter = filter;
+      tracksForm.elements.query.value = "";
+      document.querySelector("#tracks-heading").textContent = filter === "incorrect" ? "Reported incorrect tracks" :
+        playlist ? "Playlist tracks" : "Search tracks";
+      document.querySelector("#tracks-scope").textContent = playlist ? playlist.display_name ?? playlist.name : "";
+      incorrectArchiveRequest?.abort();
+      incorrectArchiveReport = null;
+      incorrectRetentionNote.hidden = true;
+      incorrectArchives.open = false;
+      incorrectArchives.hidden = true;
+      incorrectArchiveList.replaceChildren();
+      tracksDialog.showModal();
+      loadTracks(0);
+      if (filter === "incorrect") loadIncorrectRetention(playlist);
+    }
+
+    async function loadTracks(offset, focusResults = false) {
+      trackRequest?.abort();
+      trackRequest = new AbortController();
+      const { signal } = trackRequest;
+      const path = tracksPlaylist ? `/api/playlists/${encodeURIComponent(tracksPlaylist.playlist_id)}/tracks` : "/api/tracks";
+      const params = new URLSearchParams({ q: trackQuery, offset, limit: trackPageSizeSelect.value });
+      if (trackFilter) params.set("status", trackFilter);
+      trackPagination.hidden = true;
+      trackResults.hidden = true;
+      trackResults.replaceChildren();
+      if (incorrectArchiveReport) updateIncorrectArchives();
+      else trackResultsScroll.hidden = true;
+      tracksSummary.hidden = false;
+      tracksSummary.textContent = "Loading saved tracks…";
+      try {
+        const response = await fetch(`${path}?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted || !tracksDialog.open) return;
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) throw new Error("Track request failed");
+        const report = await response.json();
+        if (signal.aborted || !tracksDialog.open) return;
+        if (offset > 0 && offset >= report.total) {
+          loadTracks(0, focusResults);
+          return;
+        }
+        trackOffset = offset;
+        trackPageSize = report.page_size;
+        if (!report.tracks.length) {
+          tracksSummary.textContent = !report.available ? "No saved tracks yet." :
+            trackQuery ? "No tracks match this search." :
+            trackFilter === "incorrect" ? "No tracks reported incorrect." :
+            tracksPlaylist ? "No tracks in this saved playlist." : "No saved playlists contain tracks.";
+          return;
+        }
+
+        for (const track of report.tracks) {
+          const item = element("li", undefined, "track-row");
+          const details = element("div");
+          const actions = element("div", undefined, "track-row-actions");
+          const title = track.position ? `${number.format(track.position)}. ${track.title}` : track.title;
+          const titleLine = element("div", undefined, "track-title-line");
+          titleLine.append(element("strong", title));
+          for (const file of track.files ?? []) {
+            const info = element("span", `${file.format} · Lyrics: `, "muted");
+            if (!file.lyrics.length) info.append("No sidecar");
+            for (const [index, format] of file.lyrics.entries()) {
+              if (index) info.append(", ");
+              info.append(element("code", format, "lyrics-extension"));
+            }
+            titleLine.append(info);
+          }
+          details.append(titleLine);
+          const release = [...track.artists, track.album].filter(Boolean).join(" · ");
+          if (release) details.append(element("p", release, "muted"));
+          if (track.playlists?.length) {
+            details.append(element("p", "Playlists: " + track.playlists.map(playlist => playlist.name).join(", "), "muted"));
+          }
+          const incorrect = track.status === "incorrect";
+          if (track.reported_in?.length && track.reported_in.length < track.playlists.length) {
+            const reportedNames = track.playlists.filter(playlist => track.reported_in.includes(playlist.id))
+              .map(playlist => playlist.name);
+            details.append(element("p", "Reported in: " + reportedNames.join(", "), "muted"));
+          }
+          actions.append(element("span", trackOutcome[track.status], incorrect ? "track-incorrect" : "muted"));
+          if (actionsEnabled && tracksPlaylist?.enabled !== false && /^[A-Za-z0-9]{22}$/.test(track.track_id ?? "") &&
+              (incorrect || track.status === "resolved" || track.status === "mixed")) {
+            const action = incorrect ? "View report" : "Report incorrect track";
+            const report = element("button", action, "view-tracks");
+            report.type = "button";
+            report.setAttribute("aria-label", `${action}: ${track.title}`);
+            report.addEventListener("click", () => openReplacement(track));
+            actions.append(report);
+          }
+          item.append(details, actions);
+          trackResults.append(item);
+        }
+
+        const end = offset + report.tracks.length;
+        tracksSummary.textContent = `${number.format(offset + 1)}–${number.format(end)} of ${number.format(report.total)} tracks`;
+        trackResults.hidden = false;
+        trackResultsScroll.hidden = false;
+        trackResultsScroll.scrollTop = 0;
+        tracksPrevious.disabled = offset === 0;
+        tracksNext.disabled = end >= report.total;
+        trackPagination.hidden = tracksPrevious.disabled && tracksNext.disabled;
+        if (focusResults) trackResults.focus({ preventScroll: true });
+      } catch {
+        if (!signal.aborted && tracksDialog.open) tracksSummary.textContent = "Could not load saved tracks. Try again.";
+      }
+    }
+
+    replacementDialog.addEventListener("close", () => {
+      if (replacementDialog.open) return;
+      replacementRequest?.abort();
+      if (replacementChanged && tracksDialog.open) loadTracks(trackOffset, true);
+      replacementChanged = false;
+    });
+    function selectReplacementCopy() {
+      const choice = replacementOptions.querySelector("input:checked:not(:disabled)");
+      replacementForm.hidden = !choice;
+      replacementSubmit.disabled = !choice;
+      const savedSource = choice?.dataset.sourceUrl ?? "";
+      document.querySelector("#replacement-new-source").hidden = Boolean(savedSource);
+      replacementSource.disabled = !choice || Boolean(savedSource);
+      replacementSource.value = savedSource;
+    }
+    replacementOptions.addEventListener("change", selectReplacementCopy);
+
+    function openReplacement(track) {
+      const params = new URLSearchParams();
+      if (tracksPlaylist) params.set("playlist", tracksPlaylist.playlist_id);
+      replacementEndpoint = `/api/tracks/${encodeURIComponent(track.track_id)}/replacement?${params}`;
+      document.querySelector("#replacement-title").textContent = [track.title, ...track.artists].join(" · ");
+      replacementDialog.showModal();
+      loadReplacementCopies();
+    }
+
+    async function loadReplacementCopies(confirmation = "") {
+      replacementRequest?.abort();
+      replacementRequest = new AbortController();
+      const { signal } = replacementRequest;
+      replacementOptions.replaceChildren();
+      selectReplacementCopy();
+      replacementNotice.textContent = "Reading saved library matches…";
+      try {
+        const response = await fetch(replacementEndpoint, { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const { copies } = await response.json();
+        if (signal.aborted || !replacementDialog.open) return;
+        replacementNotice.textContent = confirmation || (copies.length ? "" : "No eligible saved library copy is available.");
+        const statuses = {
+          queued: "Replacement queued",
+          waiting_for_sync: "Replacement queued · waiting for Sync enabled",
+          staged: "Replacement ready for review",
+          approved: "Approved · waiting to apply",
+          applied: "Replacement applied",
+          failed: "Last attempt failed. You can queue another.",
+          occupied: "Another track already has a replacement for this copy.",
+        };
+        const items = element("ul", undefined, "missing-tracks");
+        for (const copy of copies) {
+          const item = element("li", undefined, "replacement-option");
+          const radio = element("input");
+          radio.type = "radio";
+          radio.name = "replacement-copy";
+          radio.id = "replacement-" + copy.copy_id;
+          radio.value = copy.copy_id;
+          radio.dataset.sourceUrl = copy.source_url ?? "";
+          radio.disabled = ["queued", "waiting_for_sync", "staged", "approved", "occupied"].includes(copy.status);
+          const label = element("label");
+          label.htmlFor = radio.id;
+          label.append(element("strong", copy.file));
+          label.append(element("p", "Saved playlists using this copy: " + copy.playlists.join(", "), "muted"));
+          if (!radio.disabled && copy.waits_for_sync) {
+            label.append(element("p", "Download will wait for Sync enabled.", "muted"));
+          }
+          const details = element("div", undefined, "replacement-copy");
+          details.append(label);
+          const actions = element("div", undefined, "replacement-row-actions");
+          if (statuses[copy.status]) {
+            const status = copy.apply_failed ? "Apply failed · will retry" :
+              copy.status === "approved" && copy.waits_for_sync ? "Approved · waiting for Sync enabled" : statuses[copy.status];
+            actions.append(element("span", status, "muted"));
+          }
+          if (copy.apply_failed) {
+            const reason = {
+              permission: "The monitor could not write a required file.",
+              library_db: "The monitor could not update the beets database.",
+              index_missing: "No beets item points to this library file.",
+              index_ambiguous: "Multiple beets items use the original or replacement path.",
+              indexed_destination: "A beets item already uses the replacement path.",
+              missing_file: "A file needed for the replacement is unavailable.",
+              validation: "The replacement no longer matches the saved library state.",
+            }[copy.apply_error] ?? "The monitor could not apply the replacement.";
+            const retry = copy.apply_retry_at ? " Next retry after " + shortTime.format(new Date(copy.apply_retry_at)) + "." : "";
+            details.append(element("p", reason + retry, "muted"));
+          }
+          const duration = copy.duration_warning;
+          const durationWarning = duration
+            ? "Duration mismatch · expected " + duration.expected_seconds + " s, received " + duration.received_seconds + " s"
+            : "";
+          if (durationWarning) actions.append(element("span", durationWarning, "replacement-duration-warning"));
+          if (copy.review_available) {
+            const review = element("a", "Download", "view-tracks");
+            const endpoint = new URL(replacementEndpoint, window.location.origin);
+            review.href = endpoint.pathname + "/" + encodeURIComponent(copy.copy_id) + "/review";
+            review.setAttribute("download", "");
+            const approve = element("button", "Approve replacement");
+            approve.type = "button";
+            approve.addEventListener("click", async () => {
+              const confirmation = "Apply the reviewed recording to the library? BeetList will keep the original in its private backup.";
+              if (!window.confirm(durationWarning ? durationWarning + "\n\n" + confirmation : confirmation)) return;
+              approve.disabled = true;
+              try {
+                const result = await postReplacement({ copy_id: copy.copy_id, action: "approve" });
+                if (result) {
+                  loadReplacementCopies("Approval saved. The monitor will apply the replacement.");
+                  refreshPendingReviews();
+                }
+              } catch (error) {
+                approve.disabled = false;
+                replacementNotice.textContent = error.message || "Could not approve this replacement.";
+              }
+            });
+            actions.append(review, approve);
+          } else if (copy.status === "staged") {
+            actions.append(element("span", "Review download is unavailable.", "muted"));
+          }
+          if (actions.childElementCount) details.append(actions);
+          if (copy.source_url) details.append(savedReplacementSource(copy));
+          if (copy.attempts?.length) details.append(renderReplacementHistory(copy.attempts));
+          item.append(radio, details);
+          items.append(item);
+        }
+        replacementOptions.replaceChildren(items);
+        if (copies.length === 1) {
+          const only = items.querySelector("input:not(:disabled)");
+          if (only) only.checked = true;
+        }
+        selectReplacementCopy();
+      } catch {
+        if (!signal.aborted) replacementNotice.textContent = "Could not read the library matches. Try opening the report again.";
+      }
+    }
+
+    function savedReplacementSource(copy) {
+      const row = element("div");
+      const summary = element("div", undefined, "replacement-row-actions");
+      summary.append(element("span", "Fallback source · " + copy.source_url, "muted"));
+      row.append(summary);
+      if (!["failed", "stale", "staged"].includes(copy.status)) return row;
+      const edit = element("button", "Edit");
+      edit.type = "button";
+      summary.append(edit);
+      edit.addEventListener("click", () => {
+        const form = element("form", undefined, "replacement-source-editor");
+        const label = element("label", "Fallback source URL");
+        const input = element("input");
+        input.type = "text";
+        input.inputMode = "url";
+        input.maxLength = 2048;
+        input.value = copy.source_url;
+        label.append(input);
+        const actions = element("div", undefined, "playlist-actions");
+        const save = element("button", "Save URL");
+        save.type = "submit";
+        const cancel = element("button", "Cancel");
+        cancel.type = "button";
+        cancel.addEventListener("click", () => {
+          form.remove();
+          summary.hidden = false;
+          edit.focus();
+        });
+        actions.append(save, cancel);
+        form.append(label, element("p", replacementSourceHelp.textContent, "muted"), actions);
+        summary.hidden = true;
+        row.append(form);
+        input.focus();
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          save.disabled = true;
+          try {
+            const result = await postReplacement({ copy_id: copy.copy_id, action: "save_source", source_url: input.value });
+            if (result) loadReplacementCopies("Fallback source URL saved.");
+          } catch (error) {
+            replacementNotice.textContent = error.message || "Could not save this URL.";
+          } finally {
+            save.disabled = false;
+          }
+        });
+      });
+      return row;
+    }
+
+    const downloadProviderNames = new Map([
+      ["ext:tidal-web", "TIDAL"], ["ext:qobuz-web", "Qobuz"],
+      ["ext:deezer", "Deezer"], ["ext:amazon", "Amazon Music"], ["ytptube", "YTPTube"], ["ytptube:bandcamp", "Bandcamp via YTPTube"], ["ytptube:soundcloud", "SoundCloud via YTPTube"],
+    ]);
+    const downloadOutcomeNames = new Map([
+      ["downloaded", "Downloaded"], ["not_found", "Track not found"],
+      ["unavailable", "Unavailable"], ["verification_failed", "Provider verification failed"],
+      ["http_error", "Provider HTTP error"], ["failed", "Failed"], ["skipped", "Skipped"],
+      ["not_configured", "Not configured"], ["no_approved_source", "No approved source"], ["no_search_match", "No confident search match"], ["timed_out", "Timed out"],
+      ["duration_mismatch", "Downloaded, but duration differs"], ["rejected_result", "Downloaded, but BeetList rejected the result"],
+    ]);
+
+    function downloadProviderResults(results) {
+      if (!results.length) return element("p", "No provider outcomes recorded.", "muted");
+      const list = element("ul");
+      for (const row of results) {
+        const name = downloadProviderNames.get(row.provider) ?? row.provider;
+        let outcome = row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
+        if (row.expected_seconds != null && row.received_seconds != null) {
+          outcome += " (expected " + row.expected_seconds + " s, received " + row.received_seconds + " s)";
+        }
+        list.append(element("li", name + " · " + outcome));
+      }
+      return list;
+    }
+
+    function downloadAttemptTime(attempt) {
+      const timestamp = attempt.started_at ?? attempt.finished_at;
+      const time = element("time", shortTime.format(new Date(timestamp)));
+      time.dateTime = timestamp;
+      return time;
+    }
+
+    function renderReplacementHistory(attempts) {
+      const details = element("details", undefined, "replacement-history");
+      details.append(element("summary", "Attempt history (" + number.format(attempts.length) + ")"));
+      const list = element("ol");
+      for (const attempt of attempts) {
+        const item = element("li");
+        const status = attempt.status === "staged" ? "Ready for review" : "Failed";
+        item.append(downloadAttemptTime(attempt), document.createTextNode((attempt.started_at ? " · " : " · Finished · ") + status));
+        item.append(downloadProviderResults(attempt.providers));
+        list.append(item);
+      }
+      details.append(list);
+      return details;
+    }
+
+    const audioQueueDialog = document.querySelector("#audio-queue-dialog");
+    const audioQueueContent = document.querySelector("#audio-queue-content");
+    const audioQueueNotice = document.querySelector("#audio-queue-notice");
+    const audioQueueKinds = new Map([
+      ["missing", "Missing downloads"], ["replacement", "Incorrect-track replacements"], ["upgrade", "Lossless upgrades"],
+    ]);
+    const audioQueueStatuses = new Map([
+      ["next_pass", "Eligible for the next automatic check"],
+      ["queued", "Queued"],
+      ["retry_wait", "Waiting for retry"],
+      ["requires_sync", "Waiting for Sync enabled"],
+      ["disabled", "Playlist disabled"],
+      ["staged", "Ready for review"],
+      ["approved", "Approved · waiting to apply"],
+      ["apply_wait", "Approved · waiting to retry"],
+      ["failed", "Needs a manual retry"],
+      ["manual_only", "Waiting for a manual upgrade check"],
+      ["replacement_pending", "Waiting for the incorrect-track replacement"],
+    ]);
+    let audioQueueRequest;
+    let audioQueueTimer;
+
+    document.querySelector("#open-audio-queue").addEventListener("click", () => {
+      audioQueueRequest?.abort();
+      window.clearTimeout(audioQueueTimer);
+      audioQueueRequest = new AbortController();
+      audioQueueContent.replaceChildren();
+      audioQueueNotice.textContent = "Reading queued work…";
+      audioQueueNotice.hidden = false;
+      audioQueueDialog.showModal();
+      refreshAudioQueue(audioQueueRequest.signal);
+    });
+    audioQueueDialog.addEventListener("close", () => {
+      if (audioQueueDialog.open) return;
+      audioQueueRequest?.abort();
+      window.clearTimeout(audioQueueTimer);
+    });
+
+    function queueTrackName(track) {
+      return [track.title || track.track_id || "Unknown track", ...track.artists].join(" · ");
+    }
+
+    function renderAudioQueue(payload) {
+      const sections = [];
+      if (payload.active) {
+        const { active } = payload;
+        const operation = { missing: "Downloading", replacement: "Downloading replacement",
+                            upgrade: "Checking lossless upgrade", applying: "Applying replacement", applying_upgrade: "Applying lossless upgrade" };
+        const section = element("section", undefined, "trash-section");
+        section.append(element("h3", "In progress"),
+          element("p", operation[active.kind] + " · " + queueTrackName(active), "muted"));
+        sections.push(section);
+      }
+      for (const [kind, title] of audioQueueKinds) {
+        const tracks = payload.tracks.filter(row => row.kind === kind);
+        if (!tracks.length && kind !== "upgrade") continue;
+        const section = element("section", undefined, "trash-section");
+        section.append(element("h3", title));
+        if (kind === "upgrade") {
+          const time = payload.upgrades_checked_at;
+          const note = time ? "Upgrade eligibility checked " + shortTime.format(new Date(time)) :
+            "The monitor has yet to publish upgrade eligibility.";
+          section.append(element("p", note, "muted"));
+        }
+        const list = element("ul", undefined, "missing-tracks");
+        for (const track of tracks) {
+          const row = element("li");
+          row.append(element("strong", queueTrackName(track)));
+          if (track.playlists.length) row.append(element("p", track.playlists.join(", "), "muted"));
+          const retry = track.retry_at ? " · " + shortTime.format(new Date(track.retry_at)) : "";
+          row.append(element("p", (audioQueueStatuses.get(track.status) ?? "Status unavailable") + retry, "muted"));
+          list.append(row);
+        }
+        if (tracks.length) section.append(list);
+        sections.push(section);
+      }
+      audioQueueContent.replaceChildren(...sections);
+    }
+
+    async function refreshAudioQueue(signal, previous) {
+      if (signal.aborted || !audioQueueDialog.open) return;
+      try {
+        const response = await fetch("/api/audio-queue", {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        });
+        if (signal.aborted || !audioQueueDialog.open) return;
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const payload = await response.json();
+        if (signal.aborted || !audioQueueDialog.open) return;
+        audioQueueNotice.textContent = "No queued track actions.";
+        audioQueueNotice.hidden = Boolean(payload.tracks.length || payload.active);
+        const snapshot = JSON.stringify(payload);
+        if (snapshot !== previous) renderAudioQueue(payload);
+        previous = snapshot;
+      } catch {
+        if (signal.aborted || !audioQueueDialog.open) return;
+        audioQueueNotice.textContent = previous ? "Could not refresh the queue. Showing the last loaded data."
+          : "The audio queue is unavailable. Retrying…";
+        audioQueueNotice.hidden = false;
+      } finally {
+        if (!signal.aborted && audioQueueDialog.open) {
+          audioQueueTimer = window.setTimeout(() => refreshAudioQueue(signal, previous), 5000);
+        }
+      }
+    }
+
+    const reviewBell = document.querySelector("#open-review-queue");
+    const reviewCount = document.querySelector("#review-count");
+    const reviewQueueDialog = document.querySelector("#review-queue-dialog");
+    const reviewQueueNotice = document.querySelector("#review-queue-notice");
+    const reviewQueueList = document.querySelector("#review-queue-list");
+    const reviewPreview = document.querySelector("#review-preview");
+    const reviewPreviewTitle = document.querySelector("#review-preview-title");
+    const reviewAudio = document.querySelector("#review-audio");
+    const reviewKinds = {
+      fallback: "Fallback download",
+      replacement: "Incorrect-track replacement",
+      upgrade: "Lossless upgrade",
+    };
+    let pendingReviews;
+    let reviewQueueRequest;
+    let playingReview;
+    let reviewSaving = false;
+
+    function clearReviewPreview() {
+      reviewAudio.pause();
+      reviewAudio.removeAttribute("src");
+      reviewAudio.load();
+      reviewPreview.hidden = true;
+      playingReview = undefined;
+    }
+
+    function showPendingReviews(payload) {
+      const changed = JSON.stringify(payload) !== JSON.stringify(pendingReviews);
+      pendingReviews = payload;
+      reviewCount.hidden = payload.count === 0;
+      reviewCount.textContent = number.format(payload.count);
+      reviewBell.setAttribute("aria-label", payload.count
+        ? `${payload.count} ${payload.count === 1 ? "track" : "tracks"} to review`
+        : "Track reviews");
+      if (reviewQueueDialog.open && changed) renderPendingReviews();
+    }
+
+    function renderPendingReviews(message = "") {
+      const tracks = pendingReviews?.tracks ?? [];
+      if (playingReview && !tracks.some(track => track.id === playingReview)) clearReviewPreview();
+      const focused = document.activeElement?.dataset;
+      reviewQueueList.replaceChildren(...tracks.map(track => {
+        const item = element("li");
+        const title = track.title || "Unknown track";
+        item.append(element("strong", [title, ...track.artists].join(" · ")));
+        item.append(element("p", [reviewKinds[track.kind], ...(track.playlists ?? [])].join(" · "), "muted"));
+        if (track.file) item.append(element("p", track.file, "muted orphan-file"));
+        const warning = track.duration_warning;
+        const warningText = warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "";
+        if (warning) item.append(element("p", warningText, "replacement-duration-warning"));
+        const actions = element("div", undefined, "playlist-actions");
+        const listen = element("button", "Listen");
+        listen.type = "button";
+        listen.dataset.reviewId = track.id;
+        listen.dataset.reviewAction = "listen";
+        listen.addEventListener("click", async () => {
+          playingReview = track.id;
+          reviewPreviewTitle.textContent = "Listening to " + title;
+          reviewAudio.src = track.download_url + "?preview=1";
+          reviewPreview.hidden = false;
+          reviewQueueNotice.textContent = "";
+          try {
+            await reviewAudio.play();
+          } catch {
+            if (playingReview === track.id) reviewQueueNotice.textContent = "Playback is unavailable. Use Download to listen.";
+          }
+        });
+        const download = element("a", "Download");
+        download.href = track.download_url;
+        download.download = "";
+        download.dataset.reviewId = track.id;
+        download.dataset.reviewAction = "download";
+        const approve = element("button", "Approve");
+        approve.type = "button";
+        approve.dataset.reviewId = track.id;
+        approve.dataset.reviewAction = "approve";
+        approve.disabled = !track.approve_url || reviewSaving;
+        if (!track.approve_url) approve.title = "An eligible playlist and the monitor request directory are required.";
+        approve.addEventListener("click", () => approvePendingReview(track, warningText));
+        actions.append(listen, download, approve);
+        item.append(actions);
+        return item;
+      }));
+      if (focused?.reviewId) {
+        const control = [...reviewQueueList.querySelectorAll("[data-review-id]")]
+          .find(node => node.dataset.reviewId === focused.reviewId && node.dataset.reviewAction === focused.reviewAction);
+        (control ?? reviewQueueDialog.querySelector("[autofocus]")).focus({ preventScroll: true });
+      }
+      reviewQueueNotice.textContent = message || (tracks.length ? "" : "No tracks waiting for review.");
+    }
+
+    async function approvePendingReview(track, warning) {
+      if (reviewSaving || !track.approve_url) return;
+      const prompt = "Approve this candidate for the monitor to import or apply?";
+      if (!window.confirm(warning ? warning + "\n\n" + prompt : prompt)) return;
+      reviewSaving = true;
+      reviewQueueRequest?.abort();
+      for (const button of reviewQueueList.querySelectorAll('[data-review-action="approve"]')) button.disabled = true;
+      let message;
+      try {
+        const response = await fetch(track.approve_url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: track.approval ? JSON.stringify(track.approval) : undefined,
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error((await response.json()).error);
+        const tracks = pendingReviews.tracks.filter(row => row.id !== track.id);
+        showPendingReviews({ tracks, count: new Set(tracks.map(row => row.track_id)).size });
+        message = "Approval saved. The monitor will apply it.";
+      } catch {
+        message = "Could not save approval. Try again.";
+      } finally {
+        reviewSaving = false;
+        if (reviewQueueDialog.open) renderPendingReviews(message);
+        refreshPendingReviews();
+      }
+    }
+
+    async function refreshPendingReviews() {
+      if (reviewSaving) return;
+      reviewQueueRequest?.abort();
+      reviewQueueRequest = new AbortController();
+      const { signal } = reviewQueueRequest;
+      try {
+        const response = await fetch("/api/review-queue", {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        });
+        if (signal.aborted) return;
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const payload = await response.json();
+        if (!signal.aborted) showPendingReviews(payload);
+      } catch {
+        if (!signal.aborted && reviewQueueDialog.open) {
+          reviewQueueNotice.textContent = pendingReviews
+            ? "Could not refresh reviews. Showing the last loaded list." : "Could not load reviews.";
+        }
+      }
+    }
+
+    if (csrfInput) {
+      reviewBell.hidden = false;
+      reviewBell.addEventListener("click", () => {
+        reviewQueueDialog.showModal();
+        if (pendingReviews) renderPendingReviews();
+        else reviewQueueNotice.textContent = "Loading reviews…";
+        refreshPendingReviews();
+      });
+      reviewQueueDialog.addEventListener("close", clearReviewPreview);
+      refreshPendingReviews();
+      window.setInterval(refreshPendingReviews, 8000);
+    }
+
+    const fallbackReviewsDialog = document.querySelector("#fallback-reviews-dialog");
+    const fallbackReviewsResult = document.querySelector("#fallback-reviews-result");
+    const fallbackReviewsList = document.querySelector("#fallback-reviews-list");
+
+    document.querySelector("#open-fallback-reviews").addEventListener("click", () => {
+      fallbackReviewsDialog.showModal();
+      loadFallbackReviews();
+    });
+
+    async function loadFallbackReviews(message = "") {
+      fallbackReviewsList.replaceChildren();
+      fallbackReviewsResult.textContent = "Loading fallback downloads…";
+      try {
+        const response = await fetch("/api/fallback-reviews", { signal: AbortSignal.timeout(6000) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const { tracks } = await response.json();
+        fallbackReviewsResult.textContent = message || (tracks.length ? "" : "No fallback downloads pending review.");
+        for (const track of tracks) {
+          const endpoint = "/api/tracks/" + encodeURIComponent(track.track_id) + "/fallback-review";
+          const row = element("li");
+          const title = element("strong", queueTrackName(track));
+          const meta = element("p", track.playlists.join(", "), "muted");
+          const actions = element("div", undefined, "playlist-actions");
+          const download = element("a", "Download");
+          download.href = endpoint;
+          actions.append(download);
+          const source = element("a", "Open source");
+          source.href = track.source;
+          source.target = "_blank";
+          source.rel = "noopener noreferrer";
+          actions.append(source);
+          if (!track.decision) {
+            for (const [label, decision, prompt] of [
+              ["Approve import", "approve", "Import this fallback into the library?"],
+              ["Reject copy", "reject", "Discard this copy and skip its source in future searches?"],
+            ]) {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.textContent = label;
+              button.disabled = decision === "approve" && !track.can_approve;
+              button.addEventListener("click", async () => {
+                if (!window.confirm(prompt)) return;
+                const buttons = Array.from(actions.querySelectorAll("button:enabled"));
+                buttons.forEach(control => control.disabled = true);
+                try {
+                  const result = await fetch(endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+                    body: JSON.stringify({ decision }),
+                    signal: AbortSignal.timeout(6000),
+                  });
+                  if (result.status === 401) { signInAgain(); return; }
+                  if (!result.ok) throw new Error((await result.json()).error);
+                  refreshPendingReviews();
+                  await loadFallbackReviews(decision === "approve" ? "Import queued." : "Rejection queued.");
+                } catch (error) {
+                  fallbackReviewsResult.textContent = error.message || "Could not queue the review decision.";
+                  buttons.forEach(control => control.disabled = false);
+                }
+              });
+              actions.append(button);
+            }
+          }
+          let status = "Ready for review";
+          if (track.decision === "approve") {
+            status = track.retry_at ? "Import retry scheduled · " + shortTime.format(new Date(track.retry_at)) : "Import queued";
+          } else if (track.decision === "reject") {
+            status = "Rejection queued";
+          } else if (!track.can_approve) {
+            status = "Approval requires a synced playlist using this track.";
+          }
+          row.append(title, meta, element("p", status, "muted"), actions);
+          fallbackReviewsList.append(row);
+        }
+      } catch {
+        fallbackReviewsResult.textContent = "Could not load fallback downloads. Reopen this view to retry.";
+      }
+    }
+
+    const downloadHistoryDialog = document.querySelector("#download-history-dialog");
+    const downloadHistoryList = document.querySelector("#download-history-list");
+    const downloadHistoryMessage = document.querySelector("#download-history-message");
+    const downloadKinds = new Map([
+      ["missing", "Missing track"], ["replacement", "Incorrect track"], ["upgrade", "Lossless upgrade"],
+    ]);
+    const downloadStatuses = new Map([
+      ["downloaded", "Downloaded for import"], ["staged", "Ready for review"], ["failed", "Failed"],
+    ]);
+    let downloadHistoryRequest;
+    downloadHistoryDialog.addEventListener("close", () => {
+      if (!downloadHistoryDialog.open) downloadHistoryRequest?.abort();
+    });
+    document.querySelector("#open-download-history").addEventListener("click", () => openDownloadHistory(false));
+    document.querySelector("#open-successful-audio").addEventListener("click", () => openDownloadHistory(true));
+
+    async function openDownloadHistory(successOnly) {
+      document.querySelector("#download-history-heading").textContent = successOnly ? "Successful downloads" : "Download attempt history";
+      downloadHistoryList.setAttribute("aria-label", successOnly ? "Recent successful downloads" : "Recent download attempts");
+      downloadHistoryDialog.showModal();
+      downloadHistoryRequest?.abort();
+      downloadHistoryRequest = new AbortController();
+      const { signal } = downloadHistoryRequest;
+      downloadHistoryList.replaceChildren();
+      downloadHistoryMessage.textContent = "Reading history…";
+      downloadHistoryMessage.hidden = false;
+      try {
+        const response = await fetch(successOnly ? "/api/successful-audio" : "/api/download-history", {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        });
+        if (signal.aborted || !downloadHistoryDialog.open) return;
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (signal.aborted || !downloadHistoryDialog.open) return;
+        const entries = successOnly ? data.entries : data.attempts;
+        downloadHistoryMessage.textContent = successOnly ? "No successful downloads recorded yet." : "No download attempts recorded yet.";
+        downloadHistoryMessage.hidden = entries.length > 0;
+        for (const attempt of entries) {
+          const row = element("li");
+          const header = element("div", undefined, "download-history");
+          const track = element("div");
+          track.append(element("strong", attempt.title || attempt.track_id || "Unknown track"));
+          if (attempt.artists.length) track.append(element("p", attempt.artists.join(", "), "muted"));
+          header.append(track, downloadAttemptTime(successOnly ? { finished_at: attempt.completed_at } : attempt));
+          if (successOnly) {
+            const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied" };
+            const providers = attempt.providers.map(provider => downloadProviderNames.get(provider) ?? provider);
+            row.append(header, element("p", [status[attempt.kind], ...providers].filter(Boolean).join(" · "), "muted"));
+            downloadHistoryList.append(row);
+            continue;
+          }
+          const status = downloadStatuses.get(attempt.status) ?? "Outcome unknown";
+          const kind = downloadKinds.get(attempt.kind) ?? "Download";
+          const details = element("details", undefined, "download-history-details");
+          details.append(element("summary", kind + " · " + status), downloadProviderResults(attempt.providers));
+          row.append(header, details);
+          downloadHistoryList.append(row);
+        }
+      } catch {
+        if (signal.aborted || !downloadHistoryDialog.open) return;
+        downloadHistoryList.replaceChildren();
+        downloadHistoryMessage.hidden = false;
+        downloadHistoryMessage.textContent = "History is unavailable. Try opening it again.";
+      }
+    }
+
+    async function postReplacement(payload) {
+      const { signal } = replacementRequest;
+      const response = await fetch(replacementEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+      });
+      if (response.status === 401) { signInAgain(); return; }
+      const result = await response.json();
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error(result.error);
+      replacementChanged = true;
+      return result;
+    }
+
+    replacementForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const choice = replacementOptions.querySelector("input:checked:not(:disabled)");
+      if (!choice) return;
+      const { signal } = replacementRequest;
+      const options = replacementOptions.querySelectorAll("input:not(:disabled)");
+      for (const option of options) option.disabled = true;
+      replacementSubmit.disabled = true;
+      replacementSource.disabled = true;
+      replacementNotice.textContent = "Queuing replacement…";
+      try {
+        const result = await postReplacement({ copy_id: choice.value, source_url: replacementSource.value });
+        if (!result) return;
+        loadReplacementCopies(result.status === "staged" ? "Replacement ready for review." : "Replacement request saved.");
+      } catch (error) {
+        if (signal.aborted) return;
+        for (const option of options) option.disabled = false;
+        replacementSubmit.disabled = false;
+        replacementSource.disabled = false;
+        replacementNotice.textContent = error.message || "Could not queue a replacement. Try again.";
+      }
+    });
+
+    const number = new Intl.NumberFormat();
+    const shortTime = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
+    const clockTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+    const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+    const runOperations = new Map([
+      ["missing_downloads", "Missing-download pass"],
+      ["spotify_reconciliation", "Metadata reconciliation"],
+      ["library_reconciliation", "Library reconciliation"],
+      ["playlist_sync", "Playlist sync"],
+    ]);
+    const runOutcomes = new Map([
+      ["running", "in progress"],
+      ["completed", "finished"],
+      ["failed", "failed"],
+      ["interrupted", "interrupted"],
+    ]);
+    let lastStatus = "";
+    let orphanRequest;
+    let orphanTimer;
+
+    orphanDialog.addEventListener("close", () => {
+      if (orphanDialog.open) return;
+      orphanRequest?.abort();
+      window.clearTimeout(orphanTimer);
+    });
+    let lossyRequest;
+    let lossyTrigger;
+    lossyDialog.addEventListener("close", () => {
+      if (lossyDialog.open) return;
+      lossyRequest?.abort();
+      if (lossyTrigger && !lossyTrigger.isConnected) {
+        const replacement = findPlaylistControl(lossyTrigger.dataset.playlistId, "lossy");
+        (replacement ?? dashboardHeading).focus({ preventScroll: true });
+      }
+      lossyTrigger = null;
+    });
+    let missingRequest;
+    let missingTrigger;
+
+    missingDialog.addEventListener("close", () => {
+      missingRequest?.abort();
+      if (missingTrigger && !missingTrigger.isConnected) {
+        findPlaylistControl(missingTrigger.dataset.playlistId, "missing")?.focus({ preventScroll: true });
+      }
+      missingTrigger = null;
+    });
+
+    function element(tag, text = "", className = "") {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      node.className = className;
+      return node;
+    }
+
+    function showNotice(message) {
+      if (notice.textContent !== message) {
+        notice.textContent = message;
+      }
+      notice.hidden = !message;
+    }
+
+    function metric(label, count, kind) {
+      const node = element("div", "", "metric");
+      const value = element("span", count == null ? "—" : number.format(count), "value");
+      if (count > 0) value.classList.add(kind);
+      node.append(element("span", label, "muted"), value);
+      return node;
+    }
+
+    function findPlaylistControl(playlistId, kind) {
+      return list.querySelector(`[data-playlist-id="${CSS.escape(playlistId)}"][data-track-kind="${kind}"]`);
+    }
+
+    function signInAgain() {
+      expandedPlaylists.clear();
+      showActiveTransfer([]);
+      list.replaceChildren();
+      activityRuns.replaceChildren();
+      activityRuns.hidden = true;
+      activityRunsEmpty.hidden = true;
+      updated.textContent = "";
+      libraryQualityCount.hidden = true;
+      playlistEmpty.hidden = true;
+      spotifyRequests.hidden = true;
+      spotifyCooldown.hidden = true;
+      if (missingDialog.open) missingDialog.close();
+      if (orphanDialog.open) orphanDialog.close();
+      if (lossyDialog.open) lossyDialog.close();
+      if (replacementDialog.open) replacementDialog.close();
+      if (reviewQueueDialog.open) reviewQueueDialog.close();
+      if (fallbackReviewsDialog.open) fallbackReviewsDialog.close();
+      if (downloadHistoryDialog.open) downloadHistoryDialog.close();
+      if (audioQueueDialog.open) audioQueueDialog.close();
+      if (tracksDialog.open) tracksDialog.close();
+      if (discardPlaylistDialog.open) discardPlaylistDialog.close();
+      if (settingsDialog.open) settingsDialog.close();
+      showNotice("Your session expired. Sign in again to view playlist status.");
+      window.location.replace("/login/");
+    }
+
+    function showMissingNotice(message) {
+      missingNotice.textContent = message;
+      missingNotice.hidden = !message;
+    }
+
+    const archiveStatuses = new Map([
+      ["superseded_by_upgrade", "Superseded by lossless upgrade"],
+      ["superseded_by_replacement", "Superseded by reviewed replacement"],
+      ["replacement_backup", "Replacement backup · completion unconfirmed"],
+    ]);
+
+    function orphanStatus(track) {
+      const archived = archiveStatuses.get(track.archive_reason);
+      if (archived) return archived;
+      if (track.status === "in_trash") return "In trash · recoverable";
+      const eligible = new Date(track.eligible_at);
+      const hours = Math.ceil((eligible.getTime() - Date.now()) / 3600000);
+      if (hours <= 0) return "Eligible to move to trash";
+      const remaining = hours < 24 ? `${hours} h` : `${Math.ceil(hours / 24)} d`;
+      return `Eligible for trash in ${remaining} · ${shortTime.format(eligible)}`;
+    }
+
+    function deletionCountdown(deadline, estimated, now = Date.now()) {
+      const remaining = deadline.getTime() - now;
+      const date = shortTime.format(deadline);
+      if (remaining <= 0) return estimated ? "Deletion date awaits archiving" : "Deletion due · " + date;
+      const minutes = Math.ceil(remaining / 60000);
+      const hours = Math.floor(minutes / 60);
+      const days = Math.floor(hours / 24);
+      const item = (count, unit) => number.format(count) + " " + unit + (count === 1 ? "" : "s");
+      const units = days ? [item(days, "day"), hours % 24 ? item(hours % 24, "hour") : ""]
+        : hours ? [item(hours, "hour"), minutes % 60 ? item(minutes % 60, "minute") : ""]
+        : [remaining < 60000 ? "less than a minute" : item(minutes, "minute")];
+      return (estimated ? "Earliest deletion in " : "Deletion in ") + units.filter(Boolean).join(" ") + " · " + date;
+    }
+
+    function updateDeletionCountdowns() {
+      const now = Date.now();
+      for (const time of document.querySelectorAll("dialog[open] [data-trash-delete]")) {
+        const label = deletionCountdown(new Date(time.dateTime), time.dataset.trashDelete === "estimate", now);
+        if (time.textContent !== label) time.textContent = label;
+      }
+    }
+
+    function trashItem(track, maintenanceEnabled) {
+      const item = element("li");
+      item.append(element("strong", track.title));
+      if (track.artists.length) item.append(element("p", track.artists.join(", "), "muted"));
+      item.append(element("p", orphanStatus(track), `muted orphan-${track.status}`));
+      const archived = archiveStatuses.has(track.archive_reason);
+      if (archived) {
+        const moved = new Date(track.archived_at);
+        const details = [];
+        if (Number.isFinite(moved.getTime())) details.push("Archived " + shortTime.format(moved));
+        if (track.archived_format) details.push(track.archived_format);
+        if (Number.isSafeInteger(track.size_bytes)) details.push(byteSize(track.size_bytes));
+        if (details.length) item.append(element("p", details.join(" · "), "muted"));
+        if (track.replacement_file) {
+          item.append(element("p", `Replacement: ${track.replacement_file}`, "muted orphan-file"));
+        }
+      }
+      const expiry = track.delete_at ?? track.delete_earliest_at;
+      if (expiry) {
+        const deadline = new Date(expiry);
+        if (Number.isFinite(deadline.getTime())) {
+          const blocked = {
+            orphan_restored_or_unconfirmed: "Kept for recovery · orphan status is no longer confirmed",
+            replacement_unavailable: "Kept for recovery · replacement unavailable",
+          }[track.deletion_blocked];
+          const detail = element("p", "", "muted");
+          if (blocked || !maintenanceEnabled) {
+            detail.textContent = blocked ?? (track.delete_at
+              ? "Retention ends " + shortTime.format(deadline) + " · Automatic deletion is paused"
+              : "Retention starts when the track moves to trash.");
+          } else {
+            const estimated = !track.delete_at;
+            const time = element("time", deletionCountdown(deadline, estimated));
+            time.dateTime = expiry;
+            time.dataset.trashDelete = estimated ? "estimate" : "scheduled";
+            detail.append(time);
+          }
+          item.append(detail);
+        }
+      }
+      const playlists = track.playlists.length
+        ? `Last known playlists: ${track.playlists.join(", ")}`
+        : "No saved playlist history";
+      item.append(element("p", playlists, "muted"));
+      const location = track.storage_location === "beetlist_state" ? "BeetList state" : "Library trash";
+      const file = archived ? location + " · " + track.file : track.file;
+      item.append(element("p", file, "muted orphan-file"));
+      return item;
+    }
+
+    function trashList(tracks, maintenanceEnabled) {
+      const list = element("ul", undefined, "missing-tracks");
+      list.append(...tracks.map(track => trashItem(track, maintenanceEnabled)));
+      return list;
+    }
+
+    function renderTrashView(tracks, showArchives, maintenanceEnabled) {
+      orphanTracks.hidden = tracks.length === 0;
+      if (showArchives) {
+        tracks.sort((a, b) => new Date(b.archived_at) - new Date(a.archived_at));
+        orphanTracks.replaceChildren(trashList(tracks, maintenanceEnabled));
+        return;
+      }
+
+      const categories = [
+        ["Orphaned tracks", tracks.filter(track => track.status !== "in_trash")],
+        ["Files in trash", tracks.filter(track => track.status === "in_trash")],
+      ];
+      const sections = [];
+      for (const [title, rows] of categories) {
+        if (!rows.length) continue;
+        const section = element("section", undefined, "trash-section");
+        section.append(element("h3", title), trashList(rows, maintenanceEnabled));
+        sections.push(section);
+      }
+      orphanTracks.replaceChildren(...sections);
+    }
+
+    function openTrashView(showArchives) {
+      orphanRequest?.abort();
+      window.clearTimeout(orphanTimer);
+      orphanRequest = new AbortController();
+      orphanTracks.replaceChildren();
+      orphanTracks.hidden = true;
+      orphanGenerated.textContent = "";
+      orphanHeading.textContent = showArchives ? "Superseded copies" : "Orphans and trash";
+      orphanPolicy.textContent = showArchives ? "Archived audio is kept for recovery." : "Files in trash are recoverable.";
+      orphanNotice.textContent = showArchives ? "Loading superseded copies…" : "Loading orphans and trash…";
+      orphanNotice.hidden = false;
+      orphanDialog.showModal();
+      refreshTrashView(orphanRequest.signal, showArchives);
+    }
+
+    async function refreshTrashView(signal, showArchives, lastReportTime) {
+      if (signal.aborted || !orphanDialog.open) return;
+
+      try {
+        const response = await fetch("/api/orphans",
+          { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted || !orphanDialog.open) return;
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) throw new Error("Orphan report request failed");
+        const report = await response.json();
+        if (signal.aborted || !orphanDialog.open) return;
+        const tracks = report.tracks.filter(track => archiveStatuses.has(track.archive_reason) === showArchives);
+        const emptyMessage = showArchives ? "No superseded copies in the saved report." :
+          "No orphaned tracks or other files in trash.";
+        orphanNotice.textContent = report.generated_at ? emptyMessage : "No trash report has been published.";
+        orphanNotice.hidden = tracks.length > 0;
+        if (report.generated_at === lastReportTime) return;
+
+        if (showArchives && tracks.length) {
+          const count = number.format(tracks.length) + (tracks.length === 1 ? " archived file" : " archived files");
+          const sizes = tracks.map(track => track.size_bytes);
+          const total = sizes.every(Number.isSafeInteger) ? byteSize(sizes.reduce((sum, size) => sum + size, 0)) : "";
+          orphanPolicy.textContent = [count, total, "Kept for recovery"].filter(Boolean).join(" · ");
+        } else if (showArchives) {
+          orphanPolicy.textContent = "Archived audio is kept for recovery.";
+        } else {
+          const grace = Number.isSafeInteger(report.grace_days)
+            ? "Grace period · " + gracePeriodLabel(report.grace_days) + ". "
+            : "";
+          orphanPolicy.textContent = grace + "Files in trash are recoverable.";
+        }
+        orphanGenerated.textContent = report.generated_at
+          ? `Report from ${shortTime.format(new Date(report.generated_at))}`
+          : "";
+        renderTrashView(tracks, showArchives, report.maintenance_enabled);
+        lastReportTime = report.generated_at;
+      } catch {
+        if (signal.aborted || !orphanDialog.open) return;
+        orphanNotice.textContent = lastReportTime
+          ? "The latest report is unavailable. Showing the last loaded report."
+          : "The trash report is unavailable. Retrying…";
+        orphanNotice.hidden = false;
+      } finally {
+        if (!signal.aborted && orphanDialog.open) {
+          orphanTimer = window.setTimeout(() => refreshTrashView(signal, showArchives, lastReportTime), 10000);
+        }
+      }
+    }
+
+    async function openLossyTracks(playlist, trigger) {
+      lossyRequest?.abort();
+      lossyRequest = new AbortController();
+      const { signal } = lossyRequest;
+      lossyTrigger = trigger;
+      lossyScope.textContent = playlist ? (playlist.display_name ?? playlist.name) : "Beets library";
+      lossyTracksList.replaceChildren();
+      lossyTracksList.hidden = true;
+      lossyNotice.textContent = "Loading lossy tracks…";
+      lossyNotice.hidden = false;
+      lossyDialog.showModal();
+
+      const path = playlist ? `/api/playlists/${encodeURIComponent(playlist.playlist_id)}/lossy` : "/api/lossy";
+      try {
+        const response = await fetch(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted || !lossyDialog.open) return;
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (response.status === 404) {
+          lossyNotice.textContent = "No saved lossy-track list is available.";
+          return;
+        }
+        if (!response.ok) throw new Error("Lossy-track request failed");
+        const report = await response.json();
+        if (signal.aborted || !lossyDialog.open) return;
+
+        for (const track of report.tracks) {
+          const item = element("li");
+          item.append(element("strong", track.title));
+          const bits = track.bit_depth ? `${number.format(track.bit_depth)}-bit` : "";
+          const rate = track.sample_rate_hz ? `${number.format(track.sample_rate_hz / 1000)} kHz` : "";
+          const details = [track.artist, track.format, bits, rate].filter(Boolean).join(" · ");
+          if (details) item.append(element("p", details, "muted"));
+          if (track.upgrade_review_url) {
+            const review = element("p", "", "muted track-review-line");
+            const download = element("a", "Download");
+            download.href = track.upgrade_review_url;
+            download.setAttribute("aria-label", `Download lossless upgrade for ${track.title}`);
+            const state = element("span", {
+              approved: "Approval queued",
+              apply_wait: "Apply failed · will retry",
+            }[track.upgrade_status] ?? "Upgrade ready for review", "upgrade-review-status");
+            state.setAttribute("role", "status");
+            review.append(state, download);
+            if (track.upgrade_approve_url) {
+              const approve = element("button", "Approve upgrade");
+              approve.type = "button";
+              approve.addEventListener("click", async () => {
+                if (!window.confirm(`Apply the reviewed FLAC for ${track.title}? BeetList will move the original into recoverable trash.`)) return;
+                approve.disabled = true;
+                try {
+                  const response = await fetch(track.upgrade_approve_url, {
+                    method: "POST",
+                    headers: { "X-CSRFToken": csrfInput.value },
+                    signal: AbortSignal.timeout(6000),
+                  });
+                  if (response.status === 401) {
+                    signInAgain();
+                    return;
+                  }
+                  if (!response.ok) throw new Error((await response.json()).error);
+                  state.textContent = "Approval queued";
+                  approve.remove();
+                  refreshPendingReviews();
+                } catch (error) {
+                  state.textContent = error.name === "Error" && error.message
+                    ? error.message : "Could not approve this upgrade. Try again.";
+                  approve.disabled = false;
+                }
+              });
+              review.append(approve);
+            }
+            item.append(review);
+          }
+          lossyTracksList.append(item);
+        }
+        lossyTracksList.hidden = report.tracks.length === 0;
+        lossyNotice.hidden = report.tracks.length > 0;
+        lossyNotice.textContent = report.generated_at ? "No lossy tracks in the saved inventory." : "No audio inventory has been published.";
+      } catch {
+        if (!signal.aborted && lossyDialog.open) {
+          lossyNotice.textContent = "The lossy-track list is unavailable. Try opening it again.";
+        }
+      }
+    }
+
+    function appendRetry(track, libraryOnly, item) {
+      const retry = track.retry;
+      if (!retry) return;
+      const count = retry.failed_attempts;
+      const attempts = `${number.format(count)} failed attempt${count === 1 ? "" : "s"}`;
+      const last = retry.last_attempt ? ` · Last attempt ${shortTime.format(new Date(retry.last_attempt))}` : "";
+      item.append(element("p", attempts + last, "muted"));
+
+      if (!libraryOnly && retry.next_retry_after) {
+        const eligibleAt = new Date(retry.next_retry_after);
+        const waiting = eligibleAt.getTime() > Date.now();
+        const text = waiting ? `Retry eligible after ${shortTime.format(eligibleAt)}` : "Eligible for retry";
+        item.append(element("p", text, waiting ? "muted retry-pending" : "muted"));
+      }
+    }
+
+    async function openMissingTracks(playlist, trigger) {
+      missingRequest?.abort();
+      missingRequest = new AbortController();
+      const { signal } = missingRequest;
+      missingTrigger = trigger;
+      missingPlaylist.textContent = playlist.display_name ?? playlist.name;
+      missingTracks.replaceChildren();
+      missingPolicy.hidden = true;
+      showMissingNotice("Loading the last saved result…");
+      missingDialog.showModal();
+
+      try {
+        const response = await fetch(`/api/playlists/${encodeURIComponent(playlist.playlist_id)}/missing`,
+          { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (response.status === 404) {
+          showMissingNotice("No saved missing-track list is available.");
+          return;
+        }
+        if (!response.ok) throw new Error("Missing-track request failed");
+        const { tracks, library_only: libraryOnly, disabled } = await response.json();
+        if (signal.aborted) return;
+        missingPolicy.hidden = !libraryOnly && !disabled;
+        missingPolicy.textContent = disabled ? "All playlist actions are paused." :
+          "Automatic downloads are paused in library-only mode.";
+        showMissingNotice(tracks.length ? "" : "No missing tracks in the last saved result.");
+        for (const track of tracks) {
+          const item = element("li");
+          item.append(element("strong", track.title));
+          const release = [...track.artists, track.album].filter(Boolean).join(" · ");
+          if (release) item.append(element("p", release, "muted"));
+          appendRetry(track, libraryOnly || disabled, item);
+          missingTracks.append(item);
+        }
+      } catch {
+        if (!signal.aborted) showMissingNotice("The missing-track list is unavailable. Try opening it again.");
+      }
+    }
+
+    function trackBalance(counts) {
+      const { resolved, missing, incorrect = 0 } = counts ?? {};
+      const total = resolved + missing + incorrect;
+      if (!Number.isSafeInteger(resolved) || !Number.isSafeInteger(missing) ||
+          resolved < 0 || missing < 0 || total === 0) return null;
+
+      const bar = element("div", "", "track-balance");
+      bar.setAttribute("aria-hidden", "true");
+      bar.style.setProperty("--resolved-share", `${100 * resolved / total}%`);
+      bar.style.setProperty("--matched-share", `${100 * (resolved + incorrect) / total}%`);
+      return bar;
+    }
+
+    function byteSize(bytes) {
+      if (bytes >= 1000000000) return amount.format(bytes / 1000000000) + " GB";
+      if (bytes >= 1000000) return amount.format(bytes / 1000000) + " MB";
+      if (bytes >= 1000) return amount.format(bytes / 1000) + " kB";
+      return number.format(bytes) + " B";
+    }
+
+    const transferPanel = document.querySelector("#live-transfer");
+    const transferHeading = document.querySelector("#transfer-heading");
+    const transferTrack = document.querySelector("#transfer-track");
+    const transferPlaylist = document.querySelector("#transfer-playlist");
+    const transferProgress = document.querySelector("#transfer-progress");
+    const transferDetail = document.querySelector("#transfer-detail");
+
+    const transferPhases = new Map([
+      ["waiting", ["Waiting for download", ""]],
+      ["receiving", ["Receiving audio", "Waiting for progress data"]],
+      ["verifying", ["Verifying audio", "Checking the downloaded file"]],
+      ["importing", ["Importing into beets", ""]],
+    ]);
+
+    function showActiveTransfer(playlists) {
+      const playlist = playlists.find(entry => entry.latest_run?.status === "running" && entry.latest_run.download);
+      transferPanel.hidden = !playlist;
+      if (!playlist) return;
+
+      const download = playlist.latest_run.download;
+      const artists = download.artists?.join(", ");
+      transferTrack.textContent = [download.title, artists].filter(Boolean).join(" · ");
+      transferTrack.hidden = !transferTrack.textContent;
+      const playlistName = playlist.display_name ?? playlist.name;
+      const position = download.index && download.count > 1 ? "Track " + download.index + " of " + download.count : "";
+      transferPlaylist.textContent = [playlistName, position, download.provider].filter(Boolean).join(" · ");
+
+      const { bytes_downloaded, total_bytes, bytes_per_second } = download.progress ?? {};
+      const measured = Number.isFinite(bytes_downloaded) && Number.isFinite(total_bytes) &&
+        total_bytes > 0 && bytes_downloaded >= 0 && bytes_downloaded <= total_bytes;
+      const [heading, detail] = transferPhases.get(download.phase) ??
+        [measured ? "Downloading" : "Preparing download", "Waiting for progress data"];
+      if (transferHeading.textContent !== heading) transferHeading.textContent = heading;
+      transferDetail.hidden = !measured && !detail && download.phase !== "importing";
+      if (measured) {
+        transferProgress.max = total_bytes;
+        transferProgress.value = bytes_downloaded;
+        const percent = Math.floor(100 * bytes_downloaded / total_bytes);
+        const speed = Number.isFinite(bytes_per_second) && bytes_per_second >= 0 ? byteSize(bytes_per_second) + "/s" : "";
+        transferDetail.textContent = [percent + "%", byteSize(bytes_downloaded) + " of " + byteSize(total_bytes), speed]
+          .filter(Boolean).join(" · ");
+      } else {
+        transferProgress.removeAttribute("value");
+        transferDetail.textContent = download.phase === "importing"
+          ? download.count + (download.count === 1 ? " file" : " files")
+          : detail;
+      }
+    }
+
+    function spotifyCheckLabel(check) {
+      if (!check) return null;
+      if (!check.interval_seconds && !check.queued) return element("span", "Manual only");
+      if (!check.next_at) return element("span", check.full_refresh_queued ? "Full refresh queued" :
+        check.queued ? "Change check queued" : "Change check due");
+      const time = element("time");
+      time.dateTime = check.next_at;
+      time.title = shortTime.format(new Date(check.next_at));
+      time.dataset.spotifyCheck = check.full_refresh_queued ? "refresh" : check.queued ? "queued" : "scheduled";
+      return time;
+    }
+
+    function updateSpotifyCountdowns() {
+      const now = Date.now();
+      for (const time of list.querySelectorAll("time[data-spotify-check]")) {
+        const remaining = new Date(time.dateTime).getTime() - now;
+        const refresh = time.dataset.spotifyCheck === "refresh";
+        const queued = time.dataset.spotifyCheck === "queued";
+        if (remaining <= 0) {
+          time.textContent = refresh ? "Full refresh queued" : queued ? "Change check queued" : "Change check due";
+          continue;
+        }
+        const minutes = Math.ceil(remaining / 60000);
+        const days = Math.floor(minutes / 1440);
+        const hours = Math.floor((minutes % 1440) / 60);
+        const rest = minutes % 60;
+        const duration = [days && days + "d", hours && hours + "h", rest && rest + "m"].filter(Boolean).join(" ");
+        time.textContent = (refresh ? "Queued full refresh in " : queued ? "Queued change check in " :
+          "Next check in ") + duration;
+      }
+    }
+
+    function reconciliationLabel(run, saved) {
+      const outcome = runOutcomes.get(run?.status);
+      if (outcome) {
+        const operation = runOperations.get(run.operation) ?? (run.library_only ? "Library reconciliation" : "Reconciliation");
+        return operation + " " + outcome;
+      }
+      return saved ? "Saved library counts" : "No library result yet";
+    }
+
+    function renderActivityRuns(playlists) {
+      const entries = playlists.filter(playlist => playlist.latest_run).map(playlist => {
+        const run = playlist.latest_run;
+        const timestamp = run.finished_at ?? run.started_at;
+        return { playlist, run, timestamp, sortTime: Date.parse(timestamp) || 0 };
+      });
+      entries.sort((a, b) => b.sortTime - a.sortTime);
+      const rows = entries.map(({ playlist, run, timestamp, sortTime }) => {
+        const row = element("li", "", "activity-run");
+        const summary = element("div", "", "activity-run-summary");
+        const result = element("span", reconciliationLabel(run), "state");
+        result.dataset.state = run.status;
+        summary.append(element("strong", playlist.display_name ?? playlist.name), result);
+        const meta = element("div", "", "activity-run-meta");
+        if (run.dry_run) meta.append(element("span", "Dry run", "muted"));
+        if (Number.isSafeInteger(run.missing)) {
+          meta.append(element("span", number.format(run.missing) + " missing", "muted"));
+        }
+        if (sortTime) {
+          const time = element("time", shortTime.format(sortTime), "timestamp");
+          time.dateTime = timestamp;
+          meta.append(time);
+        }
+        row.append(summary, meta);
+        return row;
+      });
+      activityRuns.replaceChildren(...rows);
+      activityRuns.hidden = rows.length === 0;
+      activityRunsEmpty.hidden = rows.length > 0;
+    }
+
+    const spotifyOutcomeLabels = new Map([
+      ["succeeded", "Succeeded"],
+      ["failed", "Failed"],
+      ["rate_limited", "Rate limited"],
+    ]);
+
+    function spotifyCheckResult(check) {
+      const result = element("div", "", "timestamp spotify-check-result");
+      result.append(element("p", "Last change check", "playlist-detail-label"));
+      if (!check?.last_attempt_at) {
+        result.append(element("span", "No check recorded"));
+        return result;
+      }
+      const label = element("span", spotifyOutcomeLabels.get(check.last_outcome) ?? "Outcome unknown", "spotify-check-outcome");
+      label.dataset.outcome = check.last_outcome ?? "";
+      const time = element("time", shortTime.format(new Date(check.last_attempt_at)));
+      time.dateTime = check.last_attempt_at;
+      const values = element("div", "", "spotify-check-values");
+      values.append(label, time);
+      result.append(values);
+      return result;
+    }
+
+    function attachPlaylistDetails(card, actions, name, playlist, index) {
+      const displayName = playlist.display_name ?? playlist.name;
+      const button = element("button", "Details", "playlist-details-button");
+      button.type = "button";
+      button.dataset.playlistId = playlist.playlist_id;
+      button.dataset.trackKind = "details";
+      button.setAttribute("aria-label", "Details for " + displayName);
+      actions.append(button);
+
+      const check = playlist.spotify_check;
+      let warning;
+      if (check?.last_outcome === "failed" || check?.last_outcome === "rate_limited") {
+        const message = check.last_outcome === "failed" ? "Last change check failed" : "Last change check was rate limited";
+        warning = element("p", message, "muted spotify-check-outcome");
+        warning.dataset.outcome = check.last_outcome;
+        name.append(warning);
+      }
+
+      const details = element("div", "", "playlist-details");
+      details.id = "playlist-details-" + index;
+      const requests = element("div", "", "timestamp playlist-request-usage");
+      const usage = element("p");
+      showSpotifyUsage(usage, playlist.spotify_request_usage, { countOnly: true });
+      requests.append(element("p", "Metadata API requests in the past 24 hours:", "playlist-detail-label"), usage);
+      details.append(spotifyCheckResult(check), requests);
+      card.append(details);
+      button.setAttribute("aria-controls", details.id);
+
+      function setExpanded(expanded) {
+        button.setAttribute("aria-expanded", String(expanded));
+        details.hidden = !expanded;
+        if (warning) warning.hidden = expanded;
+      }
+
+      setExpanded(expandedPlaylists.has(playlist.playlist_id));
+      function toggle() {
+        const expanded = details.hidden;
+        if (expanded) expandedPlaylists.add(playlist.playlist_id);
+        else expandedPlaylists.delete(playlist.playlist_id);
+        setExpanded(expanded);
+      }
+
+      button.addEventListener("click", toggle);
+      card.addEventListener("click", (event) => {
+        if (event.target.closest("a, button, .playlist-details") || !window.getSelection().isCollapsed) return;
+        toggle();
+      });
+    }
+
+    function playlistCover(playlist, href) {
+      const sidecar = playlist.cover_sidecar_url;
+      const url = playlist.cover_url;
+      const cover = element("a", "", "playlist-cover");
+      cover.href = href;
+      cover.target = "_blank";
+      cover.rel = "noopener noreferrer";
+      cover.tabIndex = -1;
+      cover.setAttribute("aria-hidden", "true");
+      const square = element("span", "♫", "playlist-cover-square");
+      cover.append(square);
+      if (sidecar || url) {
+        const image = element("img");
+        image.alt = "";
+        image.referrerPolicy = "no-referrer";
+        const source = element("span", playlist.source_name, "playlist-cover-source");
+        let usingSidecar = Boolean(sidecar);
+        image.addEventListener("error", () => {
+          if (usingSidecar && url) {
+            usingSidecar = false;
+            image.src = url;
+            return;
+          }
+          image.remove();
+          source.remove();
+        });
+        image.addEventListener("load", () => {
+          if (!usingSidecar || playlist.cover_sidecar_from_spotify) cover.append(source);
+        });
+        square.append(image);
+        image.src = sidecar || url;
+      }
+      return cover;
+    }
+
+    function playlistCard(playlist, index) {
+      const run = playlist.latest_run;
+      const saved = playlist.saved_result;
+      const counts = playlist.track_counts ?? saved ?? run;
+      const card = element("li", "", "playlist");
+      const row = element("div", "", "row");
+      const name = element("div", "", "name");
+      const actions = element("div", "", "playlist-card-actions");
+      const displayName = playlist.display_name ?? playlist.name;
+      const heading = element("h2");
+      const link = element("a", displayName, "playlist-link");
+      link.href = playlist.source_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.dataset.playlistId = playlist.playlist_id;
+      link.dataset.trackKind = "source-link";
+      link.setAttribute("aria-label", displayName + " (opens in " + playlist.source_name + " in a new tab)");
+      heading.append(link);
+      name.append(heading);
+      if (displayName !== playlist.name) {
+        const alias = element("code", playlist.name, "alias");
+        alias.title = "CLI alias";
+        name.append(alias);
+      }
+      const mode = element("div", "", "playlist-mode muted");
+      const enabled = playlist.enabled !== false;
+      mode.append(element("span", enabled ? (playlist.library_only ? "Library only" : "Sync enabled") : "Disabled"));
+      const checkLabel = enabled ? spotifyCheckLabel(playlist.spotify_check) : null;
+      if (checkLabel) mode.append(checkLabel);
+      name.append(mode);
+      const settings = element("button", "✎", "playlist-settings-button");
+      settings.type = "button";
+      settings.dataset.playlistId = playlist.playlist_id;
+      settings.dataset.trackKind = "settings";
+      settings.setAttribute("aria-label", "Open playlist settings for " + displayName);
+      settings.title = "Playlist settings";
+      settings.addEventListener("click", () => openPlaylistSettings(playlist));
+      actions.append(settings);
+      const runCell = element("div", "", "run");
+      const label = element("span", reconciliationLabel(run, saved), "state");
+      label.dataset.state = run?.status ?? "";
+      runCell.append(label);
+
+      const time = run?.finished_at ?? run?.started_at;
+      if (time) {
+        const timestamp = element("time", shortTime.format(new Date(time)), "timestamp");
+        timestamp.dateTime = time;
+        runCell.append(timestamp);
+      }
+      if (run && saved) runCell.append(element("span", "Showing saved library counts", "muted"));
+      if (!run && saved) runCell.append(element("span", "No run details recorded", "muted"));
+      if (run?.dry_run) runCell.append(element("span", "Dry run", "muted"));
+      if (run?.error?.http_status) runCell.append(element("span", `HTTP ${run.error.http_status}`, "muted"));
+
+      const missingMetric = metric("Missing", counts?.missing, "missing");
+      if (counts?.missing > 0) {
+        const view = element("button", "View tracks", "view-tracks");
+        view.type = "button";
+        view.dataset.playlistId = playlist.playlist_id;
+        view.dataset.trackKind = "missing";
+        view.setAttribute("aria-label", `View missing tracks for ${displayName}`);
+        view.addEventListener("click", () => openMissingTracks(playlist, view));
+        missingMetric.append(view);
+      }
+      const incorrectMetric = metric("Incorrect", playlist.incorrect_tracks, "incorrect");
+      if (playlist.incorrect_tracks > 0) {
+        const view = element("button", "View tracks", "view-tracks");
+        view.type = "button";
+        view.dataset.playlistId = playlist.playlist_id;
+        view.dataset.trackKind = "incorrect";
+        view.setAttribute("aria-label", `View reported incorrect tracks for ${displayName}`);
+        view.addEventListener("click", () => openTracks(playlist, view, "incorrect"));
+        incorrectMetric.append(view);
+      }
+      const lossyMetric = metric("Lossy", playlist.lossy_tracks, "lossy");
+      if (playlist.lossy_tracks > 0) {
+        const view = element("button", "View tracks", "view-tracks");
+        view.type = "button";
+        view.dataset.playlistId = playlist.playlist_id;
+        view.dataset.trackKind = "lossy";
+        view.setAttribute("aria-label", `View lossy tracks for ${displayName}`);
+        view.addEventListener("click", () => openLossyTracks(playlist, view));
+        lossyMetric.append(view);
+      }
+      const identity = element("div", "", "playlist-identity");
+      identity.append(playlistCover(playlist, link.href), name);
+      row.append(identity, runCell, metric("Resolved", counts?.resolved, "resolved"), missingMetric, incorrectMetric, lossyMetric, actions);
+      card.append(row);
+      const balance = trackBalance(counts);
+      if (balance) card.append(balance);
+      attachPlaylistDetails(card, actions, name, playlist, index);
+      return card;
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch("/api/status", { signal: AbortSignal.timeout(6000) });
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (!response.ok) throw new Error("Status request failed");
+        const payload = await response.json();
+        const {
+          playlists, lossy_tracks: lossyTracks, spotify_backoff: spotifyBackoff, spotify_request_usage: spotifyUsage,
+        } = payload;
+        scheduleEditable = Boolean(csrfInput) && payload.spotify_schedule_editable === true;
+        intervalForm.hidden = !scheduleEditable;
+        addPlaylistButton.hidden = !scheduleEditable;
+        showDefaultInterval(payload.spotify_default_interval_seconds);
+        showSpotifyUsage(spotifyRequests, spotifyUsage);
+        showSpotifyCooldown(spotifyBackoff);
+        bulkRefreshPlaylists = playlists.filter(playlist => playlist.enabled !== false);
+        bulkRefreshButton.disabled = bulkRefreshPending || bulkRefreshPlaylists.length === 0;
+        libraryQualityCount.hidden = !Number.isSafeInteger(lossyTracks) || lossyTracks < 0;
+        if (!libraryQualityCount.hidden) {
+          libraryQualityCount.textContent = `${number.format(lossyTracks)} lossy ${lossyTracks === 1 ? "track" : "tracks"} in beets`;
+        }
+        playlistEmpty.hidden = playlists.length > 0;
+        showActiveTransfer(playlists);
+        if (settingsDialog.open && settingsPlaylist && !coverDeleteSaving) {
+          const saved = playlists.find(playlist => playlist.playlist_id === settingsPlaylist.playlist_id);
+          if (saved) showPlaylistCoverActions(saved.local_cover);
+        }
+        const snapshot = JSON.stringify([scheduleEditable, playlists], (key, value) =>
+          key === "download" ? undefined : value);
+        if (snapshot !== lastStatus) {
+          const { playlistId, trackKind } = document.activeElement?.dataset ?? {};
+          list.replaceChildren(...playlists.map(playlistCard));
+          renderActivityRuns(playlists);
+          if (playlistId && trackKind) findPlaylistControl(playlistId, trackKind)?.focus({ preventScroll: true });
+          lastStatus = snapshot;
+        }
+        updated.textContent = "Updated " + clockTime.format(new Date());
+        showNotice("");
+      } catch {
+        if (!transferPanel.hidden) {
+          transferHeading.textContent = "Live progress unavailable";
+          transferDetail.hidden = false;
+          transferDetail.textContent = "Showing the last transfer update";
+        }
+        showNotice(lastStatus ? "Status unavailable. Showing the last successful update." : "Status unavailable. Retrying…");
+      } finally {
+        updateSpotifyCountdowns();
+        updateDeletionCountdowns();
+        window.setTimeout(refresh, 2000);
+      }
+    }
+
+    refresh();
+  </script>
+</body>
+</html>

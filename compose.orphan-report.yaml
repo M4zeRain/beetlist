@@ -1,0 +1,12 @@
+services:
+  beetlist:
+    environment:
+      BEETLIST_PUBLISH_ORPHAN_REPORT: "1"
+      BEETLIST_TRASH_DIR: /mnt/media/library/music/beets/_trash
+    volumes:
+      - type: bind
+        source: ${BEETLIST_TRASH_HOST_DIR:?Set the host path to the recoverable trash directory}
+        target: /mnt/media/library/music/beets/_trash
+        read_only: true
+        bind:
+          create_host_path: false

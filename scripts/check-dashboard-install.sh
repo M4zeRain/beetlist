@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$1"
+dashboard_image=$2
+project="beetlist-dashboard-rehearsal-$$-$RANDOM"
+network=
+volume=
+proxy=
+dashboard=(docker compose --env-file /dev/null -p "$project" -f compose.dashboard.yaml)
+cleanup() {
+  local result=$?
+  if (( result != 0 )); then
+    if [[ -n "$proxy" ]]; then docker logs --tail 60 "$proxy" >&2 || true; fi
+    "${dashboard[@]}" logs --tail 60 dashboard >&2 || true
+  fi
+  if [[ -n "$proxy" ]]; then docker container rm -f "$proxy" >/dev/null 2>&1 || true; fi
+  "${dashboard[@]}" down --timeout 5 >/dev/null 2>&1 || true
+  if [[ -n "$volume" ]]; then docker volume rm "$volume" >/dev/null 2>&1 || true; fi
+  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
+}
+
+# The starter generates these synthetic records as the runner's UID. The
+# dashboard reads them as UID 1000 through the read-only fixture mounts.
+chmod 0644 beetlist-data/state/{playlists,runs}/fixture-playlist.json
+# The extracted bundle is inside a private temporary directory. The account
+# directory must also be writable by the image's UID 1000.
+mkdir -m 0777 dashboard-accounts
+python3 -c 'from secrets import token_urlsafe; print(token_urlsafe(48))' > dashboard-secret
+chmod 0644 dashboard-secret
+password=$(python3 -c 'from secrets import token_urlsafe; print(token_urlsafe(24))')
+
+export BEETLIST_DASHBOARD_IMAGE="$dashboard_image"
+export BEETLIST_DASHBOARD_HOSTS=beetlist.test
+export BEETLIST_DASHBOARD_SECRET_HOST_FILE=./dashboard-secret
+export BEETLIST_DASHBOARD_ACCOUNT_HOST_DIR=./dashboard-accounts
+export BEETLIST_CONFIG_HOST_DIR=./beetlist-data/config
+export BEETLIST_STATE_HOST_DIR=./beetlist-data/state
+export BEETLIST_DASHBOARD_PROXY_NETWORK="$project"
+export BEETLIST_EXCHANGE_VOLUME="$project"
+trap cleanup EXIT
+
+network=$(docker network create --internal "$project")
+volume=$(docker volume create "$project")
+docker run --rm --pull never --network none --user 0:0 \
+  --mount "type=volume,src=$volume,dst=/exchange" \
+  --entrypoint mkdir "$dashboard_image" -p /exchange/staging
+
+"${dashboard[@]}" run --rm --pull never -T dashboard python -m django migrate --noinput
+DJANGO_SUPERUSER_PASSWORD="$password" "${dashboard[@]}" run --rm --pull never -T \
+  -e DJANGO_SUPERUSER_PASSWORD dashboard python -m django createsuperuser --noinput \
+  --username fixture-admin --email fixture-admin@beetlist.test
+"${dashboard[@]}" up -d --no-build --pull never dashboard
+
+mkdir -m 0700 dashboard-tls
+(
+  umask 077
+  openssl req -x509 -newkey rsa:2048 -noenc -days 1 \
+    -subj /CN=beetlist.test -addext subjectAltName=DNS:beetlist.test \
+    -keyout dashboard-tls/key.pem -out dashboard-tls/cert.pem 2>/dev/null
+)
+chmod 0644 dashboard-tls/cert.pem
+cat > dashboard-tls/default.conf <<'NGINX'
+server {
+    listen 443 ssl;
+    server_name beetlist.test;
+    ssl_certificate /tls/cert.pem;
+    ssl_certificate_key /tls/key.pem;
+
+    location / {
+        proxy_pass http://beetlist-dashboard:8766;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+NGINX
+proxy=$(docker run -d --network "$network" --network-alias beetlist.test \
+  --mount "type=bind,src=$PWD/dashboard-tls,dst=/tls,readonly" \
+  --mount "type=bind,src=$PWD/dashboard-tls/default.conf,dst=/etc/nginx/conf.d/default.conf,readonly" \
+  nginx:1.30.9-alpine@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5)
+
+DJANGO_SUPERUSER_PASSWORD="$password" docker run --rm -i --pull never --read-only \
+  --network "$network" -e DJANGO_SUPERUSER_PASSWORD \
+  --mount "type=bind,src=$PWD/dashboard-tls/cert.pem,dst=/fixture-cert.pem,readonly" \
+  --entrypoint python "$dashboard_image" - <<'PYTHON'
+import http.client
+import json
+import os
+import ssl
+import time
+from http.cookies import SimpleCookie
+from urllib.parse import urlencode
+
+cookies = SimpleCookie()
+tls = ssl.create_default_context(cafile="/fixture-cert.pem")
+
+
+def request(path, method="GET", body=None, headers=None):
+    headers = {
+        # A conflicting client header must be replaced with the proxy's scheme.
+        "X-Forwarded-Proto": "http",
+        "Cookie": "; ".join(f"{key}={value.coded_value}" for key, value in cookies.items()),
+        **(headers or {}),
+    }
+    connection = http.client.HTTPSConnection("beetlist.test", context=tls, timeout=3)
+    try:
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        for key, value in response.getheaders():
+            if key.lower() == "set-cookie":
+                cookies.load(value)
+        return response.status, response.headers, response.read()
+    finally:
+        connection.close()
+
+
+deadline = time.monotonic() + 30
+while True:
+    try:
+        status, _, page = request("/login/")
+        if status != 502 or time.monotonic() >= deadline:
+            break
+    except ssl.SSLError:
+        raise
+    except OSError:
+        if time.monotonic() >= deadline:
+            raise
+    time.sleep(0.5)
+
+assert status == 200 and b"Sign in" in page, status
+status, _, _ = request("/api/status")
+assert status == 401, status
+status, headers, icon = request("/favicon.svg")
+assert status == 200 and headers.get_content_type() == "image/svg+xml" and b"<svg" in icon, status
+
+body = urlencode({
+    "username": "fixture-admin",
+    "password": os.environ["DJANGO_SUPERUSER_PASSWORD"],
+    "csrfmiddlewaretoken": cookies["__Host-beetlist_csrf"].value,
+})
+status, headers, _ = request("/login/", "POST", body, {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://beetlist.test",
+})
+assert status == 302 and headers["Location"] == "/", status
+assert cookies["__Host-beetlist_session"]["secure"]
+
+status, _, page = request("/")
+assert status == 200 and b"Sign out" in page, status
+status, _, payload = request("/api/status")
+assert status == 200, status
+[playlist] = json.loads(payload)["playlists"]
+assert playlist["playlist_id"] == "fixture-playlist", playlist
+counts = playlist["latest_run"] or playlist["saved_result"]
+assert (counts["resolved"], counts["missing"]) == (1, 0), counts
+print("The pulled dashboard signed in over verified HTTPS through NGINX, served its favicon, and displayed the starter playlist.")
+PYTHON

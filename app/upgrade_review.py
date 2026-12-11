@@ -1,0 +1,93 @@
+"""Find staged FLAC reviews that still match saved playlist copies."""
+
+import fcntl
+import os
+import re
+from collections.abc import Iterator
+from pathlib import Path
+from uuid import uuid4
+
+import state_store
+from failure_backoff import now_utc
+from playlist_config import configured_playlist_id, load_playlists
+from runtime_paths import MEDIA_DIR
+from snapshot_requests import snapshot_request_file
+
+
+def staged_lossless_reviews(
+    config_file: Path, *, track_id: str | None = None, enabled_only: bool = False,
+) -> Iterator[tuple[str, Path, Path]]:
+    root = state_store.STATE_DIR.parent / "lossless-upgrades"
+    if not root.is_dir() or root.is_symlink():
+        return
+    if track_id is not None and not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+        return
+
+    reviews = {}
+    folders = [root / track_id] if track_id is not None else root.iterdir()
+    for folder in folders:
+        identifier = folder.name
+        if not re.fullmatch(r"[A-Za-z0-9]{22}", identifier) or folder.is_symlink():
+            continue
+        record_path = folder / "retry.json"
+        candidate = folder / "candidate.flac"
+        if record_path.is_symlink() or candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            record = state_store._read_json(record_path)
+        except ValueError:
+            continue
+        if (isinstance(record, dict) and record.get("status") == "staged"
+                and record.get("spotify_track_id") == identifier
+                and record.get("candidate") == candidate.name):
+            reviews[identifier] = (record.get("current_path"), candidate)
+
+    if not reviews:
+        return
+    for playlist in load_playlists(config_file):
+        if enabled_only and not playlist.get("enabled", True):
+            continue
+        saved = state_store.load_playlist_state(configured_playlist_id(playlist)) or {}
+        for track in saved.get("resolved", []):
+            identifier, current = track.get("spotify_track_id"), track.get("path")
+            if not isinstance(identifier, str) or not isinstance(current, str) or not current:
+                continue
+            review = reviews.get(identifier)
+            if review and review[0] == current:
+                yield identifier, Path(os.path.normpath(MEDIA_DIR / current)), review[1]
+                del reviews[identifier]
+                if not reviews:
+                    return
+
+
+def upgrade_approval_path(track_id: str) -> Path | None:
+    if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+        return None
+    marker = snapshot_request_file()
+    if marker is not None:
+        return marker.parent / f"approve-upgrade-{track_id}.json"
+    return None
+
+
+def approve_lossless_upgrade(config_file: Path, track_id: str) -> bool:
+    from replacement_apply import audio_digest
+
+    request = upgrade_approval_path(track_id)
+    if request is None:
+        raise OSError("The monitor request directory is unavailable.")
+    with (request.parent / ".upgrade-approvals.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        review = next(staged_lossless_reviews(config_file, track_id=track_id, enabled_only=True), None)
+        if review is None:
+            return False
+        _, original, candidate = review
+        if request.is_file():
+            return True
+        state_store._write_json(request, {
+            "track_id": track_id,
+            "original_path": str(original),
+            "approved_sha256": audio_digest(candidate),
+            "approval_id": uuid4().hex,
+            "approved_at": now_utc().isoformat(),
+        })
+        return True

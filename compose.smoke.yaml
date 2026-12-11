@@ -1,0 +1,14 @@
+name: beetlist-smoke
+services:
+  smoke:
+    build:
+      context: .
+      target: smoke
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /smoke:mode=0700,uid=1000,gid=1000
+    environment:
+      TMPDIR: /smoke
+      BEETLIST_SMOKE_ROOT: /smoke
+      BEETLIST_DOWNLOADER_EXECUTABLE: /usr/local/bin/beetlist-fixture-downloader

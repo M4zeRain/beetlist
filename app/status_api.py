@@ -1,0 +1,701 @@
+"""Serve the local BeetList dashboard and playlist status API."""
+
+import argparse
+import json
+import math
+import os
+import re
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, quote
+from wsgiref.simple_server import make_server
+
+from yaml import YAMLError
+
+from failure_backoff import now_utc, parse_iso
+from fallback_reviews import list_reviews
+from playlist_artwork import live_spotify_artwork
+from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
+from playlist_config import (
+    is_settings_database,
+    CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_playlists, next_playlist_check,
+    playlist_library_only, playlist_poll_interval,
+)
+from runtime_paths import MEDIA_DIR
+from snapshot_requests import full_refresh_request_file, snapshot_request_file
+from state_store import (
+    _read_json, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
+    load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
+    load_spotify_request_usage, load_track_file_report,
+)
+from track_replacements import (
+    is_reported_copy, replacement_queue, replacement_status, reported_library_copies,
+)
+from upgrade_review import staged_lossless_reviews, upgrade_approval_path
+
+
+FAVICON = Path(__file__).with_name("favicon.svg").read_bytes()
+
+
+def public_run(status: dict | None) -> dict | None:
+    if status is None:
+        return None
+
+    run = {key: status.get(key) for key in (
+        "status", "started_at", "finished_at", "dry_run", "library_only", "resolved", "missing",
+    )}
+    operation = status.get("operation")
+    if operation in ("missing_downloads", "spotify_reconciliation", "library_reconciliation", "playlist_sync"):
+        run["operation"] = operation
+    error = status.get("error")
+    run["error"] = {key: error[key] for key in ("type", "http_status") if key in error} if error else None
+
+    download = status.get("download")
+    run["download"] = None
+    if download:
+        track = {key: download.get(key) for key in ("spotify_track_id", "title", "artists", "index", "count")}
+        phase = download.get("phase")
+        if phase in ("waiting", "receiving", "verifying", "importing"):
+            track["phase"] = phase
+        provider = download.get("provider")
+        if isinstance(provider, str) and provider.strip():
+            track["provider"] = provider.strip()
+        progress = download.get("progress")
+        track["progress"] = {key: progress.get(key) for key in (
+            "bytes_downloaded", "total_bytes", "bytes_per_second",
+        )} if progress else None
+        run["download"] = track
+    return run
+
+
+def optional_playlist_state(playlist_id: str) -> dict:
+    try:
+        state = load_playlist_state(playlist_id)
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def saved_result(state: dict) -> dict[str, int] | None:
+    resolved, missing = state.get("resolved"), state.get("missing")
+    if not isinstance(resolved, list) or not isinstance(missing, list):
+        return None
+    return {"resolved": len(resolved), "missing": len(missing)}
+
+
+def spotify_check_schedule(
+    playlist_id: str, interval: int, checked_at: object, pause_until: float, *, group_pending: bool,
+    outcome: object = None, full_group_pending: bool = False, enabled: bool = True,
+) -> dict:
+    marker = snapshot_request_file(playlist_id)
+    full_marker = full_refresh_request_file(playlist_id)
+    full_queued = enabled and (full_group_pending or (full_marker is not None and full_marker.is_file()))
+    queued = enabled and (full_queued or (marker is not None and marker.is_file()) or bool(interval and group_pending))
+    last_checked = -math.inf
+    if type(checked_at) in (float, int) and math.isfinite(checked_at):
+        last_checked = min(checked_at, now_utc().timestamp())
+    next_check = next_playlist_check(last_checked, interval, manual=queued) if enabled else None
+    result = {
+        "interval_seconds": interval, "queued": queued,
+        "last_attempt_at": epoch_timestamp(last_checked),
+        "next_at": epoch_timestamp(max(next_check, pause_until)) if next_check is not None else None,
+    }
+    if full_queued:
+        result["full_refresh_queued"] = True
+    if isinstance(outcome, dict):
+        attempted_at = outcome.get("at")
+        name = outcome.get("outcome")
+        if (type(attempted_at) in (float, int) and attempted_at >= last_checked
+                and name in ("succeeded", "failed", "rate_limited")):
+            timestamp = epoch_timestamp(attempted_at)
+            if timestamp:
+                result.update(last_attempt_at=timestamp, last_outcome=name)
+    return result
+
+
+def epoch_timestamp(timestamp: float) -> str | None:
+    if math.isfinite(timestamp):
+        try:
+            return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            pass
+    return None
+
+
+def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
+    quality, _ = lossy_inventory()
+    try:
+        checked = load_playlist_checks()
+    except (OSError, ValueError):
+        checked = {}
+    try:
+        default_interval = load_playlist_poll_default() or DEFAULT_POLL_INTERVAL
+    except (OSError, ValueError):
+        default_interval = DEFAULT_POLL_INTERVAL
+    try:
+        outcomes = load_spotify_check_outcomes()
+    except (OSError, ValueError):
+        outcomes = {}
+    pause_until = parse_iso(backoff["retry_until"]).timestamp() if backoff else -math.inf
+    group = snapshot_request_file()
+    group_pending = group is not None and group.is_file()
+    full_group = full_refresh_request_file()
+    full_group_pending = full_group is not None and full_group.is_file()
+    reports = reported_library_copies()
+    entries = []
+    for playlist in load_playlists(config_file):
+        playlist_id = configured_playlist_id(playlist)
+        if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
+            raise ValueError("Invalid configured playlist ID")
+        enabled = playlist.get("enabled", True)
+        state = optional_playlist_state(playlist_id)
+        artwork = live_spotify_artwork(state.get("spotify_artwork"), now_utc())
+        local_cover, cover_from_spotify = cover_details(playlist_id, playlist.get("m3u_name"))
+        total = state.get("spotify_track_total")
+        if type(total) is not int or total < 0:
+            cached = state.get("tracks")
+            total = len(cached) if isinstance(cached, list) else None
+        estimate = 1 + max(1, math.ceil(total / SPOTIFY_PLAYLIST_PAGE_SIZE)) if total is not None else None
+        alias = playlist["name"]
+        title = state.get("name") or playlist.get("display_name")
+        latest_run = public_run(load_run_status(playlist_id))
+        has_run_counts = (
+            latest_run is not None and latest_run["resolved"] is not None and latest_run["missing"] is not None
+        )
+        lossy = playlist_lossy_tracks(state, quality)
+        resolved = state.get("resolved")
+        incorrect = None
+        if isinstance(resolved, list):
+            incorrect = sum(isinstance(track, dict) and is_reported_copy(track, reports) for track in resolved)
+        saved_counts = saved_result(state)
+        track_counts = None
+        if incorrect and saved_counts is not None:
+            track_counts = {**saved_counts, "resolved": saved_counts["resolved"] - incorrect, "incorrect": incorrect}
+        entries.append({
+            "playlist_id": playlist_id,
+            "source_name": "Spotify",
+            "source_url": "https://open.spotify.com/playlist/" + quote(playlist_id, safe=""),
+            "name": alias,
+            "local_cover": local_cover_status(playlist_id, playlist.get("m3u_name"), local_cover is not None),
+            "display_name": title if isinstance(title, str) and title.strip() else alias,
+            "library_only": playlist_library_only(playlist),
+            "enabled": enabled,
+            "poll_interval_seconds": playlist_poll_interval(playlist),
+            "spotify_check": spotify_check_schedule(
+                playlist_id, playlist_poll_interval(playlist, default_interval),
+                checked.get(playlist_id), pause_until, group_pending=group_pending,
+                outcome=outcomes.get(playlist_id), full_group_pending=full_group_pending, enabled=enabled,
+            ),
+            "full_refresh_request_estimate": estimate if enabled else None,
+            "lossy_tracks": len(lossy) if lossy is not None else None,
+            "incorrect_tracks": incorrect,
+            "track_counts": track_counts,
+            "latest_run": latest_run,
+            "saved_result": None if has_run_counts else saved_counts,
+            **({"cover_url": artwork} if artwork else {}),
+            **({"cover_sidecar_url": f"/api/playlists/{playlist_id}/cover?v={local_cover}",
+                "cover_sidecar_from_spotify": cover_from_spotify}
+               if local_cover is not None else {}),
+        })
+    return {
+        "playlists": entries,
+        "lossy_tracks": len(quality) if quality is not None else None,
+        "spotify_default_interval_seconds": default_interval,
+        "spotify_schedule_editable": is_settings_database(config_file),
+    }
+
+
+def lossy_inventory() -> tuple[dict[str, dict] | None, str | None]:
+    try:
+        report = load_audio_quality_report()
+    except (OSError, ValueError):
+        return None, None
+    tracks = report.get("tracks") if isinstance(report, dict) else None
+    if not isinstance(tracks, list):
+        return None, None
+
+    inventory = {}
+    for track in tracks:
+        path = track.get("path") if isinstance(track, dict) else None
+        if not isinstance(path, str) or not path:
+            continue
+        key = os.path.normpath(MEDIA_DIR / path)
+        inventory[key] = {
+            "title": track.get("title") or Path(path).stem,
+            "artist": track.get("artist") or "",
+            "format": track.get("format") or "",
+            "bit_depth": positive_int(track.get("bit_depth")),
+            "sample_rate_hz": positive_int(track.get("sample_rate_hz")),
+        }
+    return inventory, public_timestamp(report.get("generated_at"))
+
+
+def positive_int(value: object) -> int | None:
+    return value if type(value) is int and value > 0 else None
+
+
+def playlist_lossy_tracks(state: dict, inventory: dict[str, dict] | None) -> list[dict] | None:
+    resolved = state.get("resolved")
+    if inventory is None or not isinstance(resolved, list):
+        return None
+
+    matches = {}
+    for track in resolved:
+        path = track.get("path") if isinstance(track, dict) else None
+        if isinstance(path, str) and path:
+            key = os.path.normpath(MEDIA_DIR / path)
+            if key in inventory:
+                matches[key] = inventory[key]
+    return list(matches.values())
+
+
+def review_queue_response(config_file: Path) -> tuple[int, dict]:
+    try:
+        tracks = []
+        for review in list_reviews(config_file):
+            if review["decision"] is not None:
+                continue
+            track_id = review["track_id"]
+            url = f"/api/tracks/{track_id}/fallback-review"
+            tracks.append({
+                "id": f"fallback:{track_id}", "track_id": track_id, "kind": "fallback",
+                "title": review["title"], "artists": review["artists"], "playlists": review["playlists"],
+                "download_url": url, "approve_url": url if review["can_approve"] else None,
+                "approval": {"decision": "approve"},
+            })
+
+        queue = replacement_queue()
+        staged = {}
+        for path in queue.glob("replacement-*.json") if queue is not None else ():
+            copy_id = path.stem.removeprefix("replacement-")
+            if path.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", copy_id):
+                continue
+            job = _read_json(path) or {}
+            track_id = job.get("track_id")
+            if job.get("status") == "staged" and isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+                staged.setdefault(track_id, {})[copy_id] = job
+        for track_id, jobs in staged.items():
+            for copy in replacement_status(config_file, track_id, None) or []:
+                copy_id = copy["copy_id"]
+                job = jobs.get(copy_id)
+                if job is None or not copy["review_available"]:
+                    continue
+                url = f"/api/tracks/{track_id}/replacement"
+                tracks.append({
+                    "id": f"replacement:{track_id}:{copy_id}", "track_id": track_id, "kind": "replacement",
+                    "title": job.get("title") or Path(copy["file"]).stem, "artists": job.get("artists") or [],
+                    "playlists": copy["playlists"], "file": copy["file"], "duration_warning": copy["duration_warning"],
+                    "download_url": f"{url}/{copy_id}/review", "approve_url": url,
+                    "approval": {"action": "approve", "copy_id": copy_id},
+                })
+
+        inventory, _ = lossy_inventory()
+        eligible_upgrades = {track_id for track_id, _, _ in staged_lossless_reviews(config_file, enabled_only=True)}
+        for track_id, original, _ in staged_lossless_reviews(config_file):
+            approval = upgrade_approval_path(track_id)
+            if approval is not None and approval.is_file():
+                continue
+            playable = (inventory or {}).get(str(original), {})
+            url = f"/api/tracks/{track_id}"
+            tracks.append({
+                "id": f"upgrade:{track_id}", "track_id": track_id, "kind": "upgrade",
+                "title": playable.get("title") or original.stem,
+                "artists": [playable["artist"]] if playable.get("artist") else [],
+                "download_url": f"{url}/upgrade-review",
+                "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
+            })
+        return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return 503, {"error": "Pending reviews are unavailable."}
+
+
+def lossy_tracks_response(config_file: Path, playlist_id: str | None = None, *, include_reviews: bool = False) -> tuple[int, dict]:
+    inventory, generated_at = lossy_inventory()
+    try:
+        if include_reviews and inventory:
+            for track_id, original, _ in staged_lossless_reviews(config_file):
+                key = str(original)
+                if key in inventory:
+                    row = inventory[key]
+                    row["upgrade_review_url"] = f"/api/tracks/{track_id}/upgrade-review"
+                    approval_path = upgrade_approval_path(track_id)
+                    if approval_path is not None:
+                        approval = _read_json(approval_path) or {}
+                        if approval.get("apply_retry_at"):
+                            row["upgrade_status"] = "apply_wait"
+                        elif approval:
+                            row["upgrade_status"] = "approved"
+                        else:
+                            row["upgrade_approve_url"] = f"/api/tracks/{track_id}/upgrade-approval"
+        if playlist_id is None:
+            return 200, {"generated_at": generated_at, "tracks": list((inventory or {}).values())}
+        playlists = load_playlists(config_file)
+        if not any(configured_playlist_id(playlist) == playlist_id for playlist in playlists):
+            return 404, {"error": "Playlist not found"}
+        tracks = playlist_lossy_tracks(optional_playlist_state(playlist_id), inventory)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
+        return 503, {"error": "Playlist status is unavailable"}
+
+    if tracks is None:
+        return 404, {"error": "No saved lossy-track list"}
+    return 200, {"generated_at": generated_at, "tracks": tracks}
+
+
+def playlist_cover_response(config_file: Path, playlist_id: str) -> tuple[int, bytes | dict]:
+    try:
+        for playlist in load_playlists(config_file):
+            if configured_playlist_id(playlist) == playlist_id:
+                artwork = read_playlist_cover(playlist.get("m3u_name"))
+                if artwork is not None:
+                    return 200, artwork
+                break
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return 503, {"error": "Playlist cover is unavailable"}
+    return 404, {"error": "No saved playlist cover"}
+
+
+def status_response(config_file: Path) -> tuple[int, dict]:
+    try:
+        backoff = public_spotify_backoff()
+        payload = playlist_status(config_file, backoff)
+        if backoff:
+            payload["spotify_backoff"] = backoff
+        usage = optional_spotify_request_usage()
+        if usage is not None:
+            started_at = epoch_timestamp(usage["started_at"])
+            if started_at:
+                payload["spotify_request_usage"] = {"count": usage["count"], "started_at": started_at}
+            counts = usage.get("by_playlist")
+            if counts is not None:
+                tracking_since = epoch_timestamp(usage["playlist_tracking_started_at"])
+                if tracking_since:
+                    for playlist in payload["playlists"]:
+                        playlist["spotify_request_usage"] = {
+                            "count": counts.get(playlist["playlist_id"], 0),
+                            "started_at": tracking_since,
+                        }
+        return 200, payload
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
+        return 503, {"error": "Playlist status is unavailable"}
+
+
+def public_timestamp(value: object) -> str | None:
+    if isinstance(value, str):
+        try:
+            timestamp = parse_iso(value)
+            if timestamp.utcoffset() is not None:
+                return timestamp.isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def optional_spotify_request_usage() -> dict | None:
+    try:
+        return load_spotify_request_usage(int(now_utc().timestamp()))
+    except (OSError, ValueError):
+        return None
+
+
+def public_spotify_request_usage() -> dict | None:
+    usage = optional_spotify_request_usage()
+    if usage is None:
+        return None
+    started_at = epoch_timestamp(usage["started_at"])
+    return {"count": usage["count"], "started_at": started_at} if started_at else None
+
+
+def public_spotify_backoff() -> dict | None:
+    try:
+        record = load_spotify_backoff()
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    deadline = public_timestamp(record.get("retry_until"))
+    if not deadline or parse_iso(deadline) <= now_utc():
+        return None
+    reason = record.get("reason")
+    if not isinstance(reason, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", reason):
+        reason = "unspecified"
+    return {"retry_until": deadline, "reason": reason}
+
+
+def public_retry(failure: object) -> dict | None:
+    if not isinstance(failure, dict):
+        return None
+    attempts = failure.get("count")
+    if type(attempts) is not int or attempts < 1:
+        return None
+    return {
+        "failed_attempts": attempts,
+        "last_attempt": public_timestamp(failure.get("last_attempt")),
+        "next_retry_after": public_timestamp(failure.get("next_retry_after")),
+    }
+
+
+def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
+    try:
+        playlists = load_playlists(config_file)
+        playlist = next((entry for entry in playlists if configured_playlist_id(entry) == playlist_id), None)
+        if playlist is None:
+            return 404, {"error": "Playlist not found"}
+        library_only = playlist_library_only(playlist)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
+        return 503, {"error": "Playlist status is unavailable"}
+
+    state = optional_playlist_state(playlist_id)
+    missing = state.get("missing")
+    failures = state.get("failures")
+    if not isinstance(failures, dict):
+        failures = {}
+    if not isinstance(missing, list):
+        return 404, {"error": "No saved missing-track list"}
+
+    tracks = []
+    for track in missing:
+        if not isinstance(track, dict) or not isinstance(track.get("title"), str):
+            continue
+        artists = track.get("artists")
+        album = track.get("album")
+        track_id = track.get("spotify_track_id")
+        failure = failures.get(track_id) if isinstance(track_id, str) else None
+        tracks.append({
+            "title": track["title"],
+            "artists": [artist for artist in artists if isinstance(artist, str)] if isinstance(artists, list) else [],
+            "album": album if isinstance(album, str) else None,
+            "retry": public_retry(failure),
+        })
+    result = {"library_only": library_only, "tracks": tracks}
+    if not playlist.get("enabled", True):
+        result["disabled"] = True
+    return 200, result
+
+
+TRACK_PAGE_SIZES = {"10", "20", "50", "100"}
+
+
+def track_text(track: dict) -> tuple[str, tuple[str, ...], str]:
+    artists = track.get("artists")
+    return (
+        track["title"],
+        tuple(artist for artist in artists if isinstance(artist, str)) if isinstance(artists, list) else (),
+        track["album"] if isinstance(track.get("album"), str) else "",
+    )
+
+
+def track_identity(track: dict) -> str | tuple[str, tuple[str, ...], str]:
+    identifier = track.get("spotify_track_id")
+    return identifier if isinstance(identifier, str) and identifier else track_text(track)
+
+
+def saved_track_rows(state: dict, reports: dict[str, set[str]], file_report: dict) -> list[dict] | None:
+    def valid_tracks(values):
+        return [track for track in values if isinstance(track, dict) and isinstance(track.get("title"), str)]
+
+    saved = state.get("tracks")
+    resolved = state.get("resolved")
+    missing = state.get("missing")
+    outcomes = {}
+    files = {}
+    fallback = []
+    for label, entries in (("resolved", resolved), ("missing", missing)):
+        if not isinstance(entries, list):
+            continue
+        tracks = valid_tracks(entries)
+        fallback.extend(tracks)
+        outcomes.update(
+            (track_identity(track), "incorrect" if label == "resolved" and is_reported_copy(track, reports) else label)
+            for track in tracks
+        )
+        if label == "resolved":
+            for track in tracks:
+                path = track.get("path")
+                details = file_report.get(path) if isinstance(path, str) else None
+                if isinstance(details, dict) and isinstance(details.get("format"), str):
+                    lyrics = details.get("lyrics")
+                    if isinstance(lyrics, list):
+                        file = {"format": details["format"], "lyrics": [ext for ext in ("lrc", "txt") if ext in lyrics]}
+                        copies = files.setdefault(track_identity(track), [])
+                        if file not in copies:
+                            copies.append(file)
+
+    if not any(isinstance(entries, list) for entries in (saved, resolved, missing)):
+        return None
+
+    tracks = valid_tracks(saved) if isinstance(saved, list) else fallback
+    rows = []
+    for track in tracks:
+        title, artists, album = track_text(track)
+        key = track_identity(track)
+        rows.append({
+            "track_id": key if isinstance(key, str) else None,
+            "title": title,
+            "artists": list(artists),
+            "album": album,
+            "status": outcomes.get(key, "unknown"),
+            "files": files.get(key, []),
+        })
+    return rows
+
+
+def search_text(text: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKD", text.casefold())
+                   if not unicodedata.combining(char))
+
+
+def tracks_response(
+    config_file: Path, playlist_id: str | None = None, query: str = "", offset: str = "0", limit: str = "50",
+    status: str = "",
+) -> tuple[int, dict]:
+    if (len(query) > 160 or not re.fullmatch(r"[0-9]{1,9}", offset)
+            or limit not in TRACK_PAGE_SIZES or status not in ("", "incorrect")):
+        return 400, {"error": "Invalid track search"}
+    start, page_size = int(offset), int(limit)
+    terms = search_text(query).split()
+    try:
+        playlists = [(configured_playlist_id(playlist), playlist["name"]) for playlist in load_playlists(config_file)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
+        return 503, {"error": "Playlist status is unavailable"}
+    if playlist_id is not None:
+        playlists = [(identifier, name) for identifier, name in playlists if identifier == playlist_id]
+        if not playlists:
+            return 404, {"error": "Playlist not found"}
+
+    results = []
+    by_id = {}
+    matching_ids = set()
+    reports = reported_library_copies()
+    try:
+        file_report = load_track_file_report()
+    except (OSError, ValueError):
+        file_report = {}
+    available = False
+    for identifier, name in playlists:
+        if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
+            return 503, {"error": "Playlist status is unavailable"}
+        state = optional_playlist_state(identifier)
+        tracks = saved_track_rows(state, reports, file_report)
+        if tracks is None:
+            continue
+        available = True
+        title = state.get("name")
+        playlist_name = title if isinstance(title, str) and title.strip() else name
+        for position, row in enumerate(tracks, 1):
+            searchable = search_text(" ".join((row["title"], *row["artists"], row["album"])))
+            matched = all(term in searchable for term in terms)
+            if playlist_id is not None:
+                if matched and (not status or row["status"] == status):
+                    results.append({**row, "position": position})
+                continue
+
+            key = row["track_id"] or (identifier, position)
+            if matched:
+                matching_ids.add(key)
+            match = by_id.get(key)
+            if match is None:
+                match = {**row, "files": [], "playlists": []}
+                by_id[key] = match
+            elif row["status"] == "incorrect":
+                match["status"] = "incorrect"
+            elif match["status"] not in (row["status"], "incorrect"):
+                match["status"] = "mixed"
+            match["files"].extend(file for file in row["files"] if file not in match["files"])
+            if row["status"] == "incorrect":
+                reported_in = match.setdefault("reported_in", [])
+                if identifier not in reported_in:
+                    reported_in.append(identifier)
+            if not any(entry["id"] == identifier for entry in match["playlists"]):
+                match["playlists"].append({"id": identifier, "name": playlist_name})
+
+    if playlist_id is None:
+        results = [row for key, row in by_id.items() if key in matching_ids and (not status or row["status"] == status)]
+        results.sort(key=lambda row: (search_text(row["title"]), search_text(" ".join(row["artists"]))))
+    return 200, {
+        "available": available,
+        "tracks": results[start:start + page_size],
+        "total": len(results),
+        "page_size": page_size,
+    }
+
+
+def orphan_response() -> tuple[int, dict]:
+    try:
+        report = load_orphan_report()
+    except (OSError, ValueError):
+        return 503, {"error": "Orphan report is unavailable"}
+    if report is None:
+        return 200, {"generated_at": None, "tracks": []}
+    return 200, report
+
+
+def create_app(config_file: Path):
+    dashboard = Path(__file__).with_name("status.html").read_bytes()
+    routes = {"/", "/favicon.svg", "/api/status", "/api/orphans", "/api/lossy", "/api/tracks"}
+
+    def application(environ, start_response):
+        method = environ["REQUEST_METHOD"]
+        route = environ["PATH_INFO"]
+        playlist_route = re.fullmatch(r"/api/playlists/([A-Za-z0-9_-]+)/(missing|lossy|tracks|cover)", route)
+        headers = [("Cache-Control", "no-store")]
+        content_type = "application/json"
+
+        if route not in routes and not playlist_route:
+            status, data = "404 Not Found", {"error": "Not found"}
+        elif method not in {"GET", "HEAD"}:
+            status, data = "405 Method Not Allowed", {"error": "Method not allowed"}
+            headers.append(("Allow", "GET, HEAD"))
+        elif route == "/":
+            status, data = "200 OK", dashboard
+            content_type = "text/html; charset=utf-8"
+        elif route == "/favicon.svg":
+            status, data = "200 OK", FAVICON
+            content_type = "image/svg+xml"
+        elif route == "/api/orphans":
+            code, data = orphan_response()
+            status = "200 OK" if code == 200 else "503 Service Unavailable"
+        elif route == "/api/lossy":
+            _, data = lossy_tracks_response(config_file)
+            status = "200 OK"
+        elif route == "/api/tracks" or (playlist_route and playlist_route[2] == "tracks"):
+            args = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+            playlist_id = playlist_route[1] if playlist_route else None
+            code, data = tracks_response(
+                config_file, playlist_id, args.get("q", [""])[0], args.get("offset", ["0"])[0], args.get("limit", ["50"])[0],
+                args.get("status", [""])[0],
+            )
+            status = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 503: "503 Service Unavailable"}[code]
+        elif playlist_route and playlist_route[2] == "cover":
+            code, data = playlist_cover_response(config_file, playlist_route[1])
+            status = {200: "200 OK", 404: "404 Not Found", 503: "503 Service Unavailable"}[code]
+            if code == 200:
+                content_type = "image/jpeg"
+        elif playlist_route:
+            playlist_id, kind = playlist_route.groups()
+            reader = missing_tracks_response if kind == "missing" else lossy_tracks_response
+            code, data = reader(config_file, playlist_id)
+            status = {200: "200 OK", 404: "404 Not Found", 503: "503 Service Unavailable"}[code]
+        else:
+            code, data = status_response(config_file)
+            status = "200 OK" if code == 200 else "503 Service Unavailable"
+
+        body = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
+        headers.extend([("Content-Type", content_type), ("Content-Length", str(len(body)))])
+        start_response(status, headers)
+        return [] if method == "HEAD" else [body]
+
+    return application
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=CONFIG_FILE)
+    parser.add_argument("--port", type=int, default=8766)
+    args = parser.parse_args()
+    with make_server("127.0.0.1", args.port, create_app(args.config)) as server:
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

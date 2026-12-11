@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Run the Mornye CLI as a BeetList single-track downloader."""
+
+import argparse
+import json
+import os
+import re
+import selectors
+import subprocess
+import sys
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
+
+from mornye_bundles import configured_providers
+from provider_outcomes import OUTCOMES_FILENAME, validated_outcomes
+
+
+PROGRESS_FILENAME = ".download-progress.json"
+TRACK_URL = re.compile(r"https://open\.spotify\.com/track/([A-Za-z0-9]{22})")
+
+
+def reported_tracks(stdout: str, track_id: str) -> list[dict]:
+    try:
+        report = json.loads(stdout)
+    except ValueError as error:
+        raise RuntimeError("Mornye did not return valid JSON") from error
+
+    if not isinstance(report, dict) or type(report.get("schema_version")) is not int:
+        raise RuntimeError("Invalid Mornye report schema")
+    if report["schema_version"] != 1:
+        raise RuntimeError("Unsupported Mornye report schema")
+
+    tracks = report.get("tracks")
+    if not isinstance(tracks, list) or not tracks or not all(isinstance(row, dict) for row in tracks):
+        raise RuntimeError("Invalid Mornye track results")
+    if any(row.get("id") != track_id for row in tracks):
+        raise RuntimeError("Mornye reported a different Spotify track")
+
+    return tracks
+
+
+def save_provider_outcomes(tracks: list[dict], providers: list[str], output_dir: Path) -> None:
+    rows = []
+    for track in tracks:
+        provider, status = track.get("provider"), track.get("status")
+        if provider not in providers or status not in ("failed", "downloaded", "skipped"):
+            continue
+        row = {"provider": provider, "outcome": status}
+        error = track.get("error")
+        if status == "failed" and isinstance(error, str):
+            detail = error.casefold()
+            http = re.search(r"\bhttp(?:\s+status)?\s+([45]\d{2})\b", detail)
+            if http:
+                row.update(outcome="http_error", http_status=int(http[1]))
+            elif "verification" in detail or "turnstile" in detail:
+                row["outcome"] = "verification_failed"
+            elif "not found" in detail or "not_found" in detail:
+                row["outcome"] = "not_found"
+            elif "not available" in detail or "unavailable" in detail:
+                row["outcome"] = "unavailable"
+        rows.append(row)
+    if outcomes := validated_outcomes(rows):
+        try:
+            (output_dir / OUTCOMES_FILENAME).write_text(json.dumps(outcomes), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def reported_audio(tracks: list[dict], staging: Path, providers: list[str]) -> Path:
+    downloaded = [row for row in tracks if row.get("status") == "downloaded"]
+    if not downloaded:
+        for row in reversed(tracks):
+            detail = row.get("error")
+            if isinstance(detail, str) and detail.strip():
+                summary = " ".join(detail.split())[:300]
+                raise RuntimeError(f"Mornye did not report a new download: {summary}")
+        raise RuntimeError("Mornye did not report a new download")
+
+    if len(downloaded) != 1 or any(row.get("status") not in ("failed", "downloaded") for row in tracks):
+        raise RuntimeError("Mornye reported ambiguous download results")
+    if any(row.get("provider") not in providers for row in tracks):
+        raise RuntimeError("Mornye reported an unexpected provider")
+    [track] = downloaded
+
+    filename = track.get("file_path")
+    if not isinstance(filename, str) or not filename:
+        raise RuntimeError("Mornye did not report an audio path")
+    path = staging / filename
+    audio = path.resolve()
+    if not audio.is_relative_to(staging) or path.is_symlink():
+        raise RuntimeError("Mornye reported an audio path outside its staging files")
+    if audio.suffix.lower() != ".flac" or not audio.is_file() or audio.stat().st_size == 0:
+        raise RuntimeError("Mornye did not produce a non-empty FLAC")
+    return audio
+
+
+
+SIZE = r"(\d{1,9}(?:\.\d{1,4})?)\s*(B|KB|MB|GB|KiB|MiB|GiB)"
+TRANSFER = re.compile(r"⬇.*?·\s*\d+%\s*·\s*" + SIZE + r"\s*/\s*" + SIZE)
+UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3,
+         "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
+
+
+def run_with_progress(command: list[str], progress_file: Path) -> subprocess.CompletedProcess:
+    started = time.monotonic()
+    deadline = started + 480
+    last_sample = (started, 0)
+    pending = b""
+
+    def report(line: bytes) -> None:
+        nonlocal last_sample
+        message = line.decode("utf-8", errors="replace")
+        sys.stderr.write(message)
+        sys.stderr.flush()
+        sample = TRANSFER.search(message)
+        if "Download starting:" in message:
+            last_sample = (time.monotonic(), 0)
+        if not sample:
+            return
+
+        amount, unit, total, total_unit = sample.groups()
+        downloaded = int(float(amount) * UNITS[unit])
+        total_bytes = int(float(total) * UNITS[total_unit])
+        if not 0 <= downloaded <= total_bytes or total_bytes == 0:
+            return
+
+        now = time.monotonic()
+        previous_time, previous_bytes = last_sample
+        elapsed = now - previous_time
+        speed = None
+        if elapsed >= 0.1 and downloaded >= previous_bytes:
+            speed = int((downloaded - previous_bytes) / elapsed)
+        last_sample = (now, downloaded)
+        progress = {"bytes_downloaded": downloaded, "total_bytes": total_bytes, "bytes_per_second": speed}
+        try:
+            pending_file = progress_file.with_suffix(".tmp")
+            pending_file.write_text(json.dumps(progress), encoding="utf-8")
+            pending_file.replace(progress_file)
+        except OSError:
+            # Progress is optional. The download result is still validated.
+            pass
+
+    with TemporaryFile() as stdout, subprocess.Popen(command, stdout=stdout, stderr=subprocess.PIPE) as process:
+        assert process.stderr is not None
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stderr, selectors.EVENT_READ)
+            try:
+                while selector.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise subprocess.TimeoutExpired(command, 480)
+                    chunk = os.read(process.stderr.fileno(), 65536)
+                    if not chunk:
+                        selector.unregister(process.stderr)
+                        break
+                    lines = (pending + chunk).splitlines(keepends=True)
+                    pending = b""
+                    if lines and not lines[-1].endswith((b"\r", b"\n")):
+                        pending = lines.pop()
+                    for line in lines:
+                        report(line)
+                if pending:
+                    report(pending)
+                code = process.wait(timeout=max(0, deadline - time.monotonic()))
+            except BaseException:
+                process.kill()
+                raise
+        stdout.seek(0)
+        return subprocess.CompletedProcess(command, code, stdout.read().decode("utf-8"))
+
+
+def download(url: str, output_dir: Path, *, progress: bool = False) -> None:
+    match = TRACK_URL.fullmatch(url)
+    if not match:
+        raise RuntimeError("Expected a single Spotify track URL")
+    output_dir = output_dir.resolve()
+    providers = configured_providers()
+
+    with TemporaryDirectory(prefix="mornye-", dir=output_dir) as directory:
+        staging = Path(directory)
+        command = [
+            os.environ.get("BEETLIST_MORNYE_EXECUTABLE") or "mornye",
+            url,
+            str(staging),
+            "--service", *providers,
+            "--quality", "LOSSLESS",
+            "--no-fallback",
+            "--json",
+        ]
+        if len(providers) > 1:
+            command.extend(("--timeout", "90"))
+        if progress:
+            result = run_with_progress(command, output_dir / PROGRESS_FILENAME)
+        else:
+            result = subprocess.run(command, stdout=subprocess.PIPE, text=True, encoding="utf-8", timeout=480)
+        try:
+            tracks = reported_tracks(result.stdout, match[1])
+            save_provider_outcomes(tracks, providers, output_dir)
+            audio = reported_audio(tracks, staging, providers)
+        except RuntimeError as error:
+            if result.returncode:
+                raise RuntimeError(f"Mornye exited with status {result.returncode}: {error}") from error
+            raise
+        if result.returncode:
+            raise RuntimeError(f"Mornye exited with status {result.returncode}")
+
+        for suffix in (".lrc", ".txt"):
+            sidecar = audio.with_suffix(suffix)
+            if not sidecar.is_symlink() and sidecar.is_file():
+                sidecar.rename(output_dir / sidecar.name)
+        audio.rename(output_dir / audio.name)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url")
+    parser.add_argument("output_dir", type=Path)
+    args = parser.parse_args()
+    try:
+        download(args.url, args.output_dir)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        message = f"Mornye download failed: {error}"
+        write_diagnostic(message)
+        parser.exit(1, f"{message}\n")
+
+
+def write_diagnostic(message: str) -> None:
+    diagnostic = os.environ.get("BEETLIST_DOWNLOAD_ERROR_FILE")
+    if diagnostic:
+        try:
+            Path(diagnostic).write_text(message, encoding="utf-8")
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    main()

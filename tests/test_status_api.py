@@ -1,0 +1,500 @@
+import importlib
+import json
+import sqlite3
+import sys
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+PLAYLIST_ID = "fixture-playlist"
+
+
+class StatusApiTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(TemporaryDirectory()))
+        stack.enter_context(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
+        self.api = importlib.import_module("status_api")
+        self.state = importlib.import_module("state_store")
+        stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state" / "playlists"))
+        self.config = root / "playlists.yaml"
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}]")
+
+    def get_playlist(self):
+        code, result = self.api.status_response(self.config)
+        self.assertEqual(code, 200)
+        return result["playlists"][0]
+
+    def test_audio_queue_reads_saved_waits_manual_markers_and_active_work(self):
+        queue = importlib.import_module("audio_queue")
+        replacements = importlib.import_module("track_replacements")
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
+                               "{name: Other, playlist_id: other, library_only: true}]")
+        missing = {"spotify_track_id": "missing", "title": "Missing song"}
+        original = Path("/private/incorrect.flac")
+        wrong = {"spotify_track_id": "A" * 22, "title": "Wrong song", "path": str(original)}
+        retry = "2099-01-01T00:00:00+00:00"
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "missing": [missing, missing], "resolved": [wrong],
+            "failures": {"missing": {"next_retry_after": retry, "last_error": "private provider output"}},
+        })
+        self.state.save_playlist_state("other", {"missing": [missing], "resolved": [wrong]})
+        directory = self.config.parent
+        request = directory / f"replacement-{replacements.library_copy_id(original)}.json"
+        request.write_text(json.dumps({"track_id": wrong["spotify_track_id"], "status": "staged", "review_file": "/private"}))
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(directory)}):
+            code, result = queue.audio_queue_response(self.config)
+            self.assertEqual(code, 200)
+            wait, paused, staged = result["tracks"]
+            self.assertEqual((wait["status"], wait["retry_at"]), ("retry_wait", retry))
+            self.assertEqual(paused["status"], "requires_sync")
+            self.assertEqual((staged["status"], staged["playlists"]), ("staged", ["Fixture", "Other"]))
+            self.assertNotIn("review_file", staged)
+            self.assertNotIn("last_error", wait)
+            self.assertIsNone(result["upgrades_checked_at"])
+            (directory / f"download-{PLAYLIST_ID}").touch()
+            with self.state.reconciliation_lock(), self.state.active_audio("missing", missing):
+                response = queue.audio_queue_response(self.config)[1]
+                self.assertEqual(response["active"]["title"], "Missing song")
+                self.assertEqual(response["tracks"][0]["status"], "queued")
+            self.assertIsNone(queue.audio_queue_response(self.config)[1]["active"])
+
+    def test_track_browser_keeps_playlist_order_duplicates_and_saved_outcomes(self):
+        missing = {"spotify_track_id": "missing", "title": "Missing song"}
+        resolved = {"spotify_track_id": "shared", "title": "Resolved song", "artists": ["Artist"]}
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "tracks": [missing, *[resolved] * 51],
+            "missing": [missing],
+            "resolved": [{**resolved, "path": "/private/media.flac"}],
+        })
+        code, first = self.api.tracks_response(self.config, PLAYLIST_ID)
+        self.assertEqual(code, 200)
+        self.assertEqual(first["total"], 52)
+        self.assertEqual(first["tracks"][0]["status"], "missing")
+        self.assertEqual(first["tracks"][1]["status"], "resolved")
+        self.assertNotIn("path", first["tracks"][1])
+        self.assertEqual(len(first["tracks"]), first["page_size"])
+        code, second = self.api.tracks_response(self.config, PLAYLIST_ID, offset="50")
+        self.assertEqual(code, 200)
+        self.assertEqual([row["position"] for row in second["tracks"]], [51, 52])
+        for limit in (10, 20, 50, 100):
+            code, page = self.api.tracks_response(self.config, PLAYLIST_ID, offset="10", limit=str(limit))
+            self.assertEqual(code, 200)
+            self.assertEqual(page["page_size"], limit)
+            self.assertEqual(len(page["tracks"]), min(limit, 42))
+            self.assertEqual(page["tracks"][0]["position"], 11)
+        self.assertEqual(self.api.tracks_response(self.config, limit="1000")[0], 400)
+
+    def test_track_search_matches_album_and_artist_and_groups_membership(self):
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
+                               "{name: Other, playlist_id: other, enabled: false}]")
+        song = {"spotify_track_id": "shared", "title": "A song", "artists": ["Björk"], "album": "Debut"}
+        self.state.save_playlist_state(PLAYLIST_ID, {"tracks": [song], "resolved": [song], "name": "First list"})
+        self.state.save_playlist_state("other", {"missing": [song]})
+        code, result = self.api.tracks_response(self.config, query="bjork DEBUT")
+        self.assertEqual(code, 200)
+        [row] = result["tracks"]
+        self.assertEqual(row["title"], "A song")
+        self.assertEqual(row["status"], "mixed")
+        self.assertEqual(row["playlists"], [{"id": PLAYLIST_ID, "name": "First list"}, {"id": "other", "name": "Other"}])
+        self.assertEqual(self.api.tracks_response(self.config, "other")[1]["tracks"][0]["status"], "missing")
+        self.assertEqual(self.api.tracks_response(self.config, query="unrelated")[1]["total"], 0)
+
+    def test_track_browser_reports_local_file_format_and_lyrics_sidecars(self):
+        track_files = importlib.import_module("track_files")
+        lyrics_sidecar = importlib.import_module("lyrics_sidecar")
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
+                               "{name: Other, playlist_id: other, enabled: false}]")
+        root = self.config.parent / "media"
+        root.mkdir()
+        flac = root / "Song.v2.flac"
+        for path in (flac, root / "Song.lrc", root / "Other copy.mp3"):
+            path.touch()
+        self.assertFalse(lyrics_sidecar.has_sidecar(flac))
+        lrc = lyrics_sidecar.write_sidecar(flac, {"syncedLyrics": "[00:01] Fixture"})
+        txt = lyrics_sidecar.write_sidecar(flac, {"plainLyrics": "Fixture"})
+        self.assertEqual((lrc, txt), (root / "Song.v2.lrc", root / "Song.v2.txt"))
+        song = {"spotify_track_id": "shared", "title": "Shared song"}
+        missing = {"spotify_track_id": "missing", "title": "Missing song"}
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "tracks": [song, missing], "resolved": [{**song, "path": str(flac)}], "missing": [missing],
+        })
+        self.state.save_playlist_state("other", {"resolved": [{**song, "path": "Other copy.mp3"}]})
+
+        before, _ = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual(before["files"], [])
+        with patch.object(track_files, "MEDIA_DIR", root):
+            track_files.publish_track_files(self.config)
+        first, second = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["lrc", "txt"]}])
+        self.assertEqual(second["files"], [])
+        [merged] = self.api.tracks_response(self.config, query="shared")[1]["tracks"]
+        self.assertEqual(merged["files"], [*first["files"], {"format": "MP3", "lyrics": []}])
+        self.assertNotIn(str(root), json.dumps(merged))
+
+        lrc.unlink()
+        with patch.object(track_files, "MEDIA_DIR", root):
+            track_files.publish_track_files(self.config)
+        first, _ = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["txt"]}])
+
+    def test_incorrect_reports_follow_the_current_track_and_copy(self):
+        from track_replacements import library_copy_id
+
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
+                               "{name: Other, playlist_id: other}]")
+        directory = self.config.parent
+        source = "A" * 22
+        original = Path("/media/a.flac")
+        song = {"spotify_track_id": source, "title": "Shared song", "path": str(original)}
+        different_id = {**song, "spotify_track_id": "B" * 22, "title": "Other recording"}
+        correct_copy = {**song, "path": "/media/b.flac"}
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "tracks": [song, different_id], "resolved": [song, different_id], "missing": [],
+        })
+        self.state.save_playlist_state("other", {"tracks": [correct_copy], "resolved": [correct_copy], "missing": []})
+        request = directory / f"replacement-{library_copy_id(original)}.json"
+
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(directory)}):
+            for status in ("queued", "staged", "failed"):
+                request.write_text(json.dumps({"track_id": source, "status": status}))
+                playlist = self.get_playlist()
+                self.assertEqual(playlist["incorrect_tracks"], 1)
+                self.assertEqual(playlist["track_counts"], {"resolved": 1, "missing": 0, "incorrect": 1})
+                self.assertEqual(playlist["saved_result"], {"resolved": 2, "missing": 0})
+                report = self.api.tracks_response(self.config, PLAYLIST_ID, status="incorrect")[1]
+                self.assertEqual([row["status"] for row in report["tracks"]], ["incorrect"])
+
+            [merged] = self.api.tracks_response(self.config, query="shared", status="incorrect")[1]["tracks"]
+            self.assertEqual(merged["reported_in"], [PLAYLIST_ID])
+            self.assertEqual([entry["id"] for entry in merged["playlists"]], [PLAYLIST_ID, "other"])
+            self.assertEqual(self.api.tracks_response(self.config, "other")[1]["tracks"][0]["status"], "resolved")
+            self.assertEqual(self.api.missing_tracks_response(self.config, PLAYLIST_ID)[1]["tracks"], [])
+
+            self.state.save_playlist_state(PLAYLIST_ID, {
+                "tracks": [song], "resolved": [correct_copy], "missing": [],
+            })
+            self.assertEqual(self.get_playlist()["incorrect_tracks"], 0)
+            self.assertEqual(self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"][0]["status"], "resolved")
+
+    def test_exposes_only_active_spotify_quota_deadline(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        retry = now + timedelta(hours=13)
+        self.state.save_spotify_backoff(retry, "QUOTA_EXCEEDED")
+        with patch.object(self.api, "now_utc", return_value=now) as clock:
+            code, status = self.api.status_response(self.config)
+            self.assertEqual(code, 200)
+            self.assertEqual(status["spotify_backoff"], {
+                "retry_until": retry.isoformat(), "reason": "QUOTA_EXCEEDED",
+            })
+            clock.return_value = retry
+            self.assertNotIn("spotify_backoff", self.api.status_response(self.config)[1])
+
+    def test_spotify_usage_counts_only_the_rolling_window(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        stamp = int(now.timestamp())
+        with patch.object(self.api, "now_utc", return_value=now):
+            self.assertNotIn("spotify_request_usage", self.api.status_response(self.config)[1])
+            self.state.record_spotify_request(stamp - 86400)
+            self.state.record_spotify_request(stamp - 86399)
+            with ThreadPoolExecutor(max_workers=4) as writers:
+                list(writers.map(self.state.record_spotify_request, [stamp] * 8))
+            usage = self.api.status_response(self.config)[1]["spotify_request_usage"]
+            self.assertEqual(usage, {
+                "count": 9, "started_at": (now - timedelta(days=1)).isoformat(),
+            })
+
+        with patch.object(self.api, "now_utc", return_value=now + timedelta(days=1)):
+            self.assertEqual(self.api.status_response(self.config)[1]["spotify_request_usage"]["count"], 0)
+
+    def test_playlist_usage_preserves_aggregate_only_history(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        stamp = int(now.timestamp())
+        previous = stamp - 1800
+        self.state.STATE_DIR.mkdir(parents=True)
+        (self.state.STATE_DIR / ".spotify-requests.json").write_text(json.dumps({
+            "started_at": previous, "requests": [previous, previous],
+        }))
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
+                               "{name: Other, playlist_id: other}]")
+        with patch.object(self.api, "now_utc", return_value=now):
+            old = self.api.status_response(self.config)[1]
+            self.assertEqual(old["spotify_request_usage"]["count"], 2)
+            self.assertNotIn("spotify_request_usage", old["playlists"][0])
+
+            self.state.record_spotify_request(stamp, playlist_id=PLAYLIST_ID)
+            self.state.record_spotify_request(stamp, playlist_id=PLAYLIST_ID)
+            self.state.record_spotify_request(stamp)
+            updated = self.api.status_response(self.config)[1]
+            self.assertEqual(updated["spotify_request_usage"], {
+                "count": 5, "started_at": (now - timedelta(minutes=30)).isoformat(),
+            })
+            self.assertEqual(updated["playlists"][0]["spotify_request_usage"], {
+                "count": 2, "started_at": now.isoformat(),
+            })
+            self.assertEqual(updated["playlists"][1]["spotify_request_usage"], {
+                "count": 0, "started_at": now.isoformat(),
+            })
+
+    def test_playlist_cover_expires_and_rejects_non_spotify_urls(self):
+        now = datetime(2026, 12, 8, tzinfo=timezone.utc)
+        image = "https://image-cdn-fa.spotifycdn.com/image/fixture"
+        expires = now + timedelta(hours=12)
+        reference = {"url": image, "expires_at": expires.isoformat()}
+        self.state.save_playlist_state(PLAYLIST_ID, {"spotify_artwork": reference})
+        with patch.object(self.api, "now_utc", return_value=now) as clock:
+            self.assertEqual(self.get_playlist()["cover_url"], image)
+            clock.return_value = expires
+            self.assertNotIn("cover_url", self.get_playlist())
+            clock.return_value = now
+            for invalid in ("https://example.test/cover", "http://mosaic.scdn.co/640/fixture",
+                            r"https://example.test\@mosaic.scdn.co/640/fixture"):
+                self.state.save_playlist_state(PLAYLIST_ID, {"spotify_artwork": dict(reference, url=invalid)})
+                self.assertNotIn("cover_url", self.get_playlist())
+
+    def test_full_refresh_estimate_uses_playlist_total_and_reports_a_queued_batch(self):
+        self.state.save_playlist_state(PLAYLIST_ID, {"spotify_track_total": 101, "tracks": [{}]})
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent)}):
+            (self.config.parent / "refresh-spotify").touch()
+            row = self.get_playlist()
+            self.assertEqual(row["full_refresh_request_estimate"], 4)
+            self.assertTrue(row["spotify_check"]["full_refresh_queued"])
+
+    def test_next_check_uses_configured_interval_and_saved_monitor_default(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        checked = now - timedelta(minutes=5)
+        self.state.save_playlist_checks({PLAYLIST_ID: checked.timestamp()})
+        self.state.save_playlist_poll_default(3600)
+
+        with patch.object(self.api, "now_utc", return_value=now):
+            self.assertEqual(self.get_playlist()["spotify_check"], {
+                "interval_seconds": 3600, "queued": False, "last_attempt_at": checked.isoformat(),
+                "next_at": (checked + timedelta(hours=1)).isoformat(),
+            })
+            self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, poll_interval_seconds: 86400}]")
+            self.assertEqual(self.get_playlist()["spotify_check"]["next_at"],
+                             (checked + timedelta(days=1)).isoformat())
+
+    def test_next_check_accounts_for_manual_requests_and_spotify_backoff(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        cooldown = now + timedelta(hours=2)
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, poll_interval_seconds: 0}]")
+        self.state.save_playlist_checks({PLAYLIST_ID: now.timestamp()})
+        self.state.save_spotify_backoff(cooldown, "QUOTA_EXCEEDED")
+
+        with (
+            patch.object(self.api, "now_utc", return_value=now),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent)}),
+        ):
+            self.assertEqual(self.get_playlist()["spotify_check"], {
+                "interval_seconds": 0, "queued": False, "last_attempt_at": now.isoformat(), "next_at": None,
+            })
+            (self.config.parent / f"check-spotify-{PLAYLIST_ID}").touch()
+            self.assertEqual(self.get_playlist()["spotify_check"], {
+                "interval_seconds": 0, "queued": True, "last_attempt_at": now.isoformat(),
+                "next_at": cooldown.isoformat(),
+            })
+            self.state.save_spotify_backoff(now, "QUOTA_EXCEEDED")
+            self.assertEqual(self.get_playlist()["spotify_check"]["next_at"],
+                             (now + timedelta(minutes=15)).isoformat())
+
+    def test_check_result_does_not_change_next_check_or_invent_legacy_outcomes(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        checked = now - timedelta(minutes=5)
+        self.state.save_playlist_checks({PLAYLIST_ID: checked.timestamp()})
+        with patch.object(self.api, "now_utc", return_value=now):
+            legacy = self.get_playlist()["spotify_check"]
+            self.assertNotIn("last_outcome", legacy)
+            self.state.save_spotify_check_outcomes({
+                PLAYLIST_ID: {"at": now.timestamp(), "outcome": "rate_limited"},
+            })
+            current = self.get_playlist()["spotify_check"]
+        self.assertEqual(current["last_attempt_at"], now.isoformat())
+        self.assertEqual(current["last_outcome"], "rate_limited")
+        self.assertEqual(current["next_at"], legacy["next_at"])
+
+    def test_run_operation_is_optional_for_existing_records(self):
+        self.assertNotIn("operation", self.api.public_run({"status": "completed"}))
+        self.assertNotIn("operation", self.api.public_run({"status": "completed", "operation": "other"}))
+        run = self.api.public_run({"status": "completed", "operation": "missing_downloads"})
+        self.assertEqual(run["operation"], "missing_downloads")
+
+    def test_transfer_phase_and_provider_are_independent(self):
+        run = self.api.public_run({
+            "status": "running",
+            "download": {"phase": "receiving", "provider": "Fixture connector", "progress": None},
+        })
+        self.assertEqual(run["download"]["phase"], "receiving")
+        self.assertEqual(run["download"]["provider"], "Fixture connector")
+        self.assertIsNone(run["download"]["progress"])
+
+    def test_uses_the_saved_spotify_title_without_changing_the_alias(self):
+        self.state.save_playlist_state(PLAYLIST_ID, {"name": "Small BEETS Test"})
+        playlist = self.get_playlist()
+        self.assertEqual(playlist["display_name"], "Small BEETS Test")
+        self.assertEqual(playlist["name"], "Fixture")
+
+    def test_falls_back_to_the_alias_for_missing_or_blank_titles(self):
+        self.assertEqual(self.get_playlist()["display_name"], "Fixture")
+        self.state.save_playlist_state(PLAYLIST_ID, {"name": "  "})
+        self.assertEqual(self.get_playlist()["display_name"], "Fixture")
+
+    def test_counts_only_lossy_library_tracks_and_keeps_paths_private(self):
+        code, result = self.api.status_response(self.config)
+        self.assertEqual(code, 200)
+        self.assertIsNone(result["lossy_tracks"])
+
+        quality = importlib.import_module("audio_quality")
+        database = self.config.with_name("library.db")
+        with sqlite3.connect(database) as db:
+            db.execute("CREATE TABLE items (id INTEGER, path BLOB, title TEXT, artist TEXT, format TEXT, bitdepth INTEGER, samplerate INTEGER)")
+            db.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?)", [
+                (1, b"/private/song.mp3", "MP3 track", "Artist", "MP3", 0, 48000),
+                (2, b"recording.opus", "Opus track", "Artist", "Opus", None, 48000),
+                (3, b"recording.flac", "FLAC track", "Artist", "FLAC", 16, 44100),
+                (4, b"recording.m4a", "ALAC track", "Artist", "ALAC", 24, 48000),
+            ])
+        original = database.read_bytes()
+        report = quality.publish_audio_quality(database)
+        self.assertEqual([track["id"] for track in report["tracks"]], [1, 2])
+        self.assertEqual(report["tracks"][0]["sample_rate_hz"], 48000)
+        self.assertEqual(database.read_bytes(), original)
+        self.assertEqual(self.state.load_audio_quality_report(), report)
+        code, result = self.api.status_response(self.config)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["lossy_tracks"], 2)
+        self.assertNotIn("/private/song.mp3", str(result))
+
+    def test_lossy_lists_join_saved_paths_and_keep_unmatched_tracks_library_only(self):
+        media = self.api.MEDIA_DIR
+        self.state.save_audio_quality_report({
+            "generated_at": "2026-12-06T16:00:00+00:00",
+            "tracks": [
+                {"id": 1, "path": "album/first.mp3", "title": "First", "artist": "Artist", "format": "MP3",
+                 "bit_depth": 0, "sample_rate_hz": 48000},
+                {"id": 2, "path": str(media / "album/second.opus"), "title": "Second", "format": "Opus"},
+            ],
+        })
+        self.assertIsNone(self.get_playlist()["lossy_tracks"])
+        self.assertEqual(self.api.lossy_tracks_response(self.config, PLAYLIST_ID)[0], 404)
+
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "resolved": [
+                {"path": str(media / "album/first.mp3")},
+                {"path": str(media / "album/first.mp3")},
+                {"path": str(media / "album/third.flac")},
+            ],
+            "missing": [],
+        })
+        self.assertEqual(self.get_playlist()["lossy_tracks"], 1)
+        code, library = self.api.lossy_tracks_response(self.config)
+        self.assertEqual(code, 200)
+        self.assertEqual(library["tracks"], [
+            {"title": "First", "artist": "Artist", "format": "MP3", "bit_depth": None, "sample_rate_hz": 48000},
+            {"title": "Second", "artist": "", "format": "Opus", "bit_depth": None, "sample_rate_hz": None},
+        ])
+        code, playlist = self.api.lossy_tracks_response(self.config, PLAYLIST_ID)
+        self.assertEqual(code, 200)
+        self.assertEqual(playlist["tracks"], library["tracks"][:1])
+        self.assertEqual(self.api.lossy_tracks_response(self.config, "other-playlist")[0], 404)
+
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [], "missing": []})
+        self.assertEqual(self.get_playlist()["lossy_tracks"], 0)
+
+    def test_reads_older_counts_without_inventing_a_run(self):
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "resolved": [{"path": "/private/audio.flac"}],
+            "missing": [{"title": "Missing track"}],
+        })
+        playlist = self.get_playlist()
+        self.assertIsNone(playlist["latest_run"])
+        self.assertEqual(playlist["saved_result"], {"resolved": 1, "missing": 1})
+        self.assertFalse((self.state.STATE_DIR.parent / "runs").exists())
+
+    def test_uses_saved_counts_while_a_run_is_active(self):
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [], "missing": []})
+        with self.state.reconciliation_lock():
+            run = self.state.start_run_status(PLAYLIST_ID, dry_run=False, library_only=False)
+            playlist = self.get_playlist()
+            self.assertEqual(playlist["latest_run"]["status"], "running")
+            self.assertEqual(playlist["saved_result"], {"resolved": 0, "missing": 0})
+            self.state.finish_run_status(run, "completed", resolved=2, missing=1)
+        playlist = self.get_playlist()
+        self.assertEqual(playlist["latest_run"]["resolved"], 2)
+        self.assertIsNone(playlist["saved_result"])
+
+    def test_ignores_invalid_optional_saved_state(self):
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": 1, "missing": []})
+        self.assertIsNone(self.get_playlist()["saved_result"])
+        self.state.state_file_for_playlist(PLAYLIST_ID).write_text("{")
+        self.assertIsNone(self.get_playlist()["saved_result"])
+
+    def test_missing_tracks_share_only_display_metadata(self):
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "missing": [{
+                "title": "Missing Song",
+                "artists": ["Fixture Artist"],
+                "album": "Original Album",
+                "path": "/private/audio.flac",
+                "failure": "Private error",
+            }],
+        })
+        code, result = self.api.missing_tracks_response(self.config, PLAYLIST_ID)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["tracks"], [{
+            "title": "Missing Song",
+            "artists": ["Fixture Artist"],
+            "album": "Original Album",
+            "retry": None,
+        }])
+        self.assertFalse(result["library_only"])
+
+    def test_missing_tracks_distinguish_empty_missing_and_disabled_playlists(self):
+        self.assertEqual(self.api.missing_tracks_response(self.config, PLAYLIST_ID)[0], 404)
+        self.state.save_playlist_state(PLAYLIST_ID, {"missing": []})
+        self.assertEqual(self.api.missing_tracks_response(self.config, PLAYLIST_ID), (200, {"library_only": False, "tracks": []}))
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, enabled: false}]")
+        self.assertEqual(self.api.missing_tracks_response(self.config, PLAYLIST_ID),
+                         (200, {"library_only": False, "disabled": True, "tracks": []}))
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent)}):
+            (self.config.parent / f"refresh-spotify-{PLAYLIST_ID}").touch()
+            row = self.get_playlist()
+        self.assertFalse(row["enabled"])
+        self.assertIsNone(row["full_refresh_request_estimate"])
+        self.assertIsNone(row["spotify_check"]["next_at"])
+        self.assertFalse(row["spotify_check"]["queued"])
+
+    def test_missing_tracks_include_retry_timing_without_raw_errors(self):
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, library_only: true}]")
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "missing": [
+                {"title": "Failed track", "spotify_track_id": "FailedTrack"},
+                {"title": "Old record", "spotify_track_id": "OldTrack"},
+                {"title": "No attempt"},
+            ],
+            "failures": {
+                "FailedTrack": {
+                    "count": 3,
+                    "last_attempt": "2026-12-01T10:00:00+00:00",
+                    "next_retry_after": "2026-12-08T10:00:00+00:00",
+                    "last_error": "Private provider detail",
+                },
+                "OldTrack": {"count": 1, "last_attempt": "invalid", "next_retry_after": "2026-12-02"},
+            },
+        })
+        code, result = self.api.missing_tracks_response(self.config, PLAYLIST_ID)
+        self.assertEqual(code, 200)
+        self.assertTrue(result["library_only"])
+        self.assertEqual([track["retry"] for track in result["tracks"]], [
+            {"failed_attempts": 3, "last_attempt": "2026-12-01T10:00:00+00:00",
+             "next_retry_after": "2026-12-08T10:00:00+00:00"},
+            {"failed_attempts": 1, "last_attempt": None, "next_retry_after": None},
+            None,
+        ])

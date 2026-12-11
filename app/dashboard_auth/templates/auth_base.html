@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · BeetList</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #121212; color: #f5f5f5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 2rem 1rem; min-height: 100vh; display: grid; place-items: center; }
+    main { width: min(100%, 25rem); background: #1d1d1d; border: 1px solid #393939; border-radius: .75rem; padding: 2rem; }
+    h1 { margin: .25rem 0 1.5rem; letter-spacing: -.04em; font-size: 2rem; }
+    p { margin: 0; }
+    .brand { color: #1ed760; font-weight: 650; }
+    form, label { display: grid; gap: .5rem; }
+    form { gap: 1rem; }
+    input, button { font: inherit; border-radius: .45rem; padding: .65rem .75rem; }
+    input { width: 100%; background: #121212; border: 1px solid #8a8a8a; color: #f5f5f5; }
+    button { font-weight: 700; border: 0; background: #1ed760; color: #121212; cursor: pointer; }
+    input:focus-visible, button:focus-visible { outline: 2px solid #1ed760; outline-offset: 3px; }
+    .error { color: #ffaba4; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">BeetList</p>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

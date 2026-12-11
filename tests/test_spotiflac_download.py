@@ -1,0 +1,127 @@
+import importlib
+import os
+import subprocess
+import sys
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from stub_downloader import SILENCE_FLAC
+
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+
+
+class SpotiFLACDownloadTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.staging = Path(stack.enter_context(TemporaryDirectory()))
+        with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
+            self.downloader = importlib.import_module("spotiflac_download")
+        stack.enter_context(patch.object(self.downloader, "HOST_DOWNLOAD_DIR", self.staging))
+        stack.enter_context(patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": "fixture"}))
+        self.run = stack.enter_context(patch.object(self.downloader.subprocess, "run"))
+
+    def test_existing_audio_and_new_sidecars_or_empty_audio_do_not_count(self):
+        existing = self.staging / "existing.flac"
+        existing.write_bytes(SILENCE_FLAC)
+
+        def create_incomplete_output(command, **kwargs):
+            attempt = Path(command[-1])
+            (attempt / "new.flac").touch()
+            (attempt / "new.lrc").write_text("lyrics", encoding="utf-8")
+
+        self.run.side_effect = create_incomplete_output
+
+        with self.assertRaisesRegex(RuntimeError, "no new non-empty audio files"):
+            self.downloader.download_track("fake-track")
+
+        self.assertEqual(list(self.staging.iterdir()), [existing])
+
+    def test_valid_audio_and_lyrics_are_kept_and_other_files_discarded(self):
+        def create_output(command, **kwargs):
+            album = Path(command[-1]) / "album"
+            album.mkdir()
+            (album / "track.FLAC").write_bytes(SILENCE_FLAC)
+            (album / "track.lrc").write_text("lyrics", encoding="utf-8")
+            (album / "unrelated.aiff").write_bytes(b"other media")
+
+        self.run.side_effect = create_output
+
+        [audio] = self.downloader.download_track("fake-track", duration_ms=50)
+
+        self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+        lyrics = audio.with_suffix(".lrc")
+        self.assertTrue(lyrics.is_file())
+        self.assertEqual(self.downloader.list_run_files(), {audio, lyrics})
+
+    def test_batch_cleanup_removes_only_marked_staging_directories(self):
+        staging = importlib.import_module("download_staging")
+        unmarked = self.staging / "attempt-unmarked-ready"
+        unmarked.mkdir()
+        outside = unmarked / "saved.flac"
+        outside.write_bytes(SILENCE_FLAC)
+        user_file = self.staging / "manual.flac"
+        user_file.write_bytes(SILENCE_FLAC)
+        redirected = self.staging / "ytptube-redirected"
+        redirected.symlink_to(unmarked, target_is_directory=True)
+        (unmarked / staging.STAGING_MARKER).symlink_to(user_file)
+        for prefix in ("attempt-", "ytptube-", "reviewed-fallback-"):
+            directory = staging.new_staging_directory(self.staging, prefix)
+            (directory / "partial.flac").touch()
+
+        self.run.side_effect = lambda command, **kwargs: (Path(command[-1]) / "track.flac").write_bytes(SILENCE_FLAC)
+        [download] = self.downloader.download_track("fake-track")
+        self.assertTrue((download.parent / staging.STAGING_MARKER).is_file())
+        self.downloader.clear_download_dir()
+
+        self.assertEqual(set(self.staging.iterdir()), {unmarked, user_file, redirected})
+        self.assertEqual(outside.read_bytes(), SILENCE_FLAC)
+        self.assertEqual(user_file.read_bytes(), SILENCE_FLAC)
+        self.assertTrue(redirected.is_symlink())
+
+    def test_wrong_duration_does_not_leave_audio_for_import(self):
+        def create_output(command, **kwargs):
+            (Path(command[-1]) / "track.flac").write_bytes(SILENCE_FLAC)
+
+        self.run.side_effect = create_output
+
+        with self.assertRaisesRegex(RuntimeError, "Download duration mismatch"):
+            self.downloader.download_track("fake-track", duration_ms=180_000)
+
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_unreadable_audio_does_not_leave_files_for_import(self):
+        def create_output(command, **kwargs):
+            (Path(command[-1]) / "track.flac").write_bytes(b"not audio")
+
+        self.run.side_effect = create_output
+
+        with self.assertRaisesRegex(RuntimeError, "unreadable audio"):
+            self.downloader.download_track("fake-track")
+
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_failed_process_does_not_leave_partial_audio_for_import(self):
+        def fail_after_writing(command, **kwargs):
+            (Path(command[-1]) / "partial.flac").write_bytes(SILENCE_FLAC)
+            raise subprocess.CalledProcessError(1, command)
+
+        self.run.side_effect = fail_after_writing
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.downloader.download_track("fake-track")
+
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_legacy_command_targets_the_attempt_in_the_downloader_mount(self):
+        with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": ""}):
+            command = self.downloader.download_command(
+                "https://open.spotify.com/track/fake-track", self.staging / "attempt-example",
+            )
+
+        self.assertEqual(command[:2], ["docker", "exec"])
+        self.assertIn("/downloads/run/attempt-example", command[-1])

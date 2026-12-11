@@ -1,0 +1,837 @@
+import importlib
+import os
+import sys
+import unittest
+from contextlib import ExitStack, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import ANY, MagicMock, patch
+
+from mutagen.oggopus import OggOpus
+from requests import HTTPError, Response
+
+from stub_downloader import SILENCE_OPUS
+
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+TRACK = {"spotify_track_id": "track-id", "title": "Title", "artists": ["Artist"], "album": "Album"}
+SPOTIFY_ITEM = {
+    "item": {
+        "id": "track-id",
+        "name": "Title",
+        "artists": [{"name": "Artist"}],
+        "album": {"name": "Album"},
+    },
+}
+
+
+class PlaylistReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(TemporaryDirectory()))
+        stack.enter_context(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
+
+        with patch.dict(os.environ, {
+            "SPOTIFY_CLIENT_ID": "fake-client-id",
+            "SPOTIFY_CLIENT_SECRET": "fake-client-secret",
+        }, clear=True):
+            settings = importlib.import_module("spotify_settings")
+            with patch.object(settings, "SPOTIFY_ENV_FILE", root / "spotify.env"):
+                self.sync = importlib.import_module("sync_playlist")
+
+        self.state = importlib.import_module("state_store")
+        writer = importlib.import_module("playlist_writer")
+        stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state"))
+        self.playlist_dir = root / "playlists"
+        media_dir = root / "media"
+        stack.enter_context(patch.object(writer, "PLAYLIST_DIR", self.playlist_dir))
+        stack.enter_context(patch.object(writer, "MEDIA_DIR", media_dir))
+        self.cover_dir = root / "playlist-covers"
+        stack.enter_context(patch.object(writer, "PLAYLIST_COVER_DIR", self.cover_dir))
+        self.library = {
+            "items": [],
+            "by_spotify_track_id": {},
+            "by_isrc": {},
+            "by_artist_title": {},
+        }
+        self.library_track = {"path": str(media_dir / "track.flac")}
+        stack.enter_context(patch.object(
+            self.sync, "get_configured_playlist",
+            return_value={"playlist_id": "playlist-id", "m3u_name": "playlist.m3u8"},
+        ))
+        stack.enter_context(patch.object(
+            self.sync, "get_playlist",
+            return_value={"id": "playlist-id", "name": "Playlist", "snapshot_id": "current"},
+        ))
+        self.fetch = stack.enter_context(patch.object(
+            self.sync, "get_all_playlist_items", return_value=[SPOTIFY_ITEM],
+        ))
+        stack.enter_context(patch.object(self.sync, "build_library_index", return_value=self.library))
+        query = importlib.import_module("beets_query")
+        stack.enter_context(patch.object(query, "beet_list", return_value=[]))
+        stack.enter_context(patch.object(self.sync, "process_lyrics_for_tracks"))
+        stack.enter_context(patch.object(self.sync, "clear_download_dir"))
+        self.tag = stack.enter_context(patch.object(self.sync, "write_track_metadata"))
+        self.real_download = self.sync.download_track
+        self.download = stack.enter_context(patch.object(self.sync, "download_track"))
+        self.import_downloads = stack.enter_context(patch.object(self.sync, "import_downloads"))
+
+    def run_sync(self, *flags):
+        with patch.object(sys, "argv", ["sync_playlist.py", "Playlist", *flags]):
+            with redirect_stdout(StringIO()):
+                self.sync.main()
+        return self.state.load_playlist_state("playlist-id")
+
+    def add_library_track(self):
+        self.library["items"].append(self.library_track)
+        self.library["by_spotify_track_id"]["track-id"] = [self.library_track]
+
+    def test_slow_matches_require_a_full_title_and_matching_primary_credit(self):
+        query = importlib.import_module("beets_query")
+        alternate_mix = {**self.library_track, "artist": "Artist", "title": "Title (Live)", "album": "Album"}
+        similar_artist = {**self.library_track, "artist": "Artist Trio", "title": "Title", "album": "Album"}
+        credit = {**self.library_track, "artist": "Artist, Guest", "title": "TITLE", "album": "Album"}
+
+        query.beet_list.return_value = [alternate_mix, similar_artist]
+        result = self.run_sync("--library-only")
+        self.assertEqual(result["resolved"], [])
+        self.assertEqual([track["spotify_track_id"] for track in result["missing"]], ["track-id"])
+        self.assertEqual(query.find_track(self.library, "Artist", "Title", "Album"), [])
+
+        query.beet_list.return_value = [alternate_mix, similar_artist, credit]
+        result = self.run_sync("--library-only")
+        self.assertEqual(result["missing"], [])
+        self.assertEqual([track["path"] for track in result["resolved"]], [self.library_track["path"]])
+
+    def test_cli_busy_exit_leaves_the_running_reconciliation_alone(self):
+        with self.state.reconciliation_lock():
+            with self.assertRaisesRegex(SystemExit, "Another playlist reconciliation is running"):
+                self.run_sync()
+        self.fetch.assert_not_called()
+        self.download.assert_not_called()
+        self.assertIsNone(self.state.load_playlist_state("playlist-id"))
+        self.assertFalse((self.playlist_dir / "playlist.m3u8").exists())
+
+        self.add_library_track()
+        self.assertEqual(self.run_sync()["missing"], [])
+
+    def test_failed_state_write_preserves_the_previous_snapshot(self):
+        original = {"snapshot_id": "previous"}
+        self.state.save_playlist_state("playlist-id", original)
+        with self.assertRaises(TypeError):
+            self.state.save_playlist_state("playlist-id", {"snapshot_id": object()})
+        self.assertEqual(self.state.load_playlist_state("playlist-id"), original)
+        self.assertEqual(len(list(self.state.STATE_DIR.iterdir())), 1)
+
+    def test_run_status_records_progress_then_counts_for_incomplete_run(self):
+        def read_during_run(_playlist_id):
+            running = self.state.load_run_status("playlist-id")
+            self.assertEqual(running["status"], "running")
+            self.assertIsNone(running["finished_at"])
+            self.assertIsNone(running["resolved"])
+            return [SPOTIFY_ITEM]
+
+        self.fetch.side_effect = read_during_run
+
+        self.run_sync("--library-only")
+
+        completed = self.state.load_run_status("playlist-id")
+        self.assertEqual(completed["status"], "completed")
+        self.assertEqual((completed["resolved"], completed["missing"]), (0, 1))
+        self.assertLessEqual(completed["started_at"], completed["finished_at"])
+        self.assertTrue(completed["library_only"])
+        self.assertFalse(completed["dry_run"])
+        self.assertIsNone(completed["error"])
+
+    def test_run_status_records_http_failure_without_its_raw_message(self):
+        response = Response()
+        response.status_code = 429
+        error = HTTPError("private request details", response=response)
+
+        with patch.object(self.sync, "get_playlist", side_effect=error):
+            with self.assertRaises(HTTPError) as raised:
+                self.run_sync()
+
+        self.assertIs(raised.exception, error)
+        status = self.state.load_run_status("playlist-id")
+        self.assertEqual(status["status"], "failed")
+        self.assertEqual(status["error"], {"type": "HTTPError", "http_status": 429})
+        self.assertIsNone(status["resolved"])
+        self.assertIsNone(status["missing"])
+        self.assertIsNotNone(status["finished_at"])
+        self.assertIsNone(self.state.load_playlist_state("playlist-id"))
+
+    def test_orphaned_run_is_interrupted_and_stays_interrupted_during_next_run(self):
+        with self.state.reconciliation_lock():
+            self.state.start_run_status("previous-playlist", dry_run=False, library_only=False)
+            self.assertEqual(self.state.load_run_status("previous-playlist")["status"], "running")
+
+        self.assertEqual(self.state.load_run_status("previous-playlist")["status"], "interrupted")
+
+        def read_during_run(_playlist_id):
+            status = self.state.load_run_status("previous-playlist")
+            self.assertEqual(status["status"], "interrupted")
+            self.assertIsNone(status["finished_at"])
+            return [SPOTIFY_ITEM]
+
+        self.fetch.side_effect = read_during_run
+        self.run_sync("--library-only")
+
+    def test_full_metadata_refresh_fetches_items_for_an_unchanged_snapshot(self):
+        self.state.save_playlist_state("playlist-id", {"snapshot_id": "current", "tracks": [TRACK]})
+        self.add_library_track()
+        image = "https://image-cdn-fa.spotifycdn.com/image/new-cover"
+        metadata = {
+            "id": "playlist-id", "name": "Renamed playlist", "snapshot_id": "current",
+            "tracks": {"total": 51}, "images": [{"url": image}],
+        }
+
+        with (
+            patch.object(self.sync, "get_playlist", return_value=metadata),
+            patch("playlist_cover_cache.download_cover", return_value=b"\xff\xd8\xfftest-cover") as download,
+            redirect_stdout(StringIO()),
+        ):
+            self.sync.sync_playlist(
+                "playlist-id", "playlist.m3u8", refresh=True, snapshot_only=True, library_only=True,
+            )
+
+        result = self.state.load_playlist_state("playlist-id")
+        self.fetch.assert_called_once_with("playlist-id")
+        self.assertEqual(result["name"], "Renamed playlist")
+        self.assertEqual(result["spotify_track_total"], 51)
+        self.assertEqual(result["spotify_artwork"]["url"], image)
+        self.assertEqual((self.playlist_dir / "playlist.jpg").read_bytes(), b"\xff\xd8\xfftest-cover")
+        download.assert_called_once_with(image)
+        self.assertEqual(result["missing"], [])
+        self.sync.process_lyrics_for_tracks.assert_not_called()
+        self.download.assert_not_called()
+
+    def test_complete_run_confirms_legacy_cached_snapshot(self):
+        self.state.save_playlist_state("playlist-id", {"snapshot_id": "current", "tracks": [TRACK]})
+        self.add_library_track()
+
+        result = self.run_sync()
+
+        self.fetch.assert_not_called()
+        self.assertEqual(result["last_reconciled_snapshot_id"], "current")
+        self.assertEqual(result["missing"], [])
+        playlist = self.playlist_dir / "playlist.m3u8"
+        self.assertEqual(playlist.read_text(encoding="utf-8").splitlines(), [
+            "#EXTM3U",
+            "# Generated by BeetList",
+            "# Source playlist ID: playlist-id",
+            "# Source playlist URL: https://open.spotify.com/playlist/playlist-id",
+            "../media/track.flac",
+        ])
+
+    def test_reconciliation_exports_and_updates_cover_beside_m3u8(self):
+        self.cover_dir.mkdir()
+        source = self.cover_dir / "playlist-id.jpg"
+        source.write_bytes(b"\xff\xd8\xff\xe0first")
+        self.add_library_track()
+        self.run_sync("--library-only")
+        cover = self.playlist_dir / "playlist.jpg"
+        self.assertEqual(cover.read_bytes(), source.read_bytes())
+
+        source.write_bytes(b"\xff\xd8\xff\xe0replacement")
+        self.run_sync("--library-only")
+        self.assertEqual(cover.read_bytes(), source.read_bytes())
+        source.unlink()
+        self.run_sync("--library-only")
+        self.assertEqual(cover.read_bytes(), b"\xff\xd8\xff\xe0replacement")
+
+    def test_playlist_cover_is_recorded_and_retained_by_cached_reconciliation(self):
+        image = "https://mosaic.scdn.co/640/fixture"
+        meta = {"id": "playlist-id", "name": "Playlist", "snapshot_id": "current",
+                "images": [{"url": image}]}
+        self.add_library_track()
+        with (
+            patch.object(self.sync, "get_playlist", return_value=meta),
+            patch("playlist_cover_cache.download_cover", return_value=b"\xff\xd8\xffmosaic"),
+        ):
+            saved = self.run_sync("--library-only")
+        self.assertEqual(saved["spotify_artwork"]["url"], image)
+        self.assertEqual((self.playlist_dir / "playlist.jpg").read_bytes(), b"\xff\xd8\xffmosaic")
+
+        with patch.object(self.sync, "get_playlist", side_effect=AssertionError("Unexpected Spotify call")):
+            with redirect_stdout(StringIO()):
+                self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True)
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["spotify_artwork"], saved["spotify_artwork"])
+
+    def test_partial_run_keeps_previous_confirmation_and_retries_cached_snapshot_when_due(self):
+        self.state.save_playlist_state("playlist-id", {
+            "snapshot_id": "previous",
+            "last_reconciled_snapshot_id": "previous",
+            "failures": {"track-id": {"count": 2}},
+        })
+        clock = importlib.import_module("failure_backoff")
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.download.side_effect = [
+            RuntimeError("fake download failure"),
+            [Path("downloaded.flac")],
+        ]
+        self.import_downloads.side_effect = lambda _files: self.add_library_track()
+
+        with patch.object(clock, "now_utc", return_value=now) as time:
+            partial = self.run_sync()
+            self.assertEqual(partial["snapshot_id"], "current")
+            self.assertEqual(partial["last_reconciled_snapshot_id"], "previous")
+            self.assertEqual(partial["missing"][0]["spotify_track_id"], "track-id")
+            self.assertEqual(partial["failures"]["track-id"]["count"], 3)
+
+            waiting = self.run_sync()
+            self.download.assert_called_once_with("track-id", duration_ms=None, on_attempt=ANY, provider_outcomes=ANY)
+            self.assertEqual(waiting["missing"], partial["missing"])
+            self.assertEqual(waiting["failures"], partial["failures"])
+            self.assertEqual(waiting["last_reconciled_snapshot_id"], "previous")
+
+            time.return_value = now + timedelta(days=7)
+            completed = self.run_sync()
+
+        self.fetch.assert_called_once_with("playlist-id")
+        self.assertEqual(self.download.call_count, 2)
+        self.assertEqual(completed["last_reconciled_snapshot_id"], "current")
+        self.assertEqual(completed["missing"], [])
+        self.assertEqual(completed["failures"], {})
+
+    def test_queued_download_bypasses_the_saved_retry_window(self):
+        jobs = importlib.import_module("audio_jobs")
+        root = self.playlist_dir.parent
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+        requests = root / "requests"
+        requests.mkdir()
+        state = self.run_sync("--library-only")
+        state["failures"] = {"track-id": {"count": 3, "next_retry_after": "2099-01-01T00:00:00+00:00"}}
+        self.state.save_playlist_state("playlist-id", state)
+        self.download.return_value = [Path("downloaded.flac")]
+        self.import_downloads.side_effect = lambda _files: self.add_library_track()
+        marker = requests / "download-playlist-id"
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.sync, "get_playlist", side_effect=AssertionError("unexpected Spotify request")),
+            redirect_stdout(StringIO()),
+        ):
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+            self.download.assert_not_called()
+            self.download.side_effect = RuntimeError("No matching download.")
+            marker.touch()
+            jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            failure = self.state.load_playlist_state("playlist-id")["failures"]["track-id"]
+            self.assertEqual(failure["count"], 4)
+            backoff = importlib.import_module("failure_backoff")
+            self.assertEqual(
+                (backoff.parse_iso(failure["next_retry_after"]) - backoff.parse_iso(failure["last_attempt"])).days, 7,
+            )
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+            self.download.assert_called_once()
+
+            self.download.side_effect = None
+            marker.touch()
+            jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
+
+        self.assertEqual(self.download.call_count, 2)
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["failures"], {})
+
+    def test_snapshot_capture_and_cached_download_are_independent(self):
+        with redirect_stdout(StringIO()):
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", snapshot_only=True)
+        self.download.assert_not_called()
+        self.assertEqual(self.state.load_run_status("playlist-id")["operation"], "spotify_reconciliation")
+        self.assertEqual(len(self.state.load_playlist_state("playlist-id")["missing"]), 1)
+
+        self.download.return_value = [Path("downloaded.flac")]
+        self.import_downloads.side_effect = lambda _files: self.add_library_track()
+        with patch.object(self.sync, "get_playlist", side_effect=AssertionError("unexpected Spotify request")):
+            with redirect_stdout(StringIO()):
+                self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True)
+
+        self.fetch.assert_called_once()
+        self.download.assert_called_once()
+        self.assertEqual(self.state.load_run_status("playlist-id")["operation"], "missing_downloads")
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
+
+    def test_zero_exit_with_no_audio_records_failure_without_import(self):
+        downloader = importlib.import_module("spotiflac_download")
+        self.download.side_effect = self.real_download
+
+        with TemporaryDirectory() as directory:
+            with patch.object(downloader, "HOST_DOWNLOAD_DIR", Path(directory)):
+                with patch.object(downloader.subprocess, "run") as run:
+                    result = self.run_sync()
+
+        run.assert_called_once()
+        self.import_downloads.assert_not_called()
+        self.assertEqual(result["missing"][0]["spotify_track_id"], "track-id")
+        failure = result["failures"]["track-id"]
+        self.assertEqual(failure["count"], 1)
+        self.assertIn("no new non-empty audio files", failure["last_error"])
+
+    def test_retag_failure_stays_missing_while_tagged_download_is_imported(self):
+        second = {"item": {**SPOTIFY_ITEM["item"], "id": "second-id", "name": "Second"}}
+        self.fetch.return_value = [SPOTIFY_ITEM, second]
+        untagged = Path("untagged.flac")
+        tagged = Path("tagged.flac")
+        self.download.side_effect = [[untagged], [tagged]]
+        self.tag.side_effect = [OSError("could not write tags"), None]
+
+        def import_tagged(_files):
+            self.library["items"].append(self.library_track)
+            self.library["by_spotify_track_id"]["second-id"] = [self.library_track]
+
+        self.import_downloads.side_effect = import_tagged
+        result = self.run_sync()
+
+        self.import_downloads.assert_called_once_with([tagged])
+        self.assertEqual([track["spotify_track_id"] for track in result["resolved"]], ["second-id"])
+        self.assertEqual([track["spotify_track_id"] for track in result["missing"]], ["track-id"])
+        self.assertIn("could not write tags", result["failures"]["track-id"]["last_error"])
+        self.assertIsNone(result["last_reconciled_snapshot_id"])
+
+    def test_automatic_ytptube_fallback_imports_opus_with_upgrade_flag(self):
+        from fallback_settings import FallbackSettings
+
+        connector = importlib.import_module("ytptube_fallback")
+        root = self.playlist_dir.parent
+        source = "https://www.youtube.com/watch?v=abcdefghijk"
+        key = root / "api-key"
+        key.write_text("fixture-key", encoding="utf-8")
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": "trackid", "duration_ms": 4500}}]
+        def unavailable(*args, provider_outcomes, **kwargs):
+            provider_outcomes.append({"provider": "ext:qobuz-web", "outcome": "unavailable"})
+            raise RuntimeError("Lossless unavailable")
+
+        self.download.side_effect = unavailable
+        job = {
+            "_id": "fixture-job", "status": "finished", "filename": "fixture.opus",
+            "folder": "beetlist", "preset": "beetlist-opus", "url": source,
+        }
+        queued = []
+        phases = []
+
+        def send(session, method, url, **kwargs):
+            self.assertEqual(session.headers["Authorization"], "Bearer fixture-key")
+            reply = MagicMock()
+            reply.__enter__.return_value = reply
+            if method == "POST":
+                active = self.state.load_run_status("playlist-id")["download"]
+                self.assertEqual(active["phase"], "waiting")
+                self.assertEqual(active["provider"], "YTPTube")
+                self.assertIsNone(active["progress"])
+                phases.append(active["phase"])
+                queued.append(kwargs["json"])
+                reply.json.return_value = [{"status": True}]
+            elif url.endswith("/api/yt-dlp/url/info"):
+                self.assertIn(kwargs["params"]["url"], ["ytsearch8:Artist Title", "ytsearch8:Title Album"])
+                reply.json.return_value = {"entries": [{"id": "abcdefghijk", "title": "Artist - Title", "duration": 0.06}]}
+            elif url.endswith("/api/history/"):
+                is_done = kwargs["params"]["type"] == "done"
+                reply.json.return_value = {"items": [job] if is_done and queued else []}
+            elif url.endswith("/api/history/fixture-job"):
+                reply.json.return_value = job
+            else:
+                self.assertTrue(url.endswith("/api/download/beetlist/fixture.opus"))
+                active = self.state.load_run_status("playlist-id")["download"]
+                self.assertEqual(active["phase"], "receiving")
+                reply.headers = {"Content-Length": str(len(SILENCE_OPUS))}
+
+                def chunks():
+                    yield SILENCE_OPUS
+                    active = self.state.load_run_status("playlist-id")["download"]
+                    self.assertEqual(active["phase"], "receiving")
+                    self.assertEqual(active["progress"]["bytes_downloaded"], len(SILENCE_OPUS))
+                    self.assertEqual(active["progress"]["total_bytes"], len(SILENCE_OPUS))
+                    phases.append(active["phase"])
+
+                reply.iter_content.return_value = chunks()
+            return reply
+
+        def import_opus(files):
+            active = self.state.load_run_status("playlist-id")["download"]
+            self.assertEqual(active, {"phase": "importing", "count": 1})
+            phases.append(active["phase"])
+            [audio] = files
+            tags = OggOpus(audio)
+            history = importlib.import_module("download_history")
+            [attempt] = history.download_history_response()[1]["attempts"]
+            self.assertEqual((attempt["kind"], attempt["status"], attempt["track_id"]), ("missing", "downloaded", "trackid"))
+            self.assertEqual(attempt["providers"], [
+                {"provider": "ext:qobuz-web", "outcome": "unavailable"},
+                {"provider": "ytptube:bandcamp", "outcome": "no_search_match"},
+                {"provider": "ytptube:soundcloud", "outcome": "no_search_match"},
+                {"provider": "ytptube", "outcome": "downloaded"},
+            ])
+            self.assertEqual(tags["spotify_track_id"], ["trackid"])
+            self.assertEqual(tags["BEETLIST_DOWNLOAD_SOURCE"], ["ytptube"])
+            self.assertEqual(tags["BEETLIST_SOURCE_URL"], [source])
+            self.assertEqual(tags["BEETLIST_UPGRADE_NEEDED"], ["1"])
+            destination = root / "media" / audio.name
+            destination.parent.mkdir(exist_ok=True)
+            destination.write_bytes(audio.read_bytes())
+            self.library_track["path"] = str(destination)
+            self.library["items"].append(self.library_track)
+            self.library["by_spotify_track_id"]["trackid"] = [self.library_track]
+
+        self.import_downloads.side_effect = import_opus
+        with (
+            patch.dict(os.environ, {
+                "BEETLIST_YTPTUBE_URL": "http://ytptube.invalid",
+                "BEETLIST_YTPTUBE_API_KEY_FILE": str(key),
+            }),
+            patch.object(connector, "DOWNLOAD_DIR", root / "downloads"),
+            patch.object(self.sync, "load_fallback_settings", return_value=FallbackSettings(auto_import=True)),
+            patch.object(connector, "discover_bandcamp_source", return_value=None),
+            patch.object(connector, "discover_soundcloud_source", return_value=None),
+            patch.object(connector, "request", side_effect=send),
+        ):
+            self.assertEqual(self.run_sync("--library-only")["missing"][0]["spotify_track_id"], "trackid")
+            self.assertEqual(queued, [])
+            result = self.run_sync()
+            self.run_sync()
+
+        self.assertEqual(phases, ["waiting", "receiving", "importing"])
+        self.assertIsNone(self.state.load_run_status("playlist-id")["download"])
+        self.assertEqual(len(queued), 1)
+        history = importlib.import_module("download_history")
+        self.assertEqual(history.download_history_response()[1]["attempts"], [])
+        [completed] = history.successful_audio_response()[1]["entries"]
+        self.assertEqual(completed["kind"], "missing")
+        self.assertEqual(completed["providers"], ["ytptube"])
+        self.assertEqual(completed["title"], SPOTIFY_ITEM["item"]["name"])
+        self.download.assert_called_once()
+        self.import_downloads.assert_called_once()
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(result["resolved"][0]["spotify_track_id"], "trackid")
+        self.assertEqual(result["failures"], {})
+
+    def test_new_snapshot_prioritizes_only_new_missing_tracks(self):
+        old = self.run_sync("--library-only")
+        retry_at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        old["failures"] = {"track-id": {"attempts": 3, "next_retry_after": retry_at}}
+        self.state.save_playlist_state("playlist-id", old)
+        new_track = {"item": {**SPOTIFY_ITEM["item"], "id": "new-track", "name": "New"}}
+        self.fetch.return_value = [SPOTIFY_ITEM, new_track]
+        self.sync.get_playlist.return_value["snapshot_id"] = "changed"
+        self.sync.sync_playlist("playlist-id", "playlist.m3u8", snapshot_only=True, library_only=True)
+        self.download.assert_not_called()
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["new_missing_downloads"], ["new-track"])
+
+        audio_jobs = importlib.import_module("audio_jobs")
+        config = self.playlist_dir.parent / "playlists.yaml"
+        config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+        self.download.side_effect = RuntimeError("Unavailable")
+        with redirect_stdout(StringIO()):
+            audio_jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
+
+        self.download.assert_called_once()
+        self.assertIn("new-track", str(self.download.call_args))
+        state = self.state.load_playlist_state("playlist-id")
+        self.assertEqual(state["failures"]["track-id"]["next_retry_after"], retry_at)
+        self.assertNotIn("new_missing_downloads", state)
+
+    def test_discovered_fallback_waits_for_review_and_imports_without_redownloading(self):
+        reviews = importlib.import_module("fallback_reviews")
+        track_id = "a" * 22
+        source = "https://artist.bandcamp.com/track/title"
+        root = self.playlist_dir.parent
+        audio = root / "incoming.opus"
+        audio.write_bytes(SILENCE_OPUS)
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
+        self.download.side_effect = RuntimeError("Unavailable")
+        config = root / "playlists.yaml"
+        config.write_text("playlists:\n  - name: playlist\n    playlist_id: playlist-id\n    m3u_name: playlist.m3u8\n")
+        requests = root / "requests"
+        requests.mkdir()
+
+        def import_candidate(files):
+            [candidate] = files
+            self.assertEqual(candidate.read_bytes(), SILENCE_OPUS)
+            self.library["items"].append(self.library_track)
+            self.library["by_spotify_track_id"][track_id] = [self.library_track]
+
+        self.import_downloads.side_effect = import_candidate
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
+            patch.object(self.sync, "download_discovered_fallback", return_value=(audio, source)),
+        ):
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", config_file=config)
+            self.import_downloads.assert_not_called()
+            self.assertIsNotNone(reviews.review_candidate(track_id))
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", bypass_retry=True, cached_only=True, config_file=config)
+            self.download.assert_called_once()
+            self.assertTrue(reviews.queue_decision(config, track_id, "approve"))
+            [approval] = reviews.pending_approvals(config)["playlist-id"]
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config,
+                                    download_ids={approval})
+            self.assertIsNone(reviews.review_candidate(track_id))
+        self.import_downloads.assert_called_once()
+        self.download.assert_called_once()
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
+        history = importlib.import_module("download_history")
+        completed, = history.successful_audio_response()[1]["entries"]
+        self.assertEqual(completed["providers"], ["ytptube:bandcamp"])
+
+    def test_bad_approved_fallback_does_not_block_another_approval(self):
+        reviews = importlib.import_module("fallback_reviews")
+        root = self.playlist_dir.parent
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+        requests = root / "requests"
+        requests.mkdir()
+        bad, good = ("a" * 22, "b" * 22)
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}} for track_id in (bad, good)]
+        snapshot = self.run_sync("--library-only")
+
+        def import_candidate(files):
+            [file] = files
+            self.assertEqual(file.name, good + ".opus")
+            self.assertEqual(file.read_bytes(), SILENCE_OPUS)
+            self.library["by_spotify_track_id"][good] = [self.library_track]
+
+        self.import_downloads.side_effect = import_candidate
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
+            redirect_stdout(StringIO()),
+        ):
+            for track in snapshot["missing"]:
+                audio = root / "fixture.opus"
+                audio.write_bytes(SILENCE_OPUS)
+                reviews.stage_review(track, audio, "https://artist.bandcamp.com/track/title")
+                self.assertTrue(reviews.queue_decision(config, track["spotify_track_id"], "approve"))
+            reviews.review_candidate(bad).write_bytes(b"Changed after approval")
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config)
+
+            self.assertIn("retry_at", reviews.decision_for(bad))
+            self.assertIsNotNone(reviews.review_candidate(bad))
+            self.assertIsNone(reviews.review_candidate(good))
+        self.download.assert_not_called()
+        self.import_downloads.assert_called_once()
+        state = self.state.load_playlist_state("playlist-id")
+        self.assertEqual(self.state.playlist_track_ids(state["missing"]), {bad})
+        self.assertEqual(self.state.playlist_track_ids(state["resolved"]), {good})
+
+    def test_ytptube_adds_firefox_impersonation_only_to_bandcamp_jobs(self):
+        connector = importlib.import_module("ytptube_fallback")
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.json.return_value = [{"status": True}]
+        with patch.object(connector, "request", return_value=response) as request:
+            for source in (
+                "https://artist.bandcamp.com/track/title",
+                "https://soundcloud.com/artist/title",
+                "https://www.youtube.com/watch?v=abcdefghijk",
+            ):
+                with self.subTest(source=source):
+                    connector.queue_fallback(MagicMock(), "https://ytptube.invalid", source, "beetlist-opus")
+                    expected = {"url": source, "preset": "beetlist-opus", "folder": "beetlist", "auto_start": True}
+                    if "bandcamp.com" in source:
+                        expected["cli"] = "--impersonate firefox"
+                    self.assertEqual(request.call_args.kwargs["json"], expected)
+
+    def test_fallback_source_urls_keep_only_the_selected_track(self):
+        connector = importlib.import_module("ytptube_fallback")
+        for supplied, expected in (
+            ("https://music.youtube.com/watch?v=abcdefghijk&list=example", "https://www.youtube.com/watch?v=abcdefghijk"),
+            (" https://www.soundcloud.com/artist/track/?si=discard ", "https://soundcloud.com/artist/track"),
+            ("https://artist.bandcamp.com/track/track?from=discover#more", "https://artist.bandcamp.com/track/track"),
+        ):
+            with self.subTest(supplied=supplied):
+                self.assertEqual(connector.canonical_fallback_url(supplied), expected)
+                self.assertTrue(connector.job_source_matches({"url": supplied}, expected))
+                self.assertFalse(connector.job_source_matches({"url": "https://example.test/artist/track"}, expected))
+
+    def test_ytptube_search_duration_window(self):
+        connector = importlib.import_module("ytptube_fallback")
+        for expected, received, accepted in (
+            (180, 175, True), (180, 185, True), (180, 186, False),
+            (600, 594, True), (600, 606, True), (600, 607, False),
+        ):
+            with self.subTest(expected=expected, received=received):
+                candidate = {"id": "abcdefghijk", "title": "Artist - Title", "duration": received}
+                self.assertEqual(connector.first_search_match([candidate], "title", expected, set()),
+                                 candidate["id"] if accepted else None)
+
+    def test_disagreeing_ytptube_searches_do_not_queue_a_video(self):
+        connector = importlib.import_module("ytptube_fallback")
+        outcomes = []
+        first, second = MagicMock(), MagicMock()
+        for response, video in ((first, "abcdefghijk"), (second, "bcdefghijkl")):
+            response.__enter__.return_value = response
+            response.json.return_value = {"entries": [{"id": video, "title": "Artist - Title", "duration": 120}]}
+        with (
+            patch.dict(os.environ, {"BEETLIST_YTPTUBE_URL": "http://ytptube.invalid",
+                                    "BEETLIST_YTPTUBE_API_KEY_FILE": "unused"}),
+            patch.object(connector, "connection_settings", return_value=("http://ytptube.invalid", "key")),
+            patch.object(connector, "discover_bandcamp_source", return_value=None),
+            patch.object(connector, "discover_soundcloud_source", return_value=None),
+            patch.object(connector, "request", side_effect=[first, second]),
+            patch.object(connector, "download_from_source") as download,
+        ):
+            self.assertIsNone(connector.download_discovered_fallback(
+                {**TRACK, "duration_ms": 120000}, outcomes, excluded=set(),
+            ))
+            download.assert_not_called()
+        self.assertEqual(outcomes, [
+            {"provider": "ytptube:bandcamp", "outcome": "no_search_match"},
+            {"provider": "ytptube:soundcloud", "outcome": "no_search_match"},
+            {"provider": "ytptube", "outcome": "no_search_match"},
+        ])
+
+    def test_bandcamp_discovery_requires_a_unique_artist_title_match(self):
+        connector = importlib.import_module("ytptube_fallback")
+        main = "https://artist.bandcamp.com/track/title"
+        other = "https://artist.bandcamp.com/track/title-single"
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.json.return_value = {"auto": {"results": [
+            {"type": "t", "name": "Title", "band_name": "Artist", "album_name": "Album", "item_url_path": main},
+            {"type": "t", "name": "Title", "band_name": "Artist", "album_name": "Single", "item_url_path": other},
+            {"type": "t", "name": "Title", "band_name": "Different artist", "item_url_path": "https://x.bandcamp.com/track/title"},
+        ]}}
+        track = {**TRACK, "duration_ms": 180000}
+        with patch.object(connector, "request", return_value=response):
+            self.assertEqual(connector.discover_bandcamp_source(track, set()), main)
+            self.assertIsNone(connector.discover_bandcamp_source({**track, "album": ""}, set()))
+            self.assertEqual(connector.discover_bandcamp_source(track, {main}), other)
+
+    def test_soundcloud_search_uses_public_track_urls_and_requires_a_confident_match(self):
+        connector = importlib.import_module("ytptube_fallback")
+        source = "https://soundcloud.com/artist/title"
+        match = {"title": "Artist - Title", "duration": 184, "uploader": "Artist",
+                 "url": "https://api.soundcloud.com/tracks/123", "webpage_url": source + "?si=tracking"}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.json.return_value = {"entries": [
+            {**match, "duration": 90, "webpage_url": "https://soundcloud.com/artist/title-preview"},
+            {**match, "uploader": "Other", "webpage_url": "https://soundcloud.com/other/title"},
+            {**match, "title": "Artist - Title (remix)", "webpage_url": "https://soundcloud.com/artist/title-remix"},
+            match,
+        ]}
+        track = {**TRACK, "duration_ms": 180000}
+        with (
+            patch.object(connector, "connection_settings", return_value=("http://ytptube.invalid", "key")),
+            patch.object(connector, "request", return_value=response) as request,
+        ):
+            self.assertEqual(connector.discover_soundcloud_source(track, set()), source)
+            self.assertEqual(request.call_args.kwargs["params"]["url"], "scsearch8:Artist Title")
+            self.assertIsNone(connector.discover_soundcloud_source(track, {source}))
+            response.json.return_value["entries"].append({**match, "webpage_url": source + "-single"})
+            self.assertIsNone(connector.discover_soundcloud_source(track, set()))
+
+    def test_fallback_download_order_prefers_bandcamp_then_soundcloud_then_youtube(self):
+        connector = importlib.import_module("ytptube_fallback")
+        bandcamp = "https://artist.bandcamp.com/track/title"
+        soundcloud = "https://soundcloud.com/artist/title"
+        youtube = "https://www.youtube.com/watch?v=abcdefghijk"
+        audio = Path("candidate.opus")
+        with (
+            patch.dict(os.environ, {"BEETLIST_YTPTUBE_URL": "http://ytptube.invalid",
+                                    "BEETLIST_YTPTUBE_API_KEY_FILE": "unused"}),
+            patch.object(connector, "discover_bandcamp_source", return_value=bandcamp),
+            patch.object(connector, "discover_soundcloud_source", return_value=soundcloud) as soundcloud_search,
+            patch.object(connector, "discover_source", return_value=youtube) as youtube_search,
+            patch.object(connector, "download_from_source", return_value=audio) as download,
+        ):
+            outcomes = []
+            self.assertEqual(connector.download_discovered_fallback(TRACK, outcomes, excluded=set()), (audio, bandcamp))
+            soundcloud_search.assert_not_called()
+            youtube_search.assert_not_called()
+            self.assertEqual(outcomes, [{"provider": "ytptube:bandcamp", "outcome": "downloaded"}])
+
+            download.side_effect = [connector.DurationMismatch(180, 90), audio]
+            outcomes.clear()
+            self.assertEqual(connector.download_discovered_fallback(TRACK, outcomes, excluded=set()), (audio, soundcloud))
+            youtube_search.assert_not_called()
+            self.assertEqual([attempt["provider"] for attempt in outcomes], ["ytptube:bandcamp", "ytptube:soundcloud"])
+
+            download.side_effect = [connector.DurationMismatch(180, 90), connector.YTPTubeHTTPError(503), audio]
+            outcomes.clear()
+            self.assertEqual(connector.download_discovered_fallback(TRACK, outcomes, excluded=set()), (audio, youtube))
+            self.assertEqual([attempt["provider"] for attempt in outcomes], [
+                "ytptube:bandcamp", "ytptube:soundcloud", "ytptube",
+            ])
+            self.assertEqual([attempt["outcome"] for attempt in outcomes], [
+                "duration_mismatch", "http_error", "downloaded",
+            ])
+
+    def test_completed_ytptube_download_can_fail_duration_validation(self):
+        connector = importlib.import_module("ytptube_fallback")
+        downloader = importlib.import_module("spotiflac_download")
+        outcomes = []
+        with patch.object(connector, "download_approved_fallback", side_effect=downloader.DurationMismatch(180, 162)):
+            with self.assertRaises(downloader.DurationMismatch):
+                connector.download_fallback({"spotify_track_id": "trackid"}, outcomes)
+        self.assertEqual(outcomes, [{
+            "provider": "ytptube", "outcome": "duration_mismatch", "expected_seconds": 180, "received_seconds": 162,
+        }])
+
+    def test_library_only_writes_playlist_and_missing_state_without_library_mutation(self):
+        with patch.object(self.sync, "process_lyrics_for_tracks") as lyrics:
+            with patch.object(self.sync, "clear_download_dir") as clear:
+                result = self.run_sync("--library-only")
+
+        lyrics.assert_not_called()
+        clear.assert_not_called()
+        self.download.assert_not_called()
+        self.import_downloads.assert_not_called()
+        self.assertEqual(result["missing"][0]["spotify_track_id"], "track-id")
+        self.assertEqual(result["failures"], {})
+        self.assertIsNone(result["last_reconciled_snapshot_id"])
+        playlist = self.playlist_dir / "playlist.m3u8"
+        self.assertEqual(playlist.read_text(encoding="utf-8").splitlines(), [
+            "#EXTM3U",
+            "# Generated by BeetList",
+            "# Source playlist ID: playlist-id",
+            "# Source playlist URL: https://open.spotify.com/playlist/playlist-id",
+        ])
+
+    def test_configured_library_only_is_honored_by_the_single_playlist_command(self):
+        config = {"playlist_id": "playlist-id", "m3u_name": "playlist.m3u8", "library_only": True}
+        with patch.object(self.sync, "get_configured_playlist", return_value=config):
+            result = self.run_sync()
+
+        self.sync.process_lyrics_for_tracks.assert_not_called()
+        self.download.assert_not_called()
+        self.import_downloads.assert_not_called()
+        self.assertTrue(result["library_only"])
+        self.assertEqual(result["missing"][0]["spotify_track_id"], "track-id")
+        self.assertIsNone(result["last_reconciled_snapshot_id"])
+
+    def test_dry_run_does_not_confirm_snapshot_even_if_all_tracks_resolve(self):
+        self.add_library_track()
+
+        result = self.run_sync("--dry-run")
+
+        self.assertEqual(result["snapshot_id"], "current")
+        self.assertIsNone(result["last_reconciled_snapshot_id"])
+        self.assertEqual(result["missing"], [])
+
+    def test_playlist_write_failure_keeps_previous_state(self):
+        previous = {"snapshot_id": "previous", "last_reconciled_snapshot_id": "previous"}
+        self.state.save_playlist_state("playlist-id", previous)
+        self.add_library_track()
+        self.playlist_dir.mkdir()
+        export = self.playlist_dir / "playlist.m3u8"
+        export.write_text("#EXTM3U\nprevious.flac\n")
+
+        replace = Path.replace
+
+        def fail_export(source, destination):
+            if destination == export:
+                raise OSError("fake export write failure")
+            return replace(source, destination)
+
+        with patch.object(Path, "replace", autospec=True, side_effect=fail_export):
+            with self.assertRaisesRegex(OSError, "fake export write failure"):
+                self.run_sync()
+
+        self.assertEqual(self.state.load_playlist_state("playlist-id"), previous)
+        self.assertEqual(export.read_text(), "#EXTM3U\nprevious.flac\n")
+        self.assertEqual(list(self.playlist_dir.iterdir()), [export])

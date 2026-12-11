@@ -1,0 +1,526 @@
+"""Protect the dashboard and its JSON endpoint with BeetList sessions."""
+
+import json
+import sqlite3
+from dataclasses import asdict
+from html import escape
+from pathlib import Path
+
+from yaml import YAMLError
+
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import LoginView, LogoutView
+from django.http import FileResponse, HttpResponse, JsonResponse
+from django.middleware.csrf import get_token
+from django.urls import path, re_path, reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
+
+from audio_queue import audio_queue_response
+from audio_settings import load_audio_settings, save_audio_settings
+from fallback_reviews import list_reviews, queue_decision, review_candidate
+from fallback_settings import load_fallback_settings, save_fallback_settings
+from download_history import download_history_response, successful_audio_response
+from orphan_settings import (
+    MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
+)
+from state_store import load_audio_interval_default
+from playlist_config import (
+    CONFIG_FILE, configured_playlist_id, is_settings_database, load_playlists, playlist_library_only,
+    PlaylistAliasConflict, PlaylistRegistrationConflict, register_playlist, save_default_interval,
+    save_playlist_interval, save_playlist_settings,
+)
+from playlist_activity import recent_playlist_changes
+from playlist_cover_cache import cover_details, local_cover_status
+from playlist_writer import PLAYLIST_DIR
+from snapshot_requests import (
+    audio_request_file, cover_delete_request_file, full_refresh_request_file, request_snapshot, snapshot_request_file,
+)
+from status_api import (
+    FAVICON, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
+    status_response, tracks_response,
+)
+
+
+from track_replacements import (
+    approve_replacement, queue_replacement, replacement_review, replacement_status, retry_playlist_replacements,
+    save_replacement_source,
+)
+from upgrade_review import approve_lossless_upgrade, staged_lossless_reviews
+from ytptube_fallback import FALLBACK_URL_ERROR, canonical_fallback_url
+
+
+DASHBOARD = (Path(__file__).resolve().parents[1] / "status.html").read_text(encoding="utf-8")
+
+
+@never_cache
+@require_safe
+@login_required
+def dashboard(request):
+    logout = (
+        f'<form class="logout" method="post" action="{escape(reverse("logout"))}">'
+        f'<input type="hidden" name="csrfmiddlewaretoken" value="{escape(get_token(request))}">'
+        '<button type="submit">Sign out</button></form>'
+    )
+    controls = '<span id="playlist-actions-enabled" hidden></span>' if snapshot_request_file() else ""
+    return HttpResponse(DASHBOARD.replace("<!-- account controls -->", controls + logout))
+
+
+def authenticated_json(request, reader, *args, **kwargs):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    code, data = reader(*args, **kwargs)
+    return JsonResponse(data, status=code)
+
+
+@never_cache
+@require_safe
+def status(request):
+    return authenticated_json(request, status_response, CONFIG_FILE)
+
+
+@never_cache
+@require_safe
+def playlist_cover(request, playlist_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    code, data = playlist_cover_response(CONFIG_FILE, playlist_id)
+    if code == 200:
+        return HttpResponse(data, content_type="image/jpeg")
+    return JsonResponse(data, status=code)
+
+
+@never_cache
+@require_safe
+def playlist_changes(request, playlist_id):
+    return authenticated_json(request, recent_playlist_changes, CONFIG_FILE, playlist_id)
+
+
+@never_cache
+@require_safe
+def missing_tracks(request, playlist_id):
+    return authenticated_json(request, missing_tracks_response, CONFIG_FILE, playlist_id)
+
+
+@never_cache
+@require_safe
+def tracks(request, playlist_id=None):
+    return authenticated_json(
+        request, tracks_response, CONFIG_FILE, playlist_id,
+        request.GET.get("q", ""), request.GET.get("offset", "0"), request.GET.get("limit", "50"), request.GET.get("status", ""),
+    )
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def replace_track(request, track_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    playlist_id = request.GET.get("playlist")
+    try:
+        if request.method != "POST":
+            copies = replacement_status(CONFIG_FILE, track_id, playlist_id)
+            if copies is not None:
+                return JsonResponse({"copies": copies})
+            status = "unavailable"
+        else:
+            body = json.loads(request.body)
+            copy_id = body.get("copy_id") if isinstance(body, dict) else None
+            if not isinstance(copy_id, str):
+                return JsonResponse({"error": "Select a library copy."}, status=400)
+            if body.get("action") == "approve":
+                approval = approve_replacement(CONFIG_FILE, track_id, copy_id, playlist_id)
+                if approval in ("approved", "applied"):
+                    return JsonResponse({"status": approval}, status=202 if approval == "approved" else 200)
+                if approval == "stale":
+                    return JsonResponse({"error": "The staged replacement is unavailable."}, status=409)
+                return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
+            raw_source = body.get("source_url")
+            if raw_source is not None and (not isinstance(raw_source, str) or len(raw_source) > 2048):
+                return JsonResponse({"error": FALLBACK_URL_ERROR}, status=400)
+            try:
+                source_url = raw_source
+                if raw_source is not None:
+                    source_url = canonical_fallback_url(raw_source) if raw_source.strip() else ""
+            except ValueError:
+                return JsonResponse({"error": FALLBACK_URL_ERROR}, status=400)
+            if body.get("action") == "save_source":
+                result = save_replacement_source(CONFIG_FILE, track_id, copy_id, playlist_id, source_url or "")
+                if result == "saved":
+                    return JsonResponse({"status": result})
+                if result == "occupied":
+                    return JsonResponse({"error": "Wait for the current replacement attempt to finish."}, status=409)
+                status = result
+            else:
+                status = queue_replacement(CONFIG_FILE, track_id, copy_id, playlist_id, source_url=source_url)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid replacement request."}, status=400)
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
+
+    if status in ("queued", "staged"):
+        return JsonResponse({"status": status}, status=202 if status == "queued" else 200)
+    if status == "occupied":
+        return JsonResponse({"error": "This copy already has a replacement for another track."}, status=409)
+    if status == "stale":
+        return JsonResponse({"error": "This copy is no longer available for replacement."}, status=409)
+    return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
+
+
+@never_cache
+@require_safe
+def download_replacement_review(request, track_id, copy_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        candidate = replacement_review(CONFIG_FILE, track_id, copy_id)
+        if candidate is None:
+            return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
+        path, filename = candidate
+        content_type = "audio/flac" if path.suffix == ".flac" else "audio/ogg"
+        return FileResponse(path.open("rb"), as_attachment=request.GET.get("preview") != "1", filename=filename, content_type=content_type)
+    except FileNotFoundError:
+        return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return JsonResponse({"error": "Replacement review is unavailable."}, status=503)
+
+
+@never_cache
+@require_safe
+def download_upgrade_review(request, track_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        review = next(staged_lossless_reviews(CONFIG_FILE, track_id=track_id), None)
+        if review is not None:
+            _, original, candidate = review
+            return FileResponse(candidate.open("rb"), as_attachment=request.GET.get("preview") != "1",
+                                filename=f"{original.stem} (upgrade review).flac", content_type="audio/flac")
+    except FileNotFoundError:
+        pass
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return JsonResponse({"error": "Lossless upgrade review is unavailable."}, status=503)
+    return JsonResponse({"error": "No staged lossless upgrade is available."}, status=404)
+
+
+@never_cache
+@require_POST
+def approve_upgrade(request, track_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        if not approve_lossless_upgrade(CONFIG_FILE, track_id):
+            return JsonResponse({"error": "No enabled playlist uses this staged upgrade."}, status=409)
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return JsonResponse({"error": "Could not queue approval for the upgrade."}, status=503)
+    return JsonResponse({"status": "approved"}, status=202)
+
+
+@never_cache
+@require_safe
+def download_history(request):
+    return authenticated_json(request, download_history_response, CONFIG_FILE)
+
+
+@never_cache
+@require_safe
+def audio_queue(request):
+    return authenticated_json(request, audio_queue_response, CONFIG_FILE)
+
+
+@never_cache
+@require_safe
+def successful_audio(request):
+    return authenticated_json(request, successful_audio_response, CONFIG_FILE)
+
+
+@never_cache
+@require_safe
+def orphans(request):
+    return authenticated_json(request, orphan_response)
+
+
+@never_cache
+@require_safe
+def lossy_tracks(request, playlist_id=None):
+    return authenticated_json(request, lossy_tracks_response, CONFIG_FILE, playlist_id, include_reviews=True)
+
+
+@never_cache
+@require_POST
+def queue_playlist_action(request, playlist_id=None, action=None):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if playlist_id is not None:
+        try:
+            playlist = next((row for row in load_playlists(CONFIG_FILE)
+                             if configured_playlist_id(row) == playlist_id), None)
+            if playlist is None:
+                return JsonResponse({"error": "Playlist is unavailable"}, status=404)
+            if action != "delete-cover" and not playlist.get("enabled", True):
+                return JsonResponse({"error": "Playlist is disabled"}, status=409)
+            if action == "delete-cover":
+                name = playlist.get("m3u_name")
+                mtime, _ = cover_details(playlist_id, name)
+                cover = local_cover_status(playlist_id, name, mtime is not None)
+                if not cover["available"] and cover["deletion"] != "pending":
+                    return JsonResponse({"error": "No local playlist cover to delete."}, status=409)
+            if action == "download" and playlist_library_only(playlist):
+                return JsonResponse({"error": "Downloads are paused in library-only mode"}, status=409)
+        except (OSError, KeyError, ValueError, YAMLError):
+            return JsonResponse({"error": "Playlist configuration is unavailable"}, status=503)
+    if action == "retry-replacements":
+        try:
+            count = retry_playlist_replacements(CONFIG_FILE, playlist_id)
+        except (OSError, KeyError, TypeError, ValueError, YAMLError):
+            count = None
+        if count is None:
+            return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
+        return JsonResponse({"queued": count}, status=202)
+    if action == "delete-cover":
+        marker = cover_delete_request_file(playlist_id)
+    elif action == "refresh-spotify":
+        marker = full_refresh_request_file(playlist_id)
+    elif action is None:
+        marker = snapshot_request_file(playlist_id)
+    else:
+        marker = audio_request_file(action, playlist_id)
+    if marker is None:
+        return JsonResponse({"error": "Manual playlist actions are disabled"}, status=503)
+    try:
+        request_snapshot(marker)
+    except OSError:
+        return JsonResponse({"error": "The monitor request directory is unavailable"}, status=503)
+    return JsonResponse({"queued": True}, status=202)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def audio_automation(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    editable = is_settings_database(CONFIG_FILE)
+    try:
+        if request.method == "POST":
+            if not editable:
+                return JsonResponse({"error": "Editing audio automation requires SQLite settings."}, status=503)
+            settings = save_audio_settings(CONFIG_FILE, json.loads(request.body))
+        else:
+            settings = load_audio_settings(CONFIG_FILE)
+    except (ValueError, RecursionError):
+        return JsonResponse({"error": "Enter a valid audio interval and history limits."}, status=400)
+    except OSError:
+        return JsonResponse({"error": "Audio automation settings are unavailable."}, status=503)
+    try:
+        default = load_audio_interval_default()
+    except (OSError, ValueError):
+        default = None
+    data = settings.public(default) if default else settings.public()
+    return JsonResponse({**data, "editable": editable})
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def fallback_settings(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    editable = is_settings_database(CONFIG_FILE)
+    try:
+        if request.method == "POST":
+            if not editable:
+                return JsonResponse({"error": "Editing fallback settings requires SQLite settings."}, status=503)
+            settings = save_fallback_settings(CONFIG_FILE, json.loads(request.body))
+        else:
+            settings = load_fallback_settings(CONFIG_FILE)
+    except (ValueError, RecursionError):
+        return JsonResponse({"error": "Invalid fallback settings."}, status=400)
+    except (OSError, sqlite3.Error):
+        return JsonResponse({"error": "Fallback settings are unavailable."}, status=503)
+    return JsonResponse({**asdict(settings), "editable": editable})
+
+
+@never_cache
+@require_safe
+def review_queue(request):
+    return authenticated_json(request, review_queue_response, CONFIG_FILE)
+
+
+@never_cache
+@require_safe
+def fallback_reviews(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        return JsonResponse({"tracks": list_reviews(CONFIG_FILE)})
+    except (OSError, ValueError, KeyError):
+        return JsonResponse({"error": "Fallback reviews are unavailable."}, status=503)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def fallback_review(request, track_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        if request.method != "POST":
+            candidate = review_candidate(track_id)
+            if candidate is None:
+                return JsonResponse({"error": "No fallback copy is ready for review."}, status=404)
+            return FileResponse(candidate.open("rb"), as_attachment=request.GET.get("preview") != "1",
+                                filename=f"{track_id}.opus", content_type="audio/ogg")
+        try:
+            values = json.loads(request.body)
+            decision = values.get("decision") if isinstance(values, dict) else None
+        except (ValueError, RecursionError):
+            decision = None
+        if decision not in ("approve", "reject"):
+            return JsonResponse({"error": "Choose whether to approve or reject the fallback."}, status=400)
+        if not queue_decision(CONFIG_FILE, track_id, decision):
+            return JsonResponse({"error": "This copy is no longer available for that action."}, status=409)
+        return JsonResponse({"queued": True}, status=202)
+    except (OSError, ValueError, KeyError):
+        return JsonResponse({"error": "The fallback review is unavailable."}, status=503)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def orphan_policy(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    editable = is_settings_database(CONFIG_FILE)
+    try:
+        if request.method == "POST":
+            if not editable:
+                return JsonResponse({"error": "Editing the orphan grace period requires SQLite settings."}, status=503)
+            values = json.loads(request.body)
+            if not isinstance(values, dict) or values.keys() not in ({"grace_days"}, {"grace_days", *RETENTION_FIELDS}):
+                raise ValueError("Enter a grace period and valid retention settings.")
+            days = values["grace_days"]
+            retention = {key: values[key] for key in RETENTION_FIELDS} if len(values) > 1 else None
+            save_orphan_grace_days(CONFIG_FILE, days, retention)
+        else:
+            days = load_orphan_grace_days(CONFIG_FILE)
+        retention = load_trash_retention(CONFIG_FILE)
+    except ValueError as error:
+        return JsonResponse({"error": "Enter valid retention settings." if isinstance(error, json.JSONDecodeError)
+                             else str(error)}, status=400)
+    except RecursionError:
+        return JsonResponse({"error": "Enter valid retention settings."}, status=400)
+    except OSError:
+        return JsonResponse({"error": "The orphan grace period is unavailable."}, status=503)
+    return JsonResponse({"grace_days": days, **retention, "editable": editable, "max_grace_days": MAX_GRACE_DAYS})
+
+
+@never_cache
+@require_POST
+def save_spotify_schedule(request, playlist_id=None):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if not is_settings_database(CONFIG_FILE):
+        return JsonResponse({"error": "Schedule editing requires SQLite settings"}, status=503)
+    try:
+        seconds = json.loads(request.body)["interval_seconds"]
+        if playlist_id is None:
+            save_default_interval(CONFIG_FILE, seconds)
+        elif not save_playlist_interval(CONFIG_FILE, playlist_id, seconds):
+            return JsonResponse({"error": "Playlist is unavailable"}, status=404)
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return JsonResponse({"error": "Enter a valid metadata refresh interval"}, status=400)
+    except OSError:
+        return JsonResponse({"error": "Could not save the metadata refresh interval"}, status=503)
+    return JsonResponse({"interval_seconds": seconds})
+
+
+@never_cache
+@require_POST
+def add_playlist(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if not is_settings_database(CONFIG_FILE):
+        return JsonResponse({"error": "Adding playlists requires SQLite settings."}, status=503)
+    try:
+        playlist_id = register_playlist(CONFIG_FILE, json.loads(request.body), PLAYLIST_DIR)
+    except (PlaylistAliasConflict, PlaylistRegistrationConflict) as error:
+        return JsonResponse({"error": str(error)}, status=409)
+    except ValueError as error:
+        message = "Enter valid playlist details." if isinstance(error, json.JSONDecodeError) else str(error)
+        return JsonResponse({"error": message}, status=400)
+    except RecursionError:
+        return JsonResponse({"error": "Enter valid playlist details."}, status=400)
+    except OSError:
+        return JsonResponse({"error": "Could not add the playlist. Try again."}, status=503)
+    return JsonResponse({"playlist_id": playlist_id}, status=201)
+
+
+@never_cache
+@require_POST
+def update_playlist_settings(request, playlist_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if not is_settings_database(CONFIG_FILE):
+        return JsonResponse({"error": "Playlist editing requires SQLite settings"}, status=503)
+    try:
+        changes = json.loads(request.body)
+        if not save_playlist_settings(CONFIG_FILE, playlist_id, changes):
+            return JsonResponse({"error": "Playlist is unavailable"}, status=404)
+    except PlaylistAliasConflict as error:
+        return JsonResponse({"error": str(error)}, status=409)
+    except (ValueError, RecursionError):
+        return JsonResponse({"error": "Enter a valid playlist alias, sync mode, or schedule"}, status=400)
+    except OSError:
+        return JsonResponse({"error": "Could not save the playlist settings"}, status=503)
+    return JsonResponse({"saved": True})
+
+
+@require_safe
+def favicon(request):
+    return HttpResponse(FAVICON, content_type="image/svg+xml")
+
+
+urlpatterns = [
+    path("", dashboard, name="dashboard"),
+    path("favicon.svg", favicon, name="favicon"),
+    path("api/status", status, name="status"),
+    path("api/playlists", add_playlist, name="add-playlist"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/delete-cover$",
+            queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/cover$", playlist_cover, name="playlist-cover"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/recent-changes$", playlist_changes, name="playlist-changes"),
+    path("api/settings/audio-automation", audio_automation, name="audio-automation"),
+    path("api/settings/orphan-policy", orphan_policy, name="orphan-policy"),
+    path("api/settings/spotify-interval", save_spotify_schedule, name="default-spotify-interval"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/spotify-interval$",
+            save_spotify_schedule, name="playlist-spotify-interval"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/settings$",
+            update_playlist_settings, name="playlist-settings"),
+    path("api/check-spotify", queue_playlist_action, name="check-spotify"),
+    path("api/refresh-spotify", queue_playlist_action, {"action": "refresh-spotify"}, name="refresh-spotify"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/refresh-spotify$",
+            queue_playlist_action, {"action": "refresh-spotify"}, name="refresh-playlist-spotify"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/check-spotify$", queue_playlist_action,
+            name="check-playlist-spotify"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/(?P<action>download|upgrade|retry-replacements)$",
+            queue_playlist_action, name="queue-playlist-audio"),
+    path("api/settings/fallback", fallback_settings, name="fallback-settings"),
+    path("api/review-queue", review_queue, name="review-queue"),
+    path("api/fallback-reviews", fallback_reviews, name="fallback-reviews"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/fallback-review$", fallback_review, name="fallback-review"),
+    path("api/download-history", download_history, name="download-history"),
+    path("api/successful-audio", successful_audio, name="successful-audio"),
+    path("api/audio-queue", audio_queue, name="audio-queue"),
+    path("api/orphans", orphans, name="orphans"),
+    path("api/tracks", tracks, name="track-search"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",
+            download_replacement_review, name="replacement-review"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/tracks$", tracks, name="playlist-tracks"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-review$",
+            download_upgrade_review, name="upgrade-review"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-approval$",
+            approve_upgrade, name="upgrade-approval"),
+    path("api/lossy", lossy_tracks, name="lossy-tracks"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/lossy$", lossy_tracks, name="playlist-lossy"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing$", missing_tracks, name="missing-tracks"),
+    path("login/", LoginView.as_view(template_name="login.html"), name="login"),
+    path("logout/", LogoutView.as_view(), name="logout"),
+]

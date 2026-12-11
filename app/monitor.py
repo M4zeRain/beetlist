@@ -1,0 +1,518 @@
+import argparse
+import logging
+import math
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable
+
+from requests import HTTPError, Response
+from yaml import YAMLError
+
+from audio_jobs import run_audio_jobs
+from audio_quality import publish_audio_quality
+from audio_settings import AudioSettings, DEFAULT_AUDIO_INTERVAL, load_audio_settings
+from download_history import archive_success_entries, record_audio_successes, trim_download_history, trim_success_history
+from failure_backoff import now_utc, should_retry
+from orphan_status import publish_report
+from playlist_artwork import spotify_artwork_reference
+from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
+from playlist_config import (
+    CONFIG_FILE, DEFAULT_POLL_INTERVAL, configured_playlist_id, load_default_interval, load_enabled_playlists, next_playlist_check,
+    is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
+)
+from snapshot_requests import full_refresh_request_file, request_snapshot, snapshot_request_file
+from track_files import publish_track_files
+from track_replacements import trim_replacement_history
+from state_store import (
+    ReconciliationBusy, load_playlist_checks, load_playlist_state, load_spotify_backoff, reconciliation_lock,
+    save_audio_interval_default, save_playlist_state,
+    load_spotify_check_outcomes, save_playlist_checks, save_playlist_poll_default, save_spotify_backoff,
+    save_spotify_check_outcomes,
+)
+
+
+LOG = logging.getLogger(__name__)
+REPORT_INTERVAL = 300
+MANUAL_REQUEST_CHECK_INTERVAL = 15
+
+
+def needs_reconciliation(
+    snapshot_id: str, state: dict | None, *, library_only: bool = False, snapshot_only: bool = False,
+) -> bool:
+    if (
+        state is None
+        or state.get("snapshot_id") != snapshot_id
+        or "last_reconciled_snapshot_id" not in state
+        or state.get("library_only", False) != library_only
+    ):
+        return True
+    if library_only or snapshot_only:
+        return False
+
+    missing = state.get("missing", [])
+    if missing:
+        failures = state.get("failures", {})
+        return any(should_retry(track, failures) for track in missing)
+
+    return state["last_reconciled_snapshot_id"] != snapshot_id
+
+
+def poll_once(
+    config_file: Path, *, library_only: bool = False, playlists: list[dict] | None = None,
+    checked: Callable[[str], None] | None = None, snapshot_only: bool = False,
+    check_outcome: Callable[[str, str], None] | None = None,
+    full_refresh_ids: set[str] | None = None,
+) -> bool:
+    if playlists is None:
+        try:
+            playlists = load_enabled_playlists(config_file)
+        except (OSError, ValueError, YAMLError):
+            LOG.exception("Could not load playlists from %s", config_file)
+            return False
+
+    # Load Spotify settings only when there are playlists to check.
+    if not playlists:
+        LOG.info("No enabled playlists found.")
+        return not library_only
+
+    from spotify_api import get_playlist_check
+    from sync_playlist import sync_playlist
+
+    succeeded = True
+    for playlist in playlists:
+        name = playlist.get("name", "<unnamed>")
+        try:
+            playlist_id = configured_playlist_id(playlist)
+            if is_settings_database(config_file):
+                # An earlier playlist in this batch may have taken time to process.
+                playlist = load_enabled_sqlite_playlist(config_file, playlist_id)
+                if playlist is None:
+                    continue
+            configured_library_only = playlist_library_only(playlist)
+            if full_refresh_ids and playlist_id in full_refresh_ids:
+                if checked is not None:
+                    checked(playlist_id)
+                LOG.info("Refreshing Spotify metadata and items for %s", name)
+                try:
+                    sync_playlist(
+                        playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
+                        library_only=True, configured_library_only=configured_library_only,
+                    )
+                except ReconciliationBusy:
+                    raise
+                except Exception as error:
+                    limited = isinstance(error, HTTPError) and error.response is not None and error.response.status_code == 429
+                    if check_outcome is not None and not limited:
+                        check_outcome(playlist_id, "failed")
+                    raise
+                if check_outcome is not None:
+                    check_outcome(playlist_id, "succeeded")
+                continue
+            if not library_only:
+                if checked is not None:
+                    checked(playlist_id)
+                try:
+                    metadata = get_playlist_check(playlist_id)
+                    snapshot_id = metadata["snapshot_id"]
+                except Exception:
+                    if check_outcome is not None:
+                        check_outcome(playlist_id, "failed")
+                    raise
+                if check_outcome is not None:
+                    check_outcome(playlist_id, "succeeded")
+                if not needs_reconciliation(
+                    snapshot_id, load_playlist_state(playlist_id),
+                    library_only=configured_library_only, snapshot_only=snapshot_only,
+                ):
+                    if "images" in metadata:
+                        with reconciliation_lock():
+                            state = load_playlist_state(playlist_id)
+                            if state is not None and state.get("snapshot_id") == snapshot_id:
+                                artwork = spotify_artwork_reference(metadata["images"], now_utc())
+                                if state.get("spotify_artwork") != artwork:
+                                    state = dict(state)
+                                    if artwork is None:
+                                        state.pop("spotify_artwork", None)
+                                    else:
+                                        state["spotify_artwork"] = artwork
+                                    save_playlist_state(playlist_id, state)
+                                if artwork is not None or metadata["images"] == []:
+                                    refresh_spotify_cover(playlist_id, playlist["m3u_name"], artwork)
+                    LOG.info("Playlist %s has no reconciliation due", name)
+                    continue
+            LOG.info("Reconciling playlist %s", name)
+            sync_playlist(
+                playlist_id, playlist["m3u_name"], library_only=library_only,
+                configured_library_only=configured_library_only,
+                **({"snapshot_only": True} if snapshot_only and not library_only else {}),
+            )
+        except ReconciliationBusy:
+            LOG.info("Playlist %s deferred while another reconciliation is running", name)
+            succeeded = False
+        except Exception as error:
+            if (
+                isinstance(error, HTTPError)
+                and error.response is not None
+                and error.response.status_code == 429
+            ):
+                raise
+            LOG.exception("Playlist %s failed", name)
+            succeeded = False
+
+    return succeeded
+
+
+def spotify_rate_limit_reason(response: Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return "unspecified"
+
+    error = body.get("error") if isinstance(body, dict) else None
+    reason = error.get("reason") if isinstance(error, dict) else None
+    if isinstance(reason, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", reason):
+        return reason
+    return "unspecified"
+
+
+def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality: bool) -> None:
+    if orphan_config is not None:
+        try:
+            with reconciliation_lock():
+                options = {"maintain": True} if os.environ.get("BEETLIST_MANAGE_TRASH") == "1" else {}
+                report = publish_report(config_file=orphan_config, **options)
+                if isinstance(report, dict):
+                    record_audio_successes(archive_success_entries(report["tracks"]), orphan_config, seed_archives=True)
+        except ReconciliationBusy:
+            LOG.info("Orphan report deferred while another reconciliation is running")
+        except Exception:
+            LOG.exception("Could not publish the orphan report")
+    if audio_quality:
+        try:
+            publish_audio_quality()
+        except (OSError, sqlite3.Error):
+            LOG.exception("Could not publish the audio quality inventory")
+    try:
+        publish_track_files(config_file)
+    except (OSError, ValueError, KeyError, TypeError, YAMLError):
+        LOG.exception("Could not publish track file details")
+
+
+def scheduled_playlists(
+    config_file: Path, interval: int, last_checked: dict[str, float],
+    now: float, global_request: Path | None,
+) -> tuple[list[dict], float]:
+    # Re-read config so changes take effect while the monitor is running.
+    try:
+        playlists = load_enabled_playlists(config_file)
+    except (OSError, ValueError, YAMLError):
+        LOG.exception("Could not load playlists from %s", config_file)
+        return [], now + interval
+
+    due = []
+    deadline = now + (MANUAL_REQUEST_CHECK_INTERVAL if global_request is not None else interval)
+    global_pending = global_request is not None and global_request.is_file()
+    full_group = full_refresh_request_file() if global_request is not None else None
+    full_group_pending = full_group is not None and full_group.is_file()
+    full_group_queued = full_group_pending
+    for playlist in playlists:
+        try:
+            period = playlist_poll_interval(playlist, interval)
+            playlist_id = configured_playlist_id(playlist)
+            marker = snapshot_request_file(playlist_id)
+            full_marker = full_refresh_request_file(playlist_id)
+        except (KeyError, TypeError, ValueError):
+            LOG.exception("Invalid polling configuration for %s", playlist.get("name", "<unnamed>"))
+            continue
+        if global_pending and period and marker is not None:
+            try:
+                request_snapshot(marker)
+            except OSError:
+                LOG.exception("Could not queue a check for %s", playlist_id)
+                global_pending = False
+        if full_group_pending and full_marker is not None:
+            try:
+                request_snapshot(full_marker)
+            except OSError:
+                LOG.exception("Could not queue a full refresh for %s", playlist_id)
+                full_group_queued = False
+        manual = ((marker is not None and marker.is_file()) or
+                  (full_marker is not None and full_marker.is_file()))
+        next_check = next_playlist_check(last_checked.get(playlist_id, -math.inf), period, manual=manual)
+        if next_check is not None:
+            deadline = min(deadline, next_check)
+            if now >= next_check:
+                due.append(playlist)
+    if global_pending and global_request is not None:
+        try:
+            global_request.unlink(missing_ok=True)
+        except OSError:
+            LOG.exception("Could not clear the request to check scheduled playlists")
+    if full_group_queued:
+        try:
+            full_group.unlink(missing_ok=True)
+        except OSError:
+            LOG.exception("Could not clear the bulk Spotify refresh request")
+    return due, deadline
+
+
+def startup_backoff() -> int:
+    try:
+        record = load_spotify_backoff()
+        if record:
+            seconds = (datetime.fromisoformat(record["retry_until"]) - now_utc()).total_seconds()
+            return max(0, math.ceil(seconds))
+    except (OSError, ValueError, TypeError, KeyError):
+        LOG.warning("Could not read the saved Spotify retry window.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check enabled Spotify playlists and reconcile when due.")
+    parser.add_argument("--config", type=Path, default=CONFIG_FILE, help="Path to playlists.yaml")
+    parser.add_argument("--interval", type=int, default=DEFAULT_POLL_INTERVAL, help="Poll interval in seconds")
+    parser.add_argument("--audio-interval", type=int, default=DEFAULT_AUDIO_INTERVAL,
+                        help="Shared audio work interval in seconds")
+    parser.add_argument("--once", action="store_true", help="Check once and exit")
+    parser.add_argument(
+        "--library-only",
+        action="store_true",
+        help="With --once, reconcile every enabled playlist without downloads or lyrics",
+    )
+    args = parser.parse_args(argv)
+    if args.library_only and not args.once:
+        parser.error("--library-only requires --once")
+    if args.interval <= 0 or args.audio_interval <= 0:
+        parser.error("Polling intervals must be positive")
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
+    audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
+    stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
+
+    try:
+        interval = args.interval
+        published_interval = None
+        remaining = startup_backoff()
+        if remaining:
+            LOG.info("Spotify retry window is still active. Waiting %s seconds.", remaining)
+            if args.once:
+                refresh_reports(args.config, orphan_config, audio_quality)
+                return 1
+
+        try:
+            saved_checks = {} if args.once else load_playlist_checks()
+        except (OSError, ValueError):
+            LOG.warning("Could not read the saved playlist check times.")
+            saved_checks = {}
+        try:
+            saved_outcomes = {} if args.once else load_spotify_check_outcomes()
+        except (OSError, ValueError):
+            LOG.warning("Could not read the saved Spotify check outcomes.")
+            saved_outcomes = {}
+        now = time.monotonic()
+        wall_now = now_utc().timestamp()
+        last_checked = {
+            playlist_id: now - max(0, wall_now - timestamp)
+            for playlist_id, timestamp in saved_checks.items()
+            if type(timestamp) in (int, float) and math.isfinite(timestamp)
+        }
+        next_report = now
+        next_audio = now
+        next_audio_request = now
+        next_cover_request = now
+        last_audio = None
+        priority_audio_pending = False
+        audio_interval = args.audio_interval
+        audio_settings = AudioSettings()
+        applied_retention = None
+        if not args.once:
+            try:
+                save_audio_interval_default(args.audio_interval)
+            except OSError:
+                LOG.warning("Could not publish the monitor's default audio interval.")
+        spotify_resume = now + remaining
+        while True:
+            now = time.monotonic()
+            request = snapshot_request_file() if not args.once else None
+            if request is not None and now >= next_cover_request:
+                try:
+                    process_cover_deletions(args.config, request.parent)
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, ValueError, YAMLError):
+                    LOG.exception("Could not process local cover deletion requests")
+                next_cover_request = now + MANUAL_REQUEST_CHECK_INTERVAL
+            if not args.once:
+                try:
+                    interval = load_default_interval(args.config) or args.interval
+                except (OSError, ValueError):
+                    LOG.warning("Could not read the configured Spotify polling interval. Keeping %s seconds.", interval)
+                if interval != published_interval:
+                    try:
+                        save_playlist_poll_default(interval)
+                    except OSError:
+                        LOG.warning("Could not publish the default Spotify polling interval.")
+                    else:
+                        published_interval = interval
+            if args.once:
+                due, deadline = None, now
+            elif now < spotify_resume:
+                due, deadline = [], spotify_resume
+            else:
+                due, deadline = scheduled_playlists(args.config, interval, last_checked, now, request)
+
+            if due == []:
+                try:
+                    audio_settings = load_audio_settings(args.config)
+                except OSError:
+                    LOG.warning("Could not read the audio automation settings.")
+                updated_interval = audio_settings.interval_seconds or args.audio_interval
+                if updated_interval != audio_interval:
+                    audio_interval = updated_interval
+                    if last_audio is not None:
+                        next_audio = last_audio + audio_interval
+                retention = (audio_settings.download_history_limit, audio_settings.replacement_history_limit,
+                             audio_settings.success_history_limit)
+                if applied_retention != retention:
+                    try:
+                        with reconciliation_lock():
+                            trim_download_history(retention[0])
+                            trim_replacement_history(retention[1])
+                            trim_success_history(retention[2])
+                        applied_retention = retention
+                    except ReconciliationBusy:
+                        pass
+                    except (OSError, KeyError, TypeError, ValueError):
+                        LOG.warning("Could not trim the audio attempt history.", exc_info=True)
+                automatic_audio = now >= next_audio
+                manual_audio = priority_audio_pending or (request is not None and now >= next_audio_request)
+                if automatic_audio or manual_audio:
+                    try:
+                        run_audio_jobs(args.config, automatic=automatic_audio, stage_upgrades=stage_upgrades)
+                    except (OSError, KeyError, ValueError, YAMLError):
+                        LOG.exception("Could not check for audio work")
+                    if automatic_audio:
+                        last_audio = now
+                        next_audio = last_audio + audio_interval
+                    next_audio_request = now + MANUAL_REQUEST_CHECK_INTERVAL
+                    priority_audio_pending = False
+                if now >= next_report:
+                    refresh_reports(args.config, orphan_config, audio_quality)
+                    next_report = now + min(args.interval, REPORT_INTERVAL)
+                deadline = min(deadline, next_audio)
+                if request is not None:
+                    deadline = min(deadline, next_audio_request, next_cover_request)
+                elif is_settings_database(args.config):
+                    deadline = min(deadline, now + MANUAL_REQUEST_CHECK_INTERVAL)
+                if orphan_config is not None or audio_quality:
+                    deadline = min(deadline, next_report)
+                time.sleep(max(0, deadline - time.monotonic()))
+                continue
+
+            full_refreshes = {}
+            for playlist in due or ():
+                playlist_id = configured_playlist_id(playlist)
+                marker = full_refresh_request_file(playlist_id)
+                if marker is not None and marker.is_file():
+                    full_refreshes[playlist_id] = marker
+            checked_at = {}
+            outcomes = {}
+            current_id = None
+            current_request = None
+
+            def checked(playlist_id):
+                nonlocal current_id, current_request
+                current_id = playlist_id
+                current_request = None
+                checked_at[playlist_id] = time.monotonic(), now_utc().timestamp()
+                if request is not None:
+                    marker = snapshot_request_file(playlist_id)
+                    try:
+                        if marker is not None:
+                            marker.unlink()
+                            current_request = marker
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        LOG.exception("Could not clear the manual check for %s", playlist_id)
+
+            def record_outcome(playlist_id: str, outcome: str) -> None:
+                outcomes[playlist_id] = {"at": checked_at[playlist_id][1], "outcome": outcome}
+                if outcome != "rate_limited" and playlist_id in full_refreshes:
+                    try:
+                        full_refreshes[playlist_id].unlink(missing_ok=True)
+                    except OSError:
+                        LOG.exception("Could not clear the full refresh for %s", playlist_id)
+
+            try:
+                succeeded = poll_once(
+                    args.config, library_only=args.library_only, playlists=due, checked=checked, snapshot_only=True,
+                    check_outcome=record_outcome,
+                    full_refresh_ids=set(full_refreshes),
+                )
+            except HTTPError as error:
+                # The limited playlist remains queued or due after the pause.
+                if current_id is not None:
+                    record_outcome(current_id, "rate_limited")
+                    checked_at.pop(current_id, None)
+                if current_request is not None:
+                    try:
+                        request_snapshot(current_request)
+                    except OSError:
+                        LOG.exception("Could not requeue the manual check for %s", current_id)
+                retry_after = error.response.headers.get("Retry-After", "")
+                try:
+                    delay = max(args.interval, int(retry_after))
+                except ValueError:
+                    delay = args.interval
+                reason = spotify_rate_limit_reason(error.response)
+                LOG.warning(
+                    "Spotify rate limited this check (reason=%s). Wait at least %s seconds before retrying.",
+                    reason,
+                    delay,
+                )
+                try:
+                    save_spotify_backoff(now_utc() + timedelta(seconds=delay), reason)
+                except OSError:
+                    LOG.exception("Could not save the Spotify retry window.")
+                spotify_resume = time.monotonic() + delay
+                succeeded = False
+
+            if checked_at and not args.once:
+                try:
+                    priority_audio_pending = priority_audio_pending or any(
+                        (load_playlist_state(playlist_id) or {}).get("new_missing_downloads")
+                        for playlist_id in checked_at
+                    )
+                except (OSError, ValueError):
+                    LOG.warning("Could not check for newly queued audio work.", exc_info=True)
+                for playlist_id, (monotonic_time, timestamp) in checked_at.items():
+                    last_checked[playlist_id] = monotonic_time
+                    saved_checks[playlist_id] = timestamp
+                try:
+                    save_playlist_checks(saved_checks)
+                except OSError:
+                    LOG.exception("Could not save the playlist check times")
+
+            if outcomes and not args.once:
+                saved_outcomes.update(outcomes)
+                try:
+                    save_spotify_check_outcomes(saved_outcomes)
+                except OSError:
+                    LOG.exception("Could not save Spotify check outcomes")
+
+            refresh_reports(args.config, orphan_config, audio_quality)
+            next_report = time.monotonic() + min(args.interval, REPORT_INTERVAL)
+            if args.once:
+                return 0 if succeeded else 1
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

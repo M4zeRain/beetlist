@@ -1,0 +1,60 @@
+# Playlists and library
+
+## Add a playlist and choose a mode
+
+With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. New playlists start in **Library only** and use the default metadata interval. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings.
+
+| Mode | Checks and audio jobs |
+| --- | --- |
+| **Sync enabled** | Checks the source, matches local audio, and queues eligible missing downloads and replacements. |
+| **Library only** | Checks the source and matches existing audio. Lossless upgrade checks can still run if configured. |
+| **Disabled** | Pauses work for this playlist and retains its saved results and export. Work already running can finish. Other enabled playlists can still use and act on shared tracks. |
+
+The [playlist YAML example](../examples/playlists.starter.yaml) works without SQLite. `enabled: false` disables a playlist and `library_only: true` selects library-only mode. The monitor and CLI share a lock. A busy reconciliation can defer a scheduled check or cause a CLI command to exit with a busy message.
+
+After adding local music, run a library-only reconciliation for a single playlist by its alias:
+
+```bash
+docker compose --env-file deploy.env -f compose.deploy.yaml exec -T beetlist python app/sync_playlist.py PLAYLIST_ALIAS --library-only
+```
+
+`excluded-paths.txt` accepts one media-relative or in-container absolute path per line. Both indexed and fallback matching respect this file.
+
+## Metadata schedules and Spotify quota
+
+The default metadata interval is 30 minutes. Use **Settings → Automation** for the default and a playlist’s pencil menu for its own schedule. In YAML, set `poll_interval_seconds: 86400` for daily checks or `0` for manual checks only. Omit the field to inherit the default. The monitor accepts `--interval SECONDS` when no saved default is configured.
+
+- **Check for track changes** checks the snapshot and renews its temporary cover link. The monitor refreshes the track list when the snapshot changes.
+- **Refresh metadata** rereads the full track list and cover information. **Refresh all playlists** queues this work for all enabled playlists, including manual-only ones.
+- `python app/snapshot_requests.py PLAYLIST_ALIAS` queues a change check from the monitor container when the shared request directory is configured.
+
+Repeated manual requests coalesce. A manual check becomes eligible after the shorter of the playlist’s interval and 15 minutes have elapsed since the previous check. Manual-only playlists use 15 minutes. When Spotify returns HTTP 429, BeetList stores the retry deadline and reported reason across restarts. Manual checks respect that pause. Saved data and independent audio jobs remain available during the wait.
+
+The header shows BeetList’s total Spotify Web API attempts in the past 24 hours, including 429 responses. Expand **Details** on a playlist to see attributed requests and its last check outcome. Token requests and traffic from other clients sit outside this counter.
+
+## Exports, covers, and lyrics
+
+M3U8 exports keep the source playlist order for matched tracks and include comments identifying the source. Keep the playlist and media directories in the same relative layout wherever your music server reads the export.
+
+BeetList caches the current Spotify cover beside the export, such as `Road Trip.jpg` beside `Road Trip.m3u8`. The dashboard and music server can use the same JPEG. The monitor revalidates an unchanged image URL after 12 hours and keeps the last good copy during fetch failures. A temporary Spotify link or a placeholder can appear on the dashboard when a local cover is unavailable.
+
+You can supply a JPEG beside the M3U8, or add `<source-playlist-id>.jpg` in `playlist-covers/` beside the settings file. Local covers take precedence. With the [cover management mounts](deployment.md#enable-dashboard-actions) available, **Delete local playlist cover** removes the supplied image and sidecar. Use **Refresh metadata** to fetch an updated cover.
+
+During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. **Browse tracks** and **Search tracks** show the file format and any sidecars found beside that copy.
+
+## Orphans and retention
+
+When reconciliation confirms that the last watched reference to a file was removed, the orphan grace period begins. Disabling a playlist, importing unrelated audio, or losing a match alone leaves a file in place. The default grace period is 14 days.
+
+In **Settings → Automation → Orphans and trash**, set the grace period and optional permanent deletion periods for orphans in trash, archived incorrect originals, and superseded lossy copies. Each group defaults to keeping its files. The deletion clock starts when the copy is archived. With [trash automation](deployment.md#enable-dashboard-actions) enabled, the monitor moves due orphans to recoverable trash and deletes tracked archives when eligible. A restored or referenced orphan, an archive with no history, and a superseded copy whose replacement is unavailable are retained.
+
+**Activity → Orphans and trash** shows waiting orphans, time until eligibility, saved playlist names, and recoverable trash. **Superseded copies** covers replaced audio and completed upgrades. **View incorrect tracks** also shows pending reports and the applicable archive retention. **Recent changes** in playlist settings shows up to 10 downloads, upgrades, replacements, or orphan events for that playlist.
+
+To inspect the report from an environment with the monitor’s configuration and mounts:
+
+```bash
+python app/orphan_status.py
+python app/orphan_status.py --publish
+```
+
+The first command prints a preview. The second saves the read-only dashboard report. The report overlay also refreshes it during normal polling and while Spotify is paused. The separate `orphan_maintenance.py trash-expired` command can move eligible orphans and supports a one-time `--grace-days` override.

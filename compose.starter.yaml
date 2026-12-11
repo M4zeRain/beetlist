@@ -1,0 +1,43 @@
+name: beetlist-starter
+services:
+  beetlist:
+    image: ${BEETLIST_STARTER_IMAGE:-${BEETLIST_RUNTIME_IMAGE:-beetlist-local:starter}}
+    build:
+      context: .
+      target: runtime
+    user: "${BEETLIST_UID:-1000}:${BEETLIST_GID:-1000}"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    environment:
+      BEETSDIR: /opt/appdata/beets
+    command: ["python", "app/monitor.py", "--once", "--library-only"]
+    volumes:
+      - type: bind
+        source: ${BEETLIST_STARTER_DIR:-./beetlist-data}/config
+        target: /opt/appdata/music-sync/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STARTER_DIR:-./beetlist-data}/state
+        target: /opt/appdata/music-sync/state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STARTER_DIR:-./beetlist-data}/beets
+        target: /opt/appdata/beets
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_MEDIA_HOST_DIR:-${BEETLIST_STARTER_DIR:-./beetlist-data}/media}
+        target: /mnt/media/library/music/beets/media
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_HOST_DIR:-${BEETLIST_STARTER_DIR:-./beetlist-data}/playlists}
+        target: /mnt/media/library/music/beets/playlists
+        bind:
+          create_host_path: false

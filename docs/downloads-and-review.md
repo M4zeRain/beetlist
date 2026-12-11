@@ -1,0 +1,65 @@
+# Downloads and review
+
+BeetList can use a primary downloader to acquire missing audio and look for lossless upgrades. These jobs use saved playlists and run independently of Spotify metadata checks.
+
+## Mornye worker
+
+[The downloader Compose service](../compose.deploy.yaml) runs the Mornye worker. Set `BEETLIST_MORNYE_PROVIDERS` to a space-separated list in the order you want to try. It defaults to `ext:qobuz-web`. For example:
+
+```dotenv
+BEETLIST_MORNYE_PROVIDERS="ext:tidal-web ext:qobuz-web ext:deezer ext:amazon"
+```
+
+Put the selected extension bundles and `utilities.sflx` in `BEETLIST_MORNYE_BUNDLE_DIR`. The example order uses `tidal-web.sflx`, `qobuz-web.sflx`, `deezer.sflx`, and `amzn.sflx`. BeetList verifies the pinned bundle checksums before starting the worker. [Mornye extension registry](https://github.com/mornyeapp/Mornye-Extension/blob/main/registry-unified.json)
+
+For another primary downloader, set `BEETLIST_DOWNLOADER_EXECUTABLE` in the monitor’s environment or a Compose service override. The executable must be accessible to the monitor. It accepts a Spotify track URL and a private staging directory, and writes one readable audio file there. BeetList checks the result before importing it. Keep `BEETLIST_DOWNLOAD_DIR` as scratch space. Cleanup removes only staging directories that BeetList creates and marks.
+
+## Optional yt-dlp fallback
+
+YTPTube is one way to run yt-dlp as a separate service. BeetList currently has a connector for [YTPTube](https://github.com/arabcoders/ytptube). The connector uses YTPTube’s API, so other yt-dlp services need an adapter for their own API. The primary executable interface above is available for custom downloaders.
+
+On the YTPTube service, create an audio-only Opus preset. Set these values on the BeetList monitor:
+
+| Variable | Value |
+| --- | --- |
+| `BEETLIST_YTPTUBE_URL` | Base URL reachable from the monitor container. |
+| `BEETLIST_YTPTUBE_API_KEY_FILE` | Path inside the monitor to a private, read-only API key file. |
+| `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
+| `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
+
+For a missing track, the configured fallback searches Bandcamp, SoundCloud, then YouTube after lossless download attempts fail. It moves to the next service when there is no confident match or a download fails. Bandcamp uses the album to disambiguate when possible, SoundCloud requires a unique title, artist, and duration match, and YouTube requires agreement between two searches. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger.
+
+By default, automatic search is enabled when the connector is configured and a candidate waits for review. In **Settings → Automation → Download fallback**, you can turn search off or opt in to automatic imports for missing tracks. **Activity → Review fallback downloads** lets you listen, download, approve, or reject a candidate. Rejection excludes its source from future searches. Imported fallback audio is flagged for a lossless upgrade.
+
+For an incorrect-track report, paste an individual public track link from YouTube, YouTube Music, SoundCloud, or Bandcamp into **Fallback source URL**. A supplied URL takes priority over an optional source map, such as:
+
+```json
+{"SPOTIFY_TRACK_ID": "https://www.youtube.com/watch?v=VIDEO_ID"}
+```
+
+When a supplied recording has a different duration, BeetList stages it with a warning for listening review. You can also enable **Search with YTPTube for incorrect tracks without a saved source URL**. It is off by default. Incorrect-track replacements always require approval.
+
+## Review a replacement or upgrade
+
+- **Incorrect tracks.** Open a report from the track browser or Activity. Choose the file, submit a replacement request, then listen to or download the staged candidate before selecting **Approve replacement**. A replacement needs at least one synced playlist using that exact copy for the track. If the original was already archived before an interruption, BeetList can finish applying the change after sync is paused.
+- **Lossless upgrades.** Open **View lossy tracks** from Activity or a playlist. Review the staged FLAC and select **Approve upgrade**. For automatic attempts, set `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor. Upgrade checks use lossless providers and can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy.
+
+BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
+
+The lossy inventory uses format, bit depth, and sample rate reported by beets. To publish it manually, run `python app/audio_quality.py --library /path/to/library.db` in the monitor environment.
+
+## Scheduling, retries, and history
+
+Set the default audio interval and history limits under **Settings → Automation → Audio jobs**. The default interval is 30 minutes, or set `--audio-interval SECONDS` when running the monitor without an interval in SQLite. A newly added missing track in an enabled sync playlist is queued after its metadata check.
+
+Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. These actions skip the local wait for eligible work. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two failures and wait seven days from the third failure onward. Automatic upgrade attempts wait seven days between tries. A manual upgrade check tries one eligible track, starting with the least recently tried.
+
+The transfer display shows the current phase and includes measured transfer data when the worker provides it. In Activity:
+
+| View | What it shows |
+| --- | --- |
+| **Queued track actions** | Pending work, retry times, current transfer, and candidates available for review. |
+| **Download attempt history** | Attempt times and reported provider outcomes. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Finished work clears its associated attempt history. |
+| **Successful downloads** | Confirmed imports and applied replacements or upgrades. The separate limit defaults to 100. |
+
+The bell beside **Help** opens the list of tracks waiting for review. Archive retention is independent of request and attempt history.

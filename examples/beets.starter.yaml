@@ -1,0 +1,8 @@
+library: /opt/appdata/beets/library.db
+directory: /mnt/media/library/music/beets/media
+plugins: []
+import:
+  autotag: false
+  copy: false
+  move: false
+  write: false

@@ -1,0 +1,107 @@
+# Release packaging
+
+The [starter](getting-started.md) and [full deployment](deployment.md) support both local builds and versioned images. This guide records the packaging decisions and checks for the first public release.
+
+## What goes into each image
+
+| Image target | Dependencies and packaging |
+| --- | --- |
+| `runtime` | Python and beets 2.14.1, installed with pip. Retain the beets copyright and MIT license text. Inventory and check the bundled extras, dependencies, and base image separately. [beets 2.14.1 license](https://github.com/beetbox/beets/blob/v2.14.1/LICENSE) |
+| `dashboard` | The runtime base plus Django, Django Axes, and Gunicorn. Include these packages in its dependency inventory and verify the favicon, status page, and templates on a clean build. |
+| `downloader` | A small BeetList worker on top of the pinned Mornye-Python image. The source license at the pinned revision is MIT. Check the notices and redistribution terms for components in the inherited image as well. [Mornye-Python source license](https://raw.githubusercontent.com/mornyeapp/Mornye-Python/ed1c858/LICENSE) |
+
+Keep the provider bundles as operator-supplied mounts for the initial release. The upstream registry declares LGPL-3.0-only terms and says third-party components keep their own notices. At the pinned hashes, the TIDAL, Qobuz, Deezer, and Amazon archives contain `LICENSE`, `COPYING`, and `NOTICE`. The pinned `utilities.sflx` contains none of those files and its manifest has no license field. Clarify the terms for that specific artifact before bundling or mirroring it. [Mornye extension registry and licensing](https://github.com/mornyeapp/Mornye-Extension#license)
+
+YTPTube is an optional external service. BeetList connects to its API, and users deploy it separately if they want that fallback. [YTPTube](https://github.com/arabcoders/ytptube)
+
+## Verify the images before publishing
+
+The runtime, dashboard, and headless downloader candidate share a Python 3.12 slim Debian Trixie base pinned by its multi-platform index digest. When updating that pin, run the release checks on AMD64 and ARM64 and review the new dependency inventories. [Python official Docker image](https://hub.docker.com/_/python)
+
+The runtime and dashboard builds use [constraints-release.txt](../constraints-release.txt) to pin direct and transitive Python package versions. The initial pins come from matching AMD64 and ARM64 inventories. Update the constraints when refreshing those dependencies, then run both architecture checks and compare the resulting inventories.
+
+The Mornye base is pinned to the upstream image index for source revision `ed1c858`. Its AMD64 entry is the same image previously pinned directly in BeetList. The index also provides an ARM64 entry. Registry metadata confirms the architectures of the upstream images. Verify a fresh BeetList build and worker smoke check on each architecture before advertising support. [Mornye image registry](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+
+Run the build-only checks on a Docker host with Bash:
+
+```bash
+bash scripts/check-release-images.sh
+```
+
+The script builds from the committed `HEAD` tree and labels each rehearsal image with its full Git commit in `org.opencontainers.image.revision`. Commit any changes you want included before running it.
+
+The [Release build check workflow](../.github/workflows/release-build-check.yml) defaults to AMD64. To rehearse ARM64, dispatch it manually and select `arm64` under **Native Linux architecture to rehearse**. The workflow uses a native GitHub-hosted runner for the selected architecture and verifies that all three built images have the expected platform. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
+The workflow builds all three targets, runs the core and dashboard suites in isolated containers, verifies the dashboard favicon and worker socket, and runs the beets smoke test with synthetic audio. It also runs the starter from a temporary directory containing the Compose file and example settings. That check uses the built runtime image to index a synthetic track and export an M3U8 with the starter’s default mounts. It runs offline with fixture metadata. The images use local rehearsal tags.
+
+After the workflow passes, download **release-image-inventory** from the run summary. Each JSON file records the source commit, image ID and platform, installed Python distributions and their declared licenses, Debian binary and source package versions, and the paths of license or copyright files found in the image. To collect the same inventory locally, run `BEETLIST_INVENTORY_DIR=/path/to/inventory bash scripts/check-release-images.sh`.
+
+Use the inventory to locate and review the notices for redistribution. Check components installed outside Python or Debian package metadata separately. For dependencies that provide no license metadata or file, look up the terms for the exact version before publishing.
+
+### Findings from the first AMD64 inventory
+
+- The runtime and dashboard include the beets 2.14.1 MIT license. All three images include Mutagen 1.48.1 and its GPL-2.0-or-later license file. BeetList imports Mutagen directly. Review that dependency when choosing BeetList’s own license and preparing the source for distribution. [Mutagen 1.48.1](https://pypi.org/project/mutagen/1.48.1/)
+- The downloader includes Mornye’s MIT license and a license file for `pydoll-python` 2.27.0. Pydoll’s license declaration is absent from the installed metadata. The upstream release identifies it as MIT. [Pydoll 2.27.0](https://pypi.org/project/pydoll-python/2.27.0/)
+- The inherited downloader also contains `proxy_tools` 0.1.0. Its installed metadata declares MIT and the inventory found no license file. The upstream repository has a BSD license file, and the license for the exact PyPI release remains the subject of an open upstream issue. Resolve the discrepancy or review a downloader base without this dependency before distributing the worker publicly. [PyPI release](https://pypi.org/project/proxy_tools/0.1.0/) · [Upstream license file](https://github.com/jtushman/proxy_tools/blob/master/LICENSE.txt) · [License clarification issue](https://github.com/jtushman/proxy_tools/issues/2)
+- The downloader includes Debian’s FFmpeg `7:7.1.5-0+deb13u1`, Chromium, Xvfb, and noVNC, with package copyright files. Use the exact source package versions and applicable terms when preparing corresponding source and notices for the final binaries. Re-run the inventory on the release candidate because these versions can change between builds. [Debian FFmpeg source package](https://packages.debian.org/source/trixie/ffmpeg) · [FFmpeg redistribution guidance](https://ffmpeg.org/legal.html)
+
+### Test the headless downloader candidate
+
+The offline AMD64 rehearsal passed after removing `pywebview` and `proxy_tools` from a disposable container made from the inherited image. The `downloader-headless` target now builds a candidate from a clean Debian-based Python image and the same pinned Mornye source. It removes the desktop dependency from the wheel metadata before installation. It includes Chromium, Xvfb, Node.js, and the audio tools used by the worker.
+
+Start **Release build check** manually and select **Build and rehearse the headless downloader candidate**. This builds the candidate in place of the inherited worker for that run and inventories it as `downloader.json`. The rehearsal checks the worker socket, the absence of both desktop packages, and a fixture FLAC through Mornye’s JSON CLI. Run a real provider pilot with operator-supplied bundles before using this target for a live deployment.
+
+### Rehearse a registry install
+
+Manual **Release build check** runs push the three tested images to a disposable registry bound to the runner’s loopback interface. The workflow checks the Git commit embedded in the Compose ZIP and in each image label. It removes the registry tags locally, pulls through the Compose files from the extracted ZIP, and checks that each pulled image still has the expected image ID and commit label. It runs the starter with the pulled runtime image and verifies the M3U8 export.
+
+The registry check also imports a synthetic track with beets 2.9.0 in a separate disposable library. It backs up that database, then runs the pulled starter without re-importing the track. The check verifies the migration to relative paths, the preserved item ID, and the exported playlist. It checks that the original audio and backup database stay byte-identical. [beets portable path migration](https://beets.readthedocs.io/en/v2.14.1/changelog.html)
+
+The check starts the pulled dashboard and a disposable NGINX reverse proxy on an internal Docker network using the fresh starter’s fixture state. It runs the account database migrations and creates a disposable admin. The client verifies the temporary TLS certificate and checks sign-in, secure session cookies, the favicon, and playlist counts through the proxy. The check confirms that the proxy overwrites the forwarded scheme and that signed-out requests cannot read playlist status. [NGINX proxy headers](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+
+On a Docker host, first run `bash scripts/check-release-images.sh` to build the rehearsal images. Then create the bundle and run `bash scripts/check-registry-install.sh beetlist-compose.zip` from the same checkout. The registry check needs `curl`, `openssl`, `unzip`, and Python 3.
+
+Once candidate images are available from the release registry, verify its access permissions and the same pull workflow. Rehearse with the intended HTTPS reverse proxy. Check the downloader through its private socket on the selected network. Use these results to establish the supported platform list.
+
+### Rehearse an existing library locally
+
+On the Docker host, use a checkout of the candidate revision and its prepared runtime image. Choose a saved playlist state JSON and its corresponding M3U8 export from the same reconciliation. Use an account that can read the original database, media, snapshot, and export and can run Docker. The indexed audio paths should resolve under the starter's container media mount.
+
+```bash
+bash scripts/check-existing-library.sh \
+  beetlist-runtime:rehearsal \
+  /path/to/beets/library.db \
+  /path/to/media \
+  /path/to/state/playlists/PLAYLIST_ID.json \
+  /path/to/playlists/Playlist.m3u8
+```
+
+The script makes a consistent SQLite backup in a private temporary directory and runs the starter with a copy of the saved playlist state, read-only media, and networking disabled. It checks database integrity, preserved item IDs, that the exported paths resolve to files, and that the playlist entries and their order match the baseline. The printed directory contains the database copy and exports for review. Remove it when you finish reviewing the result. The registry rehearsal runs the same script against its synthetic legacy library.
+
+### Build the Compose install bundle
+
+A successful manual **Release build check** run uploads `beetlist-compose.zip`. It contains the starter, monitor and downloader, and dashboard Compose files, their deployment overlays, the setup guides, and the starter examples. The bundle includes any tracked license and notice files listed by the packaging script. Open `docs/getting-started.md` in the extracted directory to begin.
+
+To package a reviewed Git revision locally, run:
+
+```bash
+bash scripts/package-compose.sh HEAD > beetlist-compose.zip
+```
+
+Attach the bundle from the same source revision as the release images. List the versioned image references in the release notes.
+
+## Prepare the public commit history
+
+Clean up the commit history after the release candidate is stable and before publishing the first public Git refs. Keep the development branch and deployed revisions in the private repository so existing image pins and rollback instructions still point to the source they were built from.
+
+1. Audit the history now and repeat the audit on the public refs before release. Check the commits and tags that will be reachable, including deleted files, commit messages, author metadata, and historical configuration. A clean working tree only describes the current snapshot. Rotate any credentials found in history. [GitHub guidance on sensitive history](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)
+2. Record the reviewed release candidate and create a separate worktree for public history preparation. Where the proposed base history is suitable for publication, use interactive rebase to combine same-feature follow-ups and reword unclear messages. Keep independent migrations, behavior changes, and packaging changes separate when that helps a reviewer trace a regression. If the private ancestry cannot be published, use a sanitized snapshot as the public starting point and preserve applicable contributor attribution and upstream notices. [Git history rewriting](https://git-scm.com/book/en/v2/Git-Tools-Rewriting-History)
+3. Use `git diff --exit-code <reviewed-candidate> <public-candidate> --` to verify that a history-only cleanup yields the same tree. If release preparation also changes files, review that diff separately. Re-run the tests and image rehearsals from the exact public candidate and build release images from its commit ID.
+4. Publish only verified public refs. If making an existing private repository public, review all refs and published artifacts first.
+
+## Prepare a public release
+
+1. Select the BeetList repository license. Record the dependency licenses and notices, including the contents inherited from each base image. Check that the release context and artifacts exclude secrets, personal settings, and deployment-specific data.
+2. Prepare and verify the public commit history. Record the final source commit, dependency versions, provider bundle digests, and platform smoke results.
+3. Publish versioned images from the verified commit. Keep the downloader optional. Link the image packages to their source repository in the registry metadata. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images)
+4. Attach `beetlist-compose.zip` and list the versioned runtime, dashboard, and downloader image references in the release notes. Link the deployment instructions and document persistent mounts, upgrades, and rollback.

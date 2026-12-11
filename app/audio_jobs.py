@@ -1,0 +1,144 @@
+"""Run music downloads and stage lossless upgrades from saved playlist state."""
+
+import logging
+import sqlite3
+from pathlib import Path
+
+from audio_quality import publish_audio_quality
+from failure_backoff import should_retry
+from fallback_reviews import pending_approvals
+from lossless_upgrades import apply_queued_upgrade, clean_applied_upgrades, publish_upgrade_queue, stage_due_upgrade
+from playlist_config import (
+    configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
+    playlist_library_only,
+)
+from snapshot_requests import audio_request_file, request_snapshot
+from state_store import ReconciliationBusy, load_playlist_state, reconciliation_lock
+from sync_playlist import sync_playlist
+from track_replacements import apply_queued_replacement, stage_queued_replacement
+
+
+LOG = logging.getLogger(__name__)
+
+
+def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None) -> None:
+    playlist_id = configured_playlist_id(playlist)
+    if playlist_library_only(playlist):
+        if manual:
+            LOG.info("Skipping downloads for library-only playlist %s", playlist["name"])
+        return
+    state = load_playlist_state(playlist_id)
+    if not state or not any(
+        (download_ids is None or track.get("spotify_track_id") in download_ids)
+        and (manual or track.get("spotify_track_id") in state.get("new_missing_downloads", [])
+             or should_retry(track, state.get("failures", {})))
+        for track in state.get("missing", [])
+    ):
+        if manual:
+            LOG.info("No missing downloads due for %s", playlist["name"])
+        return
+    LOG.info("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
+    sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
+                  **({"download_ids": download_ids} if download_ids is not None else {}))
+
+
+def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
+    try:
+        apply_queued_replacement(config)
+    except ReconciliationBusy:
+        LOG.info("Reviewed replacement deferred while another reconciliation is running")
+    except (OSError, KeyError, TypeError, ValueError):
+        LOG.exception("Could not process approved track replacements")
+
+    applied_upgrade = False
+    try:
+        applied_upgrade = apply_queued_upgrade(config)
+    except ReconciliationBusy:
+        LOG.info("Reviewed FLAC upgrade deferred while another reconciliation is running")
+    except (OSError, KeyError, TypeError, ValueError):
+        LOG.exception("Could not process approved FLAC upgrades")
+
+    approvals = {}
+    try:
+        with reconciliation_lock():
+            approvals = pending_approvals(config)
+    except ReconciliationBusy:
+        LOG.info("Fallback approvals deferred while another reconciliation is running")
+    except (OSError, KeyError, TypeError, ValueError):
+        LOG.exception("Could not read fallback review decisions")
+
+    requested_upgrade = False
+    for playlist in load_enabled_playlists(config):
+        playlist_id = configured_playlist_id(playlist)
+        saved = load_playlist_state(playlist_id) or {}
+        priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set())
+        for action in ("download", "upgrade"):
+            marker = audio_request_file(action, playlist_id)
+            queued = marker is not None and marker.is_file()
+            if not queued and (action != "download" or (not automatic and not priority)):
+                continue
+            try:
+                if is_settings_database(config):
+                    playlist = load_enabled_sqlite_playlist(config, playlist_id)
+                    if playlist is None:
+                        break
+                if queued:
+                    marker.unlink(missing_ok=True)
+                if action == "download":
+                    if priority and not queued:
+                        download_ids = priority
+                        if automatic:
+                            failures = saved.get("failures", {})
+                            download_ids = priority | {
+                                track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures)
+                            }
+                        download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
+                    else:
+                        download_missing(playlist, manual=queued, config_file=config)
+                else:
+                    requested_upgrade = True
+                    LOG.info("Checking lossless upgrades for %s from its saved snapshot", playlist["name"])
+                    stage_due_upgrade(config, playlist_id=playlist_id, bypass_retry=True)
+            except ReconciliationBusy:
+                if queued:
+                    request_snapshot(marker)
+                LOG.info("Deferred %s for %s while another reconciliation is running", action, playlist["name"])
+            except Exception:
+                LOG.exception("Could not run %s for %s", action, playlist["name"])
+
+    try:
+        stage_queued_replacement(config)
+    except ReconciliationBusy:
+        LOG.info("Track replacement deferred while another reconciliation is running")
+    except (OSError, KeyError, TypeError, ValueError):
+        LOG.exception("Could not process track replacement requests")
+
+    if automatic or applied_upgrade:
+        try:
+            clean_applied_upgrades(config)
+        except ReconciliationBusy:
+            LOG.info("Completed upgrade cleanup deferred while another reconciliation is running")
+        except (OSError, KeyError, TypeError, ValueError):
+            LOG.exception("Could not clean completed upgrade attempts")
+
+    if automatic and stage_upgrades and not requested_upgrade:
+        try:
+            stage_due_upgrade(config)
+        except ReconciliationBusy:
+            LOG.info("Automatic lossless upgrade deferred while another reconciliation is running")
+        except Exception:
+            LOG.exception("Could not check for an automatic lossless upgrade")
+
+    if applied_upgrade:
+        try:
+            publish_audio_quality()
+        except (OSError, sqlite3.Error):
+            LOG.exception("Could not refresh the lossy inventory after an upgrade")
+
+    if automatic or requested_upgrade or applied_upgrade:
+        try:
+            publish_upgrade_queue(config, stage_upgrades)
+        except ReconciliationBusy:
+            LOG.info("Upgrade queue report deferred while another reconciliation is running")
+        except (OSError, KeyError, TypeError, ValueError):
+            LOG.exception("Could not publish the upgrade queue")

@@ -1,0 +1,539 @@
+import importlib
+import json
+import os
+import sqlite3
+import sys
+import unittest
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import ANY, MagicMock, patch
+
+from mutagen.flac import FLAC
+from mutagen.oggopus import OggOpus
+
+from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
+
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+TRACK_ID = "1" * 22
+
+
+class LosslessUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
+        self.upgrades = importlib.import_module("lossless_upgrades")
+        state_store = importlib.import_module("state_store")
+        self.state_root = root / "state"
+        media = root / "media"
+        media.mkdir()
+        self.downloads = root / "downloads"
+        self.original = media / "track.opus"
+        self.original.write_bytes(SILENCE_OPUS)
+        tags = OggOpus(self.original)
+        tags["spotify_track_id"] = [TRACK_ID]
+        tags["BEETLIST_DOWNLOAD_SOURCE"] = ["ytptube"]
+        tags["BEETLIST_UPGRADE_NEEDED"] = ["1"]
+        tags.save()
+        self.original_bytes = self.original.read_bytes()
+        self.config = root / "playlists.yaml"
+        self.config.write_text("playlists:\n  - name: Example\n    playlist_id: example\n    library_only: true\n")
+        self.enterContext(patch.multiple(self.upgrades, STATE_ROOT=self.state_root, MEDIA_DIR=media, DOWNLOAD_DIR=self.downloads))
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.state_root / "playlists"))
+        state_store.save_playlist_state("example", {"resolved": [{
+            "spotify_track_id": TRACK_ID, "title": "Track", "artists": ["Artist"],
+            "album": "Album", "duration_ms": 60, "path": str(self.original), "isrc": "USABC0100001",
+        }]})
+        self.started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.review = self.state_root / "lossless-upgrades" / TRACK_ID
+
+    def fake_download(self, *_args, **_kwargs):
+        ready = self.downloads / "attempt-fixture-ready"
+        ready.mkdir(parents=True)
+        audio = ready / "track.flac"
+        audio.write_bytes(SILENCE_FLAC)
+        return [audio]
+
+    def test_upgrade_queue_uses_verified_lossy_tags_and_reports_review_state(self):
+        queue = importlib.import_module("audio_queue")
+        self.review.mkdir(parents=True)
+        (self.review / "retry.json").write_text(json.dumps({
+            "status": "failed", "next_attempt_at": "2099-01-01T00:00:00+00:00",
+        }))
+        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
+        response = queue.audio_queue_response(self.config)[1]
+        [track] = response["tracks"]
+        self.assertEqual((track["kind"], track["status"], track["playlists"]), ("upgrade", "retry_wait", ["Example"]))
+        self.assertIsNotNone(response["upgrades_checked_at"])
+        (self.review / "candidate.flac").write_bytes(SILENCE_FLAC)
+        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
+        [track] = queue.audio_queue_response(self.config)[1]["tracks"]
+        self.assertEqual(track["status"], "staged")
+        self.assertNotIn("path", track)
+
+    def test_indexed_mp3_is_eligible_from_enabled_playlist_but_lossless_and_disabled_only_are_skipped(self):
+        state_store = importlib.import_module("state_store")
+        self.config.write_text("playlists: [{name: Something, playlist_id: example, library_only: true}, "
+                               "{name: Small test, playlist_id: test, enabled: false}]")
+        mp3 = self.original.with_suffix(".mp3")
+        mp3.write_bytes(b"untagged indexed MP3 fixture")
+        lossless = self.original.with_suffix(".flac")
+        lossless.write_bytes(SILENCE_FLAC)
+        disabled = mp3.with_name("disabled.mp3")
+        disabled.write_bytes(b"disabled-only fixture")
+        base = state_store.load_playlist_state("example")["resolved"][0]
+        shared = {**base, "path": str(mp3)}
+        state_store.save_playlist_state("example", {"resolved": [
+            shared, {**base, "spotify_track_id": "2" * 22, "path": str(lossless)},
+        ]})
+        state_store.save_playlist_state("test", {"resolved": [
+            shared, {**base, "spotify_track_id": "3" * 22, "path": str(disabled)},
+        ]})
+        database = self.state_root / "upgrades.db"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, "
+                       "format TEXT, bitdepth INTEGER, samplerate INTEGER)")
+            db.executemany("INSERT INTO items (path, format) VALUES (?, ?)", [
+                (os.fsencode(mp3.name), "MP3"),
+                (os.fsencode(lossless), "FLAC"),
+                (os.fsencode(disabled), "MP3"),
+            ])
+
+        with (
+            patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database)}),
+            patch.object(self.upgrades, "download_track", side_effect=self.fake_download) as download,
+        ):
+            self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
+            [row] = importlib.import_module("audio_queue").audio_queue_response(self.config)[1]["tracks"]
+            self.assertEqual(row["playlists"], ["Something"])
+            candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
+            download.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY)
+
+        self.assertEqual(candidate, self.review / "candidate.flac")
+        self.assertEqual(FLAC(candidate)["spotify_track_id"], [TRACK_ID])
+        self.assertEqual(mp3.read_bytes(), b"untagged indexed MP3 fixture")
+
+    def test_retries_after_seven_days_and_preserves_original_with_candidate_waiting(self):
+        with (
+            patch.object(self.upgrades, "download_track", side_effect=[RuntimeError("Unavailable"), None]) as downloader,
+            patch.object(self.upgrades, "download_fallback") as fallback,
+        ):
+            with self.assertLogs(self.upgrades.LOG, "WARNING"):
+                self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
+            retry = json.loads((self.review / "retry.json").read_text())
+            self.assertEqual(retry["status"], "failed")
+            self.assertEqual(retry["next_attempt_at"], (self.started + timedelta(days=7)).isoformat())
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=6)))
+            downloader.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY)
+            downloader.side_effect = self.fake_download
+            candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=7))
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=30)))
+            self.assertEqual(downloader.call_count, 2)
+            fallback.assert_not_called()
+
+        history = importlib.import_module("download_history")
+        self.assertEqual(
+            [(row["kind"], row["status"]) for row in history.download_history_response()[1]["attempts"]],
+            [("upgrade", "staged"), ("upgrade", "failed")],
+        )
+        self.assertEqual(candidate, self.review / "candidate.flac")
+        self.assertEqual(FLAC(candidate)["spotify_track_id"], [TRACK_ID])
+        self.assertEqual(FLAC(candidate)["isrc"], ["USABC0100001"])
+        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+        self.assertEqual(list(self.downloads.iterdir()), [])
+        self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
+
+    def test_queued_upgrade_bypasses_cooldown_without_replacing_a_staged_candidate(self):
+        jobs = importlib.import_module("audio_jobs")
+        self.review.mkdir(parents=True)
+        (self.review / "retry.json").write_text(json.dumps({
+            "status": "failed", "attempted_at": self.started.isoformat(),
+            "next_attempt_at": "2099-01-01T00:00:00+00:00",
+        }))
+        requests = self.state_root / "requests"
+        requests.mkdir()
+        marker = requests / "upgrade-example"
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.upgrades, "download_track", side_effect=self.fake_download) as download,
+        ):
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
+            download.assert_not_called()
+            marker.touch()
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
+            self.assertFalse(marker.exists())
+            marker.touch()
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
+            download.assert_called_once()
+        self.assertTrue((self.review / "candidate.flac").is_file())
+        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+        retry = json.loads((self.review / "retry.json").read_text())
+        self.assertEqual(datetime.fromisoformat(retry["next_attempt_at"]) - datetime.fromisoformat(retry["attempted_at"]),
+                         timedelta(days=7))
+
+    def test_apply_approved_flac_updates_export_and_beets_item_and_retries_safely(self):
+        apply = importlib.import_module("replacement_apply")
+        state_store = importlib.import_module("state_store")
+        playlists = self.state_root / "exports"
+        playlists.mkdir(parents=True)
+        export = playlists / "Playlist.m3u8"
+        old_line = os.path.relpath(self.original, export.parent)
+        export.write_text(f"#EXTM3U\n{old_line}\n")
+        saved = state_store.load_playlist_state("example")
+        saved["m3u_path"] = str(export)
+        saved["resolved_history"] = {str(self.original): {"memberships": {TRACK_ID: None}}}
+        state_store.save_playlist_state("example", saved)
+        database = self.state_root / "fixture.db"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, format TEXT, length REAL, "
+                       "bitrate INTEGER, bitdepth INTEGER, samplerate INTEGER, channels INTEGER, mtime REAL, title TEXT)")
+            db.execute("INSERT INTO items (id, path, title) VALUES (19, ?, 'Keep title')", (os.fsencode(self.original),))
+        candidate = self.fake_download()[0]
+        tags = FLAC(candidate)
+        tags["spotify_track_id"] = [TRACK_ID]
+        tags.save()
+        archive = self.state_root / "original.opus"
+
+        with (
+            patch.multiple(apply, MEDIA_DIR=self.original.parent, PLAYLIST_DIR=playlists),
+            patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database)}),
+            patch.object(state_store, "_write_json", side_effect=OSError("test interrupted state update")),
+        ):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                apply.apply_candidate(candidate, self.original, archive, TRACK_ID, apply.audio_digest(candidate))
+        self.assertTrue(self.original.exists())
+
+        with (
+            patch.multiple(apply, MEDIA_DIR=self.original.parent, PLAYLIST_DIR=playlists),
+            patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database)}),
+        ):
+            for _ in range(2):
+                target = apply.apply_candidate(candidate, self.original, archive, TRACK_ID, apply.audio_digest(candidate))
+        self.assertEqual(target, self.original.with_suffix(".flac"))
+        self.assertEqual(target.read_bytes(), candidate.read_bytes())
+        self.assertEqual(archive.read_bytes(), self.original_bytes)
+        self.assertFalse(self.original.exists())
+        self.assertEqual(export.read_text(), f"#EXTM3U\n{os.path.relpath(target, export.parent)}\n")
+        saved = state_store.load_playlist_state("example")
+        self.assertEqual(saved["resolved"][0]["path"], str(target))
+        self.assertIn(str(target), saved["resolved_history"])
+        with closing(sqlite3.connect(database)) as db, db:
+            self.assertEqual(db.execute("SELECT id, path, format, title FROM items").fetchall(),
+                             [(19, os.fsencode(target), "FLAC", "Keep title")])
+
+    def test_reviewed_upgrade_resumes_and_preserves_original_index_id_and_playlist(self):
+        apply = importlib.import_module("replacement_apply")
+        jobs = importlib.import_module("audio_jobs")
+        state_store = importlib.import_module("state_store")
+        review = importlib.import_module("upgrade_review")
+        original = self.original.with_suffix(".mp3")
+        original.write_bytes(b"fixture original MP3")
+        self.original.unlink()
+        archives = self.state_root / "trash"
+        exports = self.state_root / "exports"
+        exports.mkdir()
+        playlist = exports / "Something.m3u8"
+        playlist.write_text(f"#EXTM3U\n{os.path.relpath(original, exports)}\n")
+        saved = state_store.load_playlist_state("example")
+        saved["resolved"][0]["path"] = str(original)
+        saved["m3u_path"] = str(playlist)
+        state_store.save_playlist_state("example", saved)
+        requests = self.state_root / "requests"
+        requests.mkdir()
+
+        database = self.state_root / "review.db"
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, format TEXT, length REAL, "
+                       "bitrate INTEGER, bitdepth INTEGER, samplerate INTEGER, channels INTEGER, mtime REAL, "
+                       "title TEXT, artist TEXT)")
+            db.execute("INSERT INTO items (id, path, format) VALUES (19, ?, 'MP3')", (os.fsencode(original.name),))
+
+        with (
+            patch.multiple(apply, MEDIA_DIR=original.parent, PLAYLIST_DIR=exports),
+            patch.object(self.upgrades, "TRASH_DIR", archives),
+            patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.upgrades, "download_track", side_effect=self.fake_download) as download,
+        ):
+            candidate = self.upgrades.stage_due_upgrade(self.config)
+            self.assertTrue(review.approve_lossless_upgrade(self.config, TRACK_ID))
+            [request] = requests.glob("approve-upgrade-*.json")
+            approval_id = json.loads(request.read_text())["approval_id"]
+            self.assertTrue(review.approve_lossless_upgrade(self.config, TRACK_ID))
+            self.assertEqual(json.loads(request.read_text())["approval_id"], approval_id)
+            archive = archives / "upgraded-lossy" / approval_id / original.name
+            self.assertTrue(original.is_file())
+            actual_write = apply.write_file
+            def interrupted(path, *args, **kwargs):
+                if path == playlist:
+                    raise OSError("Temporary export failure")
+                return actual_write(path, *args, **kwargs)
+            with patch.object(apply, "write_file", side_effect=interrupted), self.assertLogs(self.upgrades.LOG, "ERROR"):
+                jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=False)
+
+            self.assertEqual(archive.read_bytes(), original.read_bytes())
+            self.assertTrue(candidate.is_file())
+            queued = json.loads(request.read_text())
+            self.assertIn("apply_retry_at", queued)
+            state_store._write_json(request, {**queued, "apply_retry_at": self.started.isoformat()})
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=False)
+            download.assert_called_once()
+
+        target = original.with_suffix(".flac")
+        self.assertTrue(target.is_file())
+        self.assertFalse(original.exists())
+        self.assertFalse(candidate.exists())
+        self.assertFalse(request.exists())
+        self.assertEqual(archive.read_bytes(), b"fixture original MP3")
+        self.assertEqual((archives / "upgraded-lossy" / ".ndignore").read_bytes(), b"")
+        self.assertEqual(playlist.read_text(), f"#EXTM3U\n{os.path.relpath(target, exports)}\n")
+        self.assertEqual(state_store.load_playlist_state("example")["resolved"][0]["path"], str(target))
+        self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "applied")
+        with closing(sqlite3.connect(database)) as db:
+            self.assertEqual(db.execute("SELECT id, path, format FROM items").fetchall(),
+                             [(19, os.fsencode(target.name), "FLAC")])
+
+    def test_apply_same_format_preserves_relative_index_path_and_cleans_review(self):
+        apply = importlib.import_module("replacement_apply")
+        db_path = self.state_root / "same-format.db"
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, format TEXT, length REAL, "
+                       "bitrate INTEGER, bitdepth INTEGER, samplerate INTEGER, channels INTEGER, mtime REAL)")
+            db.execute("INSERT INTO items (id, path, format) VALUES (19, ?, 'Opus')", (os.fsencode(self.original.name),))
+        replacements = importlib.import_module("track_replacements")
+        copy_id = replacements.library_copy_id(self.original)
+        folder = self.state_root / "track-replacements" / copy_id / TRACK_ID
+        folder.mkdir(parents=True)
+        candidate = folder / "candidate.opus"
+        candidate.write_bytes(self.original_bytes)
+        tags = OggOpus(candidate)
+        tags["title"] = ["Reviewed"]
+        tags.save()
+        reviewed_bytes = candidate.read_bytes()
+        requests = self.state_root / "requests"
+        requests.mkdir()
+        request = requests / f"replacement-{copy_id}.json"
+        request.write_text(json.dumps({
+            "track_id": TRACK_ID, "status": "staged",
+            "review_file": candidate.relative_to(self.state_root).as_posix(),
+        }))
+        state_store = importlib.import_module("state_store")
+        history = importlib.import_module("download_history")
+        other = {"kind": "replacement", "track_id": "2" * 22, "status": "failed"}
+        state_store._write_json(state_store.STATE_DIR / ".download-history.json", {
+            "attempts": [{"kind": "replacement", "track_id": TRACK_ID, "status": "staged"}, other],
+        })
+        with (
+            patch.object(apply, "MEDIA_DIR", self.original.parent),
+            patch.multiple(replacements, STATE_ROOT=self.state_root, MEDIA_DIR=self.original.parent),
+            patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(db_path), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.assertEqual(replacements.approve_replacement(self.config, TRACK_ID, copy_id, "example"), "approved")
+            approval_id = json.loads(request.read_text())["approval_id"]
+            archive = self.state_root / "replacement-originals" / copy_id / approval_id / self.original.name
+            replacements.apply_queued_replacement(self.config)
+            self.assertEqual(json.loads(request.read_text())["status"], "approved")
+            self.assertFalse(archive.exists())
+            self.assertEqual(self.original.read_bytes(), self.original_bytes)
+
+            config_before = self.config.read_text()
+            self.config.write_text(config_before + "  - name: Shared\n    playlist_id: shared\n")
+            state_store.save_playlist_state("shared", {"resolved": state_store.load_playlist_state("example")["resolved"]})
+            save_json = replacements._write_json
+
+            def interrupt_archive_manifest(path, data):
+                if path == archive.parent / "archive.json":
+                    raise OSError("Temporary archive manifest failure")
+                save_json(path, data)
+
+            with patch.object(replacements, "_write_json", side_effect=interrupt_archive_manifest), self.assertLogs(
+                replacements.LOG, "ERROR"
+            ):
+                replacements.apply_queued_replacement(self.config)
+            self.assertEqual(archive.read_bytes(), self.original_bytes)
+            self.assertEqual(self.original.read_bytes(), reviewed_bytes)
+            queued = json.loads(request.read_text())
+            self.assertIn("apply_retry_at", queued)
+
+            self.config.write_text(config_before + "  - name: Shared\n    playlist_id: shared\n    enabled: false\n")
+            state_store._write_json(request, {**queued, "apply_retry_at": self.started.isoformat()})
+            replacements.apply_queued_replacement(self.config)
+        applied = json.loads(request.read_text())
+        self.assertEqual(applied["status"], "applied")
+        self.assertEqual(applied["replacement_path"], str(self.original))
+        archive = self.state_root / "replacement-originals" / copy_id / applied["approval_id"] / self.original.name
+        self.assertFalse(candidate.exists())
+        self.assertNotIn("attempts", applied)
+        self.assertNotIn("review_file", applied)
+        self.assertNotIn("approved_sha256", applied)
+        self.assertEqual(history.download_history_response()[1]["attempts"], [other])
+        [completed] = history.successful_audio_response()[1]["entries"]
+        self.assertEqual(completed["kind"], "replacement")
+        self.assertEqual(completed["title"], "Track")
+        self.assertEqual(self.original.read_bytes(), reviewed_bytes)
+        self.assertEqual(archive.read_bytes(), self.original_bytes)
+        self.assertEqual(json.loads((archive.parent / "archive.json").read_text()), {
+            "file": self.original.name, "archived_at": applied["applied_at"],
+            "original_file": self.original.name, "replacement_path": str(self.original),
+        })
+        with closing(sqlite3.connect(db_path)) as db, db:
+            self.assertEqual(db.execute("SELECT id, path FROM items").fetchall(), [(19, os.fsencode(self.original.name))])
+
+    def test_untagged_opus_is_not_attempted(self):
+        self.original.write_bytes(SILENCE_OPUS)
+        with patch.object(self.upgrades, "download_track") as download:
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
+        download.assert_not_called()
+        self.assertFalse(self.review.exists())
+
+    def test_manual_ytptube_url_can_stage_a_shorter_candidate_for_review(self):
+        connector = importlib.import_module("ytptube_fallback")
+        replacements = importlib.import_module("track_replacements")
+        state_store = importlib.import_module("state_store")
+        saved = state_store.load_playlist_state("example")
+        saved["resolved"][0]["duration_ms"] = 171400
+        state_store.save_playlist_state("example", saved)
+        self.config.write_text(self.config.read_text().replace("library_only: true", "library_only: false"))
+        requests = self.state_root / "requests"
+        requests.mkdir(parents=True)
+        copy_id = replacements.library_copy_id(self.original)
+        source = "https://soundcloud.com/example-artist/example-track"
+        mapping = self.state_root / "sources.json"
+        mapping.write_text(json.dumps({TRACK_ID: source}))
+        finished = {
+            "_id": "job", "status": "finished", "folder": "beetlist", "url": source + "?si=tracking",
+            "filename": "audio.opus", "preset": "beetlist-opus",
+        }
+        queued = []
+
+        def request(session, method, url, **kwargs):
+            result = MagicMock()
+            result.__enter__.return_value = result
+            if method == "POST":
+                queued.append(kwargs["json"]["url"])
+                result.json.return_value = [{"status": True}]
+            elif url.endswith("/api/history/"):
+                done = kwargs["params"]["type"] == "done"
+                result.json.return_value = {"items": [finished] if done and queued else []}
+            else:
+                result.json.return_value = finished
+            result.headers = {}
+            result.iter_content.return_value = [SILENCE_OPUS]
+            return result
+
+        with (
+            patch.multiple(replacements, STATE_ROOT=self.state_root, MEDIA_DIR=self.original.parent),
+            patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Unavailable")),
+            patch.object(connector, "connection_settings", return_value=("http://ytptube.invalid", "key")),
+            patch.object(connector, "request", side_effect=request),
+            patch.object(connector, "DOWNLOAD_DIR", self.downloads),
+            patch.dict(os.environ, {
+                "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_YTPTUBE_SOURCES_FILE": str(mapping),
+            }),
+        ):
+            self.assertEqual(replacements.queue_replacement(self.config, TRACK_ID, copy_id, None), "queued")
+            replacements.stage_queued_replacement(self.config)
+            [copy] = replacements.replacement_status(self.config, TRACK_ID, None)
+            self.assertEqual(copy["status"], "failed")
+            self.assertEqual(copy["attempts"][0]["providers"][0]["outcome"], "duration_mismatch")
+
+            self.assertEqual(replacements.queue_replacement(self.config, TRACK_ID, copy_id, None, source_url=source), "queued")
+            replacements.stage_queued_replacement(self.config)
+            [copy] = replacements.replacement_status(self.config, TRACK_ID, None)
+            self.assertEqual(copy["status"], "staged")
+            self.assertTrue(copy["review_available"])
+            warning = copy["duration_warning"]
+            self.assertEqual(warning["expected_seconds"], 171.4)
+            self.assertLess(warning["received_seconds"], 1)
+            candidate = self.state_root / copy["review_file"]
+            tags = OggOpus(candidate)
+            self.assertEqual(tags["BEETLIST_UPGRADE_NEEDED"], ["1"])
+            self.assertEqual(tags["BEETLIST_SOURCE_URL"], [source])
+            self.assertEqual(queued, [source])
+            self.assertEqual(self.original.read_bytes(), self.original_bytes)
+
+    def test_replacement_search_requires_opt_in_and_stages_for_approval(self):
+        from fallback_settings import save_fallback_settings
+        from playlist_config import import_playlist_settings
+
+        connector = importlib.import_module("ytptube_fallback")
+        replacements = importlib.import_module("track_replacements")
+        self.config.write_text("playlists: [{name: Example, playlist_id: example, m3u_name: Example.m3u8}]")
+        config = self.config.with_suffix(".sqlite3")
+        import_playlist_settings(self.config, config)
+        requests = self.state_root / "requests"
+        requests.mkdir(parents=True)
+        copy_id = replacements.library_copy_id(self.original)
+        tags = OggOpus(self.original)
+        tags["BEETLIST_SOURCE_URL"] = ["https://soundcloud.com/artist/incorrect"]
+        tags.save()
+        original = self.original.read_bytes()
+        staged = self.downloads / "ytptube-fixture" / "track.opus"
+        staged.parent.mkdir(parents=True)
+        staged.write_bytes(self.original_bytes)
+
+        with (
+            patch.multiple(replacements, STATE_ROOT=self.state_root, MEDIA_DIR=self.original.parent),
+            patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Unavailable")),
+            patch.object(connector, "download_discovered_fallback",
+                         return_value=(staged, "https://artist.bandcamp.com/track/alternative")) as discovery,
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_YTPTUBE_SOURCES_FILE": ""}),
+        ):
+            self.assertEqual(replacements.queue_replacement(config, TRACK_ID, copy_id, None), "queued")
+            replacements.stage_queued_replacement(config)
+            copy, = replacements.replacement_status(config, TRACK_ID, None)
+            self.assertEqual(copy["status"], "failed")
+            discovery.assert_not_called()
+
+            save_fallback_settings(config, {"search_enabled": True, "auto_import": True, "replacement_search_enabled": True})
+            self.assertEqual(replacements.queue_replacement(config, TRACK_ID, copy_id, None), "queued")
+            replacements.stage_queued_replacement(config)
+            copy, = replacements.replacement_status(config, TRACK_ID, None)
+            self.assertEqual(copy["status"], "staged")
+            self.assertTrue(copy["review_available"])
+            self.assertEqual(discovery.call_args.kwargs["excluded"], {"https://soundcloud.com/artist/incorrect"})
+            self.assertEqual(self.original.read_bytes(), original)
+
+    def test_replacement_search_preserves_supplied_and_mapped_url_priority(self):
+        connector = importlib.import_module("ytptube_fallback")
+        mapped = "https://soundcloud.com/artist/track"
+        explicit = "https://artist.bandcamp.com/track/track"
+        source_map = self.state_root / "sources.json"
+        source_map.parent.mkdir(exist_ok=True, parents=True)
+        source_map.write_text(json.dumps({TRACK_ID: mapped}))
+        track = {"spotify_track_id": TRACK_ID}
+        with (
+            patch.dict(os.environ, {"BEETLIST_YTPTUBE_SOURCES_FILE": str(source_map)}),
+            patch.object(connector, "download_discovered_fallback") as discovery,
+            patch.object(connector, "download_from_source", return_value=Path("candidate.opus")) as download,
+        ):
+            connector.download_fallback(track, [], search_replacement=True)
+            download.assert_called_once_with(track, mapped, on_status=None, allow_duration_mismatch=False)
+            download.reset_mock()
+            connector.download_fallback(track, [], source_url=explicit, search_replacement=True)
+            download.assert_called_once_with(track, explicit, on_status=None, allow_duration_mismatch=True)
+            discovery.assert_not_called()
+
+    def test_replacement_stages_tagged_fallback_without_touching_original(self):
+        source = self.downloads / "ytptube-fixture" / "track.opus"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(self.original_bytes)
+        folder = self.state_root / "replacement"
+        folder.mkdir(parents=True)
+        track = {"spotify_track_id": TRACK_ID, "duration_ms": 60}
+        outcomes = []
+        connector = importlib.import_module("ytptube_fallback")
+
+        with (
+            patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Unavailable")),
+            patch.object(connector, "download_approved_fallback", return_value=source),
+        ):
+            candidate = self.upgrades.stage_replacement_candidate(track, folder, outcomes)
+
+        self.assertEqual(candidate, folder / "candidate.opus")
+        self.assertEqual(candidate.read_bytes(), self.original_bytes)
+        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+        self.assertEqual(list(self.downloads.iterdir()), [])
+        self.assertEqual(outcomes, [{"provider": "ytptube", "outcome": "downloaded"}])

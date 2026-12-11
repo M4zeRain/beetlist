@@ -1,0 +1,63 @@
+name: beetlist-playlist
+services:
+  capture:
+    build:
+      context: .
+      target: playlist-capture
+    read_only: true
+    volumes:
+      - type: bind
+        source: ${BEETLIST_ACCESS_DIR:?Set BEETLIST_ACCESS_DIR to a dedicated test directory}/config
+        target: /opt/appdata/music-sync/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_ACCESS_DIR:?Set BEETLIST_ACCESS_DIR to a dedicated test directory}/state
+        target: /probe/state
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /capture:mode=0700,uid=1000,gid=1000
+    environment:
+      SPOTIFY_TOKEN_FILE: /capture/spotify_token.json
+      BEETLIST_PILOT_PLAYLIST: ${BEETLIST_PILOT_PLAYLIST:-}
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        cat /probe/state/spotify_token.json > "$$SPOTIFY_TOKEN_FILE"
+        exec python tests/compose_playlist_pilot.py capture
+
+  playlist: &playlist
+    extends:
+      file: compose.download.yaml
+      service: pilot
+    tmpfs:
+      - /pilot:mode=0700,uid=1000,gid=1000,size=1g
+    stdin_open: true
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p "$$HOME"
+        python /beetlist/tests/compose_playlist_pilot.py install </dev/null
+        Xvfb :99 -screen 0 1280x900x24 -nolisten tcp </dev/null &
+        sleep 1
+        export DISPLAY=:99
+        exec /opt/beetlist/bin/python /beetlist/tests/compose_playlist_pilot.py reconcile
+
+  staged:
+    <<: *playlist
+    profiles: [staged]
+    environment:
+      BEETLIST_PLAYLIST_PILOT_ROOT: /beetlist/staged
+    volumes:
+      - type: volume
+        source: staged-playlist
+        target: /beetlist/staged
+
+volumes:
+  staged-playlist:

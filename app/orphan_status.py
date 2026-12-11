@@ -1,0 +1,256 @@
+"""Report orphan eligibility and recoverable trash without moving audio."""
+
+import argparse
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from audio_formats import AUDIO_EXTS
+from orphan_maintenance import candidate_audio, now_utc, orphan_candidates
+from orphan_settings import load_orphan_grace_days, load_trash_retention
+from playlist_config import CONFIG_FILE
+from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
+from state_store import _read_json, save_orphan_report
+from track_replacements import replacement_queue
+from trash_retention import configured_expiry, managed_orphan, move_due_orphans, purge_expired_archives, safe_path
+
+
+def playlist_history() -> dict:
+    by_path = {}
+    for state_file in sorted(PLAYLIST_STATE_DIR.glob("*.json")):
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict):
+            continue
+        name = state.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        entries = dict(state.get("resolved_history", {}))
+        for track in state.get("resolved", []):
+            if track.get("path"):
+                entries[track["path"]] = track
+        for path, track in entries.items():
+            entry = by_path.setdefault(path, {"playlists": [], "title": None, "artists": []})
+            if name not in entry["playlists"]:
+                entry["playlists"].append(name)
+            if not entry["title"] and isinstance(track.get("title"), str):
+                entry["title"] = track["title"]
+                artists = track.get("artists")
+                if isinstance(artists, list):
+                    entry["artists"] = [artist for artist in artists if isinstance(artist, str)]
+    return by_path
+
+
+def describe(relative_path: Path, history: dict) -> dict:
+    matched = history.get(str(MEDIA_DIR / relative_path), {})
+    return {
+        "file": relative_path.as_posix(),
+        "title": matched.get("title") or relative_path.stem,
+        "artists": matched.get("artists", []),
+        "playlists": matched.get("playlists", []),
+    }
+
+
+def upgrade_archives(history: dict) -> dict[Path, dict]:
+    archives = {}
+    upgraded = TRASH_DIR / "upgraded-lossy"
+    for status_file in (PLAYLIST_STATE_DIR.parent / "lossless-upgrades").glob("*/retry.json"):
+        try:
+            record = json.loads(status_file.read_text(encoding="utf-8"))
+            if (
+                not isinstance(record, dict)
+                or record.get("status") != "applied"
+                or record.get("archive_reason") != "superseded_by_upgrade"
+            ):
+                continue
+            archived = Path(record["archived_path"])
+            replacement = Path(record["replacement_path"])
+            moved_at = datetime.fromisoformat(record["archived_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if (
+            not archived.is_relative_to(upgraded) or ".." in archived.parts
+            or not replacement.is_relative_to(MEDIA_DIR) or ".." in replacement.parts
+            or archived.suffix.lower() not in AUDIO_EXTS or replacement.suffix.lower() != ".flac"
+            or moved_at.utcoffset() is None
+        ):
+            continue
+        matched = describe(replacement.relative_to(MEDIA_DIR), history)
+        title, artist = record.get("title"), record.get("artist")
+        suffix = archived.suffix[1:]
+        archives[archived] = {
+            "title": title if isinstance(title, str) and title else matched["title"],
+            "artists": [artist] if isinstance(artist, str) and artist else matched["artists"],
+            "playlists": matched["playlists"],
+            "archive_reason": "superseded_by_upgrade",
+            "archived_at": moved_at.isoformat(),
+            "archived_format": "Opus" if suffix.casefold() == "opus" else suffix.upper(),
+            "replacement_file": replacement.relative_to(MEDIA_DIR).as_posix(),
+        }
+    return archives
+
+
+def replacement_receipts() -> dict:
+    queue = replacement_queue()
+    receipts = {}
+    if queue is not None:
+        for path in queue.glob("replacement-*.json"):
+            try:
+                job = _read_json(path) or {}
+                if job.get("status") == "applied":
+                    receipts[path.stem.removeprefix("replacement-"), job["approval_id"]] = job
+            except (OSError, KeyError, TypeError, ValueError):
+                continue
+    return receipts
+
+
+def replacement_archives(history: dict) -> list[dict]:
+    root = PLAYLIST_STATE_DIR.parent / "replacement-originals"
+    receipts = replacement_receipts()
+    rows = []
+    for path in sorted(root.glob("*/*/*")):
+        copy_id, approval_id, filename = path.relative_to(root).parts
+        if (filename == "archive.json" or filename.startswith(".")
+                or not re.fullmatch(r"[a-f0-9]{64}", copy_id)
+                or not re.fullmatch(r"[a-f0-9]{32}", approval_id)):
+            continue
+        try:
+            if path.resolve() != path or not path.is_file():
+                continue
+            stat = path.stat()
+        except (OSError, RuntimeError):
+            continue
+        receipt = receipts.get((copy_id, approval_id), {})
+        try:
+            manifest = _read_json(path.parent / "archive.json") or {}
+            if manifest.get("file") != filename:
+                manifest = {}
+        except (OSError, ValueError, AttributeError):
+            manifest = {}
+        try:
+            replacement = Path(manifest.get("replacement_path") or receipt["replacement_path"])
+            moved_at = datetime.fromisoformat(manifest.get("archived_at") or receipt["applied_at"])
+            complete = replacement.is_relative_to(MEDIA_DIR) and ".." not in replacement.parts and moved_at.tzinfo is not None
+        except (KeyError, TypeError, ValueError):
+            complete = False
+        row = describe(replacement.relative_to(MEDIA_DIR) if complete else Path(filename), history)
+        suffix = path.suffix.removeprefix(".")
+        rows.append({
+            **row,
+            "file": path.relative_to(root.parent).as_posix(),
+            "status": "archived",
+            "orphaned_at": None,
+            "eligible_at": None,
+            "archive_reason": "superseded_by_replacement" if complete else "replacement_backup",
+            "archived_at": (moved_at if complete else datetime.fromtimestamp(stat.st_mtime, timezone.utc)).isoformat(),
+            "archived_format": "Opus" if suffix.casefold() == "opus" else suffix.upper(),
+            "storage_location": "beetlist_state",
+            "size_bytes": stat.st_size,
+            "replacement_file": replacement.relative_to(MEDIA_DIR).as_posix() if complete else None,
+        })
+    return rows
+
+
+def build_report(grace_days: int | None = None, *, config_file: Path | None = None, maintain: bool = False) -> dict:
+    if not MEDIA_DIR.is_dir():
+        raise ValueError(f"Media directory is unavailable: {MEDIA_DIR}")
+    reported_at = now_utc()
+    config = config_file or CONFIG_FILE
+    if grace_days is None:
+        grace_days = load_orphan_grace_days(config)
+    retention = load_trash_retention(config)
+    grace = timedelta(days=grace_days)
+    history = playlist_history()
+    tracks = []
+    candidates = orphan_candidates(config_file)
+    for path, orphaned_at in candidates.items():
+        audio = candidate_audio(path)
+        if audio is None:
+            continue
+        eligible_at = orphaned_at + grace
+        row = {
+            **describe(audio.relative_to(MEDIA_DIR), history),
+            "status": "eligible" if reported_at >= eligible_at else "waiting",
+            "orphaned_at": orphaned_at.isoformat(),
+            "eligible_at": eligible_at.isoformat(),
+        }
+        days_in_trash = retention["orphan_trash_days"]
+        if days_in_trash is not None:
+            row["delete_earliest_at"] = (max(eligible_at, reported_at) + timedelta(days=days_in_trash)).isoformat()
+        tracks.append(row)
+
+    upgrades = upgrade_archives(history)
+    for audio in sorted(TRASH_DIR.rglob("*")):
+        if audio.is_file() and audio.suffix.lower() in AUDIO_EXTS:
+            info = upgrades.get(audio, {})
+            relative = audio.relative_to(TRASH_DIR)
+            record = managed_orphan(audio, TRASH_DIR)
+            original = Path(record["original_file"]) if record else relative
+            orphaned_at = candidates.get(str(MEDIA_DIR / relative)) if not info else None
+            if record:
+                info = {
+                    "archive_reason": "orphan_trash", "archived_at": record["archived_at"],
+                    "original_file": original.as_posix(),
+                }
+            if info:
+                info = {**info, "storage_location": "library_trash", "size_bytes": audio.stat().st_size}
+            tracks.append({
+                **describe(original, history),
+                **info,
+                "file": relative.as_posix(),
+                "status": "in_trash",
+                "orphaned_at": record["orphaned_at"] if record else orphaned_at.isoformat() if orphaned_at else None,
+                "eligible_at": None,
+            })
+    tracks.extend(replacement_archives(history))
+    for row in tracks:
+        if expiry := configured_expiry(row, retention):
+            row["delete_at"] = expiry.isoformat()
+            if row["archive_reason"] == "orphan_trash":
+                original = MEDIA_DIR / row["original_file"]
+                removal = candidates.get(str(original))
+                if original.exists() or removal is None or removal.isoformat() != row["orphaned_at"]:
+                    row["deletion_blocked"] = "orphan_restored_or_unconfirmed"
+            else:
+                replacement = MEDIA_DIR / row["replacement_file"]
+                if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
+                    row["deletion_blocked"] = "replacement_unavailable"
+    return {"generated_at": reported_at.isoformat(), "grace_days": grace_days, "tracks": tracks,
+            "retention": retention, "maintenance_enabled": maintain}
+
+
+def publish_report(grace_days: int | None = None, *, config_file: Path | None = None, maintain: bool = False) -> dict:
+    if not TRASH_DIR.is_dir():
+        raise ValueError(f"Trash directory is unavailable: {TRASH_DIR}")
+    config = config_file or CONFIG_FILE
+    if maintain:
+        if grace_days is None:
+            grace_days = load_orphan_grace_days(config)
+        move_due_orphans(config, grace_days, trash_dir=TRASH_DIR)
+    report = build_report(grace_days, config_file=config_file, maintain=maintain)
+    if maintain and purge_expired_archives(report, load_trash_retention(config), config_file=config,
+                                           trash_dir=TRASH_DIR, state_root=PLAYLIST_STATE_DIR.parent):
+        report = build_report(grace_days, config_file=config_file, maintain=maintain)
+    save_orphan_report(report)
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--grace-days", type=int)
+    parser.add_argument("--publish", action="store_true", help="Write the report for the dashboard")
+    args = parser.parse_args()
+    if args.grace_days is not None and args.grace_days < 0:
+        parser.error("--grace-days must be nonnegative")
+    if args.publish:
+        report = publish_report(args.grace_days)
+        print(f"Published orphan report with {len(report['tracks'])} tracks. Audio files were unchanged.")
+    else:
+        print(json.dumps(build_report(args.grace_days), indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

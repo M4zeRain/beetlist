@@ -1,0 +1,942 @@
+"""Regression tests for the native dashboard authentication boundary."""
+
+import json
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase
+
+
+def csrf_token(response):
+    match = re.search(rb'name="csrfmiddlewaretoken" value="([^"]+)"', response.content)
+    return match.group(1).decode()
+
+
+class DashboardAuthTests(TestCase):
+    password = "strong-dashboard-test-passphrase"
+
+    @classmethod
+    def setUpTestData(cls):
+        get_user_model().objects.create_user("operator", password=cls.password)
+
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True, HTTP_ORIGIN="https://testserver")
+
+    def post_login(self, password, **form):
+        token = csrf_token(self.client.get("/login/", secure=True))
+        return self.client.post("/login/", {
+            "username": "operator", "password": password, "csrfmiddlewaretoken": token, **form,
+        }, secure=True)
+
+    def test_signed_out_dashboard_and_api(self):
+        self.assertRedirects(self.client.get("/", secure=True), "/login/?next=/", fetch_redirect_response=False)
+        response = self.client.get("/api/status", secure=True)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"error": "Sign in required"})
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        missing = self.client.get("/api/playlists/fixture-playlist/missing", secure=True)
+        self.assertEqual(missing.status_code, 401)
+        self.assertIn("no-store", missing.headers["Cache-Control"])
+        orphans = self.client.get("/api/orphans", secure=True)
+        self.assertEqual(orphans.status_code, 401)
+        for url in ("/api/lossy", "/api/playlists/fixture-playlist/lossy", "/api/audio-queue"):
+            lossy = self.client.get(url, secure=True)
+            self.assertEqual(lossy.status_code, 401)
+            self.assertIn("no-store", lossy.headers["Cache-Control"])
+
+    def test_add_playlist_requires_authentication_and_csrf_and_uses_sqlite_defaults(self):
+        from monitor import scheduled_playlists
+        from playlist_config import import_playlist_settings, load_playlists
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        yaml_path = root / "playlists.yaml"
+        yaml_path.write_text("playlists: []")
+        config = root / "settings.sqlite3"
+        import_playlist_settings(yaml_path, config)
+        playlist_id = "0N7PZuc9c9b0ScwAFUoJEK"
+        second_id = "1N7PZuc9c9b0ScwAFUoJEK"
+        path = "/api/playlists"
+
+        def add(token, **fields):
+            return self.client.post(path, fields, content_type="application/json",
+                                    secure=True, HTTP_X_CSRFTOKEN=token)
+
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("dashboard_auth.urls.PLAYLIST_DIR", root),
+            patch("state_store.STATE_DIR", root / "state"),
+        ):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(add(token, source=playlist_id).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(path, {"source": playlist_id}, secure=True).status_code, 403)
+            token = csrf_token(self.client.get("/", secure=True))
+
+            url = f"https://open.spotify.com/intl-en/playlist/{playlist_id}?si=fixture"
+            response = add(token, source=url)
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.json(), {"playlist_id": playlist_id})
+            row, = load_playlists(config)
+            self.assertEqual(row, {"playlist_id": playlist_id, "name": playlist_id,
+                                   "m3u_name": f"{playlist_id}.m3u8", "display_name": playlist_id,
+                                   "library_only": True})
+            due, _ = scheduled_playlists(config, 1800, {}, 10.0, None)
+            self.assertEqual(due, [row])
+            self.assertEqual(add(token, source=f"spotify:playlist:{playlist_id}").status_code, 409)
+            self.assertEqual(add(token, source=second_id, alias=playlist_id).status_code, 409)
+            self.assertEqual(add(token, source=second_id, export_name=playlist_id.lower()).status_code, 409)
+            self.assertEqual(add(token, source=second_id, export_name="../music").status_code, 400)
+            self.assertEqual(add(token, source=f"https://example.test/playlist/{second_id}").status_code, 400)
+            (root / "Evening Mix.m3u8").write_text("#EXTM3U")
+            self.assertEqual(add(token, source=second_id, export_name="Evening Mix").status_code, 409)
+            response = add(token, source=second_id, export_name="New Mix", alias="new-mix")
+            self.assertEqual(response.status_code, 201)
+            _, added = load_playlists(config)
+            self.assertEqual((added["name"], added["m3u_name"]), ("new-mix", "New Mix.m3u8"))
+            status = self.client.get("/api/status", secure=True)
+            self.assertEqual(status.json()["playlists"][1]["display_name"], "New Mix")
+
+    def test_delete_cover_queues_both_jpegs_without_changing_the_playlist(self):
+        from playlist_cover_cache import cache_record_path, process_cover_deletions
+        from snapshot_requests import cover_delete_request_file
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Small, playlist_id: small, m3u_name: Small.m3u8, enabled: false}]")
+        supplied = root / "supplied"
+        supplied.mkdir()
+        (supplied / "small.jpg").write_bytes(b"\xff\xd8\xffsupplied")
+        other = supplied / "other.jpg"
+        other.write_bytes(b"\xff\xd8\xffother")
+        export = root / "Small.jpg"
+        export.write_bytes((supplied / "small.jpg").read_bytes())
+        m3u = root / "Small.m3u8"
+        m3u.write_text("#EXTM3U\n")
+        requests = root / "requests"
+        requests.mkdir()
+        endpoint = "/api/playlists/small/delete-cover"
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("playlist_writer.PLAYLIST_DIR", root),
+            patch("playlist_writer.PLAYLIST_COVER_DIR", supplied),
+            patch("state_store.STATE_DIR", root / "state"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            cache = cache_record_path("small")
+            cache.parent.mkdir(parents=True)
+            cache.write_text('{"m3u_name": "Small.m3u8"}')
+            signed_out = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=signed_out).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(endpoint, secure=True).status_code, 403)
+            csrf = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 405)
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=csrf).status_code, 202)
+            self.assertTrue(export.exists())
+            self.assertTrue(cover_delete_request_file("small").is_file())
+            row, = self.client.get("/api/status", secure=True).json()["playlists"]
+            self.assertEqual(row["local_cover"], {"available": True, "deletion": "pending"})
+
+            process_cover_deletions(config, requests)
+
+            self.assertFalse(export.exists())
+            self.assertFalse((supplied / "small.jpg").exists())
+            self.assertFalse(cache.exists())
+            self.assertFalse(cover_delete_request_file("small").exists())
+            self.assertTrue(other.is_file())
+            self.assertEqual(m3u.read_text(), "#EXTM3U\n")
+            row, = self.client.get("/api/status", secure=True).json()["playlists"]
+            self.assertEqual(row["local_cover"], {"available": False, "deletion": None})
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=csrf).status_code, 409)
+
+    def test_playlist_cover_requires_authentication_and_serves_the_export_jpeg(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Something, playlist_id: fixture, m3u_name: Something.m3u8}]")
+        jpeg = b"\xff\xd8\xfftest-cover"
+        (root / "Something.jpg").write_bytes(jpeg)
+        path = "/api/playlists/fixture/cover"
+        self.assertEqual(self.client.get(path, secure=True).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("playlist_writer.PLAYLIST_DIR", root),
+            patch("state_store.STATE_DIR", root / "state"),
+        ):
+            status = self.client.get("/api/status", secure=True)
+            cover_url = status.json()["playlists"][0]["cover_sidecar_url"]
+            self.assertTrue(cover_url.startswith(path + "?v="))
+            response = self.client.get(path, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+            self.assertEqual(response.content, jpeg)
+            self.assertEqual(self.client.get("/api/playlists/unknown/cover", secure=True).status_code, 404)
+
+    def test_saved_track_routes_require_authentication(self):
+        paths = ("/api/tracks?q=album", "/api/playlists/fixture/tracks?offset=20&limit=20&status=incorrect")
+        with patch("dashboard_auth.urls.tracks_response", return_value=(200, {"tracks": []})) as reader:
+            for path in paths:
+                self.assertEqual(self.client.get(path, secure=True).status_code, 401)
+            reader.assert_not_called()
+
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            for path in paths:
+                response = self.client.get(path, secure=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(reader.call_args_list[0].args[1:], (None, "album", "0", "50", ""))
+            self.assertEqual(reader.call_args_list[1].args[1:], ("fixture", "", "20", "20", "incorrect"))
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.post(paths[0], secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
+
+    def test_orphan_grace_period_uses_sqlite_and_requires_csrf(self):
+        from orphan_settings import load_orphan_grace_days
+        from playlist_config import import_playlist_settings
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        yaml_path = root / "playlists.yaml"
+        yaml_path.write_text("playlists: []")
+        config = root / "settings.sqlite3"
+        import_playlist_settings(yaml_path, config)
+        endpoint = "/api/settings/orphan-policy"
+
+        self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+
+        with patch("dashboard_auth.urls.CONFIG_FILE", config):
+            self.assertEqual(self.client.get(endpoint, secure=True).json()["grace_days"], 14)
+            self.assertEqual(self.client.post(endpoint, {"grace_days": 21}, secure=True).status_code, 403)
+            for value in (True, -1, "7", 1.5, 36501):
+                response = self.client.post(endpoint, {"grace_days": value}, content_type="application/json",
+                                            secure=True, HTTP_X_CSRFTOKEN=token)
+                self.assertEqual(response.status_code, 400)
+            for days in (21, 0):
+                response = self.client.post(endpoint, {"grace_days": days}, content_type="application/json",
+                                            secure=True, HTTP_X_CSRFTOKEN=token)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["grace_days"], days)
+                self.assertEqual(load_orphan_grace_days(config), days)
+
+            policy = {"grace_days": 14, "orphan_trash_days": 30, "incorrect_copy_days": None,
+                      "superseded_copy_days": 60}
+            response = self.client.post(endpoint, policy, content_type="application/json",
+                                        secure=True, HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({key: response.json()[key] for key in policy}, policy)
+            response = self.client.post(endpoint, {"grace_days": 15}, content_type="application/json",
+                                        secure=True, HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(response.json()["orphan_trash_days"], 30)
+            self.assertEqual(response.json()["incorrect_copy_days"], None)
+            for invalid in (False, 0, "20"):
+                response = self.client.post(endpoint, {**policy, "incorrect_copy_days": invalid},
+                                            content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+                self.assertEqual(response.status_code, 400)
+            self.assertEqual(self.client.get(endpoint, secure=True).json()["grace_days"], 15)
+
+        with patch("dashboard_auth.urls.CONFIG_FILE", yaml_path):
+            self.assertFalse(self.client.get(endpoint, secure=True).json()["editable"])
+            response = self.client.post(endpoint, {"grace_days": 21}, content_type="application/json",
+                                        secure=True, HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(response.status_code, 503)
+
+    def test_recent_playlist_changes_reuse_retained_history_and_require_sign_in(self):
+        import state_store
+        from download_history import record_audio_successes, success_entry, success_playlists
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Something, playlist_id: something}, {name: Other, playlist_id: other}]")
+        media = root / "media"
+        track = {"title": "Shared recording", "artists": ["Artist"], "spotify_track_id": "shared"}
+        path = str(media / "Shared.flac")
+        removed = str(media / "Removed.flac")
+        endpoint = "/api/playlists/something/recent-changes"
+
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("playlist_activity.MEDIA_DIR", media),
+            patch("state_store.STATE_DIR", root / "state"),
+        ):
+            state_store.save_playlist_state("something", {"resolved": [{**track, "path": path}],
+                "resolved_history": {removed: {"memberships": {"old": "2026-12-01T10:00:00+00:00"}}}})
+            state_store.save_playlist_state("other", {"resolved": [{**track, "path": str(media / "Other copy.flac")}]})
+            self.assertEqual(success_playlists(config, {"shared"}, library_path=path), {"shared": ["something"]})
+            state_store.save_orphan_report({"tracks": [
+                {"file": "Removed.flac", "title": "Removed track", "artists": [], "status": "in_trash",
+                 "orphaned_at": "2026-12-08T10:00:00+00:00"},
+                {"file": "other.flac", "title": "Other orphan", "orphaned_at": "2026-12-09T10:00:00+00:00"},
+                {"file": "upgraded-lossy/Shared.mp3", "replacement_file": "Shared.flac",
+                 "archive_reason": "superseded_by_upgrade"},
+            ]})
+            record_audio_successes([
+                success_entry("missing", "missing:shared:p", track, "2026-12-05T10:00:00+00:00"),
+                success_entry("upgrade", "superseded_by_upgrade:upgraded-lossy/Shared.mp3", track,
+                              "2026-12-07T10:00:00+00:00"),
+                success_entry("replacement", "mine", track, "2026-12-09T10:00:00+00:00", playlist_ids=["something"]),
+                success_entry("upgrade", "theirs", track, "2026-12-09T11:00:00+00:00", playlist_ids=["other"]),
+            ], config)
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            changes = self.client.get(endpoint, secure=True).json()["changes"]
+            self.assertEqual([row["kind"] for row in changes], ["replacement", "orphaned", "upgrade", "missing"])
+            self.assertEqual(changes[1]["title"], "Removed track")
+            self.assertEqual(set(changes[0]), {"title", "artists", "kind", "completed_at"})
+            self.assertEqual(self.client.get("/api/playlists/unknown/recent-changes", secure=True).status_code, 404)
+            record_audio_successes([
+                success_entry("missing", f"fixture-{hour}", track, f"2026-12-10T{hour:02d}:00:00+00:00",
+                              playlist_ids=["something"])
+                for hour in range(12)
+            ], config)
+            changes = self.client.get(endpoint, secure=True).json()["changes"]
+            self.assertEqual(len(changes), 10)
+            self.assertEqual(changes[-1]["completed_at"], "2026-12-10T02:00:00+00:00")
+
+    def test_fallback_review_and_settings_require_sign_in_and_csrf(self):
+        from fallback_reviews import pending_approvals, rejected_sources, review_candidate, stage_review
+        from playlist_config import import_playlist_settings
+        from state_store import save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        yaml_path = root / "playlists.yaml"
+        yaml_path.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
+        config = root / "settings.sqlite3"
+        import_playlist_settings(yaml_path, config)
+        requests = root / "requests"
+        requests.mkdir()
+        track_id = "T" * 22
+        track = {"spotify_track_id": track_id, "title": "Title", "artists": ["Artist"]}
+        audio = b"opus fixture"
+        source = "https://www.youtube.com/watch?v=abcdefghijk"
+        candidate = root / "download.opus"
+        candidate.write_bytes(audio)
+        settings = "/api/settings/fallback"
+        reviews = "/api/fallback-reviews"
+        endpoint = f"/api/tracks/{track_id}/fallback-review"
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", root / "playlists"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            stage_review(track, candidate, source)
+            save_playlist_state("something", {"missing": [track]})
+            for url in (settings, reviews, endpoint, "/api/review-queue"):
+                self.assertEqual(self.client.get(url, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(endpoint, {"decision": "reject"}, secure=True).status_code, 403)
+            csrf = csrf_token(self.client.get("/", secure=True))
+
+            def post(url, payload):
+                return self.client.post(url, payload, content_type="application/json",
+                                        secure=True, HTTP_X_CSRFTOKEN=csrf)
+
+            defaults = self.client.get(settings, secure=True).json()
+            self.assertEqual(defaults, {"search_enabled": True, "auto_import": False, "replacement_search_enabled": False, "editable": True})
+            self.assertEqual(post(settings, {"search_enabled": True, "auto_import": True}).status_code, 200)
+            self.assertTrue(self.client.get(settings, secure=True).json()["auto_import"])
+            updated = post(settings, {
+                "search_enabled": False, "auto_import": True, "replacement_search_enabled": True,
+            }).json()
+            self.assertFalse(updated["auto_import"])
+            self.assertTrue(updated["replacement_search_enabled"])
+            self.assertTrue(post(settings, {"search_enabled": False, "auto_import": False}).json()["replacement_search_enabled"])
+            [row] = self.client.get(reviews, secure=True).json()["tracks"]
+            self.assertEqual(row["playlists"], ["Something"])
+            self.assertTrue(row["can_approve"])
+            response = self.client.get(endpoint, secure=True)
+            self.assertEqual(b"".join(response.streaming_content), audio)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+
+            pending = self.client.get("/api/review-queue", secure=True)
+            self.assertIn("no-store", pending.headers["Cache-Control"])
+            self.assertEqual(pending.json()["count"], 1)
+            item, = pending.json()["tracks"]
+            self.assertEqual((item["kind"], item["download_url"], item["approve_url"]), ("fallback", endpoint, endpoint))
+            preview = self.client.get(endpoint + "?preview=1", secure=True)
+            self.assertTrue(preview["Content-Disposition"].startswith("inline"))
+            self.assertEqual(b"".join(preview.streaming_content), audio)
+            self.assertEqual(post(endpoint, {"decision": "reject"}).status_code, 202)
+            self.assertEqual(self.client.get("/api/review-queue", secure=True).json(), {"tracks": [], "count": 0})
+            self.assertEqual(post(endpoint, {"decision": "approve"}).status_code, 409)
+            self.assertEqual(pending_approvals(config), {})
+            self.assertIsNone(review_candidate(track_id))
+            self.assertEqual(rejected_sources(track_id), {"abcdefghijk"})
+
+    def test_lossless_upgrade_candidate_download_is_authenticated_and_matches_the_lossy_copy(self):
+        from state_store import save_audio_quality_report, save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Something, playlist_id: something}]")
+        track_id = "U" * 22
+        original = root / "What If.mp3"
+        endpoint = f"/api/tracks/{track_id}/upgrade-review"
+        approval_url = f"/api/tracks/{track_id}/upgrade-approval"
+        requests = root / "requests"
+        requests.mkdir()
+        folder = root / "lossless-upgrades" / track_id
+        folder.mkdir(parents=True)
+        candidate = folder / "candidate.flac"
+        audio = b"fLaCfixture candidate"
+        candidate.write_bytes(audio)
+        record_path = folder / "retry.json"
+        record = {"status": "staged", "spotify_track_id": track_id,
+                  "current_path": str(original), "candidate": candidate.name}
+        record_path.write_text(json.dumps(record))
+
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", root / "playlists"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            save_playlist_state("something", {"resolved": [{"spotify_track_id": track_id, "path": str(original)}]})
+            save_audio_quality_report({"tracks": [{"title": "What If?", "path": str(original), "format": "MP3"}]})
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
+            signed_out = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.post(approval_url, secure=True, HTTP_X_CSRFTOKEN=signed_out).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(approval_url, secure=True).status_code, 403)
+            csrf = csrf_token(self.client.get("/", secure=True))
+            for view in ("/api/lossy", "/api/playlists/something/lossy"):
+                [row] = self.client.get(view, secure=True).json()["tracks"]
+                self.assertEqual(row["upgrade_review_url"], endpoint)
+                self.assertEqual(row["upgrade_approve_url"], approval_url)
+                self.assertNotIn("path", row)
+            response = self.client.get(endpoint, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Content-Type"], "audio/flac")
+            self.assertIn("What If (upgrade review).flac", response.headers["Content-Disposition"])
+            self.assertEqual(b"".join(response.streaming_content), audio)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+
+            pending = self.client.get("/api/review-queue", secure=True).json()
+            self.assertEqual(pending["count"], 1)
+            item, = pending["tracks"]
+            self.assertEqual((item["kind"], item["download_url"], item["approve_url"]), ("upgrade", endpoint, approval_url))
+            for _ in range(2):
+                response = self.client.post(approval_url, secure=True, HTTP_X_CSRFTOKEN=csrf)
+                self.assertEqual(response.status_code, 202)
+            self.assertEqual(self.client.get("/api/review-queue", secure=True).json(), {"tracks": [], "count": 0})
+            [approval] = requests.glob("approve-upgrade-*.json")
+            self.assertEqual(json.loads(approval.read_text())["original_path"], str(original))
+            self.assertEqual(candidate.read_bytes(), audio)
+            [row] = self.client.get("/api/lossy", secure=True).json()["tracks"]
+            self.assertEqual(row["upgrade_status"], "approved")
+            self.assertNotIn("upgrade_approve_url", row)
+
+            record_path.write_text(json.dumps({**record, "current_path": str(root / "Other.mp3")}))
+            self.assertEqual(self.client.post(approval_url, secure=True, HTTP_X_CSRFTOKEN=csrf).status_code, 409)
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 404)
+            self.assertNotIn("upgrade_review_url", self.client.get("/api/lossy", secure=True).json()["tracks"][0])
+
+            record_path.write_text(json.dumps(record))
+            outside = root / "outside.flac"
+            candidate.rename(outside)
+            candidate.symlink_to(outside)
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 404)
+
+    def test_incorrect_track_request_stages_review_copy_and_preserves_original(self):
+        from audio_jobs import run_audio_jobs
+        from lossless_upgrades import stage_due_upgrade
+        from state_store import load_playlist_state, save_playlist_state
+        from track_replacements import library_copy_id
+        from ytptube_fallback import YTPTubeHTTPError
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        source = "A" * 22
+        endpoint = f"/api/tracks/{source}/replacement"
+        config.write_text("playlists: [{name: First, playlist_id: first, library_only: true}, "
+                          "{name: Second, playlist_id: second, enabled: false}]")
+        media = root / "media"
+        media.mkdir()
+        original = media / "shared.flac"
+        original.write_bytes(b"fixture original")
+        review_url = f"{endpoint}/{library_copy_id(original)}/review"
+        expected_source = "https://www.youtube.com/watch?v=abcdefghijk"
+        requests = root / "requests"
+        requests.mkdir()
+        saved = {"title": "Incorrect audio", "spotify_track_id": source, "path": str(original), "duration_ms": 180000}
+
+        def stage(track, duration, directory, *, provider_outcomes):
+            self.assertEqual((track, duration), (saved, 180000))
+            if download.call_count == 1:
+                provider_outcomes.append({"provider": "ext:deezer", "outcome": "http_error", "http_status": 503})
+                raise RuntimeError("Provider fixture failed")
+            provider_outcomes.append({"provider": "ext:amazon", "outcome": "downloaded"})
+            candidate = directory / "candidate.flac"
+            candidate.write_bytes(b"fixture candidate")
+            return candidate
+
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", root / "state" / "playlists"),
+            patch("track_replacements.STATE_ROOT", root / "state"),
+            patch("lossless_upgrades.STATE_ROOT", root / "state"),
+            patch("lossless_upgrades.MEDIA_DIR", media),
+            patch("track_replacements.MEDIA_DIR", media),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_YTPTUBE_SOURCES_FILE": ""}),
+            patch("lossless_upgrades.stage_candidate", side_effect=stage) as download,
+            patch("ytptube_fallback.download_approved_fallback", side_effect=YTPTubeHTTPError(503)) as fallback,
+        ):
+            save_playlist_state("first", {"resolved": [saved]})
+            save_playlist_state("second", {"resolved": [{**saved, "spotify_track_id": "B" * 22}]})
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
+            self.assertEqual(self.client.get(review_url, secure=True).status_code, 401)
+            history_path = "/api/download-history"
+            self.assertEqual(self.client.get(history_path, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.get(history_path, secure=True).json(), {"attempts": []})
+            self.assertEqual(self.client.post(endpoint, secure=True).status_code, 403)
+
+            token = csrf_token(self.client.get("/", secure=True))
+            [copy] = self.client.get(endpoint, secure=True).json()["copies"]
+            self.assertEqual(copy["playlists"], ["First", "Second"])
+            self.assertEqual(copy["file"], "shared.flac")
+            self.assertTrue(copy["waits_for_sync"])
+            self.assertEqual(self.client.get(endpoint + "?playlist=second", secure=True).json()["copies"], [])
+            retry = "/api/playlists/first/retry-replacements"
+            headers = {"HTTP_X_CSRFTOKEN": token}
+            self.assertEqual(self.client.post(retry, secure=True).status_code, 403)
+            self.assertEqual(self.client.post("/api/playlists/second/retry-replacements",
+                                              secure=True, **headers).status_code, 409)
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 0})
+            def report(url):
+                return self.client.post(
+                    endpoint + "?playlist=first", {"copy_id": copy["copy_id"], "source_url": url},
+                    content_type="application/json", secure=True, **headers,
+                )
+
+            for invalid in (
+                "https://example.test/abcdefghijk", "https://www.youtube.com/playlist?list=fixture",
+                "https://soundcloud.com/artist/sets/album", "https://soundcloud.com/artist/tracks",
+                "https://soundcloud.com/artist/track/s-private-token", "https://artist.bandcamp.com/album/album",
+                "https://artist.bandcamp.com.example.test/track/track", 123,
+            ):
+                self.assertEqual(report(invalid).status_code, 400)
+            for _ in range(2):
+                self.assertEqual(report("  https://youtu.be/abcdefghijk?si=fixture  ").status_code, 202)
+            self.assertEqual(self.client.get(review_url, secure=True).status_code, 404)
+            request = requests / f"replacement-{copy['copy_id']}.json"
+            job = json.loads(request.read_text())
+            self.assertEqual(job["source_url"], expected_source)
+            job.pop("attempts")
+            legacy_finished_at = "2026-01-01T08:30:00+00:00"
+            request.write_text(json.dumps({**job, "status": "failed", "finished_at": legacy_finished_at}))
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 1})
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 0})
+            run_audio_jobs(config, automatic=True, stage_upgrades=False)
+            download.assert_not_called()
+            self.assertEqual(self.client.get(endpoint, secure=True).json()["copies"][0]["status"], "waiting_for_sync")
+            with patch("lossless_upgrades.tagged_fallback", return_value=True):
+                stage_due_upgrade(config)
+            download.assert_not_called()
+
+            config.write_text(config.read_text().replace("playlist_id: second, enabled: false",
+                                                         "playlist_id: second, library_only: false"))
+            run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            download.assert_not_called()
+            save_playlist_state("second", {"resolved": [saved]})
+            [copy] = self.client.get(endpoint + "?playlist=first", secure=True).json()["copies"]
+            self.assertEqual(copy["status"], "queued")
+            self.assertEqual(copy["source_url"], expected_source)
+            self.assertFalse(copy["waits_for_sync"])
+            with self.assertLogs("track_replacements", "ERROR") as logged:
+                run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            self.assertIn("Provider fixture failed", logged.output[0])
+            run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            download.assert_called_once()
+            [copy] = self.client.get(endpoint, secure=True).json()["copies"]
+            self.assertEqual(copy["status"], "failed")
+            fallback.assert_called_once_with(saved, on_status=None, source_url=expected_source)
+            failed, legacy = copy["attempts"]
+            self.assertLessEqual(failed["started_at"], failed["finished_at"])
+            self.assertEqual(failed["providers"], [
+                {"provider": "ext:deezer", "outcome": "http_error", "http_status": 503},
+                {"provider": "ytptube", "outcome": "http_error", "http_status": 503},
+            ])
+            self.assertEqual(legacy, {"finished_at": legacy_finished_at, "status": "failed", "providers": []})
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 1})
+            run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            [copy] = self.client.get(endpoint, secure=True).json()["copies"]
+            self.assertEqual(copy["status"], "staged")
+            staged, *history = copy["attempts"]
+            self.assertEqual(history, [failed, legacy])
+            self.assertEqual(staged["providers"], [{"provider": "ext:amazon", "outcome": "downloaded"}])
+            response = self.client.get(history_path, secure=True)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            entries = response.json()["attempts"]
+            self.assertEqual(entries, [
+                {**attempt, "kind": "replacement", "track_id": source, "title": "Incorrect audio", "artists": []}
+                for attempt in [staged, failed]
+            ])
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 0})
+            self.assertTrue(copy["review_available"])
+            pending = self.client.get("/api/review-queue", secure=True).json()
+            self.assertEqual(pending["count"], 1)
+            item, = pending["tracks"]
+            self.assertEqual(item["kind"], "replacement")
+            self.assertEqual(item["download_url"], review_url)
+            self.assertEqual(item["approve_url"], endpoint)
+            self.assertEqual(item["approval"], {"action": "approve", "copy_id": copy["copy_id"]})
+            response = self.client.get(review_url, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "audio/flac")
+            self.assertEqual(response["Content-Disposition"], 'attachment; filename="shared (review).flac"')
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(b"".join(response.streaming_content), b"fixture candidate")
+            response.close()
+
+            job = json.loads(request.read_text())
+            candidate = root / "state" / job["review_file"]
+            opus = candidate.with_suffix(".opus")
+            job["review_file"] = opus.relative_to(root / "state").as_posix()
+            request.write_text(json.dumps(job))
+            opus.symlink_to(original)
+            self.assertEqual(self.client.get(review_url, secure=True).status_code, 404)
+            opus.unlink()
+            opus.write_bytes(b"fixture opus")
+            response = self.client.get(review_url, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "audio/ogg")
+            self.assertEqual(response["Content-Disposition"], 'attachment; filename="shared (review).opus"')
+            self.assertEqual(b"".join(response.streaming_content), b"fixture opus")
+            response.close()
+            edit = {"copy_id": copy["copy_id"], "action": "save_source",
+                    "source_url": " https://soundcloud.com/example-artist/example-track?si=discard "}
+            self.assertEqual(self.client.post(endpoint, edit, content_type="application/json",
+                                              secure=True, **headers).json(), {"status": "saved"})
+            self.assertEqual(self.client.get(endpoint, secure=True).json()["copies"][0]["source_url"],
+                             "https://soundcloud.com/example-artist/example-track")
+            approval = {"copy_id": copy["copy_id"], "action": "approve"}
+            self.assertEqual(self.client.post(endpoint, approval, content_type="application/json",
+                                              secure=True).status_code, 403)
+            for _ in range(2):
+                response = self.client.post(endpoint, approval, content_type="application/json", secure=True, **headers)
+                self.assertEqual(response.status_code, 202)
+            [approved] = self.client.get(endpoint, secure=True).json()["copies"]
+            self.assertEqual(approved["status"], "approved")
+            queued_approval = json.loads(request.read_text())
+            self.assertEqual(queued_approval["original_path"], str(original))
+            request.write_text(json.dumps({**queued_approval, "apply_retry_at": "2099-01-01T00:00:00+00:00",
+                                           "apply_error": "library_db"}))
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 1})
+            self.assertEqual(json.loads(request.read_text()), queued_approval)
+            self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 0})
+            self.assertEqual(original.read_bytes(), b"fixture original")
+            self.assertEqual(load_playlist_state("first")["resolved"], [saved])
+
+    def test_favicon_is_available_on_the_sign_in_screen(self):
+        login = self.client.get("/login/", secure=True)
+        self.assertContains(login, 'href="/favicon.svg"')
+        icon = self.client.get("/favicon.svg", secure=True)
+        self.assertContains(icon, "<svg")
+        self.assertEqual(icon["Content-Type"], "image/svg+xml")
+
+    def test_login_api_and_logout(self):
+        response = self.post_login(self.password, next="https://elsewhere.test/")
+        self.assertRedirects(response, "/", fetch_redirect_response=False)
+        cookie = response.cookies["__Host-beetlist_session"]
+        self.assertTrue(cookie["secure"])
+        self.assertTrue(cookie["httponly"])
+        self.assertEqual(cookie["samesite"], "Lax")
+        dashboard = self.client.get("/", secure=True)
+        self.assertContains(dashboard, "Sign out")
+        self.assertIn("no-store", dashboard.headers["Cache-Control"])
+        with patch("dashboard_auth.urls.status_response", return_value=(200, {"playlists": []})):
+            self.assertEqual(self.client.get("/api/status", secure=True).json(), {"playlists": []})
+        with patch("dashboard_auth.urls.missing_tracks_response", return_value=(200, {"tracks": []})):
+            self.assertEqual(self.client.get("/api/playlists/fixture-playlist/missing", secure=True).json(), {"tracks": []})
+        with patch("dashboard_auth.urls.lossy_tracks_response", return_value=(200, {"tracks": []})) as reader:
+            self.assertEqual(self.client.get("/api/lossy", secure=True).json(), {"tracks": []})
+            self.assertIsNone(reader.call_args.args[-1])
+            self.assertEqual(self.client.get("/api/playlists/fixture-playlist/lossy", secure=True).json(), {"tracks": []})
+            self.assertEqual(reader.call_args.args[-1], "fixture-playlist")
+        self.assertEqual(self.client.get("/logout/", secure=True).status_code, 405)
+        self.assertEqual(self.client.post("/logout/", secure=True).status_code, 403)
+        logout = self.client.post("/logout/", {"csrfmiddlewaretoken": csrf_token(dashboard)}, secure=True)
+        self.assertRedirects(logout, "/login/", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/api/status", secure=True).status_code, 401)
+
+    def test_spotify_check_requires_authentication_and_csrf_and_coalesces_requests(self):
+        directory = self.enterContext(TemporaryDirectory())
+        marker = Path(directory) / "check-spotify"
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": directory}):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            signed_out = self.client.post("/api/check-spotify", secure=True, HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(signed_out.status_code, 401)
+            self.assertFalse(marker.exists())
+
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            dashboard = self.client.get("/", secure=True)
+            self.assertContains(dashboard, "Check for track changes")
+            self.assertEqual(self.client.get("/api/check-spotify", secure=True).status_code, 405)
+            self.assertEqual(self.client.post("/api/check-spotify", secure=True).status_code, 403)
+            self.assertFalse(marker.exists())
+            token = csrf_token(dashboard)
+            for _ in range(2):
+                response = self.client.post("/api/check-spotify", secure=True, HTTP_X_CSRFTOKEN=token)
+                self.assertEqual(response.status_code, 202)
+            self.assertEqual(list(Path(directory).iterdir()), [marker])
+
+    def test_spotify_check_only_queues_an_enabled_target(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        endpoint = "/api/playlists/fixture-playlist/check-spotify"
+        with (
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(directory)}),
+            patch("dashboard_auth.urls.load_playlists",
+                  return_value=[{"name": "Fixture", "playlist_id": "fixture-playlist"}]),
+        ):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(endpoint, secure=True).status_code, 403)
+
+            token = csrf_token(self.client.get("/", secure=True))
+            unknown = "/api/playlists/unknown/check-spotify"
+            self.assertEqual(self.client.post(unknown, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 404)
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 202)
+            self.assertEqual([path.name for path in directory.iterdir()], ["check-spotify-fixture-playlist"])
+
+    def test_audio_requests_are_scoped_and_missing_downloads_respect_library_only(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        endpoint = "/api/playlists/fixture-playlist/"
+        with (
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(directory)}),
+            patch("dashboard_auth.urls.load_playlists",
+                  return_value=[{"playlist_id": "fixture-playlist", "library_only": True}]),
+        ):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.post(endpoint + "upgrade", secure=True, HTTP_X_CSRFTOKEN=token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(endpoint + "upgrade", secure=True).status_code, 403)
+
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.post(endpoint + "download", secure=True, HTTP_X_CSRFTOKEN=token).status_code, 409)
+            self.assertEqual(self.client.post(endpoint + "upgrade", secure=True, HTTP_X_CSRFTOKEN=token).status_code, 202)
+            self.assertEqual([path.name for path in directory.iterdir()], ["upgrade-fixture-playlist"])
+
+    def test_spotify_schedule_saves_require_auth_and_csrf(self):
+        from playlist_config import import_playlist_settings, load_default_interval, load_playlists
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        database = directory / "settings.sqlite3"
+        source = directory / "playlists.yaml"
+        source.write_text(
+            "playlists: [{name: Fixture, playlist_id: fixture, m3u_name: fixture.m3u8}, "
+            "{name: 'Off', playlist_id: disabled, enabled: false}]"
+        )
+        import_playlist_settings(source, database)
+        endpoint = "/api/settings/spotify-interval"
+
+        def save(data, path=endpoint, **headers):
+            return self.client.post(path, data, content_type="application/json", secure=True, **headers)
+
+        with patch("dashboard_auth.urls.CONFIG_FILE", database):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(save({"interval_seconds": 3600}, HTTP_X_CSRFTOKEN=token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(save({"interval_seconds": 3600}).status_code, 403)
+
+            token = csrf_token(self.client.get("/", secure=True))
+            header = {"HTTP_X_CSRFTOKEN": token}
+            for bad in (False, None, 0, "1800", 2**31):
+                self.assertEqual(save({"interval_seconds": bad}, **header).status_code, 400)
+            self.assertIsNone(load_default_interval(database))
+            self.assertEqual(save({"interval_seconds": 3600}, **header).status_code, 200)
+            self.assertEqual(load_default_interval(database), 3600)
+
+            playlist_endpoint = "/api/playlists/fixture/spotify-interval"
+            for seconds in (0, 86400, None):
+                response = save({"interval_seconds": seconds}, playlist_endpoint, **header)
+                self.assertEqual(response.status_code, 200)
+                row = load_playlists(database)[0]
+                self.assertEqual(row.get("poll_interval_seconds"), seconds)
+            self.assertNotIn("poll_interval_seconds", row)
+            self.assertEqual(save({"interval_seconds": 60}, "/api/playlists/disabled/spotify-interval",
+                                  **header).status_code, 200)
+            self.assertEqual(load_default_interval(database), 3600)
+
+    def test_audio_automation_settings_and_history_limits(self):
+        from download_history import trim_download_history, trim_success_history
+        from playlist_config import import_playlist_settings, open_settings
+        from state_store import _write_json
+        from track_replacements import trim_replacement_history
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        database = directory / "settings.sqlite3"
+        source = directory / "playlists.yaml"
+        source.write_text("playlists: [{name: Fixture, playlist_id: fixture, m3u_name: fixture.m3u8}]")
+        import_playlist_settings(source, database)
+        with open_settings(database, mode="rw") as db, db:
+            db.execute("CREATE TABLE audio_settings (id INTEGER PRIMARY KEY, interval_seconds INTEGER, "
+                       "download_history_limit INTEGER, replacement_history_limit INTEGER)")
+            db.execute("INSERT INTO audio_settings VALUES (1, 1800, 100, 10)")
+        requests = directory / "requests"
+        requests.mkdir()
+        state = directory / "state"
+        global_log = state / ".download-history.json"
+        success_log = state / ".audio-success-history.json"
+        report = requests / ("replacement-" + "0" * 64 + ".json")
+        attempts = [{"status": "staged"}, {"status": "failed"}, {"status": "failed"}]
+        _write_json(global_log, {"attempts": attempts})
+        successes = [{"id": "new"}, {"id": "old"}]
+        _write_json(success_log, {"entries": successes, "archives_seeded": True})
+        _write_json(report, {"attempts": attempts})
+        endpoint = "/api/settings/audio-automation"
+        settings = {"interval_seconds": 7200, "download_history_limit": 2, "replacement_history_limit": 1,
+                    "success_history_limit": 1}
+
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", database),
+            patch("state_store.STATE_DIR", state),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
+            self.assertEqual(self.client.get("/api/successful-audio", secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.get(endpoint, secure=True).json(), {
+                "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
+                "success_history_limit": 100, "editable": True,
+            })
+            self.assertEqual(self.client.post(endpoint, settings, content_type="application/json", secure=True).status_code, 403)
+            token = csrf_token(self.client.get("/", secure=True))
+
+            def post(values):
+                return self.client.post(endpoint, values, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+            self.assertEqual(post({**settings, "interval_seconds": 0}).status_code, 400)
+            self.assertEqual(post({**settings, "download_history_limit": 1001}).status_code, 400)
+            self.assertEqual(post(settings).json(), {**settings, "editable": True})
+            self.assertEqual(self.client.get(endpoint, secure=True).json(), {**settings, "editable": True})
+            self.assertEqual(self.client.get("/api/download-history", secure=True).json(), {"attempts": attempts[:2]})
+            trim_download_history(settings["download_history_limit"])
+            trim_replacement_history(settings["replacement_history_limit"])
+            self.assertEqual(json.loads(global_log.read_text())["attempts"], attempts[:2])
+            self.assertEqual(json.loads(report.read_text())["attempts"], attempts[:1])
+
+    def test_playlist_edit_preserves_identity_and_rejects_a_duplicate_alias(self):
+        from playlist_config import configured_playlist_id, import_playlist_settings, load_playlists
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        database = directory / "settings.sqlite3"
+        source = directory / "playlists.yaml"
+        source.write_text(
+            "playlists: [{name: Fixture, spotify_url: 'https://open.spotify.com/playlist/fixture', "
+            "m3u_name: fixture.m3u8, poll_interval_seconds: 86400, library_only: true}, "
+            "{name: Reserved, playlist_id: reserved, enabled: false}]"
+        )
+        import_playlist_settings(source, database)
+        endpoint = "/api/playlists/fixture/settings"
+
+        def save(changes, **headers):
+            return self.client.post(endpoint, changes, content_type="application/json", secure=True, **headers)
+
+        with patch("dashboard_auth.urls.CONFIG_FILE", database):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(save({"alias": "Example", "library_only": False}, HTTP_X_CSRFTOKEN=token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(save({"library_only": False}).status_code, 403)
+
+            token = csrf_token(self.client.get("/", secure=True))
+            header = {"HTTP_X_CSRFTOKEN": token}
+            self.assertEqual(save({"alias": "Reserved", "interval_seconds": 0}, **header).status_code, 409)
+            before = load_playlists(database)[0]
+            self.assertEqual(before["poll_interval_seconds"], 86400)
+            self.assertEqual(save({"alias": "   "}, **header).status_code, 400)
+            self.assertEqual(save({"alias": "Example", "interval_seconds": False}, **header).status_code, 400)
+            self.assertEqual(save({"alias": " Example "}, **header).status_code, 200)
+            renamed = load_playlists(database)[0]
+            self.assertEqual(renamed, dict(before, name="Example"))
+            self.assertEqual(configured_playlist_id(renamed), "fixture")
+
+            for invalid in ("false", 0, None):
+                self.assertEqual(save({"library_only": invalid, "interval_seconds": 0}, **header).status_code, 400)
+            self.assertEqual(load_playlists(database)[0], renamed)
+
+            self.assertEqual(save({"library_only": False}, **header).status_code, 200)
+            self.assertEqual(load_playlists(database)[0], dict(renamed, library_only=False))
+
+            response = save({"alias": "Final", "interval_seconds": 0, "library_only": True}, **header)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(load_playlists(database)[0], dict(renamed, name="Final", poll_interval_seconds=0))
+
+    def test_disabling_and_reenabling_playlist_pauses_actions_without_erasing_settings(self):
+        from playlist_config import import_playlist_settings, load_enabled_playlists, load_playlists
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        database = directory / "settings.sqlite3"
+        source = directory / "playlists.yaml"
+        source.write_text(
+            "playlists: [{name: Fixture, playlist_id: fixture, m3u_name: fixture.m3u8, "
+            "poll_interval_seconds: 3600, library_only: true}]"
+        )
+        import_playlist_settings(source, database)
+        endpoint = "/api/playlists/fixture/"
+        requests = directory / "requests"
+        requests.mkdir()
+
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", database),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            headers = {"HTTP_X_CSRFTOKEN": csrf_token(self.client.get("/", secure=True))}
+            before = load_playlists(database)[0]
+            response = self.client.post(endpoint + "settings", {"enabled": False},
+                                        content_type="application/json", secure=True, **headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(load_playlists(database), [dict(before, enabled=False)])
+            self.assertEqual(load_enabled_playlists(database), [])
+
+            for action in ("check-spotify", "refresh-spotify", "download", "upgrade"):
+                self.assertEqual(self.client.post(endpoint + action, secure=True, **headers).status_code, 409)
+            self.assertEqual(list(requests.iterdir()), [])
+
+            response = self.client.post(endpoint + "settings", {"enabled": True},
+                                        content_type="application/json", secure=True, **headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(load_enabled_playlists(database), [dict(before, enabled=True)])
+
+    def test_full_refresh_requests_require_csrf_and_use_distinct_markers(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        bulk = "/api/refresh-spotify"
+        single = "/api/playlists/fixture/refresh-spotify"
+        with (
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(directory)}),
+            patch("dashboard_auth.urls.load_playlists",
+                  return_value=[{"playlist_id": "fixture"}]),
+        ):
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.post(bulk, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.post(bulk, secure=True).status_code, 403)
+            self.assertEqual(list(directory.iterdir()), [])
+            token = csrf_token(self.client.get("/", secure=True))
+            for endpoint in (bulk, single, bulk):
+                self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 202)
+            self.assertEqual({path.name for path in directory.iterdir()},
+                             {"refresh-spotify", "refresh-spotify-fixture"})
+
+    def test_rejects_missing_csrf_token(self):
+        response = self.client.post("/login/", {"username": "operator", "password": self.password}, secure=True)
+        self.assertEqual(response.status_code, 403)
+
+    def test_expired_session_cannot_read_api(self):
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        self.assertEqual(self.client.get("/", secure=True).status_code, 200)
+        session = self.client.session
+        session.set_expiry(-1)
+        session.save()
+        self.assertEqual(self.client.get("/api/status", secure=True).status_code, 401)
+
+    def test_repeated_bad_passwords_lock_out_login(self):
+        for _ in range(4):
+            self.assertContains(self.post_login("wrong password"), "Sign-in failed")
+        self.post_login("wrong password")
+        response = self.post_login(self.password)
+        self.assertContains(response, "Sign-in temporarily paused", status_code=429)
+        self.assertEqual(self.client.get("/api/status", secure=True).status_code, 401)

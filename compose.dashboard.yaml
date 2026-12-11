@@ -1,0 +1,72 @@
+name: beetlist-dashboard
+services:
+  dashboard:
+    image: ${BEETLIST_DASHBOARD_IMAGE:-}
+    build:
+      context: .
+      target: dashboard
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    environment:
+      BEETLIST_DASHBOARD_HOSTS: ${BEETLIST_DASHBOARD_HOSTS:?Set the dashboard hostnames}
+      BEETLIST_DASHBOARD_SECRET_FILE: /run/beetlist/secret
+      BEETLIST_DASHBOARD_AUTH_DB: /accounts/auth.sqlite3
+      BEETLIST_DASHBOARD_TRUST_PROXY_HTTPS: "1"
+      BEETLIST_PLAYLIST_CONFIG: /config/playlists.yaml
+      BEETLIST_STATE_DIR: /status
+      BEETLIST_DOWNLOAD_DIR: /staging
+    volumes:
+      - type: bind
+        source: ${BEETLIST_DASHBOARD_SECRET_HOST_FILE:?Set the dashboard secret file path}
+        target: /run/beetlist/secret
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_DASHBOARD_ACCOUNT_HOST_DIR:?Set the private dashboard account directory}
+        target: /accounts
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_CONFIG_HOST_DIR:?Set the BeetList config directory}/playlists.yaml
+        target: /config/playlists.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set the BeetList state directory}/playlists
+        target: /status/playlists
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set the BeetList state directory}/runs
+        target: /status/runs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: exchange
+        target: /staging
+        read_only: true
+        volume:
+          subpath: staging
+          nocopy: true
+    networks:
+      dashboard-proxy:
+        aliases: [beetlist-dashboard]
+
+networks:
+  dashboard-proxy:
+    external: true
+    name: ${BEETLIST_DASHBOARD_PROXY_NETWORK:?Set the private proxy network name}
+
+volumes:
+  exchange:
+    external: true
+    name: ${BEETLIST_EXCHANGE_VOLUME:-beetlist_exchange}

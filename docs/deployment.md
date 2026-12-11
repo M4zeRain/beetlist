@@ -1,0 +1,107 @@
+# Deployment
+
+Use the [Compose starter](getting-started.md) for a one-time export. This guide covers continuous sync, download workers, and the optional authenticated dashboard.
+
+For a published release, extract `beetlist-compose.zip` and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
+
+## Run the monitor and downloader
+
+Authorize Spotify and prepare the playlist configuration as described in [Getting started](getting-started.md). The full deployment uses the same container paths for Spotify credentials, state, beets, media, and exports. It mounts media writable so approved audio can be imported.
+
+Set these variables in a private deployment environment file such as `deploy.env`.
+
+| Variable | Host directory or value |
+| --- | --- |
+| `BEETLIST_CONFIG_HOST_DIR` | Directory with `playlists.yaml`, `spotify.env`, any credential files, and `excluded-paths.txt`. Use an empty exclusion file if you have no exclusions. |
+| `BEETLIST_STATE_HOST_DIR` | Writable BeetList state directory containing the Spotify token. |
+| `BEETLIST_BEETS_HOST_DIR` | Writable beets data and configuration directory. |
+| `BEETLIST_MEDIA_HOST_DIR` | Music directory managed by beets. |
+| `BEETLIST_PLAYLIST_HOST_DIR` | Writable M3U8 output directory. |
+| `BEETLIST_MORNYE_BUNDLE_DIR` | Verified bundles for your [selected download providers](downloads-and-review.md#mornye-worker). |
+| `BEETLIST_DOWNLOAD_NETWORK_MODE` | Set a Docker network mode, such as `container:my-gateway` to share an existing container’s network or `bridge` for direct access. |
+
+Choose a network mode explicitly or supply one in a Compose override. We recommend using a VPN for the downloader. Without a network choice, Compose starts the container disconnected and the downloader exits with a configuration message. If your deployment uses `BEETLIST_DOWNLOAD_VPN_CONTAINER`, BeetList still accepts that container name when `BEETLIST_DOWNLOAD_NETWORK_MODE` is unset. Set it explicitly if you previously relied on the legacy default container name. The monitor communicates with the downloader through a private socket on their shared staging volume. [Compose network modes](https://docs.docker.com/reference/compose-file/services/#network_mode)
+
+The default container user is UID/GID 1000. Grant it the required access through your host’s permissions. See [credential files and permissions](getting-started.md#credential-files-and-permissions). To override the database path used by the lossy inventory and reviewed replacements, set `BEETLIST_BEETS_DB` to the beets database path inside the monitor and keep it consistent with the beets configuration.
+
+```bash
+docker compose --env-file deploy.env -f compose.deploy.yaml config --quiet
+```
+
+For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DOWNLOADER_IMAGE` in `deploy.env` to the references listed in the release notes. Pull and start them.
+
+```bash
+docker compose --env-file deploy.env -f compose.deploy.yaml pull
+docker compose --env-file deploy.env -f compose.deploy.yaml up -d --no-build --pull never
+```
+
+For a source build, run the following command.
+
+```bash
+docker compose --env-file deploy.env -f compose.deploy.yaml up -d --build
+```
+
+Check the monitor logs after startup.
+
+```bash
+docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beetlist
+```
+
+## Run the authenticated dashboard
+
+[compose.dashboard.yaml](../compose.dashboard.yaml) runs the Django dashboard separately. It provides its own accounts and sessions. Create a dedicated Docker network for the dashboard and its HTTPS reverse proxy. Forward the dashboard hostname to `beetlist-dashboard:8766`, preserve the incoming host, and have the proxy overwrite `X-Forwarded-Proto`. The Compose file keeps the backend on the private network.
+
+Set these variables in a separate `dashboard.env` file.
+
+| Variable | Value |
+| --- | --- |
+| `BEETLIST_DASHBOARD_HOSTS` | Comma-separated dashboard hostnames without schemes or ports. |
+| `BEETLIST_DASHBOARD_SECRET_HOST_FILE` | Private file readable by the dashboard user and containing a generated secret of at least 50 characters. |
+| `BEETLIST_DASHBOARD_ACCOUNT_HOST_DIR` | Private writable directory for the dashboard’s SQLite account and session database. |
+| `BEETLIST_DASHBOARD_PROXY_NETWORK` | Name of the dedicated Docker network shared with the proxy. |
+| `BEETLIST_CONFIG_HOST_DIR`, `BEETLIST_STATE_HOST_DIR` | The monitor’s configuration and state directories. The state directory needs `playlists/` and `runs/`. |
+| `BEETLIST_EXCHANGE_VOLUME` | Shared volume containing `staging/`. Set this if the monitor uses a volume name other than `beetlist_exchange`. |
+
+For a release image, set `BEETLIST_DASHBOARD_IMAGE` in `dashboard.env` to the reference listed in the release notes and run `docker compose --env-file dashboard.env -f compose.dashboard.yaml pull dashboard`. For a source build, run `docker compose --env-file dashboard.env -f compose.dashboard.yaml build dashboard`.
+
+Initialize and start the dashboard using the prepared image.
+
+```bash
+docker compose --env-file dashboard.env -f compose.dashboard.yaml run --rm --pull never dashboard python -m django migrate
+docker compose --env-file dashboard.env -f compose.dashboard.yaml run --rm --pull never dashboard python -m django createsuperuser
+docker compose --env-file dashboard.env -f compose.dashboard.yaml up -d --no-build --pull never dashboard
+```
+
+The dashboard mounts saved playlist state and transfer samples read-only. When running WSGI outside Compose, set `BEETLIST_DASHBOARD_AUTH_DB` and `BEETLIST_DASHBOARD_SECRET_FILE` directly. Enable `BEETLIST_DASHBOARD_TRUST_PROXY_HTTPS` only when a trusted proxy controls the forwarded scheme.
+
+### Enable playlist editing
+
+Create a separate settings directory and use the settings importer to make a SQLite database from your playlist YAML.
+
+```bash
+python app/playlist_config.py /path/to/playlists.yaml /path/to/settings/settings.sqlite3
+```
+
+Run the command in the BeetList image or with the project requirements installed and `app` on the Python import path. The importer refuses to overwrite an existing database. Keep the YAML as a rollback copy. Mount the settings directory into both services, set `BEETLIST_PLAYLIST_CONFIG` to the database path inside the containers, and give the dashboard write access to the settings directory for SQLite transactions.
+
+### Enable dashboard actions
+
+Mount the same writable request directory into both services. Keep it separate from library, credential, and status mounts. Add equivalent settings to each service’s Compose overrides and set the host path in its deployment environment.
+
+```yaml
+environment:
+  BEETLIST_SNAPSHOT_REQUEST_DIR: /snapshot-requests
+volumes:
+  - ${BEETLIST_SNAPSHOT_REQUEST_HOST_DIR:?Set the shared request directory}:/snapshot-requests
+```
+
+Include the relevant overlays after the base Compose file.
+
+| Capability | Overlay and mounts |
+| --- | --- |
+| Display exported covers on the dashboard | [compose.dashboard.covers.yaml](../compose.dashboard.covers.yaml) mounts `BEETLIST_PLAYLIST_HOST_DIR` read-only. |
+| Delete manually supplied covers from the dashboard | [compose.playlist-cover-management.yaml](../compose.playlist-cover-management.yaml) makes the monitor’s `playlist-covers` directory writable when settings are otherwise mounted read-only. Set `BEETLIST_PLAYLIST_COVERS_HOST_DIR`. |
+| Listen to and download candidates for review | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, and `fallback-reviews` from the monitor’s state directory. Create them before applying the overlay. |
+| Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |
+| Apply reviewed lossless upgrades | Add [compose.lossless-approval.yaml](../compose.lossless-approval.yaml) after the report overlay. First create a writable `upgraded-lossy/` directory inside `BEETLIST_TRASH_HOST_DIR`. |
+| Enable automatic orphan moves and archive expiry | Add [compose.trash-maintenance.yaml](../compose.trash-maintenance.yaml) after the report overlay. First create a writable `orphaned/` directory inside `BEETLIST_TRASH_HOST_DIR`. See [retention rules](playlists-and-library.md#orphans-and-retention). |

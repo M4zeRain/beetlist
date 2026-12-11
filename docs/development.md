@@ -1,0 +1,55 @@
+# Development
+
+## Run the checks
+
+Install the project requirements and put `app` on the Python import path using your shell or editor.
+
+```bash
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests
+docker compose -f compose.smoke.yaml run --build --rm smoke
+```
+
+The smoke service uses synthetic audio and Spotify responses with a disposable beets library. It checks import, playlist order, retry, and snapshot reuse. The dashboard suite additionally uses `requirements-dashboard.txt` and temporary credentials, state, and account storage. See [Dashboard deployment](deployment.md#run-the-authenticated-dashboard) for the required environment variables.
+
+## Inspect saved runs
+
+The monitor and CLI write `runs/<playlist-id>.json` under the state directory. A completed run can include missing tracks. An abandoned run is shown as interrupted after the reconciliation lock is released. Missing-track history lives in saved playlist state and the logs. The worker publishes available transfer samples inside its private attempt directory.
+
+For local development, `python app/status_api.py` serves the unauthenticated preview and `GET /api/status` on `127.0.0.1:8766`. Keep it on loopback. The deployment guide uses the authenticated WSGI server for shared access.
+
+## Rehearse a deployment
+
+| Recipe | Purpose |
+| --- | --- |
+| [compose.access.yaml](../compose.access.yaml) | Verify Spotify access with a test configuration and token. Set `BEETLIST_ACCESS_DIR` to a directory with `config/` and `state/`. |
+| [compose.library.yaml](../compose.library.yaml) | Reconcile against a beets backup under `BEETLIST_LIBRARY_TEST_DIR`. Set `BEETLIST_LIBRARY_MEDIA_DIR` to the media to match against. Spotify token refreshes use a disposable copy. |
+| [compose.playlist.yaml](../compose.playlist.yaml) | Capture a playlist and rehearse downloads in disposable staging. Set `BEETLIST_ACCESS_DIR`, `BEETLIST_MORNYE_BUNDLE_DIR`, and `BEETLIST_DOWNLOAD_VPN_CONTAINER`. To capture, set `BEETLIST_PILOT_PLAYLIST` to an enabled playlist name from the access configuration. |
+| [compose.migration.yaml](../compose.migration.yaml) | Rehearse a migration. Set `BEETLIST_MIGRATION_MEDIA_DIR` and `BEETLIST_MIGRATION_DIR`. The latter contains the database backup, handoff, playlists, and `excluded-paths.txt`. Use an empty exclusions file if needed, or point `BEETLIST_MIGRATION_EXCLUSIONS_FILE` at another file. |
+
+The staged playlist pilot retains results in its own project volume. Give each batch you want to keep a different Compose project name.
+
+```bash
+docker compose -p beetlist-review -f compose.playlist.yaml --profile staged build capture staged
+docker compose -p beetlist-review -f compose.playlist.yaml --profile staged run --rm -T capture | docker compose -p beetlist-review -f compose.playlist.yaml --profile staged run --rm -T staged
+```
+
+The helper [scripts/enable-deployment-playlist.py](../scripts/enable-deployment-playlist.py) can capture a batch of missing entries from an existing Linux deployment with `--capture-missing`. Pass the source playlist configuration with `--access-config`. Use the Docker context for the host that owns the deployment files and an account with Docker and filesystem access. Use `--limit` to select up to 12 tracks and `--exclude-track-id` to defer particular tracks. Review candidate audio before importing it.
+
+For a manual connector rehearsal, use a disposable review directory and the completed job’s `_id` from YTPTube history. The stage command checks the source and duration against the saved playlist data.
+
+```text
+python app/ytptube_fallback.py queue SOURCE_URL --preset OPUS_PRESET
+python app/ytptube_fallback.py stage SAVED_PLAYLIST_JSON SPOTIFY_TRACK_ID COMPLETED_JOB_ID SOURCE_URL REVIEW_DIRECTORY
+```
+
+## Portability before a public release
+
+The Compose starter supports custom host directories and an existing beets setup. It pins the internal layout of the Linux container. The following defaults still come from the original deployment or rehearsal workflows:
+
+- **Host paths and legacy downloader.** [runtime_paths.py](../app/runtime_paths.py) and [spotify_settings.py](../app/spotify_settings.py) default to the original `/opt/appdata` and `/mnt/media` layout. Most runtime paths are configurable. Host use also relies on Unix file locking, and the worker uses a Unix socket. Document and test Docker Desktop separately from native Linux service execution.
+- **Downloader networking.** The [deployment guide](deployment.md#run-the-monitor-and-downloader) uses an explicit Docker network mode. The download rehearsal uses an explicit network container. [compose.vpn.yaml](../compose.vpn.yaml) is the PIA-specific overlay from the original deployment.
+- **Provider integration.** [spotiflac_download.py](../app/spotiflac_download.py) falls back to a named SpotiFLAC container when `BEETLIST_DOWNLOADER_EXECUTABLE` is unset. Compose selects the Mornye worker explicitly. [ytptube_fallback.py](../app/ytptube_fallback.py) is optional and uses YTPTube’s API. Supporting another yt-dlp service requires a connector or a custom primary executable.
+- **Shipping the full stack.** Follow the [release packaging checks](releasing.md) for upstream dependencies, image architectures, and publishing. Verify both a clean install and a user-supplied beets library. Move remaining deployment-specific defaults into private overrides or replace them with explicit examples.
+
+For host development, override `BEETLIST_PLAYLIST_CONFIG`, `BEETLIST_STATE_DIR`, `BEETLIST_BEETS_CONFIG`, `BEETLIST_BEET_EXECUTABLE`, `BEETLIST_MEDIA_DIR`, `BEETLIST_PLAYLIST_DIR`, and `BEETLIST_DOWNLOAD_DIR` as needed.
