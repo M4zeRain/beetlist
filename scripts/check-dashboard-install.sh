@@ -3,26 +3,27 @@ set -euo pipefail
 
 cd -- "$1"
 dashboard_image=$2
+runtime_image=$3
 project="beetlist-dashboard-rehearsal-$$-$RANDOM"
 network=
-volume=
 proxy=
-dashboard=(docker compose --env-file /dev/null -p "$project" -f compose.dashboard.yaml)
+stack=(docker compose --env-file /dev/null -p "$project" -f compose.yaml -f compose.offline.yaml)
 cleanup() {
   local result=$?
   if (( result != 0 )); then
     if [[ -n "$proxy" ]]; then docker logs --tail 60 "$proxy" >&2 || true; fi
-    "${dashboard[@]}" logs --tail 60 dashboard >&2 || true
+    "${stack[@]}" logs --tail 60 >&2 || true
   fi
   if [[ -n "$proxy" ]]; then docker container rm -f "$proxy" >/dev/null 2>&1 || true; fi
-  "${dashboard[@]}" down --timeout 5 >/dev/null 2>&1 || true
-  if [[ -n "$volume" ]]; then docker volume rm "$volume" >/dev/null 2>&1 || true; fi
+  "${stack[@]}" down --volumes --timeout 5 >/dev/null 2>&1 || true
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
 }
 
 # The starter generates these synthetic records as the runner's UID. The
 # dashboard reads them as UID 1000 through the read-only fixture mounts.
 chmod 0644 beetlist-data/state/{playlists,runs}/fixture-playlist.json
+python3 -c 'import json, time; print(json.dumps({"fixture-playlist": time.time()}))' \
+  > beetlist-data/state/playlists/.spotify-playlist-checks.json
 # The extracted bundle is inside a private temporary directory. The account
 # directory must also be writable by the image's UID 1000.
 mkdir -m 0777 dashboard-accounts
@@ -31,26 +32,30 @@ chmod 0644 dashboard-secret
 password=$(python3 -c 'from secrets import token_urlsafe; print(token_urlsafe(24))')
 
 export BEETLIST_DASHBOARD_IMAGE="$dashboard_image"
+export BEETLIST_RUNTIME_IMAGE="$runtime_image"
+export BEETLIST_UID="$(id -u)" BEETLIST_GID="$(id -g)"
 export BEETLIST_DASHBOARD_HOSTS=beetlist.test
 export BEETLIST_DASHBOARD_SECRET_HOST_FILE=./dashboard-secret
 export BEETLIST_DASHBOARD_ACCOUNT_HOST_DIR=./dashboard-accounts
 export BEETLIST_CONFIG_HOST_DIR=./beetlist-data/config
 export BEETLIST_STATE_HOST_DIR=./beetlist-data/state
 export BEETLIST_DASHBOARD_PROXY_NETWORK="$project"
-export BEETLIST_EXCHANGE_VOLUME="$project"
 trap cleanup EXIT
 
 network=$(docker network create --internal "$project")
-volume=$(docker volume create "$project")
-docker run --rm --pull never --network none --user 0:0 \
-  --mount "type=volume,src=$volume,dst=/exchange" \
-  --entrypoint mkdir "$dashboard_image" -p /exchange/staging
 
-"${dashboard[@]}" run --rm --pull never -T dashboard python -m django migrate --noinput
-DJANGO_SUPERUSER_PASSWORD="$password" "${dashboard[@]}" run --rm --pull never -T \
+"${stack[@]}" up -d --no-build --pull never beetlist
+for ((waited = 0; waited < 30; waited++)); do
+  if [[ -s beetlist-data/state/playlists/.audio-quality.json ]]; then break; fi
+  sleep 1
+done
+chmod 0644 beetlist-data/state/playlists/.audio-quality.json
+
+"${stack[@]}" run --rm --no-deps --pull never -T dashboard python -m django migrate --noinput
+DJANGO_SUPERUSER_PASSWORD="$password" "${stack[@]}" run --rm --no-deps --pull never -T \
   -e DJANGO_SUPERUSER_PASSWORD dashboard python -m django createsuperuser --noinput \
   --username fixture-admin --email fixture-admin@beetlist.test
-"${dashboard[@]}" up -d --no-build --pull never dashboard
+"${stack[@]}" up -d --no-build --pull never
 
 mkdir -m 0700 dashboard-tls
 (
@@ -149,9 +154,12 @@ status, _, page = request("/")
 assert status == 200 and b"Sign out" in page, status
 status, _, payload = request("/api/status")
 assert status == 200, status
-[playlist] = json.loads(payload)["playlists"]
+status_data = json.loads(payload)
+assert status_data["lossy_tracks"] == 0, status_data
+[playlist] = status_data["playlists"]
 assert playlist["playlist_id"] == "fixture-playlist", playlist
+assert playlist["library_only"], playlist
 counts = playlist["latest_run"] or playlist["saved_result"]
 assert (counts["resolved"], counts["missing"]) == (1, 0), counts
-print("The pulled dashboard signed in over verified HTTPS through NGINX, served its favicon, and displayed the starter playlist.")
+print("The library-only stack published its audio inventory and the dashboard signed in over verified HTTPS.")
 PYTHON

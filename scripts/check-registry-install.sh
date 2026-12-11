@@ -109,5 +109,5 @@ legacy_data="$work/upgrade/beetlist-compose/beetlist-data"
 TMPDIR="$work" bash "$scripts/check-existing-library.sh" "$address/beetlist/runtime:$version" \
   "$legacy_data/beets/library.before-upgrade.db" "$legacy_data/media" \
   "$legacy_data/state/playlists/fixture-playlist.json" "$legacy_data/playlists/Example.m3u8"
-bash "$scripts/check-dashboard-install.sh" "$PWD" "$address/beetlist/dashboard:$version"
+bash "$scripts/check-dashboard-install.sh" "$PWD" "$address/beetlist/dashboard:$version" "$address/beetlist/runtime:$version"
 printf '%s\n' 'Registry rehearsal passed. All three images pulled, the starter exported both libraries, and the dashboard signed in.'

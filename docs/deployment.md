@@ -4,6 +4,25 @@ Use the [Compose starter](getting-started.md) for a one-time export. This guide 
 
 For a published release, extract `beetlist-compose.zip` and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
 
+## Run the library-only stack
+
+The default [compose.yaml](../compose.yaml) starts the library monitor and authenticated dashboard in one Compose project. The monitor polls enabled playlists on their metadata schedules, updates M3U8 exports, and mounts the audio library read-only. The dashboard displays saved playlist results and audio information. Use the [full-stack example](#full-stack-example) if you also want a downloader.
+
+1. Follow [Getting started](getting-started.md) to authorize Spotify and prepare the beets library and playlist configuration.
+2. Copy [the library environment example](../examples/library-deployment.env.example) to `deploy.env`. Keep the config and state paths pointed at the same starter directory for both services. Create `playlists/` and `runs/` inside the state directory, and prepare the dashboard account directory and secret file. The [dashboard guide](#run-the-authenticated-dashboard) gives the permissions and HTTPS proxy settings. Attach your proxy to the configured external Docker network.
+3. Use `docker compose --env-file deploy.env build` from source. For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DASHBOARD_IMAGE` to the versioned references and run `docker compose --env-file deploy.env pull`.
+4. Start the monitor, initialize the dashboard accounts, and start the full project.
+
+   ```bash
+   docker compose --env-file deploy.env config --quiet
+   docker compose --env-file deploy.env up -d --no-build --pull never beetlist
+   docker compose --env-file deploy.env run --rm --no-deps --pull never dashboard python -m django migrate
+   docker compose --env-file deploy.env run --rm --no-deps --pull never dashboard python -m django createsuperuser
+   docker compose --env-file deploy.env up -d --no-build --pull never
+   ```
+
+If you maintain an exclusion list, place it in the starter's `config/` directory and set `BEETLIST_EXCLUDED_PATHS_FILE=/opt/appdata/music-sync/config/excluded-paths.txt` in `deploy.env`.
+
 ## Full-stack example
 
 [compose.full-example.yaml](../compose.full-example.yaml) runs the monitor, downloader, and dashboard in one Compose project. The downloader uses Gluetun with a custom WireGuard profile. The dashboard shares a dedicated Docker network with your HTTPS reverse proxy, which forwards to `beetlist-dashboard:8766`. [Gluetun custom VPN configuration](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/custom.md)

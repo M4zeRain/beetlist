@@ -13,7 +13,9 @@ Spotify is the first supported playlist source. The optional downloader uses [Mo
 
 Use the [Compose starter](docs/getting-started.md) to export a playlist from existing audio. It runs once and uses your beets library or creates a new index.
 
-For an example of a running stack, see the [full Docker Compose example](compose.full-example.yaml) and its [sample environment file](examples/full-deployment.env.example). It combines the monitor, authenticated dashboard, and Mornye downloader with [Gluetun](https://github.com/qdm12/gluetun) using a WireGuard profile you supply. The downloader shares Gluetun's network, and your HTTPS reverse proxy serves the dashboard. [Full-stack setup](docs/deployment.md#full-stack-example)
+For continuous library sync and the authenticated dashboard, run the [library-only Compose stack](docs/deployment.md#run-the-library-only-stack).
+
+The [full Docker Compose example](compose.full-example.yaml) adds the Mornye downloader and [Gluetun](https://github.com/qdm12/gluetun) using a WireGuard profile you supply. It includes a [sample environment file](examples/full-deployment.env.example). [Full-stack setup](docs/deployment.md#full-stack-example)
 
 ## Documentation
 

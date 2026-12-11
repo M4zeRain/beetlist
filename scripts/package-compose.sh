@@ -6,8 +6,10 @@ cd "$repo"
 revision=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
 
 files=(
+  compose.yaml
   compose.starter.yaml
   compose.deploy.yaml
+  compose.full-example.yaml
   compose.dashboard.yaml
   compose.dashboard.covers.yaml
   compose.dashboard.review.yaml
@@ -20,6 +22,8 @@ files=(
   docs/downloads-and-review.md
   docs/playlists-and-library.md
   examples/beets.starter.yaml
+  examples/full-deployment.env.example
+  examples/library-deployment.env.example
   examples/playlists.starter.yaml
 )
 

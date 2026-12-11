@@ -1,0 +1,33 @@
+name: beetlist
+services:
+  beetlist:
+    extends:
+      file: compose.starter.yaml
+      service: beetlist
+    image: ${BEETLIST_RUNTIME_IMAGE:-beetlist-local:runtime}
+    restart: unless-stopped
+    command: ["python", "app/monitor.py", "--library-only"]
+    environment:
+      BEETLIST_PUBLISH_AUDIO_QUALITY: "1"
+      BEETLIST_EXCLUDED_PATHS_FILE: ${BEETLIST_EXCLUDED_PATHS_FILE:-}
+    volumes:
+      - exchange:/exchange
+
+  dashboard:
+    extends:
+      file: compose.dashboard.yaml
+      service: dashboard
+    image: ${BEETLIST_DASHBOARD_IMAGE:-beetlist-local:dashboard}
+    environment:
+      BEETLIST_LIBRARY_ONLY: "1"
+    depends_on:
+      beetlist:
+        condition: service_started
+
+networks:
+  dashboard-proxy:
+    external: true
+    name: ${BEETLIST_DASHBOARD_PROXY_NETWORK:?Set the private proxy network name}
+
+volumes:
+  exchange:

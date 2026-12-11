@@ -124,6 +124,7 @@ def epoch_timestamp(timestamp: float) -> str | None:
 
 
 def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
+    library_only = os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"
     quality, _ = lossy_inventory()
     try:
         checked = load_playlist_checks()
@@ -179,7 +180,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             "name": alias,
             "local_cover": local_cover_status(playlist_id, playlist.get("m3u_name"), local_cover is not None),
             "display_name": title if isinstance(title, str) and title.strip() else alias,
-            "library_only": playlist_library_only(playlist),
+            "library_only": library_only or playlist_library_only(playlist),
             "enabled": enabled,
             "poll_interval_seconds": playlist_poll_interval(playlist),
             "spotify_check": spotify_check_schedule(
@@ -441,7 +442,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
         playlist = next((entry for entry in playlists if configured_playlist_id(entry) == playlist_id), None)
         if playlist is None:
             return 404, {"error": "Playlist not found"}
-        library_only = playlist_library_only(playlist)
+        library_only = os.environ.get("BEETLIST_LIBRARY_ONLY") == "1" or playlist_library_only(playlist)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
         return 503, {"error": "Playlist status is unavailable"}
 
