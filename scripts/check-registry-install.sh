@@ -3,6 +3,9 @@ set -euo pipefail
 
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bundle=$1
+downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
+targets=(runtime dashboard)
+if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
 revision=$(git -C "$scripts" rev-parse --verify HEAD)
 python3 - "$bundle" "$revision" <<'PYTHON'
 import sys
@@ -16,7 +19,7 @@ version=${revision:0:12}
 image_revision() {
   docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1"
 }
-for target in runtime dashboard downloader; do
+for target in "${targets[@]}"; do
   image="beetlist-$target:rehearsal"
   if [[ "$(image_revision "$image")" != "$revision" ]]; then
     printf 'Rebuild %s from %s before running the registry rehearsal.\n' "$image" "$revision" >&2
@@ -52,7 +55,7 @@ address=$(docker port "$registry" 5000/tcp)
 curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-max-time 30 \
   --max-time 3 "http://$address/v2/" >/dev/null
 
-for target in runtime dashboard downloader; do
+for target in "${targets[@]}"; do
   image="beetlist-$target:rehearsal"
   ref="$address/beetlist/$target:$version"
   docker image tag "$image" "$ref"
@@ -63,7 +66,6 @@ done
 
 cat > .env <<EOF
 BEETLIST_RUNTIME_IMAGE=$address/beetlist/runtime:$version
-BEETLIST_DOWNLOADER_IMAGE=$address/beetlist/downloader:$version
 BEETLIST_DASHBOARD_IMAGE=$address/beetlist/dashboard:$version
 BEETLIST_CONFIG_HOST_DIR=./beetlist-data/config
 BEETLIST_STATE_HOST_DIR=./beetlist-data/state
@@ -78,10 +80,13 @@ BEETLIST_DASHBOARD_PROXY_NETWORK=beetlist-registry-rehearsal
 EOF
 unset BEETLIST_STARTER_IMAGE BEETLIST_RUNTIME_IMAGE BEETLIST_DOWNLOADER_IMAGE BEETLIST_DASHBOARD_IMAGE
 docker compose --env-file .env -f compose.starter.yaml pull --policy always beetlist
-docker compose --env-file .env -f compose.deploy.yaml pull --policy always
-docker compose --env-file .env -f compose.dashboard.yaml pull --policy always dashboard
+docker compose --env-file .env -f compose.yaml pull --policy always
+if [[ "$downloader_target" != none ]]; then
+  BEETLIST_DOWNLOADER_IMAGE="$address/beetlist/downloader:$version" \
+    docker compose --env-file .env -f compose.deploy.yaml pull --policy always downloader
+fi
 
-for target in runtime dashboard downloader; do
+for target in "${targets[@]}"; do
   image="beetlist-$target:rehearsal"
   ref="$address/beetlist/$target:$version"
   test "$(docker image inspect --format '{{.Id}}' "$image")" = \
@@ -90,7 +95,7 @@ for target in runtime dashboard downloader; do
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" |
     grep -F "$address/beetlist/$target@sha256:" >/dev/null
 done
-printf 'Compose ZIP and all three pulled images identify commit %s.\n' "$revision"
+printf 'Compose ZIP and the %s pulled images identify commit %s.\n' "${#targets[@]}" "$revision"
 
 bash "$scripts/check-starter-install.sh" "$PWD" "$address/beetlist/runtime:$version"
 legacy_image="beetlist-legacy-beets:rehearsal-$$"
@@ -110,4 +115,4 @@ TMPDIR="$work" bash "$scripts/check-existing-library.sh" "$address/beetlist/runt
   "$legacy_data/beets/library.before-upgrade.db" "$legacy_data/media" \
   "$legacy_data/state/playlists/fixture-playlist.json" "$legacy_data/playlists/Example.m3u8"
 bash "$scripts/check-dashboard-install.sh" "$PWD" "$address/beetlist/dashboard:$version" "$address/beetlist/runtime:$version"
-printf '%s\n' 'Registry rehearsal passed. All three images pulled, the starter exported both libraries, and the dashboard signed in.'
+printf 'Registry rehearsal passed for %s. The starter exported both libraries and the dashboard signed in.\n' "${targets[*]}"

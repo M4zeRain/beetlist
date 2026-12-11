@@ -4,6 +4,8 @@ set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 inventory_dir=${BEETLIST_INVENTORY_DIR:-}
 downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
+targets=(runtime dashboard)
+if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
 cd "$repo"
 revision=$(git rev-parse --verify HEAD)
 if [[ -n "$inventory_dir" && "$inventory_dir" != /* ]]; then
@@ -19,7 +21,9 @@ docker compose -f compose.starter.yaml config --quiet
 build=(docker build --label "org.opencontainers.image.revision=$revision")
 "${build[@]}" --target runtime -t beetlist-runtime:rehearsal .
 "${build[@]}" --target dashboard -t beetlist-dashboard:rehearsal .
-"${build[@]}" --target "$downloader_target" -t beetlist-downloader:rehearsal .
+if [[ "$downloader_target" != none ]]; then
+  "${build[@]}" --target "$downloader_target" -t beetlist-downloader:rehearsal .
+fi
 
 docker run --rm --network none --read-only \
   --tmpfs /tmp:exec,nosuid,nodev,mode=1777,size=64m \
@@ -39,10 +43,11 @@ docker run --rm --network none --read-only \
     python -c "import django; django.setup(); from django.test import Client; response = Client().get(\"/favicon.svg\", secure=True); assert response.status_code == 200 and b\"<svg\" in response.content"
   '
 
-docker run --rm -i --network none --read-only \
-  --tmpfs /tmp:nosuid,nodev,mode=1777,size=64m \
-  -e HOME=/tmp -e MORNYE_DATA_DIR=/tmp/mornye \
-  beetlist-downloader:rehearsal python - <<'PYTHON'
+if [[ "$downloader_target" != none ]]; then
+  docker run --rm -i --network none --read-only \
+    --tmpfs /tmp:nosuid,nodev,mode=1777,size=64m \
+    -e HOME=/tmp -e MORNYE_DATA_DIR=/tmp/mornye \
+    beetlist-downloader:rehearsal python - <<'PYTHON'
 import os
 import shutil
 import subprocess
@@ -70,6 +75,7 @@ with TemporaryDirectory() as temporary:
             worker.terminate()
 print("The built downloader opened its private socket and passed its health check.")
 PYTHON
+fi
 
 docker compose -f compose.smoke.yaml run --build --rm smoke
 
@@ -82,7 +88,7 @@ docker compose -f compose.smoke.yaml run --build --rm smoke
 
 if [[ -n "$inventory_dir" ]]; then
   mkdir -p -- "$inventory_dir"
-  for target in runtime dashboard downloader; do
+  for target in "${targets[@]}"; do
     image="beetlist-$target:rehearsal"
     image_details=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image")
     read -r image_id platform <<< "$image_details"

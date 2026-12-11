@@ -15,6 +15,10 @@ on:
         description: Build and rehearse the headless downloader candidate
         type: boolean
         default: false
+      library_only_release:
+        description: Rehearse the runtime and dashboard release without a downloader image
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +27,8 @@ jobs:
   containers:
     runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
+    env:
+      BEETLIST_DOWNLOADER_TARGET: ${{ inputs.library_only_release && 'none' || inputs.check_mornye_without_desktop && 'downloader-headless' || 'downloader' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,11 +37,12 @@ jobs:
       - name: Build and verify release images
         env:
           BEETLIST_INVENTORY_DIR: ${{ runner.temp }}/release-image-inventory
-          BEETLIST_DOWNLOADER_TARGET: ${{ inputs.check_mornye_without_desktop && 'downloader-headless' || 'downloader' }}
           EXPECTED_ARCHITECTURE: ${{ inputs.architecture || 'amd64' }}
         run: |
           bash scripts/check-release-images.sh
-          for target in runtime dashboard downloader; do
+          targets=(runtime dashboard)
+          if [[ "$BEETLIST_DOWNLOADER_TARGET" != none ]]; then targets+=(downloader); fi
+          for target in "${targets[@]}"; do
             platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "beetlist-$target:rehearsal")
             printf '%s platform %s\n' "$target" "$platform"
             test "$platform" = "linux/$EXPECTED_ARCHITECTURE"
@@ -47,7 +54,7 @@ jobs:
           path: ${{ runner.temp }}/release-image-inventory/*.json
           if-no-files-found: error
       - name: Verify the headless downloader and its JSON output
-        if: inputs.check_mornye_without_desktop
+        if: inputs.check_mornye_without_desktop && !inputs.library_only_release
         run: |
           docker run --rm --pull never --network none --read-only \
             --tmpfs /tmp:mode=1777,size=64m \
