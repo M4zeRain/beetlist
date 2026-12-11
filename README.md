@@ -20,3 +20,7 @@ Use the [Compose starter](docs/getting-started.md) to export a playlist from exi
 | [Playlists and library](docs/playlists-and-library.md) | Sync modes, schedules, covers, lyrics, and retention |
 | [Downloads and review](docs/downloads-and-review.md) | Providers, fallback sources, approvals, and retries |
 | [Development](docs/development.md) | Tests, isolated rehearsals, and release portability |
+
+## License
+
+BeetList is available under the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE). Third-party components retain their own licenses.
