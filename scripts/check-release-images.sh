@@ -94,5 +94,8 @@ if [[ -n "$inventory_dir" ]]; then
     read -r image_id platform <<< "$image_details"
     docker run --rm -i --network none --read-only --entrypoint python "$image_id" \
       - "$image" "$image_id" "$platform" "$revision" < scripts/inventory-release-image.py > "$inventory_dir/$target.json"
+    docker run --rm -i --network none --read-only --entrypoint python "$image_id" \
+      -c "$(< scripts/inventory-release-image.py)" --notices \
+      < "$inventory_dir/$target.json" > "$inventory_dir/$target-notices.tar.gz"
   done
 fi

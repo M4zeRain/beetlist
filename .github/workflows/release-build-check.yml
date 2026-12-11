@@ -53,6 +53,12 @@ jobs:
           name: release-image-inventory
           path: ${{ runner.temp }}/release-image-inventory/*.json
           if-no-files-found: error
+      - name: Upload the tested image notices
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-image-notices
+          path: ${{ runner.temp }}/release-image-inventory/*-notices.tar.gz
+          if-no-files-found: error
       - name: Verify the headless downloader and its JSON output
         if: inputs.check_mornye_without_desktop && !inputs.library_only_release
         run: |

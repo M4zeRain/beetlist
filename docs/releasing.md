@@ -38,6 +38,8 @@ For the first library-only release, select **Rehearse the runtime and dashboard 
 
 After the workflow passes, download **release-image-inventory** from the run summary. Each JSON file records the source commit, image ID and platform, installed Python distributions and their declared licenses, Debian binary and source package versions, and the paths of license or copyright files found in the image. To collect the same inventory locally, run `BEETLIST_INVENTORY_DIR=/path/to/inventory bash scripts/check-release-images.sh`.
 
+The **release-image-notices** artifact contains one notice archive per tested image and platform. Each archive includes its inventory and copies the identified notice files from that exact image. It also collects the Python standard library license and Debian common license texts where present. Keep the archives with the release inventory for review. Review source availability and any notices the package metadata omits before distributing the images. [Debian copyright files](https://www.debian.org/doc/debian-policy/ch-docs.html#copyright-information) · [GPLv3 distribution terms](https://gcc.gnu.org/onlinedocs/libstdc%2B%2B/manual/appendix_gpl.html)
+
 Use the inventory to locate and review the notices for redistribution. Check components installed outside Python or Debian package metadata separately. For dependencies that provide no license metadata or file, look up the terms for the exact version before publishing.
 
 ### Findings from the first AMD64 inventory

@@ -1,9 +1,12 @@
 """List installed packages and the license files that ship in a release image."""
 
+import io
 import json
 import shutil
 import subprocess
 import sys
+import sysconfig
+import tarfile
 from importlib.metadata import distributions
 from pathlib import Path
 
@@ -63,15 +66,44 @@ def system_packages() -> dict:
     return {"source": "dpkg-query", "packages": sorted(packages, key=lambda package: package["name"])}
 
 
+def additional_license_files() -> list[str]:
+    candidates = [Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"]
+    common_licenses = Path("/usr/share/common-licenses")
+    if common_licenses.is_dir():
+        candidates.extend(common_licenses.iterdir())
+    return sorted(str(path) for path in candidates if path.is_file())
+
+
+def write_notice_archive(inventory: dict) -> None:
+    paths = set(inventory["additional_license_files"])
+    for package in inventory["python_packages"]:
+        paths.update(package["license_files"])
+    for package in inventory["system_packages"]["packages"]:
+        if package["copyright_file"]:
+            paths.add(package["copyright_file"])
+
+    manifest = (json.dumps(inventory, indent=2) + "\n").encode()
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz", dereference=True) as archive:
+        entry = tarfile.TarInfo("inventory.json")
+        entry.size = len(manifest)
+        archive.addfile(entry, io.BytesIO(manifest))
+        for path in sorted(paths):
+            archive.add(path, arcname=path.lstrip("/"), recursive=False)
+
+
 if __name__ == "__main__":
-    image, image_id, platform, source_revision = sys.argv[1:]
-    json.dump({
-        "image": image,
-        "image_id": image_id,
-        "platform": platform,
-        "source_revision": source_revision,
-        "python_version": sys.version.split()[0],
-        "python_packages": python_packages(),
-        "system_packages": system_packages(),
-    }, sys.stdout, indent=2)
-    print()
+    if sys.argv[1:] == ["--notices"]:
+        write_notice_archive(json.load(sys.stdin))
+    else:
+        image, image_id, platform, source_revision = sys.argv[1:]
+        json.dump({
+            "image": image,
+            "image_id": image_id,
+            "platform": platform,
+            "source_revision": source_revision,
+            "python_version": sys.version.split()[0],
+            "python_packages": python_packages(),
+            "system_packages": system_packages(),
+            "additional_license_files": additional_license_files(),
+        }, sys.stdout, indent=2)
+        print()
