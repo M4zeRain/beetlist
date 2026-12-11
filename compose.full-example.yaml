@@ -1,0 +1,50 @@
+name: beetlist
+services:
+  beetlist:
+    extends:
+      file: compose.deploy.yaml
+      service: beetlist
+
+  downloader:
+    extends:
+      file: compose.deploy.yaml
+      service: downloader
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+
+  gluetun:
+    image: ${BEETLIST_GLUETUN_IMAGE:-qmcgaw/gluetun:v3.41.3}
+    restart: unless-stopped
+    healthcheck:
+      start_period: 75s
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: custom
+      VPN_TYPE: wireguard
+    volumes:
+      - gluetun-data:/gluetun
+      - type: bind
+        source: ${BEETLIST_WIREGUARD_HOST_FILE:?Set the path to your WireGuard profile}
+        target: /gluetun/wireguard/wg0.conf
+        read_only: true
+        bind:
+          create_host_path: false
+
+  dashboard:
+    extends:
+      file: compose.dashboard.yaml
+      service: dashboard
+
+networks:
+  dashboard-proxy:
+    external: true
+    name: ${BEETLIST_DASHBOARD_PROXY_NETWORK:?Set the private proxy network name}
+
+volumes:
+  exchange:
+  gluetun-data:

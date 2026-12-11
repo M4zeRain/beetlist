@@ -1,6 +1,8 @@
 # BeetList
 
-BeetList is a self-hosted tool that keeps playlists in sync with your local music library. It matches tracks against beets and exports M3U8 playlists that music servers such as Navidrome and Jellyfin can read. Spotify is the first supported playlist source.
+BeetList is a self-hosted tool that keeps playlists in sync with your local music library. It matches tracks against a [beets](https://beets.io/) library and exports an M3U8 playlist file with relative paths to the tracks. [M3U8 playlists](https://en.wikipedia.org/wiki/M3U) are UTF-8 text files that many music players and servers can open, including VLC, Navidrome, and Jellyfin, when the paths resolve from the playlist's folder.
+
+Spotify is the first supported playlist source. The optional downloader uses [Mornye-Python](https://github.com/mornyeapp/Mornye-Python), part of [Mornye](https://github.com/mornyeapp/Mornye), formerly SpotiFLAC.
 
 - **Sync your playlists.** Keep playlist order, reuse music you already own, and see what’s missing.
 - **Manage your library.** Browse saved matches, lyrics sidecars, and audio formats. Set how long confirmed orphans and replaced files stay in recoverable trash.
@@ -10,6 +12,8 @@ BeetList is a self-hosted tool that keeps playlists in sync with your local musi
 ## Start here
 
 Use the [Compose starter](docs/getting-started.md) to export a playlist from existing audio. It runs once and uses your beets library or creates a new index.
+
+For an example of a running stack, see the [full Docker Compose example](compose.full-example.yaml) and its [sample environment file](examples/full-deployment.env.example). It combines the monitor, authenticated dashboard, and Mornye downloader with [Gluetun](https://github.com/qdm12/gluetun) using a WireGuard profile you supply. The downloader shares Gluetun's network, and your HTTPS reverse proxy serves the dashboard. [Full-stack setup](docs/deployment.md#full-stack-example)
 
 ## Documentation
 

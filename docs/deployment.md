@@ -4,6 +4,21 @@ Use the [Compose starter](getting-started.md) for a one-time export. This guide 
 
 For a published release, extract `beetlist-compose.zip` and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
 
+## Full-stack example
+
+[compose.full-example.yaml](../compose.full-example.yaml) runs the monitor, downloader, and dashboard in one Compose project. The downloader uses Gluetun with a custom WireGuard profile. The dashboard shares a dedicated Docker network with your HTTPS reverse proxy, which forwards to `beetlist-dashboard:8766`. [Gluetun custom VPN configuration](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/custom.md)
+
+From a source checkout, copy [the example environment file](../examples/full-deployment.env.example) to `deploy.env` and edit the paths, provider selection, and dashboard hostname. Prepare the library, Spotify login, and dashboard credentials as described in this guide. Create the state `playlists/` and `runs/` directories and the external proxy network before starting. Use a WireGuard profile with an IP address for its endpoint and keep it in your private configuration directory.
+
+```bash
+docker compose --env-file deploy.env -f compose.full-example.yaml config --quiet
+docker compose --env-file deploy.env -f compose.full-example.yaml build
+docker compose --env-file deploy.env -f compose.full-example.yaml up -d beetlist
+docker compose --env-file deploy.env -f compose.full-example.yaml run --rm dashboard python -m django migrate
+docker compose --env-file deploy.env -f compose.full-example.yaml run --rm dashboard python -m django createsuperuser
+docker compose --env-file deploy.env -f compose.full-example.yaml up -d dashboard
+```
+
 ## Run the monitor and downloader
 
 Authorize Spotify and prepare the playlist configuration as described in [Getting started](getting-started.md). The full deployment uses the same container paths for Spotify credentials, state, beets, media, and exports. It mounts media writable so approved audio can be imported.
