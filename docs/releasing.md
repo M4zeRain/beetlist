@@ -53,6 +53,16 @@ python3 scripts/release-source-manifest.py inventories/{amd64,arm64}/{runtime,da
 
 The manifest records the image IDs and the exact source versions, file URLs, and hashes reported by PyPI and Debian Snapshot. It also lists the CPython release source URL. The command exits with a failure if an upstream package lookup has no files or cannot be resolved and keeps those records in its output for review. Review sources outside the package inventories too, and make the required source and build instructions available alongside the released images. [PyPI release metadata](https://docs.pypi.org/api/json/#get-a-release) · [Debian Snapshot](https://snapshot.debian.org/) · [GPLv3 distribution terms](https://gcc.gnu.org/onlinedocs/libstdc%2B%2B/manual/appendix_gpl.html)
 
+To stage the files locally, use the SHA-256 listed for the XZ source tarball on the official CPython release page. Set `CPYTHON_VERSION` and `CPYTHON_SHA256` for the interpreter listed in your manifest. Run the fetcher in a dedicated output directory. [Python source releases](https://www.python.org/downloads/source/)
+
+```bash
+python3 scripts/fetch-release-sources.py release-source-manifest.json release-sources \
+  --cpython-sha256 "$CPYTHON_VERSION=$CPYTHON_SHA256"
+( cd release-sources && sha256sum --check SHA256SUMS )
+```
+
+The fetcher checks the upstream hashes, rechecks existing files on retry, and writes a SHA-256 index for the staged copies. Use the resulting directory as the starting point for the release source bundle. Include the exact BeetList source and Docker build instructions and review native libraries bundled inside Python wheels.
+
 ### Findings from the first AMD64 inventory
 
 - The runtime and dashboard include the beets 2.14.1 MIT license. All three images include Mutagen 1.48.1 and its GPL-2.0-or-later license file. BeetList imports Mutagen directly. Review that dependency when choosing BeetList’s own license and preparing the source for distribution. [Mutagen 1.48.1](https://pypi.org/project/mutagen/1.48.1/)
