@@ -191,6 +191,24 @@ class MonitorTests(unittest.TestCase):
             call("last", "last.m3u8", library_only=True, configured_library_only=False),
         ])
 
+    def test_continuous_library_only_checks_snapshots_without_running_audio_jobs(self):
+        self.read_state.side_effect = [
+            {**CONFIRMED, "library_only": True},
+            CONFIRMED,
+        ]
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": "", "BEETLIST_STAGE_LOSSLESS_UPGRADES": "1"}),
+            patch.object(self.monitor, "run_audio_jobs") as audio,
+            patch.object(self.monitor.time, "monotonic", return_value=0),
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt) as sleep,
+        ):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+
+        self.assertEqual(self.lookup_snapshot.call_args_list, [call("first"), call("last")])
+        self.sync.assert_called_once_with("last", "last.m3u8", library_only=True, configured_library_only=True)
+        audio.assert_not_called()
+        sleep.assert_called_once_with(1800)
+
     def test_unchanged_configured_library_only_playlist_skips_missing_until_snapshot_changes(self):
         self.config.write_text(self.config.read_text().replace(
             "    m3u_name: first.m3u8", "    m3u_name: first.m3u8\n    library_only: true",

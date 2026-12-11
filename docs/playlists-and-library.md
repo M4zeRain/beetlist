@@ -12,6 +12,8 @@ With SQLite playlist settings, select **Playlists → Add playlist** and paste a
 
 The [playlist YAML example](../examples/playlists.starter.yaml) works without SQLite. `enabled: false` disables a playlist and `library_only: true` selects library-only mode. The monitor and CLI share a lock. A busy reconciliation can defer a scheduled check or cause a CLI command to exit with a busy message.
 
+Run `python app/monitor.py --library-only` in the configured runtime environment to apply library-only mode to every enabled playlist while following its metadata schedule. The monitor skips downloads, lyrics fetching, lossless upgrade checks, and queued audio replacements in this mode. Add `--once` to reconcile all enabled playlists immediately and exit.
+
 After adding local music, run a library-only reconciliation for a single playlist by its alias:
 
 ```bash

@@ -92,7 +92,8 @@ def poll_once(
                 playlist = load_enabled_sqlite_playlist(config_file, playlist_id)
                 if playlist is None:
                     continue
-            configured_library_only = playlist_library_only(playlist)
+            # A scheduled library-only check applies the mode to every enabled playlist.
+            configured_library_only = playlist_library_only(playlist) or (library_only and snapshot_only)
             if full_refresh_ids and playlist_id in full_refresh_ids:
                 if checked is not None:
                     checked(playlist_id)
@@ -112,7 +113,7 @@ def poll_once(
                 if check_outcome is not None:
                     check_outcome(playlist_id, "succeeded")
                 continue
-            if not library_only:
+            if not library_only or snapshot_only:
                 if checked is not None:
                     checked(playlist_id)
                 try:
@@ -281,11 +282,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--library-only",
         action="store_true",
-        help="With --once, reconcile every enabled playlist without downloads or lyrics",
+        help="Reconcile enabled playlists without downloads or lyrics",
     )
     args = parser.parse_args(argv)
-    if args.library_only and not args.once:
-        parser.error("--library-only requires --once")
     if args.interval <= 0 or args.audio_interval <= 0:
         parser.error("Polling intervals must be positive")
 
@@ -330,7 +329,8 @@ def main(argv: list[str] | None = None) -> int:
         audio_interval = args.audio_interval
         audio_settings = AudioSettings()
         applied_retention = None
-        if not args.once:
+        audio_enabled = not args.once and not args.library_only
+        if audio_enabled:
             try:
                 save_audio_interval_default(args.audio_interval)
             except OSError:
@@ -366,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 due, deadline = scheduled_playlists(args.config, interval, last_checked, now, request)
 
-            if due == []:
+            if due == [] and audio_enabled:
                 try:
                     audio_settings = load_audio_settings(args.config)
                 except OSError:
@@ -401,12 +401,17 @@ def main(argv: list[str] | None = None) -> int:
                         next_audio = last_audio + audio_interval
                     next_audio_request = now + MANUAL_REQUEST_CHECK_INTERVAL
                     priority_audio_pending = False
+
+            if due == []:
                 if now >= next_report:
                     refresh_reports(args.config, orphan_config, audio_quality)
                     next_report = now + min(args.interval, REPORT_INTERVAL)
-                deadline = min(deadline, next_audio)
+                if audio_enabled:
+                    deadline = min(deadline, next_audio)
                 if request is not None:
-                    deadline = min(deadline, next_audio_request, next_cover_request)
+                    deadline = min(deadline, next_cover_request)
+                    if audio_enabled:
+                        deadline = min(deadline, next_audio_request)
                 elif is_settings_database(args.config):
                     deadline = min(deadline, now + MANUAL_REQUEST_CHECK_INTERVAL)
                 if orphan_config is not None or audio_quality:
@@ -451,7 +456,8 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 succeeded = poll_once(
-                    args.config, library_only=args.library_only, playlists=due, checked=checked, snapshot_only=True,
+                    args.config, library_only=args.library_only, playlists=due, checked=checked,
+                    snapshot_only=not (args.once and args.library_only),
                     check_outcome=record_outcome,
                     full_refresh_ids=set(full_refreshes),
                 )
@@ -484,13 +490,14 @@ def main(argv: list[str] | None = None) -> int:
                 succeeded = False
 
             if checked_at and not args.once:
-                try:
-                    priority_audio_pending = priority_audio_pending or any(
-                        (load_playlist_state(playlist_id) or {}).get("new_missing_downloads")
-                        for playlist_id in checked_at
-                    )
-                except (OSError, ValueError):
-                    LOG.warning("Could not check for newly queued audio work.", exc_info=True)
+                if audio_enabled:
+                    try:
+                        priority_audio_pending = priority_audio_pending or any(
+                            (load_playlist_state(playlist_id) or {}).get("new_missing_downloads")
+                            for playlist_id in checked_at
+                        )
+                    except (OSError, ValueError):
+                        LOG.warning("Could not check for newly queued audio work.", exc_info=True)
                 for playlist_id, (monotonic_time, timestamp) in checked_at.items():
                     last_checked[playlist_id] = monotonic_time
                     saved_checks[playlist_id] = timestamp
