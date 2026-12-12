@@ -12,6 +12,8 @@ BEETLIST_MORNYE_PROVIDERS="ext:tidal-web ext:qobuz-web ext:deezer ext:amazon"
 
 Put the selected extension bundles and `utilities.sflx` in `BEETLIST_MORNYE_BUNDLE_DIR`. The example order uses `tidal-web.sflx`, `qobuz-web.sflx`, `deezer.sflx`, and `amzn.sflx`. BeetList verifies the pinned bundle checksums before starting the worker. [Mornye extension registry](https://github.com/mornyeapp/Mornye-Extension/blob/main/registry-unified.json)
 
+Mornye-Python can load Python extensions and compatible JavaScript extensions through Node.js. BeetList currently enables the four providers above and requires the worker to return FLAC. Adding another provider requires reviewing and pinning its bundle, then checking that it matches a Spotify track and returns the expected audio format. SoundCloud, YouTube Music, and JioSaavn are candidates for the lossy fallback path. The current fallback connector uses YTPTube. [Pinned Mornye-Python extension guide](https://github.com/mornyeapp/Mornye-Python/blob/ed1c858329bb31e52a4672e8a68dfd1f8d7502d2/docs/guide/extensions.md)
+
 For another primary downloader, set `BEETLIST_DOWNLOADER_EXECUTABLE` in the monitor’s environment or a Compose service override. The executable must be accessible to the monitor. It accepts a Spotify track URL and a private staging directory, and writes one readable audio file there. BeetList checks the result before importing it. Keep `BEETLIST_DOWNLOAD_DIR` as scratch space. Cleanup removes only staging directories that BeetList creates and marks.
 
 ## Optional yt-dlp fallback
