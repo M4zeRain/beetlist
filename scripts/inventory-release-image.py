@@ -1,5 +1,6 @@
 """List installed packages and the license files that ship in a release image."""
 
+import hashlib
 import io
 import json
 import shutil
@@ -14,18 +15,38 @@ from pathlib import Path
 NOTICE_NAMES = ("license", "licence", "copying", "notice", "copyright")
 
 
+def native_file(path: Path) -> dict | None:
+    if ".so" not in path.name or not path.is_file():
+        return None
+    with path.open("rb") as binary:
+        if binary.read(4) != b"\x7fELF":
+            return None
+        binary.seek(0)
+        digest = hashlib.file_digest(binary, "sha256").hexdigest()
+    extension_suffix = sysconfig.get_config_var("EXT_SUFFIX")
+    is_extension = path.name.endswith((extension_suffix, ".abi3.so"))
+    return {
+        "path": str(path.absolute()),
+        "kind": "python_extension" if is_extension else "shared_library",
+        "sha256": digest,
+    }
+
+
 def python_packages() -> list[dict]:
     packages = []
     for package in distributions():
         metadata = package.metadata
         files = []
+        native_files = []
         for entry in package.files or ():
             if entry.is_absolute() or ".." in entry.parts:
                 continue
+            path = Path(package.locate_file(entry))
             if entry.name.lower().startswith(NOTICE_NAMES) or "licenses" in entry.parts[:-1]:
-                path = Path(package.locate_file(entry))
                 if path.is_file():
                     files.append(str(path.absolute()))
+            if binary := native_file(path):
+                native_files.append(binary)
         packages.append({
             "name": metadata["Name"],
             "version": package.version,
@@ -36,6 +57,7 @@ def python_packages() -> list[dict]:
                 if classifier.startswith("License ::")
             ],
             "license_files": sorted(files),
+            "native_files": sorted(native_files, key=lambda file: file["path"]),
         })
     return sorted(packages, key=lambda package: (package["name"].casefold(), package["version"]))
 
