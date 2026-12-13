@@ -11,6 +11,8 @@ Spotify is the first supported playlist source. The optional downloader uses [Mo
 
 ## Start here
 
+Install from the [latest release](https://github.com/M4zeRain/beetlist/releases/latest). Download the source archive for the Compose files and use the matching [runtime image](https://github.com/M4zeRain/beetlist/pkgs/container/beetlist-runtime) and [dashboard image](https://github.com/M4zeRain/beetlist/pkgs/container/beetlist-dashboard) references listed in the release notes.
+
 Use the [Compose starter](docs/getting-started.md) to export a playlist from existing audio. It runs once and uses your beets library or creates a new index.
 
 For continuous library sync and the authenticated dashboard, run the [library-only Compose stack](docs/deployment.md#run-the-library-only-stack).

@@ -94,6 +94,8 @@ The offline AMD64 rehearsal passed after removing `pywebview` and `proxy_tools` 
 
 Start **Release build check** manually and select **Build and rehearse the headless downloader candidate**. This builds the candidate in place of the inherited worker for that run and inventories it as `downloader.json`. The rehearsal checks the worker socket, the absence of both desktop packages, and a fixture FLAC through Mornye’s JSON CLI. Run a real provider pilot with operator-supplied bundles before using this target for a live deployment.
 
+For the next Mornye-Python upgrade rehearsal, test `v2.3.6` on AMD64 and ARM64. Verify the JSON output, FLAC staging, and provider error reporting. Measure how its provider cooldown interacts with BeetList’s per-track CLI invocation and worker timeout before updating the pins. [Mornye-Python v2.3.6](https://github.com/mornyeapp/Mornye-Python/releases/tag/v2.3.6) · [Provider cooldown change](https://github.com/mornyeapp/Mornye-Python/pull/322)
+
 ### Rehearse a registry install
 
 Manual **Release build check** runs push the selected images to a disposable registry bound to the runner’s loopback interface. The workflow checks the Git commit embedded in the Compose ZIP and in each image label. It hashes the manifests served by the registry and checks that each platform manifest refers to the tested image configuration. It removes the local registry tags, then pulls by manifest digest through the Compose files from the extracted ZIP. It checks the pulled image IDs and commit labels, and verifies that the pulled starter exports an M3U8.
