@@ -254,9 +254,12 @@ def save_playlist_interval(path: Path, playlist_id: str, seconds: int | None) ->
 
 
 def import_playlist_settings(source: Path, target: Path) -> int:
+    return _write_playlist_settings(load_yaml_playlists(source), target)
+
+
+def _write_playlist_settings(playlists: list[dict], target: Path) -> int:
     if not is_settings_database(target):
         raise ValueError("The settings database must have a .sqlite3 suffix")
-    playlists = load_yaml_playlists(source)
     rows = []
     names = set()
     ids = set()
@@ -283,7 +286,7 @@ def import_playlist_settings(source: Path, target: Path) -> int:
         config = {key: value for key, value in playlist.items() if key != "poll_interval_seconds"}
         rows.append((position, playlist_id, json.dumps(config, allow_nan=False), interval))
 
-    # Publish only a fully imported database and refuse to overwrite an existing one.
+    # Publish only a complete database and refuse to overwrite an existing one.
     with TemporaryDirectory(dir=target.parent) as temp:
         candidate = Path(temp) / "settings.sqlite3"
         with open_settings(candidate, mode="rwc") as connection:
@@ -307,22 +310,28 @@ def import_playlist_settings(source: Path, target: Path) -> int:
                 connection.execute("INSERT INTO defaults (id) VALUES (1)")
                 connection.executemany("INSERT INTO playlists VALUES (?, ?, ?, ?)", rows)
         if load_playlists(candidate) != playlists:
-            raise ValueError("The migrated settings did not match the YAML")
+            raise ValueError("The saved settings did not match the supplied playlists")
         candidate.chmod(0o600)
         target.hardlink_to(candidate)
     return len(rows)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Import playlist YAML into a new BeetList settings database.")
-    parser.add_argument("source", type=Path, help="Existing playlists.yaml")
+    parser = argparse.ArgumentParser(description="Create a new BeetList settings database.")
+    initial = parser.add_mutually_exclusive_group(required=True)
+    initial.add_argument("source", nargs="?", type=Path, help="Existing playlists.yaml")
+    initial.add_argument("--empty", action="store_true", help="Start with no playlists")
     parser.add_argument("target", type=Path, help="New settings.sqlite3")
     args = parser.parse_args()
     try:
-        count = import_playlist_settings(args.source, args.target)
+        if args.empty:
+            _write_playlist_settings([], args.target)
+            print(f"Created an empty playlist settings database at {args.target}")
+        else:
+            count = import_playlist_settings(args.source, args.target)
+            print(f"Imported {count} playlists into {args.target}")
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
-        parser.exit(1, f"Could not import playlist settings: {error}\n")
-    print(f"Imported {count} playlists into {args.target}")
+        parser.exit(1, f"Could not create playlist settings: {error}\n")
 
 
 if __name__ == "__main__":

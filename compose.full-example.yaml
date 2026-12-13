@@ -40,6 +40,10 @@ services:
       file: compose.dashboard.yaml
       service: dashboard
 
+configs:
+  dashboard-playlists:
+    file: ${BEETLIST_CONFIG_HOST_DIR:?Set the BeetList config directory}/playlists.yaml
+
 networks:
   dashboard-proxy:
     external: true

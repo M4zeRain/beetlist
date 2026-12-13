@@ -7,8 +7,8 @@ runtime_image=$3
 project="beetlist-dashboard-rehearsal-$$-$RANDOM"
 network=
 proxy=
-stack=(docker compose --env-file /dev/null -p "$project" -f compose.yaml
-       -f compose.playlist-settings.yaml -f compose.offline.yaml)
+base=(docker compose --env-file /dev/null -p "$project" -f compose.yaml)
+stack=("${base[@]}" -f compose.playlist-settings.yaml -f compose.offline.yaml)
 cleanup() {
   local result=$?
   if (( result != 0 )); then
@@ -20,16 +20,10 @@ cleanup() {
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
 }
 
-# The starter generates these synthetic records as the runner's UID. The
-# dashboard reads them as UID 1000 through the read-only fixture mounts.
-chmod 0644 beetlist-data/state/{playlists,runs}/fixture-playlist.json
-python3 -c 'import json, time; print(json.dumps({"fixture-playlist": time.time()}))' \
-  > beetlist-data/state/playlists/.spotify-playlist-checks.json
-# The extracted bundle is inside a private temporary directory. The account
-# directory must also be writable by the image's UID 1000.
-mkdir -m 0777 dashboard-accounts
+# Both services run as the runner's UID in this rehearsal.
+mkdir -m 0700 dashboard-accounts
 python3 -c 'from secrets import token_urlsafe; print(token_urlsafe(48))' > dashboard-secret
-chmod 0644 dashboard-secret
+chmod 0600 dashboard-secret
 password=$(python3 -c 'from secrets import token_urlsafe; print(token_urlsafe(24))')
 
 export BEETLIST_DASHBOARD_IMAGE="$dashboard_image"
@@ -47,7 +41,18 @@ network=$(docker network create --internal "$project")
 
 mkdir -p -m 0700 beetlist-data/playlist-settings/requests
 "${stack[@]}" run --rm --no-deps --pull never -T beetlist python app/playlist_config.py \
-  /opt/appdata/music-sync/config/playlists.yaml /playlist-settings/settings.sqlite3
+  /opt/appdata/music-sync/config/playlists.yaml /playlist-settings/migrated.sqlite3
+
+"${base[@]}" run --rm --no-deps --pull never -T dashboard python - <<'PYTHON'
+from playlist_config import CONFIG_FILE, load_playlists
+
+assert [entry["playlist_id"] for entry in load_playlists(CONFIG_FILE)] == ["fixture-playlist"]
+print("The dashboard can read the legacy YAML configuration.")
+PYTHON
+
+mv beetlist-data/config/{playlists.yaml,playlists.before-settings.yaml}
+"${stack[@]}" run --rm --no-deps --pull never -T beetlist python app/playlist_config.py \
+  --empty /playlist-settings/settings.sqlite3
 touch beetlist-data/playlists/Unmanaged.m3u8
 
 "${stack[@]}" up -d --no-build --pull never beetlist
@@ -162,11 +167,7 @@ status, _, payload = request("/api/status")
 assert status == 200, status
 status_data = json.loads(payload)
 assert status_data["lossy_tracks"] == 0, status_data
-[playlist] = status_data["playlists"]
-assert playlist["playlist_id"] == "fixture-playlist", playlist
-assert playlist["library_only"], playlist
-counts = playlist["latest_run"] or playlist["saved_result"]
-assert (counts["resolved"], counts["missing"]) == (1, 0), counts
+assert status_data["playlists"] == [], status_data
 write_headers = {
     "Content-Type": "application/json",
     "Origin": "https://beetlist.test",
@@ -177,7 +178,7 @@ status, _, _ = request("/api/playlists", "POST", json.dumps({"source": source, "
 assert status == 409, status
 status, _, added = request("/api/playlists", "POST", json.dumps({"source": source}), write_headers)
 assert status == 201 and json.loads(added)["playlist_id"] == source, (status, added)
-status, _, queued = request("/api/check-spotify", "POST", "{}", write_headers)
+status, _, queued = request(f"/api/playlists/{source}/check-spotify", "POST", "{}", write_headers)
 assert status == 202 and json.loads(queued)["queued"], (status, queued)
 print("The dashboard signed in over HTTPS, added a playlist, and queued a metadata check.")
 PYTHON
@@ -187,7 +188,9 @@ from playlist_config import CONFIG_FILE, load_playlists
 from snapshot_requests import snapshot_request_file
 
 playlists = load_playlists(CONFIG_FILE)
-assert [entry["playlist_id"] for entry in playlists] == ["fixture-playlist", "ABCDEFGHIJKLMNOPQRSTUV"], playlists
+assert [entry["playlist_id"] for entry in playlists] == ["ABCDEFGHIJKLMNOPQRSTUV"], playlists
+migrated = load_playlists(CONFIG_FILE.with_name("migrated.sqlite3"))
+assert [entry["playlist_id"] for entry in migrated] == ["fixture-playlist"], migrated
 assert snapshot_request_file() is not None
 print("The library-only monitor sees the shared settings and request directory.")
 PYTHON

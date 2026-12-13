@@ -8,10 +8,10 @@ For a published release, extract GitHub’s source archive and use the versioned
 
 The default [compose.yaml](../compose.yaml) starts the library monitor and authenticated dashboard in one Compose project. The monitor polls enabled playlists on their metadata schedules, updates M3U8 exports, and mounts the audio library read-only. The dashboard displays saved playlist results and audio information. Use the [full-stack example](#full-stack-example) if you also want a downloader.
 
-1. Follow [Getting started](getting-started.md) to authorize Spotify and prepare the beets library and playlist configuration.
+1. Follow [Getting started](getting-started.md) to authorize Spotify and index your music. If you want to add your first playlists in the dashboard, skip the sample `playlists.yaml` and the one-time export. Use the [playlist editing setup](#enable-playlist-editing) before starting the stack.
 2. Copy [the library environment example](../examples/library-deployment.env.example) to `deploy.env`. Keep the config and state paths pointed at the same starter directory for both services. Create `playlists/` and `runs/` inside the state directory, and prepare the dashboard account directory and secret file. The [dashboard guide](#run-the-authenticated-dashboard) gives the permissions and HTTPS proxy settings. Attach your proxy to the configured external Docker network.
 3. Use `docker compose --env-file deploy.env build` from source. For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DASHBOARD_IMAGE` to the versioned references and run `docker compose --env-file deploy.env pull`.
-4. Start the monitor, initialize the dashboard accounts, and start the full project.
+4. For YAML-based installs, start the monitor, initialize the dashboard accounts, and start the full project. For dashboard-managed installs, use both Compose files for these commands after creating the settings database.
 
    ```bash
    docker compose --env-file deploy.env config --quiet
@@ -114,8 +114,16 @@ The dashboard mounts saved playlist state and transfer samples read-only. When r
 
 For the library-only Compose stack, add [compose.playlist-settings.yaml](../compose.playlist-settings.yaml) after `compose.yaml`. The overlay gives both services a shared SQLite settings database and request directory. The dashboard can read exported playlists and covers so it detects filename conflicts before adding a playlist.
 
-1. Stop the library-only stack before importing settings. Create `beetlist-data/playlist-settings/requests`. Give the stack UID/GID write access to that directory, its parent, and the dashboard account directory. Both services use `BEETLIST_UID` and `BEETLIST_GID` with this overlay. Set `BEETLIST_PLAYLIST_SETTINGS_HOST_DIR` in `deploy.env` if you keep shared settings elsewhere.
-2. Import your existing `playlists.yaml` using the prepared runtime image. The importer refuses to overwrite an existing database, so run this once. Keep `config/playlists.yaml` mounted as a rollback copy.
+1. If the stack is already running, stop it. Create `beetlist-data/playlist-settings/requests`. Give the stack UID/GID write access to that directory, its parent, and the dashboard account directory. Both services use `BEETLIST_UID` and `BEETLIST_GID` with this overlay. Set `BEETLIST_PLAYLIST_SETTINGS_HOST_DIR` in `deploy.env` if you keep shared settings elsewhere.
+2. On a fresh install, create an empty settings database with the prepared runtime image. The command refuses to overwrite an existing database.
+
+   ```bash
+   docker compose --env-file deploy.env -f compose.yaml -f compose.playlist-settings.yaml \
+     run --rm --no-deps --pull never beetlist python app/playlist_config.py \
+     --empty /playlist-settings/settings.sqlite3
+   ```
+
+   If you already have playlists in YAML, import them with this command instead. Keep the original file if you want to roll back to YAML.
 
    ```bash
    docker compose --env-file deploy.env -f compose.yaml -f compose.playlist-settings.yaml \
@@ -130,7 +138,7 @@ For the library-only Compose stack, add [compose.playlist-settings.yaml](../comp
      up -d --no-build --pull never
    ```
 
-Sign in and use **Playlists → Add playlist** or the edit button on an existing playlist. From then on, the stack reads your playlist settings from the database. Back up `settings.sqlite3` when you back up the BeetList state. To undo the cutover, stop the stack and restart it with only `compose.yaml`, which reads the preserved YAML.
+Sign in and use **Playlists → Add playlist** or the edit button on an existing playlist. Back up `settings.sqlite3` with the BeetList state. If you migrated from YAML and need to roll back, stop the stack and restart it with only `compose.yaml` and the preserved YAML.
 
 For separately deployed services, run `python app/playlist_config.py /path/to/playlists.yaml /path/to/settings/settings.sqlite3` with the project requirements installed. Mount the settings directory into both services and set `BEETLIST_PLAYLIST_CONFIG` to the database path inside each container. Give the dashboard write access to the SQLite directory.
 

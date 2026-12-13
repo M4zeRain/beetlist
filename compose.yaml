@@ -24,6 +24,10 @@ services:
       beetlist:
         condition: service_started
 
+configs:
+  dashboard-playlists:
+    file: ${BEETLIST_CONFIG_HOST_DIR:-./beetlist-data/config}/playlists.yaml
+
 networks:
   dashboard-proxy:
     external: true

@@ -20,6 +20,9 @@ services:
       BEETLIST_PLAYLIST_CONFIG: /config/playlists.yaml
       BEETLIST_STATE_DIR: /status
       BEETLIST_DOWNLOAD_DIR: /staging
+    configs:
+      - source: dashboard-playlists
+        target: /config/playlists.yaml
     volumes:
       - type: bind
         source: ${BEETLIST_DASHBOARD_SECRET_HOST_FILE:?Set the dashboard secret file path}
@@ -30,12 +33,6 @@ services:
       - type: bind
         source: ${BEETLIST_DASHBOARD_ACCOUNT_HOST_DIR:?Set the private dashboard account directory}
         target: /accounts
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${BEETLIST_CONFIG_HOST_DIR:?Set the BeetList config directory}/playlists.yaml
-        target: /config/playlists.yaml
-        read_only: true
         bind:
           create_host_path: false
       - type: bind
@@ -60,6 +57,10 @@ services:
     networks:
       dashboard-proxy:
         aliases: [beetlist-dashboard]
+
+configs:
+  dashboard-playlists:
+    file: ${BEETLIST_CONFIG_HOST_DIR:-./beetlist-data/config}/playlists.yaml
 
 networks:
   dashboard-proxy:
