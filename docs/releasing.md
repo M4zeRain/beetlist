@@ -101,7 +101,9 @@ The command assembles the `runtime` and `dashboard` multi-platform indexes local
 
 ### Stage the audited images
 
-Sign in to the destination registry with `oras login` if it requires authentication. Supply the registry and shared image name prefix. The command appends `-runtime` or `-dashboard` and uses `candidate-` followed by the first 12 characters of the audited Git revision as the tag. Run it as shown to verify the archive and check the destination. Add `--push` when you are ready to upload both images. [ORAS login](https://oras.land/docs/commands/oras_login/)
+When you are ready to stage GHCR images, enable **Upload the verified candidate images to this repository's GHCR packages** on the assembly run. The companion job uses the repository's workflow token to write candidate tags to the `-runtime` and `-dashboard` packages under its GHCR name. For existing packages, give the repository **Write** under **Manage Actions access** on both package pages. Candidate tags on public packages are publicly accessible as soon as the job uploads them. [GitHub Actions package access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility#github-actions-access-for-packages-scoped-to-personal-accounts)
+
+For local staging, sign in with `oras login` if the destination requires authentication. Supply the registry and shared image name prefix. The command appends `-runtime` or `-dashboard` and uses `candidate-` followed by the first 12 characters of the audited Git revision as the tag. Run it as shown to verify the archive and check the destination. Add `--push` when you are ready to upload both images. [ORAS login](https://oras.land/docs/commands/oras_login/)
 
 ```bash
 python3 scripts/stage-release-images.py \
