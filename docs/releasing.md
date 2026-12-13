@@ -86,6 +86,17 @@ Keep `release-registry-digests.json` alongside the image inventories. It records
 
 When preparing a release, also select **Save the tested library-only images as an OCI layout artifact** on each architecture run. Download **release-image-layout** from both runs and keep the two `release-image-layout.tar` files in separate architecture directories. Each layout contains the tested `runtime` and `dashboard` images. The workflow copies them by platform manifest digest and checks the archived manifests against the rehearsal before uploading them. ORAS can copy a retained image to a registry from the tar archive. [ORAS copy](https://oras.land/docs/commands/oras_cp/)
 
+With Python 3.11 or later and ORAS 1.4 available, combine the retained archives and their digest reports from the same commit.
+
+```bash
+python3 scripts/assemble-release-image-layout.py \
+  --amd64 amd64/release-image-layout.tar amd64/release-registry-digests.json \
+  --arm64 arm64/release-image-layout.tar arm64/release-registry-digests.json \
+  beetlist-release-images.tar
+```
+
+The command assembles the `runtime` and `dashboard` multi-platform indexes locally. It checks each platform manifest against its rehearsal record and verifies the configuration, revision label, and layer checksums before writing the archive. Use `oras cp --from-oci-layout` with `beetlist-release-images.tar:runtime` or `beetlist-release-images.tar:dashboard` as the source when you are ready to stage the images. [ORAS copy](https://oras.land/docs/commands/oras_cp/)
+
 ### Verify the release registry
 
 After the release tags are available, use Docker Buildx and the AMD64 and ARM64 rehearsal reports for that commit. If the registry requires authentication, sign in with `docker login` first. Use the actual runtime and dashboard release tags in place of these examples. [Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)
