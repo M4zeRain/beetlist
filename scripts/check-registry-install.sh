@@ -3,6 +3,7 @@ set -euo pipefail
 
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bundle=$1
+report=${BEETLIST_REGISTRY_REPORT:-}
 downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
 targets=(runtime dashboard)
 if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
@@ -31,6 +32,7 @@ work=$(mktemp -d)
 registry=
 legacy_image=
 refs=()
+declare -A pinned_refs
 cleanup() {
   for ref in "${refs[@]}"; do
     docker image rm "$ref" >/dev/null 2>&1 || true
@@ -61,12 +63,67 @@ for target in "${targets[@]}"; do
   docker image tag "$image" "$ref"
   refs+=("$ref")
   docker image push "$ref"
+  image_id=$(docker image inspect --format '{{.Id}}' "$image")
+  platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+  digest=$(python3 - "$address" "$target" "$version" "$revision" "$image_id" "$platform" "$work/$target.json" <<'PYTHON'
+import hashlib
+import json
+import sys
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+address, target, version, revision, image_id, platform, report = sys.argv[1:]
+repository = f"beetlist/{target}"
+formats = ", ".join((
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+))
+
+
+def manifest(reference):
+    request = Request(f"http://{address}/v2/{repository}/manifests/{reference}", headers={"Accept": formats})
+    with urlopen(request, timeout=10) as response:
+        data = response.read()
+        digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+        if response.headers.get("Docker-Content-Digest") != digest:
+            raise SystemExit(f"Registry digest does not match the manifest for {repository}:{reference}")
+    return digest, json.loads(data)
+
+
+tag_digest, data = manifest(version)
+pinned_digest = tag_digest
+if "manifests" in data:
+    os_name, architecture = platform.split("/")
+    matches = [entry["digest"] for entry in data["manifests"]
+               if entry.get("platform", {}).get("os") == os_name
+               and entry.get("platform", {}).get("architecture") == architecture]
+    if len(matches) != 1:
+        raise SystemExit(f"Expected a single {platform} manifest for {repository}")
+    pinned_digest = matches[0]
+resolved_digest, data = manifest(pinned_digest)
+if resolved_digest != pinned_digest or data.get("config", {}).get("digest") != image_id:
+    raise SystemExit(f"Registry manifest does not describe the tested image for {repository}")
+Path(report).write_text(json.dumps({
+    "target": target,
+    "platform": platform,
+    "image_id": image_id,
+    "tag_digest": tag_digest,
+    "manifest_digest": pinned_digest,
+    "source_revision": revision,
+}, indent=2) + "\n", encoding="utf-8")
+print(pinned_digest)
+PYTHON
+  )
+  pinned_refs[$target]="$address/beetlist/$target@$digest"
   docker image rm "$ref"
+  refs+=("${pinned_refs[$target]}")
 done
 
 cat > .env <<EOF
-BEETLIST_RUNTIME_IMAGE=$address/beetlist/runtime:$version
-BEETLIST_DASHBOARD_IMAGE=$address/beetlist/dashboard:$version
+BEETLIST_RUNTIME_IMAGE=${pinned_refs[runtime]}
+BEETLIST_DASHBOARD_IMAGE=${pinned_refs[dashboard]}
 BEETLIST_CONFIG_HOST_DIR=./beetlist-data/config
 BEETLIST_STATE_HOST_DIR=./beetlist-data/state
 BEETLIST_BEETS_HOST_DIR=./beetlist-data/beets
@@ -82,22 +139,22 @@ unset BEETLIST_STARTER_IMAGE BEETLIST_RUNTIME_IMAGE BEETLIST_DOWNLOADER_IMAGE BE
 docker compose --env-file .env -f compose.starter.yaml pull --policy always beetlist
 docker compose --env-file .env -f compose.yaml pull --policy always
 if [[ "$downloader_target" != none ]]; then
-  BEETLIST_DOWNLOADER_IMAGE="$address/beetlist/downloader:$version" \
+  BEETLIST_DOWNLOADER_IMAGE="${pinned_refs[downloader]}" \
     docker compose --env-file .env -f compose.deploy.yaml pull --policy always downloader
 fi
 
 for target in "${targets[@]}"; do
   image="beetlist-$target:rehearsal"
-  ref="$address/beetlist/$target:$version"
+  ref=${pinned_refs[$target]}
   test "$(docker image inspect --format '{{.Id}}' "$image")" = \
     "$(docker image inspect --format '{{.Id}}' "$ref")"
   test "$(image_revision "$ref")" = "$revision"
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" |
-    grep -F "$address/beetlist/$target@sha256:" >/dev/null
+    grep -Fx "$ref" >/dev/null
 done
 printf 'Compose ZIP and the %s pulled images identify commit %s.\n' "${#targets[@]}" "$revision"
 
-bash "$scripts/check-starter-install.sh" "$PWD" "$address/beetlist/runtime:$version"
+bash "$scripts/check-starter-install.sh" "$PWD" "${pinned_refs[runtime]}"
 legacy_image="beetlist-legacy-beets:rehearsal-$$"
 docker build --tag "$legacy_image" - <<'DOCKERFILE'
 FROM beetlist-runtime:rehearsal
@@ -109,10 +166,21 @@ USER beetlist
 DOCKERFILE
 
 bash "$scripts/check-starter-install.sh" "$work/upgrade/beetlist-compose" \
-  "$address/beetlist/runtime:$version" "$legacy_image"
+  "${pinned_refs[runtime]}" "$legacy_image"
 legacy_data="$work/upgrade/beetlist-compose/beetlist-data"
-TMPDIR="$work" bash "$scripts/check-existing-library.sh" "$address/beetlist/runtime:$version" \
+TMPDIR="$work" bash "$scripts/check-existing-library.sh" "${pinned_refs[runtime]}" \
   "$legacy_data/beets/library.before-upgrade.db" "$legacy_data/media" \
   "$legacy_data/state/playlists/fixture-playlist.json" "$legacy_data/playlists/Example.m3u8"
-bash "$scripts/check-dashboard-install.sh" "$PWD" "$address/beetlist/dashboard:$version" "$address/beetlist/runtime:$version"
+bash "$scripts/check-dashboard-install.sh" "$PWD" "${pinned_refs[dashboard]}" "${pinned_refs[runtime]}"
+if [[ -n "$report" ]]; then
+  python3 - "$report" "$work" "${targets[@]}" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+report, directory, *targets = sys.argv[1:]
+images = [json.loads((Path(directory) / f"{target}.json").read_text(encoding="utf-8")) for target in targets]
+Path(report).write_text(json.dumps({"images": images}, indent=2) + "\n", encoding="utf-8")
+PYTHON
+fi
 printf 'Registry rehearsal passed for %s. The starter exported both libraries and the dashboard signed in.\n' "${targets[*]}"

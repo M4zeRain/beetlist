@@ -80,7 +80,9 @@ Start **Release build check** manually and select **Build and rehearse the headl
 
 ### Rehearse a registry install
 
-Manual **Release build check** runs push the selected images to a disposable registry bound to the runner’s loopback interface. The workflow checks the Git commit embedded in the Compose ZIP and in each image label. It removes the registry tags locally, pulls through the Compose files from the extracted ZIP, and checks that each pulled image still has the expected image ID and commit label. It runs the starter with the pulled runtime image and verifies the M3U8 export.
+Manual **Release build check** runs push the selected images to a disposable registry bound to the runner’s loopback interface. The workflow checks the Git commit embedded in the Compose ZIP and in each image label. It hashes the manifests served by the registry and checks that each platform manifest refers to the tested image configuration. It removes the local registry tags, then pulls by manifest digest through the Compose files from the extracted ZIP. It checks the pulled image IDs and commit labels, and verifies that the pulled starter exports an M3U8.
+
+Keep `release-registry-digests.json` alongside the image inventories. It records the revision, platform, image ID, tag digest, and platform manifest digest for each tested image. The report describes the disposable registry. For published images, resolve the release tags on the release registry and verify each platform manifest and its configuration against the image inventories before linking the source bundle.
 
 The registry check also imports a synthetic track with beets 2.9.0 in a separate disposable library. It backs up that database, then runs the pulled starter without re-importing the track. The check verifies the migration to relative paths, the preserved item ID, and the exported playlist. It checks that the original audio and backup database stay byte-identical. [beets portable path migration](https://beets.readthedocs.io/en/v2.14.1/changelog.html)
 
