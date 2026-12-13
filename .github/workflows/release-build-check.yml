@@ -1,112 +1,81 @@
 name: Release build check
 
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
-      architecture:
-        description: Native Linux architecture to rehearse
-        type: choice
-        options:
-          - amd64
-          - arm64
-        default: amd64
-      check_mornye_without_desktop:
-        description: Build and rehearse the headless downloader candidate
-        type: boolean
-        default: false
-      library_only_release:
-        description: Rehearse the runtime and dashboard release without a downloader image
-        type: boolean
-        default: false
-      retain_release_images:
-        description: Save the tested library-only images as an OCI layout artifact
-        type: boolean
-        default: false
+      transfer_asset:
+        description: Private staging draft asset ID
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  containers:
-    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+  stage-private-images:
+    if: github.repository == 'M4zeRain/beetlist' && github.ref == 'refs/heads/stage-ghcr-abdda2f'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     env:
-      BEETLIST_DOWNLOADER_TARGET: ${{ inputs.library_only_release && 'none' || inputs.check_mornye_without_desktop && 'downloader-headless' || 'downloader' }}
+      CANDIDATE_SHA: abdda2f9b12f2f6fefbdb377e64a1b9c8e51d166
+      TRANSFER_SHA256: 757bea99760895719e11ebaa3dd0cd447625959988328d455a8dedbbd8d47ba9
+      RUNTIME_TAG: ghcr.io/m4zerain/beetlist-runtime:candidate-abdda2f
+      DASHBOARD_TAG: ghcr.io/m4zerain/beetlist-dashboard:candidate-abdda2f
     steps:
-      - name: Check out source
+      - name: Check out the audited verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: abdda2f9b12f2f6fefbdb377e64a1b9c8e51d166
           persist-credentials: false
-      - name: Build and verify release images
+      - name: Download the private transfer and check its contents
         env:
-          BEETLIST_INVENTORY_DIR: ${{ runner.temp }}/release-image-inventory
-          EXPECTED_ARCHITECTURE: ${{ inputs.architecture || 'amd64' }}
+          GH_TOKEN: ${{ github.token }}
+          TRANSFER_ASSET: ${{ inputs.transfer_asset }}
         run: |
-          bash scripts/check-release-images.sh
-          targets=(runtime dashboard)
-          if [[ "$BEETLIST_DOWNLOADER_TARGET" != none ]]; then targets+=(downloader); fi
-          for target in "${targets[@]}"; do
-            platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "beetlist-$target:rehearsal")
-            printf '%s platform %s\n' "$target" "$platform"
-            test "$platform" = "linux/$EXPECTED_ARCHITECTURE"
-          done
-      - name: Upload the tested image inventories
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-image-inventory
-          path: ${{ runner.temp }}/release-image-inventory/*.json
-          if-no-files-found: error
-      - name: Upload the tested image notices
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-image-notices
-          path: ${{ runner.temp }}/release-image-inventory/*-notices.tar.gz
-          if-no-files-found: error
-      - name: Verify the headless downloader and its JSON output
-        if: inputs.check_mornye_without_desktop && !inputs.library_only_release
-        run: |
-          docker run --rm --pull never --network none --read-only \
-            --tmpfs /tmp:mode=1777,size=64m \
-            --mount "type=bind,src=$PWD/scripts/check-mornye-without-desktop.py,dst=/rehearse.py,readonly" \
-            -e HOME=/tmp -e MORNYE_DATA_DIR=/tmp/mornye -e MORNYE_REGISTRIES= \
-            --entrypoint sh beetlist-downloader:rehearsal -ec '
-              for tool in chromium ffmpeg flac node tini Xvfb; do command -v "$tool"; done
-              exec python /rehearse.py
-            '
-      - name: Package the Compose install bundle
-        if: github.event_name == 'workflow_dispatch'
-        run: bash scripts/package-compose.sh HEAD > "$RUNNER_TEMP/beetlist-compose.zip"
-      - name: Install ORAS for the image export
-        if: inputs.library_only_release && inputs.retain_release_images
+          set -euo pipefail
+          [[ "$TRANSFER_ASSET" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$TRANSFER_ASSET" \
+            -H 'Accept: application/octet-stream' > transfer.zip
+          printf '%s  transfer.zip\n' "$TRANSFER_SHA256" | sha256sum --check
+          unzip -q transfer.zip
+      - name: Install ORAS
         uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: 1.4.0
-      - name: Rehearse a registry install from the Compose bundle
-        if: github.event_name == 'workflow_dispatch'
+      - name: Copy both image indexes to private GHCR packages
         env:
-          BEETLIST_REGISTRY_REPORT: ${{ runner.temp }}/release-registry-digests.json
-          BEETLIST_IMAGE_LAYOUT_ARCHIVE: ${{ inputs.library_only_release && inputs.retain_release_images && format('{0}/release-image-layout.tar', runner.temp) || '' }}
-        run: bash scripts/check-registry-install.sh "$RUNNER_TEMP/beetlist-compose.zip"
-      - name: Upload the tested image layout
-        if: inputs.library_only_release && inputs.retain_release_images
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for package in beetlist-runtime beetlist-dashboard; do
+            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              "https://ghcr.io/token?service=ghcr.io&scope=repository:m4zerain/$package:pull")
+            [[ "$status" = 401 || "$status" = 403 ]]
+          done
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras cp --from-oci-layout "$RUNNER_TEMP/release-image-layout.tar:runtime" "$RUNTIME_TAG"
+          oras cp --from-oci-layout "$RUNNER_TEMP/release-image-layout.tar:dashboard" "$DASHBOARD_TAG"
+      - name: Verify the private registry tags
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-release-registry.py --runtime "$RUNTIME_TAG" --dashboard "$DASHBOARD_TAG" \
+            "$RUNNER_TEMP"/{amd64,arm64}/release-registry-digests.json \
+            > "$RUNNER_TEMP/registry-verification.json"
+          python3 -m json.tool "$RUNNER_TEMP/registry-verification.json"
+          for package in beetlist-runtime beetlist-dashboard; do
+            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              "https://ghcr.io/token?service=ghcr.io&scope=repository:m4zerain/$package:pull")
+            [[ "$status" = 401 || "$status" = 403 ]]
+          done
+      - name: Upload the verification report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-image-layout
-          path: ${{ runner.temp }}/release-image-layout.tar
-          compression-level: 0
-          if-no-files-found: error
-      - name: Upload the tested registry digests
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: ${{ runner.temp }}/release-registry-digests.json
-          archive: false
-          if-no-files-found: error
-      - name: Upload the Compose install bundle
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: ${{ runner.temp }}/beetlist-compose.zip
-          archive: false
+          name: private-registry-verification
+          path: ${{ runner.temp }}/registry-verification.json
           if-no-files-found: error
