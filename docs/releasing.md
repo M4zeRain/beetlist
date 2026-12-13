@@ -116,7 +116,9 @@ If the upload stops partway through, rerun the same command with `--push`. The s
 
 ### Promote a release version
 
-When the staged images and their source bundle are ready, preview the versioned tags with the same rehearsal reports used for staging. The promotion command verifies both candidate manifests and configurations before checking the two destination tags. Add `--push` to apply the versioned tags to the verified image indexes. The command prints the immutable references for the release notes.
+When the staged images and their source bundle are ready, run [Promote release image tags](../.github/workflows/release-image-promotion.yml) with the two **Release build check** run IDs and the intended version. By default it uploads a preview and the rehearsal reports. Enable **Apply the versioned tags after preview succeeds** to recheck the preview in a separate job, apply the tags, and upload the verified release references. Use the same package **Write** access as the staging workflow.
+
+To promote locally, use the same rehearsal reports used for staging. The command verifies both candidate manifests and configurations before checking the two destination tags. Add `--push` to apply the versioned tags to the verified image indexes. The command prints the immutable references for the release notes.
 
 ```bash
 python3 scripts/promote-release-images.py \

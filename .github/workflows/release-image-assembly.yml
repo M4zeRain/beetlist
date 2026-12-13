@@ -36,31 +36,11 @@ jobs:
           ARM64_RUN: ${{ inputs.arm64_run }}
         run: |
           set -euo pipefail
-          [[ "$AMD64_RUN" =~ ^[0-9]+$ && "$ARM64_RUN" =~ ^[0-9]+$ && "$AMD64_RUN" != "$ARM64_RUN" ]]
           work="$RUNNER_TEMP/assembly-input"
           output="$RUNNER_TEMP/assembly-output"
-          mkdir -p "$work"/{amd64,arm64} "$output"/{amd64,arm64}
-          revision_for_run() {
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
-              jq -er 'select((.path | split("@")[0]) == ".github/workflows/release-build-check.yml"
-                and .event == "workflow_dispatch" and .conclusion == "success") | .head_sha'
-          }
-          revision=$(revision_for_run "$AMD64_RUN")
-          [[ "$revision" =~ ^[0-9a-f]{40}$ && "$revision" = "$(revision_for_run "$ARM64_RUN")" ]]
-          download() {
-            local arch=$1 run=$2 digest_artifact report
-            gh run download "$run" -R "$GITHUB_REPOSITORY" -n release-image-layout -D "$work/$arch"
-            digest_artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" |
-              jq -er '[.artifacts[] | select(.name == "release-registry-digests.json" and .expired == false)]
-                | select(length == 1) | .[0].id')
-            report="$output/$arch/release-registry-digests.json"
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$digest_artifact/zip" > "$report"
-            jq -e --arg revision "$revision" --arg platform "linux/$arch" \
-              '.images | length == 2 and all(.source_revision == $revision and .platform == $platform)' \
-              "$report" >/dev/null
-          }
-          download amd64 "$AMD64_RUN"
-          download arm64 "$ARM64_RUN"
+          bash scripts/download-release-digest-reports.sh "$AMD64_RUN" "$ARM64_RUN" "$output"
+          gh run download "$AMD64_RUN" -R "$GITHUB_REPOSITORY" -n release-image-layout -D "$work/amd64"
+          gh run download "$ARM64_RUN" -R "$GITHUB_REPOSITORY" -n release-image-layout -D "$work/arm64"
       - name: Install ORAS
         uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
