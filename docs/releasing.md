@@ -2,6 +2,22 @@
 
 The [starter](getting-started.md) and [full deployment](deployment.md) support both local builds and versioned images. This guide records the packaging decisions and checks for the first public release.
 
+## Versioning
+
+BeetList uses [Semantic Versioning](https://semver.org/). One version ties together the Git tag, GitHub release, runtime and dashboard image tags, and the Compose and source bundles attached to that release. For example, GitHub release `v0.1.1` ships both `beetlist-runtime:v0.1.1` and `beetlist-dashboard:v0.1.1` from the exact commit tagged in Git.
+
+| Change | Next version |
+| --- | --- |
+| Compatible bug fix or dependency update | Patch, such as `v0.1.1` |
+| New feature, or a breaking change during `0.x` development | Minor, such as `v0.2.0`. Explain any upgrade steps in the release notes. |
+| First stable compatibility commitment | `v1.0.0` |
+| Breaking change after `v1.0.0` | Major, such as `v2.0.0` |
+| Public release candidate | `v0.2.0-rc.1`, then `-rc.2` if needed. Mark the matching GitHub release as a prerelease. |
+
+Use the documented Compose settings, persistent state and library paths, CLI, and public integrations when assessing compatibility. Changes limited to development or CI tooling can ship on `main` and wait for the next product release.
+
+Keep published version tags fixed and issue a new version for updated content. `candidate-<commit>` tags identify rehearsed builds for review. Release notes list the version tags and immutable image digests so both images can be pinned together. BeetList publishes explicit versions and prereleases, with no floating `latest` tag.
+
 ## What goes into each image
 
 | Image target | Dependencies and packaging |

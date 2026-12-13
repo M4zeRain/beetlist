@@ -12,14 +12,25 @@ from release_images import TARGETS, load_reports
 from release_registry import candidate_tag, existing_tag, validate_repository_prefix, verify_tag
 
 
+def validate_version(version):
+    number = r"(?:0|[1-9][0-9]*)"
+    pattern = rf"v{number}\.{number}\.{number}(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?"
+    match = re.fullmatch(pattern, version) if len(version) <= 128 else None
+    if not match:
+        raise ValueError("Use a SemVer release tag such as v1.2.3 or v1.2.3-rc.1")
+    prerelease = match.group(1)
+    identifiers = prerelease.split(".") if prerelease else ()
+    if any(part.isdecimal() and len(part) > 1 and part.startswith("0") for part in identifiers):
+        raise ValueError("Numeric prerelease identifiers must have no leading zeroes")
+
+
 def promote(reports, prefix, version, candidate, push, plain_http, expected_preview=None):
+    validate_version(version)
     revision, expected = load_reports(reports)
     if candidate is None:
         candidate = candidate_tag(revision)
     elif not re.fullmatch(r"candidate-[0-9a-f]{7,40}", candidate) or not revision.startswith(candidate[10:]):
         raise ValueError(f"Candidate tag must identify revision {revision}")
-    if len(version) > 128 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?", version):
-        raise ValueError("Use a versioned release tag such as v1.2.3 or v1.2.3-rc.1")
     options = ["--plain-http"] if plain_http else []
 
     def fetch(reference):
