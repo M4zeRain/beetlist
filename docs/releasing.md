@@ -97,7 +97,20 @@ python3 scripts/assemble-release-image-layout.py \
   beetlist-release-images.tar
 ```
 
-The command assembles the `runtime` and `dashboard` multi-platform indexes locally. It checks each platform manifest against its rehearsal record and verifies the configuration, revision label, and layer checksums before writing the archive. Use `oras cp --from-oci-layout` with `beetlist-release-images.tar:runtime` or `beetlist-release-images.tar:dashboard` as the source when you are ready to stage the images. [ORAS copy](https://oras.land/docs/commands/oras_cp/)
+The command assembles the `runtime` and `dashboard` multi-platform indexes locally. It checks each platform manifest against its rehearsal record and verifies the configuration, revision label, and layer checksums before writing the archive.
+
+### Stage the audited images
+
+Sign in to the destination registry with `oras login` if it requires authentication. Supply the registry and shared image name prefix. The command appends `-runtime` or `-dashboard` and uses `candidate-` followed by the first 12 characters of the audited Git revision as the tag. Run it as shown to verify the archive and check the destination. Add `--push` when you are ready to upload both images. [ORAS login](https://oras.land/docs/commands/oras_login/)
+
+```bash
+python3 scripts/stage-release-images.py \
+  --repository-prefix ghcr.io/example/beetlist \
+  beetlist-release-images.tar \
+  amd64/release-registry-digests.json arm64/release-registry-digests.json
+```
+
+If the upload stops partway through, rerun the same command with `--push`. The staging command skips a tag that already points to the audited image and stops if a tag points to a different digest.
 
 ### Verify the release registry
 
