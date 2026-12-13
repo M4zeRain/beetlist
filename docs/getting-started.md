@@ -4,7 +4,7 @@ Use the Compose starter to match a Spotify playlist against music you already ha
 
 ## Set up the starter
 
-For a published release, extract `beetlist-compose.zip` from the same release as the image. Open the extracted directory containing `compose.starter.yaml`. For a local build, use a source checkout. Create a `beetlist-data` folder with these subfolders.
+For a published release, download **Source code (zip)** or **Source code (tar.gz)** from the same [GitHub release](https://github.com/M4zeRain/beetlist/releases) as the image. Extract it and open the directory containing `compose.starter.yaml`. For a local build, use a source checkout. Create a `beetlist-data` folder with these subfolders.
 
 | Folder | Contents |
 | --- | --- |

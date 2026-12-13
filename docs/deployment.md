@@ -2,7 +2,7 @@
 
 Use the [Compose starter](getting-started.md) for a one-time export. This guide covers continuous sync, download workers, and the optional authenticated dashboard.
 
-For a published release, extract `beetlist-compose.zip` and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
+For a published release, extract GitHub’s source archive and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
 
 ## Run the library-only stack
 

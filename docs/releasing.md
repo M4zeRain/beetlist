@@ -4,7 +4,7 @@ The [starter](getting-started.md) and [full deployment](deployment.md) support b
 
 ## Versioning
 
-BeetList uses [Semantic Versioning](https://semver.org/). One version ties together the Git tag, GitHub release, runtime and dashboard image tags, and the Compose and source bundles attached to that release. For example, GitHub release `v0.1.1` ships both `beetlist-runtime:v0.1.1` and `beetlist-dashboard:v0.1.1` from the exact commit tagged in Git.
+BeetList uses [Semantic Versioning](https://semver.org/). One version ties together the Git tag, GitHub release, runtime and dashboard image tags, and the source and notices attached to that release. For example, GitHub release `v0.1.1` ships both `beetlist-runtime:v0.1.1` and `beetlist-dashboard:v0.1.1` from the exact commit tagged in Git.
 
 | Change | Next version |
 | --- | --- |
@@ -181,7 +181,7 @@ bash scripts/check-existing-library.sh \
 
 The script makes a consistent SQLite backup in a private temporary directory and runs the starter with a copy of the saved playlist state, read-only media, and networking disabled. It checks database integrity, preserved item IDs, that the exported paths resolve to files, and that the playlist entries and their order match the baseline. The printed directory contains the database copy and exports for review. Remove it when you finish reviewing the result. The registry rehearsal runs the same script against its synthetic legacy library.
 
-### Build the Compose install bundle
+### Build the Compose rehearsal bundle
 
 A successful manual **Release build check** run uploads `beetlist-compose.zip`. It contains the starter, monitor and downloader, and dashboard Compose files, their deployment overlays, the setup guides, and the starter examples. The bundle includes any tracked license and notice files listed by the packaging script. Open `docs/getting-started.md` in the extracted directory to begin.
 
@@ -191,7 +191,7 @@ To package a reviewed Git revision locally, run:
 bash scripts/package-compose.sh HEAD > beetlist-compose.zip
 ```
 
-Attach the bundle from the same source revision as the release images. List the versioned image references in the release notes.
+Use the bundle to rehearse installations from the same source revision as the release images. Users can get the Compose files and examples from GitHub’s automatic source archives. [GitHub release archives](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 
 ## Prepare the public commit history
 
@@ -207,4 +207,4 @@ Clean up the commit history after the release candidate is stable and before pub
 1. Select the BeetList repository license. Record the dependency licenses and notices, including the contents inherited from each base image. Check that the release context and artifacts exclude secrets, personal settings, and deployment-specific data.
 2. Prepare and verify the public commit history. Record the final source commit, dependency versions, provider bundle digests, and platform smoke results.
 3. Publish versioned images from the verified commit. Keep the downloader optional. Link the image packages to their source repository in the registry metadata. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images)
-4. Attach `beetlist-compose.zip` and list the versioned runtime, dashboard, and downloader image references in the release notes. Link the deployment instructions and document persistent mounts, upgrades, and rollback.
+4. Attach the source and notices bundle for the published images and its SHA-256 checksum. List the versioned image references near the top of the release notes. Direct users to GitHub’s source archives for the Compose files, link the deployment instructions, and document persistent mounts, upgrades, and rollback.
