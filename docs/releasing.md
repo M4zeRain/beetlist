@@ -114,6 +114,18 @@ python3 scripts/stage-release-images.py \
 
 If the upload stops partway through, rerun the same command with `--push`. The staging command skips a tag that already points to the audited image and stops if a tag points to a different digest.
 
+### Promote a release version
+
+When the staged images and their source bundle are ready, preview the versioned tags with the same rehearsal reports used for staging. The promotion command verifies both candidate manifests and configurations before checking the two destination tags. Add `--push` to apply the versioned tags to the verified image indexes. The command prints the immutable references for the release notes.
+
+```bash
+python3 scripts/promote-release-images.py \
+  --repository-prefix ghcr.io/example/beetlist --version v1.2.3 \
+  amd64/release-registry-digests.json arm64/release-registry-digests.json
+```
+
+If the run stops after publishing one tag, rerun with the same arguments. The command skips matching tags and stops on a conflicting digest. For older rehearsals that used a shorter candidate tag, supply it with `--candidate-tag`.
+
 ### Verify the release registry
 
 After the release tags are available, use Docker Buildx and the AMD64 and ARM64 rehearsal reports for that commit. If the registry requires authentication, sign in with `docker login` first. Use the actual runtime and dashboard release tags in place of these examples. [Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)
