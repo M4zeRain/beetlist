@@ -4,6 +4,7 @@ set -euo pipefail
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bundle=$1
 report=${BEETLIST_REGISTRY_REPORT:-}
+layout_archive=${BEETLIST_IMAGE_LAYOUT_ARCHIVE:-}
 downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
 targets=(runtime dashboard)
 if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
@@ -172,6 +173,16 @@ TMPDIR="$work" bash "$scripts/check-existing-library.sh" "${pinned_refs[runtime]
   "$legacy_data/beets/library.before-upgrade.db" "$legacy_data/media" \
   "$legacy_data/state/playlists/fixture-playlist.json" "$legacy_data/playlists/Example.m3u8"
 bash "$scripts/check-dashboard-install.sh" "$PWD" "${pinned_refs[dashboard]}" "${pinned_refs[runtime]}"
+if [[ -n "$layout_archive" ]]; then
+  layout="$work/image-layout"
+  for target in "${targets[@]}"; do
+    ref=${pinned_refs[$target]}
+    oras cp --from-plain-http --to-oci-layout "$ref" "$layout:$target"
+    oras manifest fetch --oci-layout --output "$work/$target.manifest" "$layout:$target"
+    printf '%s  %s\n' "${ref##*@sha256:}" "$work/$target.manifest" | sha256sum --check
+  done
+  tar -C "$layout" -cf "$layout_archive" oci-layout index.json blobs
+fi
 if [[ -n "$report" ]]; then
   python3 - "$report" "$work" "${targets[@]}" <<'PYTHON'
 import json

@@ -84,6 +84,8 @@ Manual **Release build check** runs push the selected images to a disposable reg
 
 Keep `release-registry-digests.json` alongside the image inventories. It records the revision, platform, image ID, tag digest, and platform manifest digest for each tested image in the disposable registry.
 
+When preparing a release, also select **Save the tested library-only images as an OCI layout artifact** on each architecture run. Download **release-image-layout** from both runs and keep the two `release-image-layout.tar` files in separate architecture directories. Each layout contains the tested `runtime` and `dashboard` images. The workflow copies them by platform manifest digest and checks the archived manifests against the rehearsal before uploading them. ORAS can copy a retained image to a registry from the tar archive. [ORAS copy](https://oras.land/docs/commands/oras_cp/)
+
 ### Verify the release registry
 
 After the release tags are available, use Docker Buildx and the AMD64 and ARM64 rehearsal reports for that commit. If the registry requires authentication, sign in with `docker login` first. Use the actual runtime and dashboard release tags in place of these examples. [Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)
