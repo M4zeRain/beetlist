@@ -82,7 +82,21 @@ Start **Release build check** manually and select **Build and rehearse the headl
 
 Manual **Release build check** runs push the selected images to a disposable registry bound to the runner’s loopback interface. The workflow checks the Git commit embedded in the Compose ZIP and in each image label. It hashes the manifests served by the registry and checks that each platform manifest refers to the tested image configuration. It removes the local registry tags, then pulls by manifest digest through the Compose files from the extracted ZIP. It checks the pulled image IDs and commit labels, and verifies that the pulled starter exports an M3U8.
 
-Keep `release-registry-digests.json` alongside the image inventories. It records the revision, platform, image ID, tag digest, and platform manifest digest for each tested image. The report describes the disposable registry. For published images, resolve the release tags on the release registry and verify each platform manifest and its configuration against the image inventories before linking the source bundle.
+Keep `release-registry-digests.json` alongside the image inventories. It records the revision, platform, image ID, tag digest, and platform manifest digest for each tested image in the disposable registry.
+
+### Verify the release registry
+
+After the release tags are available, use Docker Buildx and the AMD64 and ARM64 rehearsal reports for that commit. If the registry requires authentication, sign in with `docker login` first. Use the actual runtime and dashboard release tags in place of these examples. [Docker Buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/)
+
+```bash
+python3 scripts/verify-release-registry.py \
+  --runtime ghcr.io/example/beetlist-runtime:VERSION \
+  --dashboard ghcr.io/example/beetlist-dashboard:VERSION \
+  amd64/release-registry-digests.json arm64/release-registry-digests.json \
+  > release-registry-verification.json
+```
+
+The check verifies that both tags serve the exact rehearsed platform manifests and image configurations. It prints each tag’s immutable multi-platform reference. Keep the report with the release inventory and source bundle. If the registry reports different platform digests, verify the release images and refresh the source and notice records before publishing the links.
 
 The registry check also imports a synthetic track with beets 2.9.0 in a separate disposable library. It backs up that database, then runs the pulled starter without re-importing the track. The check verifies the migration to relative paths, the preserved item ID, and the exported playlist. It checks that the original audio and backup database stay byte-identical. [beets portable path migration](https://beets.readthedocs.io/en/v2.14.1/changelog.html)
 
