@@ -7,7 +7,8 @@ runtime_image=$3
 project="beetlist-dashboard-rehearsal-$$-$RANDOM"
 network=
 proxy=
-stack=(docker compose --env-file /dev/null -p "$project" -f compose.yaml -f compose.offline.yaml)
+stack=(docker compose --env-file /dev/null -p "$project" -f compose.yaml
+       -f compose.playlist-settings.yaml -f compose.offline.yaml)
 cleanup() {
   local result=$?
   if (( result != 0 )); then
@@ -43,6 +44,11 @@ export BEETLIST_DASHBOARD_PROXY_NETWORK="$project"
 trap cleanup EXIT
 
 network=$(docker network create --internal "$project")
+
+mkdir -p -m 0700 beetlist-data/playlist-settings/requests
+"${stack[@]}" run --rm --no-deps --pull never -T beetlist python app/playlist_config.py \
+  /opt/appdata/music-sync/config/playlists.yaml /playlist-settings/settings.sqlite3
+touch beetlist-data/playlists/Unmanaged.m3u8
 
 "${stack[@]}" up -d --no-build --pull never beetlist
 for ((waited = 0; waited < 30; waited++)); do
@@ -161,5 +167,27 @@ assert playlist["playlist_id"] == "fixture-playlist", playlist
 assert playlist["library_only"], playlist
 counts = playlist["latest_run"] or playlist["saved_result"]
 assert (counts["resolved"], counts["missing"]) == (1, 0), counts
-print("The library-only stack published its audio inventory and the dashboard signed in over verified HTTPS.")
+write_headers = {
+    "Content-Type": "application/json",
+    "Origin": "https://beetlist.test",
+    "X-CSRFToken": cookies["__Host-beetlist_csrf"].value,
+}
+source = "ABCDEFGHIJKLMNOPQRSTUV"
+status, _, _ = request("/api/playlists", "POST", json.dumps({"source": source, "export_name": "Unmanaged"}), write_headers)
+assert status == 409, status
+status, _, added = request("/api/playlists", "POST", json.dumps({"source": source}), write_headers)
+assert status == 201 and json.loads(added)["playlist_id"] == source, (status, added)
+status, _, queued = request("/api/check-spotify", "POST", "{}", write_headers)
+assert status == 202 and json.loads(queued)["queued"], (status, queued)
+print("The dashboard signed in over HTTPS, added a playlist, and queued a metadata check.")
+PYTHON
+
+"${stack[@]}" exec -T beetlist python - <<'PYTHON'
+from playlist_config import CONFIG_FILE, load_playlists
+from snapshot_requests import snapshot_request_file
+
+playlists = load_playlists(CONFIG_FILE)
+assert [entry["playlist_id"] for entry in playlists] == ["fixture-playlist", "ABCDEFGHIJKLMNOPQRSTUV"], playlists
+assert snapshot_request_file() is not None
+print("The library-only monitor sees the shared settings and request directory.")
 PYTHON

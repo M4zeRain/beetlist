@@ -15,6 +15,7 @@ files=(
   compose.dashboard.review.yaml
   compose.lossless-approval.yaml
   compose.orphan-report.yaml
+  compose.playlist-settings.yaml
   compose.playlist-cover-management.yaml
   compose.trash-maintenance.yaml
   docs/getting-started.md

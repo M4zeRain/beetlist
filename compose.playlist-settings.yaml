@@ -1,0 +1,30 @@
+services:
+  beetlist:
+    environment:
+      BEETLIST_PLAYLIST_CONFIG: /playlist-settings/settings.sqlite3
+      BEETLIST_SNAPSHOT_REQUEST_DIR: /playlist-settings/requests
+    volumes:
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_SETTINGS_HOST_DIR:-${BEETLIST_STARTER_DIR:-./beetlist-data}/playlist-settings}
+        target: /playlist-settings
+        bind:
+          create_host_path: false
+
+  dashboard:
+    user: "${BEETLIST_UID:-1000}:${BEETLIST_GID:-1000}"
+    environment:
+      BEETLIST_PLAYLIST_CONFIG: /playlist-settings/settings.sqlite3
+      BEETLIST_SNAPSHOT_REQUEST_DIR: /playlist-settings/requests
+      BEETLIST_PLAYLIST_DIR: /playlist-exports
+    volumes:
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_SETTINGS_HOST_DIR:-${BEETLIST_STARTER_DIR:-./beetlist-data}/playlist-settings}
+        target: /playlist-settings
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${BEETLIST_PLAYLIST_HOST_DIR:-${BEETLIST_STARTER_DIR:-./beetlist-data}/playlists}
+        target: /playlist-exports
+        read_only: true
+        bind:
+          create_host_path: false

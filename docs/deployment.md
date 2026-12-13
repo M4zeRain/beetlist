@@ -23,6 +23,8 @@ The default [compose.yaml](../compose.yaml) starts the library monitor and authe
 
 If you maintain an exclusion list, place it in the starter's `config/` directory and set `BEETLIST_EXCLUDED_PATHS_FILE=/opt/appdata/music-sync/config/excluded-paths.txt` in `deploy.env`.
 
+To add playlists, edit schedules, and run metadata checks from the dashboard, enable the [playlist settings overlay](#enable-playlist-editing).
+
 ## Full-stack example
 
 [compose.full-example.yaml](../compose.full-example.yaml) runs the monitor, downloader, and dashboard in one Compose project. The downloader uses Gluetun with a custom WireGuard profile. The dashboard shares a dedicated Docker network with your HTTPS reverse proxy, which forwards to `beetlist-dashboard:8766`. [Gluetun custom VPN configuration](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/custom.md)
@@ -110,17 +112,31 @@ The dashboard mounts saved playlist state and transfer samples read-only. When r
 
 ### Enable playlist editing
 
-Create a separate settings directory and use the settings importer to make a SQLite database from your playlist YAML.
+For the library-only Compose stack, add [compose.playlist-settings.yaml](../compose.playlist-settings.yaml) after `compose.yaml`. The overlay gives both services a shared SQLite settings database and request directory. The dashboard can read exported playlists and covers so it detects filename conflicts before adding a playlist.
 
-```bash
-python app/playlist_config.py /path/to/playlists.yaml /path/to/settings/settings.sqlite3
-```
+1. Stop the library-only stack before importing settings. Create `beetlist-data/playlist-settings/requests`. Give the stack UID/GID write access to that directory, its parent, and the dashboard account directory. Both services use `BEETLIST_UID` and `BEETLIST_GID` with this overlay. Set `BEETLIST_PLAYLIST_SETTINGS_HOST_DIR` in `deploy.env` if you keep shared settings elsewhere.
+2. Import your existing `playlists.yaml` using the prepared runtime image. The importer refuses to overwrite an existing database, so run this once. Keep `config/playlists.yaml` mounted as a rollback copy.
 
-Run the command in the BeetList image or with the project requirements installed and `app` on the Python import path. The importer refuses to overwrite an existing database. Keep the YAML as a rollback copy. Mount the settings directory into both services, set `BEETLIST_PLAYLIST_CONFIG` to the database path inside the containers, and give the dashboard write access to the settings directory for SQLite transactions.
+   ```bash
+   docker compose --env-file deploy.env -f compose.yaml -f compose.playlist-settings.yaml \
+     run --rm --no-deps --pull never beetlist python app/playlist_config.py \
+     /opt/appdata/music-sync/config/playlists.yaml /playlist-settings/settings.sqlite3
+   ```
+
+3. Use both Compose files for startup and future updates. For a new dashboard, run the account initialization commands from the [library-only setup](#run-the-library-only-stack) with both files before starting the dashboard.
+
+   ```bash
+   docker compose --env-file deploy.env -f compose.yaml -f compose.playlist-settings.yaml \
+     up -d --no-build --pull never
+   ```
+
+Sign in and use **Playlists → Add playlist** or the edit button on an existing playlist. From then on, the stack reads your playlist settings from the database. Back up `settings.sqlite3` when you back up the BeetList state. To undo the cutover, stop the stack and restart it with only `compose.yaml`, which reads the preserved YAML.
+
+For separately deployed services, run `python app/playlist_config.py /path/to/playlists.yaml /path/to/settings/settings.sqlite3` with the project requirements installed. Mount the settings directory into both services and set `BEETLIST_PLAYLIST_CONFIG` to the database path inside each container. Give the dashboard write access to the SQLite directory.
 
 ### Enable dashboard actions
 
-Mount the same writable request directory into both services. Keep it separate from library, credential, and status mounts. Add equivalent settings to each service’s Compose overrides and set the host path in its deployment environment.
+The library-only playlist settings overlay already connects the request directory. For other Compose setups, mount the same writable request directory into both services. Keep it separate from library, credential, and status mounts. Add equivalent settings to each service’s Compose overrides and set the host path in its deployment environment.
 
 ```yaml
 environment:
