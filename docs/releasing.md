@@ -86,7 +86,9 @@ Keep `release-registry-digests.json` alongside the image inventories. It records
 
 When preparing a release, also select **Save the tested library-only images as an OCI layout artifact** on each architecture run. Download **release-image-layout** from both runs and keep the two `release-image-layout.tar` files in separate architecture directories. Each layout contains the tested `runtime` and `dashboard` images. The workflow copies them by platform manifest digest and checks the archived manifests against the rehearsal before uploading them. ORAS can copy a retained image to a registry from the tar archive. [ORAS copy](https://oras.land/docs/commands/oras_cp/)
 
-With Python 3.11 or later and ORAS 1.4 available, combine the retained archives and their digest reports from the same commit.
+Run [Assemble release images](../.github/workflows/release-image-assembly.yml) with the two **Release build check** run IDs from the same repository and commit. The workflow downloads the retained images, checks the reports against their originating runs, and uploads **verified-release-image-layout** with the combined OCI archive, both reports, and a checksum file. Use a private rehearsal repository while the binaries are under review, since artifacts in a public repository are accessible to signed-in GitHub users.
+
+To assemble the same archive locally, use Python 3.11 or later and ORAS 1.4. Supply the retained archives and their digest reports from the same commit.
 
 ```bash
 python3 scripts/assemble-release-image-layout.py \
