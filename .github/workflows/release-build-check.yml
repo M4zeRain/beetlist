@@ -74,20 +74,22 @@ jobs:
               for tool in chromium ffmpeg flac node tini Xvfb; do command -v "$tool"; done
               exec python /rehearse.py
             '
-      - name: Package the Compose install bundle
+      - name: Download the GitHub source archive
         if: github.event_name == 'workflow_dispatch'
-        run: bash scripts/package-compose.sh HEAD > "$RUNNER_TEMP/beetlist-compose.zip"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/zipball/$GITHUB_SHA" > "$RUNNER_TEMP/beetlist-source.zip"
       - name: Install ORAS for the image export
         if: inputs.library_only_release && inputs.retain_release_images
         uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: 1.4.0
-      - name: Rehearse a registry install from the Compose bundle
+      - name: Rehearse a registry install from the GitHub source archive
         if: github.event_name == 'workflow_dispatch'
         env:
           BEETLIST_REGISTRY_REPORT: ${{ runner.temp }}/release-registry-digests.json
           BEETLIST_IMAGE_LAYOUT_ARCHIVE: ${{ inputs.library_only_release && inputs.retain_release_images && format('{0}/release-image-layout.tar', runner.temp) || '' }}
-        run: bash scripts/check-registry-install.sh "$RUNNER_TEMP/beetlist-compose.zip"
+        run: bash scripts/check-registry-install.sh "$RUNNER_TEMP/beetlist-source.zip"
       - name: Upload the tested image layout
         if: inputs.library_only_release && inputs.retain_release_images
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -101,12 +103,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ runner.temp }}/release-registry-digests.json
-          archive: false
-          if-no-files-found: error
-      - name: Upload the Compose install bundle
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: ${{ runner.temp }}/beetlist-compose.zip
           archive: false
           if-no-files-found: error

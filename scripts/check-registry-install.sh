@@ -2,21 +2,13 @@
 set -euo pipefail
 
 scripts=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-bundle=$1
+archive=${1:-}
 report=${BEETLIST_REGISTRY_REPORT:-}
 layout_archive=${BEETLIST_IMAGE_LAYOUT_ARCHIVE:-}
 downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
 targets=(runtime dashboard)
 if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
-revision=$(git -C "$scripts" rev-parse --verify HEAD)
-python3 - "$bundle" "$revision" <<'PYTHON'
-import sys
-from zipfile import ZipFile
-
-with ZipFile(sys.argv[1]) as archive:
-    if archive.comment != sys.argv[2].encode("ascii"):
-        raise SystemExit("The Compose ZIP was not built from this checkout's commit.")
-PYTHON
+revision=$(git -C "$scripts/.." rev-parse --verify HEAD)
 version=${revision:0:12}
 image_revision() {
   docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1"
@@ -48,9 +40,31 @@ cleanup() {
 }
 trap cleanup EXIT
 
-unzip -q "$bundle" -d "$work"
-unzip -q "$bundle" -d "$work/upgrade"
-cd "$work/beetlist-compose"
+if [[ -z "$archive" ]]; then
+  archive="$work/source.zip"
+  git -C "$scripts/.." archive --format=zip --prefix=beetlist-source/ "$revision" > "$archive"
+fi
+source_directory=$(python3 - "$archive" "$revision" <<'PYTHON'
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    if archive.comment != sys.argv[2].encode("ascii"):
+        raise SystemExit("The source ZIP was not built from this checkout's commit.")
+    names = set(archive.namelist())
+    roots = {name.split("/", 1)[0] for name in names}
+    if len(roots) != 1:
+        raise SystemExit("Expected one source directory in the ZIP.")
+    root = roots.pop()
+    required = ("compose.yaml", "compose.starter.yaml", "examples/playlists.starter.yaml")
+    if any(f"{root}/{name}" not in names for name in required):
+        raise SystemExit("The source ZIP is missing the Compose installation files.")
+    print(root)
+PYTHON
+)
+unzip -q "$archive" -d "$work/fresh"
+unzip -q "$archive" -d "$work/upgrade"
+cd "$work/fresh/$source_directory"
 registry=$(docker run --rm -d --publish 127.0.0.1::5000 \
   registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5)
 address=$(docker port "$registry" 5000/tcp)
@@ -153,7 +167,7 @@ for target in "${targets[@]}"; do
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" |
     grep -Fx "$ref" >/dev/null
 done
-printf 'Compose ZIP and the %s pulled images identify commit %s.\n' "${#targets[@]}" "$revision"
+printf 'Source ZIP and the %s pulled images identify commit %s.\n' "${#targets[@]}" "$revision"
 
 bash "$scripts/check-starter-install.sh" "$PWD" "${pinned_refs[runtime]}"
 legacy_image="beetlist-legacy-beets:rehearsal-$$"
@@ -166,9 +180,9 @@ ENV PATH="/opt/beets-legacy/bin:${PATH}"
 USER beetlist
 DOCKERFILE
 
-bash "$scripts/check-starter-install.sh" "$work/upgrade/beetlist-compose" \
+bash "$scripts/check-starter-install.sh" "$work/upgrade/$source_directory" \
   "${pinned_refs[runtime]}" "$legacy_image"
-legacy_data="$work/upgrade/beetlist-compose/beetlist-data"
+legacy_data="$work/upgrade/$source_directory/beetlist-data"
 TMPDIR="$work" bash "$scripts/check-existing-library.sh" "${pinned_refs[runtime]}" \
   "$legacy_data/beets/library.before-upgrade.db" "$legacy_data/media" \
   "$legacy_data/state/playlists/fixture-playlist.json" "$legacy_data/playlists/Example.m3u8"

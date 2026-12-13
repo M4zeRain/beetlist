@@ -125,5 +125,5 @@ PYTHON
   sha256sum --check fixture-checksums.txt
   printf '%s\n' 'The starter upgraded a beets 2.9.0 library and exported the indexed track.'
 else
-  printf '%s\n' 'The starter indexed synthetic audio and exported a playlist from a directory without source.'
+  printf '%s\n' 'The starter indexed synthetic audio and exported a playlist using the prepared runtime image.'
 fi

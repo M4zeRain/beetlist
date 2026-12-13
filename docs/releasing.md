@@ -164,7 +164,7 @@ The registry check also imports a synthetic track with beets 2.9.0 in a separate
 
 The check starts the pulled runtime and dashboard as the default library-only stack using the fresh starter's fixture state and disables networking for the monitor. It verifies that the monitor publishes its audio inventory, then starts the dashboard behind a disposable NGINX reverse proxy. The client verifies the temporary TLS certificate, sign-in, secure session cookies, the favicon, and playlist counts. The check confirms that the proxy overwrites the forwarded scheme and that signed-out requests cannot read playlist status. [NGINX proxy headers](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
 
-On a Docker host, first run `bash scripts/check-release-images.sh` to build the rehearsal images. Then create the bundle and run `bash scripts/check-registry-install.sh beetlist-compose.zip` from the same checkout. Set `BEETLIST_DOWNLOADER_TARGET=none` for both commands to run the library-only release check. Use a fresh inventory directory for each run. The registry check needs `curl`, `openssl`, `unzip`, and Python 3.
+On a Docker host, first run `bash scripts/check-release-images.sh` to build the rehearsal images. Then run `bash scripts/check-registry-install.sh` from the same checkout. It creates a Git source ZIP from that commit. To test a GitHub source ZIP for the same commit, pass its path as the first argument. Set `BEETLIST_DOWNLOADER_TARGET=none` for both commands to run the library-only release check. Use a fresh inventory directory for each run. The registry check needs `curl`, `openssl`, `unzip`, and Python 3.
 
 Once candidate images are available from the release registry, verify its access permissions and the same pull workflow. Rehearse with the intended HTTPS reverse proxy. Check the downloader through its private socket on the selected network. Use these results to establish the supported platform list.
 
@@ -183,17 +183,9 @@ bash scripts/check-existing-library.sh \
 
 The script makes a consistent SQLite backup in a private temporary directory and runs the starter with a copy of the saved playlist state, read-only media, and networking disabled. It checks database integrity, preserved item IDs, that the exported paths resolve to files, and that the playlist entries and their order match the baseline. The printed directory contains the database copy and exports for review. Remove it when you finish reviewing the result. The registry rehearsal runs the same script against its synthetic legacy library.
 
-### Build the Compose rehearsal bundle
+### Rehearse the GitHub source archive
 
-A successful manual **Release build check** run uploads `beetlist-compose.zip`. It contains the starter, monitor and downloader, and dashboard Compose files, their deployment overlays, the setup guides, and the starter examples. The bundle includes any tracked license and notice files listed by the packaging script. Open `docs/getting-started.md` in the extracted directory to begin.
-
-To package a reviewed Git revision locally, run:
-
-```bash
-bash scripts/package-compose.sh HEAD > beetlist-compose.zip
-```
-
-Use the bundle to rehearse installations from the same source revision as the release images. Users can get the Compose files and examples from GitHub’s automatic source archives. [GitHub release archives](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+A manual **Release build check** downloads GitHub’s source ZIP for the exact commit used to build the images. The registry rehearsal confirms the ZIP and both images identify that commit, then uses the extracted Compose files for the starter, existing-library migration, and dashboard install. Users get those files from GitHub’s automatic release archives. [GitHub release archives](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 
 ## Prepare the public commit history
 
