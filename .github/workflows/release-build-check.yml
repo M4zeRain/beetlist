@@ -2,80 +2,39 @@ name: Release build check
 
 on:
   workflow_dispatch:
-    inputs:
-      transfer_asset:
-        description: Private staging draft asset ID
-        required: true
-        type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  stage-private-images:
+  verify-package-write:
     if: github.repository == 'M4zeRain/beetlist' && github.ref == 'refs/heads/stage-ghcr-abdda2f'
     permissions:
-      contents: read
       packages: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      CANDIDATE_SHA: abdda2f9b12f2f6fefbdb377e64a1b9c8e51d166
-      TRANSFER_SHA256: 757bea99760895719e11ebaa3dd0cd447625959988328d455a8dedbbd8d47ba9
-      RUNTIME_TAG: ghcr.io/m4zerain/beetlist-runtime:candidate-abdda2f
-      DASHBOARD_TAG: ghcr.io/m4zerain/beetlist-dashboard:candidate-abdda2f
+    timeout-minutes: 5
     steps:
-      - name: Check out the audited verifier
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: abdda2f9b12f2f6fefbdb377e64a1b9c8e51d166
-          persist-credentials: false
-      - name: Download the private transfer and check its contents
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TRANSFER_ASSET: ${{ inputs.transfer_asset }}
-        run: |
-          set -euo pipefail
-          [[ "$TRANSFER_ASSET" =~ ^[0-9]+$ ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
-          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
-          cd "$RUNNER_TEMP"
-          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$TRANSFER_ASSET" \
-            -H 'Accept: application/octet-stream' > transfer.zip
-          printf '%s  transfer.zip\n' "$TRANSFER_SHA256" | sha256sum --check
-          unzip -q transfer.zip
       - name: Install ORAS
         uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: 1.4.0
-      - name: Copy both image indexes to private GHCR packages
+      - name: Verify the workflow token can write the existing candidate manifests
         env:
-          GH_TOKEN: ${{ github.token }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for package in beetlist-runtime beetlist-dashboard; do
-            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-              "https://ghcr.io/token?service=ghcr.io&scope=repository:m4zerain/$package:pull")
-            [[ "$status" = 401 || "$status" = 403 ]]
-          done
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          oras cp --from-oci-layout "$RUNNER_TEMP/release-image-layout.tar:runtime" "$RUNTIME_TAG"
-          oras cp --from-oci-layout "$RUNNER_TEMP/release-image-layout.tar:dashboard" "$DASHBOARD_TAG"
-      - name: Verify the private registry tags
-        run: |
-          set -euo pipefail
-          python3 scripts/verify-release-registry.py --runtime "$RUNTIME_TAG" --dashboard "$DASHBOARD_TAG" \
-            "$RUNNER_TEMP"/{amd64,arm64}/release-registry-digests.json \
-            > "$RUNNER_TEMP/registry-verification.json"
-          python3 -m json.tool "$RUNNER_TEMP/registry-verification.json"
-          for package in beetlist-runtime beetlist-dashboard; do
-            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-              "https://ghcr.io/token?service=ghcr.io&scope=repository:m4zerain/$package:pull")
-            [[ "$status" = 401 || "$status" = 403 ]]
-          done
-      - name: Upload the verification report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: private-registry-verification
-          path: ${{ runner.temp }}/registry-verification.json
-          if-no-files-found: error
+          umask 077
+          registry_config="$RUNNER_TEMP/registry-auth.json"
+          printf '%s' "$GHCR_TOKEN" | oras login --registry-config "$registry_config" \
+            --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          verify_write() {
+            local image=$1 expected=$2 reference manifest
+            reference="ghcr.io/m4zerain/beetlist-$image:candidate-abdda2f"
+            manifest="$RUNNER_TEMP/$image.json"
+            oras manifest fetch --output "$manifest" "$reference"
+            printf '%s  %s\n' "$expected" "$manifest" | sha256sum --check
+            oras manifest push --registry-config "$registry_config" "$reference" "$manifest"
+            oras manifest fetch --output "$manifest" "$reference"
+            printf '%s  %s\n' "$expected" "$manifest" | sha256sum --check
+          }
+          verify_write runtime 1e54fa53117b08fa6916c62d0d76d6ac54f6aa3a06253f10aa58a81cc3e1ee0e
+          verify_write dashboard db5a6d238d32f8bb623deb64c9dce47747d3d850295470f07a5360d5a05c4148
