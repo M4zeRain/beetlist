@@ -39,6 +39,40 @@ trap cleanup EXIT
 
 network=$(docker network create --internal "$project")
 
+# Exercise the full example's settings mounts with the image's default UID.
+# One-off commands leave the VPN and downloader stopped.
+(
+  unset BEETLIST_UID BEETLIST_GID
+  export BEETLIST_BEETS_HOST_DIR=./beetlist-data/beets BEETLIST_MEDIA_HOST_DIR=./beetlist-data/media
+  export BEETLIST_PLAYLIST_HOST_DIR=./beetlist-data/playlists BEETLIST_MORNYE_BUNDLE_DIR=./bundles
+  export BEETLIST_WIREGUARD_HOST_FILE=./unused-wireguard.conf
+  export BEETLIST_PLAYLIST_SETTINGS_HOST_DIR=./full-stack-settings
+  mkdir -m 0777 full-stack-settings full-stack-settings/requests
+
+  full=(docker compose --env-file /dev/null -p "$project" -f compose.full-example.yaml
+        -f compose.playlist-settings.yaml -f compose.offline.yaml)
+  "${full[@]}" run --rm --no-deps --pull never -T beetlist python app/playlist_config.py \
+    --empty /playlist-settings/settings.sqlite3
+  "${full[@]}" run --rm --no-deps --pull never -T dashboard python - <<'PYTHON'
+from playlist_config import CONFIG_FILE, register_playlist, save_playlist_settings
+from runtime_paths import PLAYLIST_DIR
+from snapshot_requests import audio_request_file, request_snapshot
+
+playlist = register_playlist(CONFIG_FILE, {"source": "ABCDEFGHIJKLMNOPQRSTUV"}, PLAYLIST_DIR)
+assert save_playlist_settings(CONFIG_FILE, playlist, {"library_only": False})
+request_snapshot(audio_request_file("download", playlist))
+PYTHON
+  "${full[@]}" run --rm --no-deps --pull never -T beetlist python - <<'PYTHON'
+from playlist_config import CONFIG_FILE, load_playlists
+from snapshot_requests import audio_request_file
+
+[playlist] = load_playlists(CONFIG_FILE)
+assert not playlist["library_only"]
+assert audio_request_file("download", playlist["playlist_id"]).is_file()
+print("The full-stack dashboard shares playlist settings and download requests with the monitor.")
+PYTHON
+)
+
 mkdir -p -m 0700 beetlist-data/playlist-settings/requests
 "${stack[@]}" run --rm --no-deps --pull never -T beetlist python app/playlist_config.py \
   /opt/appdata/music-sync/config/playlists.yaml /playlist-settings/migrated.sqlite3
