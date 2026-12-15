@@ -297,12 +297,12 @@ def clean_applied_replacement(request: Path, job: dict) -> None:
         clear_completed_history("replacement", {track_id})
 
 
-def apply_queued_replacement(config: Path = CONFIG_FILE) -> None:
+def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
     from replacement_apply import ReplacementIndexError, apply_candidate
 
     queue = replacement_queue()
     if queue is None:
-        return
+        return False
     for request in sorted(queue.glob("replacement-*.json")):
         if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
             continue
@@ -376,7 +376,8 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> None:
                 _write_json(request, job)
                 if job["status"] == "applied":
                     clean_applied_replacement(request, job)
-            return
+            return job["status"] == "applied"
+    return False
 
 
 def trim_replacement_history(limit: int) -> None:

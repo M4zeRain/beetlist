@@ -551,6 +551,9 @@ class PlaylistReconciliationTests(unittest.TestCase):
         def import_candidate(files):
             [candidate] = files
             self.assertEqual(candidate.read_bytes(), SILENCE_OPUS)
+            applying = self.state.load_active_audio()
+            self.assertEqual(applying["kind"], "applying_import")
+            self.assertEqual([track["track_id"] for track in applying["batch"]], [track_id])
             self.library["items"].append(self.library_track)
             self.library["by_spotify_track_id"][track_id] = [self.library_track]
 
@@ -567,8 +570,26 @@ class PlaylistReconciliationTests(unittest.TestCase):
             self.download.assert_called_once()
             self.assertTrue(reviews.queue_decision(config, track_id, "approve"))
             [approval] = reviews.pending_approvals(config)["playlist-id"]
-            self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config,
-                                    download_ids={approval})
+            self.assertEqual(approval, track_id)
+            jobs = importlib.import_module("audio_jobs")
+
+            applying_during_lyrics = []
+
+            def finish_lyrics(*_args, **_kwargs):
+                active = self.state.load_active_audio()
+                applying_during_lyrics.append(active["kind"] if active else None)
+                return {}
+
+            with (
+                patch.object(jobs, "publish_track_files") as files,
+                patch.object(jobs, "publish_audio_quality") as quality,
+                patch.object(self.sync, "process_lyrics_for_tracks", side_effect=finish_lyrics),
+            ):
+                jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            files.assert_called_once_with(config)
+            quality.assert_called_once_with()
+            self.assertEqual(applying_during_lyrics, [None, "applying_import"])
+            self.assertIsNone(self.state.load_active_audio())
             self.assertIsNone(reviews.review_candidate(track_id))
         self.import_downloads.assert_called_once()
         self.download.assert_called_once()
@@ -576,6 +597,9 @@ class PlaylistReconciliationTests(unittest.TestCase):
         history = importlib.import_module("download_history")
         completed, = history.successful_audio_response()[1]["entries"]
         self.assertEqual(completed["providers"], ["ytptube:bandcamp"])
+        self.assertTrue(completed["reviewed"])
+        queue = importlib.import_module("audio_queue")
+        self.assertEqual(queue.audio_queue_response(config)[1]["applied"], [completed])
 
     def test_bad_approved_fallback_does_not_block_another_approval(self):
         reviews = importlib.import_module("fallback_reviews")
@@ -609,6 +633,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
             self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config)
 
             self.assertIn("retry_at", reviews.decision_for(bad))
+            self.assertEqual(reviews.decision_for(bad)["apply_error"], "validation")
             self.assertIsNotNone(reviews.review_candidate(bad))
             self.assertIsNone(reviews.review_candidate(good))
         self.download.assert_not_called()

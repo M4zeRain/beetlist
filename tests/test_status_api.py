@@ -68,6 +68,12 @@ class StatusApiTests(unittest.TestCase):
                 self.assertEqual(response["active"]["title"], "Missing song")
                 self.assertEqual(response["tracks"][0]["status"], "queued")
             self.assertIsNone(queue.audio_queue_response(self.config)[1]["active"])
+            request.write_text(json.dumps({"track_id": wrong["spotify_track_id"], "status": "approved",
+                                           "apply_retry_at": retry, "apply_error": "index_missing"}))
+            replacement = queue.audio_queue_response(self.config)[1]["tracks"][-1]
+            self.assertEqual(replacement["status"], "apply_wait")
+            self.assertEqual(replacement["apply_error"], "index_missing")
+            self.assertEqual(replacement["retry_playlist_id"], PLAYLIST_ID)
 
     def test_audio_queue_reads_approval_retry_from_a_legacy_upgrade_report(self):
         queue = importlib.import_module("audio_queue")
@@ -83,6 +89,7 @@ class StatusApiTests(unittest.TestCase):
             self.assertEqual(code, 200)
             [track] = result["tracks"]
             self.assertEqual((track["status"], track["retry_at"], track["playlists"]), ("apply_wait", retry, ["Fixture"]))
+            self.assertEqual(track["apply_error"], "unknown")
             self.assertNotIn("original_path", track)
             self.state._write_json(approval, {"track_id": track_id})
             [track] = queue.audio_queue_response(self.config)[1]["tracks"]

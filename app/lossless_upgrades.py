@@ -251,7 +251,14 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 request.unlink(missing_ok=True)
                 LOG.info("Applied reviewed FLAC upgrade for %s", track_id)
                 return True
-            except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error):
+            except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error) as error:
+                approved["apply_error"] = (
+                    "permission" if isinstance(error, PermissionError)
+                    else "missing_file" if isinstance(error, FileNotFoundError)
+                    else "library_db" if isinstance(error, sqlite3.Error)
+                    else "validation" if isinstance(error, (ValueError, MutagenError))
+                    else "unknown"
+                )
                 approved["apply_retry_at"] = (now_utc() + timedelta(minutes=5)).isoformat()
                 _write_json(request, approved)
                 LOG.exception("Could not apply the reviewed FLAC upgrade for %s", track_id)

@@ -101,7 +101,7 @@ def trim_success_history(limit: int) -> None:
 
 
 def success_entry(kind: str, event_id: str, track: dict, completed_at: str, providers=(),
-                  *, playlist_ids: list[str] | None = None) -> dict:
+                  *, playlist_ids: list[str] | None = None, reviewed: bool = False) -> dict:
     return {
         "id": event_id,
         "kind": kind,
@@ -109,6 +109,7 @@ def success_entry(kind: str, event_id: str, track: dict, completed_at: str, prov
         "artists": track.get("artists") or [],
         "completed_at": completed_at,
         **({"playlist_ids": playlist_ids} if playlist_ids is not None else {}),
+        **({"reviewed": True} if reviewed else {}),
         "providers": [row["provider"] for row in validated_outcomes(list(providers)) if row["outcome"] == "downloaded"],
     }
 

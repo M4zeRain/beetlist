@@ -15,18 +15,19 @@ from playlist_config import (
 from snapshot_requests import audio_request_file, request_snapshot
 from state_store import ReconciliationBusy, load_playlist_state, reconciliation_lock
 from sync_playlist import sync_playlist
+from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, stage_queued_replacement
 
 
 LOG = logging.getLogger(__name__)
 
 
-def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None) -> None:
+def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None) -> bool:
     playlist_id = configured_playlist_id(playlist)
     if playlist_library_only(playlist):
         if manual:
             LOG.info("Skipping downloads for library-only playlist %s", playlist["name"])
-        return
+        return False
     state = load_playlist_state(playlist_id)
     if not state or not any(
         (download_ids is None or track.get("spotify_track_id") in download_ids)
@@ -36,15 +37,18 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
     ):
         if manual:
             LOG.info("No missing downloads due for %s", playlist["name"])
-        return
+        return False
     LOG.info("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
     sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
                   **({"download_ids": download_ids} if download_ids is not None else {}))
+    updated = load_playlist_state(playlist_id) or state
+    return len(updated.get("missing", state["missing"])) < len(state["missing"])
 
 
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
+    changed_library = False
     try:
-        apply_queued_replacement(config)
+        changed_library = apply_queued_replacement(config)
     except ReconciliationBusy:
         LOG.info("Reviewed replacement deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
@@ -92,9 +96,10 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                             download_ids = priority | {
                                 track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures)
                             }
-                        download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
+                        downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
                     else:
-                        download_missing(playlist, manual=queued, config_file=config)
+                        downloaded = download_missing(playlist, manual=queued, config_file=config)
+                    changed_library = downloaded or changed_library
                 else:
                     requested_upgrade = True
                     LOG.info("Checking lossless upgrades for %s from its saved snapshot", playlist["name"])
@@ -129,11 +134,15 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except Exception:
             LOG.exception("Could not check for an automatic lossless upgrade")
 
-    if applied_upgrade:
+    if applied_upgrade or changed_library:
+        try:
+            publish_track_files(config)
+        except (OSError, KeyError, TypeError, ValueError):
+            LOG.exception("Could not refresh track file details after audio work")
         try:
             publish_audio_quality()
         except (OSError, sqlite3.Error):
-            LOG.exception("Could not refresh the lossy inventory after an upgrade")
+            LOG.exception("Could not refresh the lossy inventory after audio work")
 
     if automatic or requested_upgrade or applied_upgrade:
         try:

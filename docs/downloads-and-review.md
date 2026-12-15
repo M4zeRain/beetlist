@@ -69,4 +69,6 @@ The transfer display shows the current phase and includes measured transfer data
 | **Download attempt history** | Attempt times and reported provider outcomes. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Finished work clears its associated attempt history. |
 | **Successful downloads** | Confirmed imports and applied replacements or upgrades. The separate limit defaults to 100. |
 
+After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. If an incorrect-track replacement fails to apply, **Retry incorrect tracks** queues eligible retries for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
+
 The bell beside **Help** opens the list of tracks waiting for review. Archive retention is independent of request and attempt history.

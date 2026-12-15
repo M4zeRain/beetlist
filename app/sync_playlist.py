@@ -1,6 +1,7 @@
 import subprocess
 import sys
 from collections import defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import quote
 
@@ -231,7 +232,7 @@ def sync_playlist(
     else:
         operation = "playlist_sync"
 
-    with reconciliation_lock():
+    with reconciliation_lock(), ExitStack() as audio_activity:
         status = start_run_status(
             playlist_id, dry_run=dry_run, library_only=library_only, operation=operation,
         )
@@ -250,6 +251,7 @@ def sync_playlist(
                 config_file=config_file or CONFIG_FILE,
                 bypass_retry=bypass_retry,
                 download_ids=download_ids,
+                audio_activity=audio_activity,
             )
         except KeyboardInterrupt:
             finish_run_status(status, "interrupted")
@@ -301,6 +303,7 @@ def _reconcile_playlist(
     config_file: Path,
     bypass_retry: bool,
     download_ids: set[str] | None,
+    audio_activity: ExitStack,
 ) -> tuple[int, int]:
     source_url = "https://open.spotify.com/playlist/" + quote(playlist_id, safe="")
     old_state = load_playlist_state(playlist_id)
@@ -474,7 +477,7 @@ def _reconcile_playlist(
                 staged = review_record(track_id)
                 ready_for_import.append(approved_import(track_id))
             except (OSError, ValueError) as error:
-                defer_approval(track_id)
+                defer_approval(track_id, "validation")
                 print(f"  APPROVED FALLBACK DEFERRED: {track['title']}: {error}")
                 continue
             prepared_reviews.add(track_id)
@@ -545,11 +548,14 @@ def _reconcile_playlist(
 
     if ready_for_import:
         set_run_download(run_status, {"phase": "importing", "count": len(ready_for_import)})
+        reviewed_batch = [track for track, _ in imported_attempts.values() if track["spotify_track_id"] in prepared_reviews]
+        if reviewed_batch:
+            audio_activity.enter_context(state_store.active_audio("applying_import", reviewed_batch[0], batch=reviewed_batch))
         try:
             import_downloads(ready_for_import)
         except Exception:
             for track_id in prepared_reviews:
-                defer_approval(track_id)
+                defer_approval(track_id, "library_import")
             raise
         print("Rebuilding beets library index after import...")
         library_index = build_library_index()
@@ -627,7 +633,7 @@ def _reconcile_playlist(
     imported_playlists = success_playlists(config_file, imported_attempts.keys() & resolved_ids)
     record_audio_successes([
         success_entry("missing", f"missing:{track_id}:{attempt['finished_at']}", track, completed_at, attempt["providers"],
-                      playlist_ids=imported_playlists[track_id] or [playlist_id])
+                      playlist_ids=imported_playlists[track_id] or [playlist_id], reviewed=track_id in prepared_reviews)
         for track_id, (track, attempt) in imported_attempts.items() if track_id in imported_playlists
     ], config_file)
     recovered_reviews = {track_id for track_id in (download_ids or set()) & resolved_ids
@@ -636,7 +642,7 @@ def _reconcile_playlist(
         if track_id in resolved_ids:
             remove_review(track_id)
         else:
-            defer_approval(track_id)
+            defer_approval(track_id, "unmatched")
     clear_resolved_missing_history(resolved)
 
     return len(resolved), len(missing)

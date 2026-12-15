@@ -45,12 +45,16 @@ def load_active_audio() -> dict | None:
 
 
 @contextmanager
-def active_audio(kind: str, track: dict):
+def active_audio(kind: str, track: dict, *, batch: list[dict] | None = None):
     path = STATE_DIR / ".active-audio.json"
     try:
         try:
-            _write_json(path, {"kind": kind, "track_id": track.get("spotify_track_id"), "title": track.get("title"),
-                               "artists": track.get("artists") or [], "started_at": _timestamp()})
+            data = {"kind": kind, "track_id": track.get("spotify_track_id"), "title": track.get("title"),
+                    "artists": track.get("artists") or [], "started_at": _timestamp()}
+            if batch:
+                data["batch"] = [{"track_id": item.get("spotify_track_id"), "title": item.get("title"),
+                                  "artists": item.get("artists") or []} for item in batch]
+            _write_json(path, data)
         except OSError:
             pass
         yield

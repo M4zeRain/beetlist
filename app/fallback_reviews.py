@@ -111,11 +111,12 @@ def approved_for_import(track_id: str) -> bool:
     return not retry_at or now_utc() >= datetime.fromisoformat(retry_at)
 
 
-def defer_approval(track_id: str) -> None:
+def defer_approval(track_id: str, reason: str) -> None:
     request = review_request(track_id)
     decision = decision_for(track_id)
     if request is not None and decision.get("decision") == "approve":
-        state_store._write_json(request, {**decision, "retry_at": (now_utc() + timedelta(minutes=5)).isoformat()})
+        state_store._write_json(request, {**decision, "apply_error": reason,
+                                         "retry_at": (now_utc() + timedelta(minutes=5)).isoformat()})
 
 
 def list_reviews(config_file: Path) -> list[dict]:

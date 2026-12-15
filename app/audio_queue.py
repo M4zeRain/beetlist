@@ -6,12 +6,19 @@ from datetime import datetime
 from pathlib import Path
 
 import state_store
+from download_history import successful_audio_response
 from failure_backoff import now_utc
-from fallback_reviews import TRACK_ID, decision_for, review_candidate
+from fallback_reviews import TRACK_ID, decision_for, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from snapshot_requests import audio_request_file
 from track_replacements import library_copy_id, replacement_queue
 from upgrade_review import upgrade_approval_path
+
+
+def apply_failure(error: object) -> dict:
+    codes = {"permission", "library_db", "index_missing", "index_ambiguous", "indexed_destination",
+             "missing_file", "validation", "library_import", "unmatched"}
+    return {"apply_error": error if isinstance(error, str) and error in codes else "unknown"}
 
 
 def pending_retry(value: object, now: datetime) -> str | None:
@@ -61,12 +68,17 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     continue
                 seen.add(track_id)
                 retry = pending_retry(saved.get("failures", {}).get(track_id, {}).get("next_retry_after"), now)
+                approval_state = {}
                 candidate = TRACK_ID.fullmatch(track_id) and review_candidate(track_id) is not None
                 if candidate:
                     decision = decision_for(track_id)
-                    if decision.get("decision") == "approve":
+                    if decision.get("decision") == "approve" and decision.get("sha256") == review_record(track_id).get("sha256"):
                         retry = pending_retry(decision.get("retry_at"), now)
-                        status = "requires_sync" if not synced else "apply_wait" if retry else "approved"
+                        status = "apply_wait" if retry else "approved"
+                        if not synced:
+                            approval_state["waits_for_sync"] = True
+                        if decision.get("retry_at"):
+                            approval_state.update(apply_failure(decision.get("apply_error")))
                     else:
                         status = "staged"
                 elif not enabled:
@@ -77,8 +89,9 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "queued"
                 else:
                     status = "retry_wait" if retry else "next_pass"
-                tracks.append(describe_work(track, "missing", {identifier: name}, status,
-                                            retry if status in ("retry_wait", "apply_wait") else None))
+                tracks.append({**describe_work(track, "missing", {identifier: name}, status,
+                                               retry if status in ("retry_wait", "apply_wait") else None),
+                               **approval_state})
             for track in saved.get("resolved", []):
                 path = track.get("path")
                 if isinstance(path, str) and path and track.get("spotify_track_id"):
@@ -99,21 +112,29 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 if status not in {"queued", "staged", "approved", "failed", "stale"}:
                     continue
                 retry = pending_retry(job.get("apply_retry_at"), now) if status == "approved" else None
-                if (status == "queued" or (status == "approved" and not job.get("apply_retry_at"))) and not any(
-                    synced for _, _, _, synced in matches
-                ):
+                synced_playlists = [identifier for _, identifier, _, synced in matches if synced]
+                approval_state = {}
+                if status == "approved":
+                    if not synced_playlists and not job.get("apply_retry_at"):
+                        approval_state["waits_for_sync"] = True
+                    if job.get("apply_retry_at"):
+                        approval_state.update(apply_failure(job.get("apply_error")))
+                        if synced_playlists:
+                            approval_state["retry_playlist_id"] = synced_playlists[0]
+                if status == "queued" and not synced_playlists:
                     status = "requires_sync"
                 elif retry:
                     status = "apply_wait"
                 elif status == "stale":
                     status = "failed"
                 playlists = {identifier: name for _, identifier, name, _ in matches}
-                tracks.append(describe_work(matches[0][0], "replacement", playlists, status, retry))
+                tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
         for row in report.get("tracks", []):
             retry = pending_retry(row.get("retry_at"), now)
             status = row["status"]
+            approval_state = {}
             if status == "retry_wait" and not retry:
                 status = "next_pass"
             elif status == "staged" and isinstance(row.get("track_id"), str):
@@ -123,8 +144,13 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     if approval.get("track_id") == row["track_id"]:
                         retry = pending_retry(approval.get("apply_retry_at"), now)
                         status = "apply_wait" if retry else "approved"
-            tracks.append({**row, "status": status, "retry_at": retry})
+                        if approval.get("apply_retry_at"):
+                            approval_state.update(apply_failure(approval.get("apply_error")))
+            tracks.append({**row, "status": status, "retry_at": retry, **approval_state})
         active = state_store.load_active_audio()
-        return 200, {"tracks": tracks, "active": active, "upgrades_checked_at": report.get("generated_at")}
+        code, history = successful_audio_response(config)
+        applied = None if code != 200 else [entry for entry in history["entries"]
+                                            if entry["kind"] in ("replacement", "upgrade") or entry.get("reviewed")][:10]
+        return 200, {"tracks": tracks, "active": active, "applied": applied, "upgrades_checked_at": report.get("generated_at")}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return 503, {"error": "Queued audio work is unavailable."}
