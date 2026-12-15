@@ -155,17 +155,42 @@ class StatusApiTests(unittest.TestCase):
         with patch.object(track_files, "MEDIA_DIR", root):
             track_files.publish_track_files(self.config)
         first, second = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
-        self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["lrc", "txt"]}])
+        self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["lrc", "txt"], "library_path": flac.name}])
         self.assertEqual(second["files"], [])
         [merged] = self.api.tracks_response(self.config, query="shared")[1]["tracks"]
-        self.assertEqual(merged["files"], [*first["files"], {"format": "MP3", "lyrics": []}])
+        self.assertEqual(merged["files"], [*first["files"], {"format": "MP3", "lyrics": [], "library_path": "Other copy.mp3"}])
         self.assertNotIn(str(root), json.dumps(merged))
 
         lrc.unlink()
         with patch.object(track_files, "MEDIA_DIR", root):
             track_files.publish_track_files(self.config)
         first, _ = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
-        self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["txt"]}])
+        self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["txt"], "library_path": flac.name}])
+
+    def test_track_paths_keep_distinct_copies_and_skip_outside_files(self):
+        track_files = importlib.import_module("track_files")
+        root = self.config.parent / "media"
+        outside = self.config.parent / "Outside.flac"
+        outside.touch()
+        for directory in (root / "Disc 1", root / "Disc 2"):
+            directory.mkdir(parents=True)
+            (directory / "Song.flac").touch()
+        (root / "Link.flac").symlink_to(outside)
+        song = {"spotify_track_id": "shared", "title": "Shared song"}
+        self.state.save_playlist_state(PLAYLIST_ID, {"tracks": [song], "resolved": [
+            {**song, "path": path} for path in ("Disc 1/Song.flac", "Disc 2/Song.flac", "Link.flac", str(outside))
+        ]})
+        with patch.object(track_files, "MEDIA_DIR", root):
+            track_files.publish_track_files(self.config)
+        [result] = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual([file["library_path"] for file in result["files"]], ["Disc 1/Song.flac", "Disc 2/Song.flac"])
+
+        report = self.state.load_track_file_report()
+        report["Disc 1/Song.flac"]["library_path"] = str(outside)
+        report["Disc 2/Song.flac"]["library_path"] = "../Outside.flac"
+        self.state.save_track_file_report(report)
+        [result] = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual(result["files"], [{"format": "FLAC", "lyrics": []}])
 
     def test_incorrect_reports_follow_the_current_track_and_copy(self):
         from track_replacements import library_copy_id

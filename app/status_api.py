@@ -518,6 +518,11 @@ def saved_track_rows(state: dict, reports: dict[str, set[str]], file_report: dic
                     lyrics = details.get("lyrics")
                     if isinstance(lyrics, list):
                         file = {"format": details["format"], "lyrics": [ext for ext in ("lrc", "txt") if ext in lyrics]}
+                        library_path = details.get("library_path")
+                        if isinstance(library_path, str) and library_path and "\0" not in library_path:
+                            relative = Path(library_path)
+                            if relative.parts and not relative.is_absolute() and ".." not in relative.parts:
+                                file["library_path"] = relative.as_posix()
                         copies = files.setdefault(track_identity(track), [])
                         if file not in copies:
                             copies.append(file)

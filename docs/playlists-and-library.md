@@ -44,6 +44,8 @@ You can supply a JPEG beside the M3U8, or add `<source-playlist-id>.jpg` in `pla
 
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. **Browse tracks** and **Search tracks** show the file format and any sidecars found beside that copy.
 
+Use **Copy file path** in either track view to copy the path relative to the music library’s root. Expand **File paths** when there are multiple copies. Paths become available when the monitor next refreshes the track file report.
+
 ## Orphans and retention
 
 When reconciliation confirms that the last watched reference to a file was removed, the orphan grace period begins. Disabling a playlist, importing unrelated audio, or losing a match alone leaves a file in place. The default grace period is 14 days.

@@ -379,6 +379,11 @@
     }
     .track-row-actions { display: grid; align-content: start; justify-items: end; gap: .25rem; text-align: end; }
     .track-row-actions .view-tracks { justify-self: end; text-align: end; }
+    .track-file-paths { margin-block-start: .35rem; }
+    .track-file-paths summary { cursor: pointer; }
+    .track-file-paths li { margin-block: .35rem; overflow-wrap: anywhere; }
+    .track-file-paths button { margin-inline-start: .4rem; }
+    .track-path-fallback { display: block; inline-size: 100%; margin-block-start: .3rem; }
     @media (max-width: 34rem) {
       .track-row { grid-template-columns: minmax(0, 1fr) minmax(0, 7rem); }
     }
@@ -724,6 +729,7 @@
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
           <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
+          <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View incorrect tracks</strong> to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
           <p>For a resolved track that contains the wrong audio, select <strong>Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording on YouTube, YouTube Music, SoundCloud, or Bandcamp, paste its link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it if the lossless providers fail. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Reopen the report and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
@@ -782,6 +788,7 @@
         <button type="submit">Search</button>
       </form>
       <p class="muted" id="tracks-summary" role="status" hidden></p>
+      <p class="muted" id="track-copy-status" role="status"></p>
       <p class="muted" id="incorrect-retention-note" hidden></p>
       <div class="scrolling-tracks" id="track-results-scroll" hidden>
         <ul class="missing-tracks" id="track-results" aria-label="Saved track results" tabindex="0" hidden></ul>
@@ -1995,6 +2002,7 @@
       trackPagination.hidden = true;
       trackResults.hidden = true;
       trackResults.replaceChildren();
+      document.querySelector("#track-copy-status").textContent = "";
       if (incorrectArchiveReport) updateIncorrectArchives();
       else trackResultsScroll.hidden = true;
       tracksSummary.hidden = false;
@@ -2030,7 +2038,11 @@
           const title = track.position ? `${number.format(track.position)}. ${track.title}` : track.title;
           const titleLine = element("div", undefined, "track-title-line");
           titleLine.append(element("strong", title));
+          const formats = new Set();
           for (const file of track.files ?? []) {
+            const key = JSON.stringify([file.format, file.lyrics]);
+            if (formats.has(key)) continue;
+            formats.add(key);
             const info = element("span", `${file.format} · Lyrics: `, "muted");
             if (!file.lyrics.length) info.append("No sidecar");
             for (const [index, format] of file.lyrics.entries()) {
@@ -2052,6 +2064,19 @@
             details.append(element("p", "Reported in: " + reportedNames.join(", "), "muted"));
           }
           actions.append(element("span", trackOutcome[track.status], incorrect ? "track-incorrect" : "muted"));
+          const paths = [...new Set((track.files ?? []).map(file => file.library_path).filter(Boolean))];
+          if (paths.length === 1) actions.append(copyTrackPathButton(paths[0], details, track.title));
+          if (paths.length > 1) {
+            const copies = element("details", undefined, "track-file-paths");
+            const list = element("ul");
+            for (const path of paths) {
+              const copy = element("li");
+              copy.append(element("code", path), copyTrackPathButton(path, copy, path));
+              list.append(copy);
+            }
+            copies.append(element("summary", "File paths"), list);
+            details.append(copies);
+          }
           if (actionsEnabled && tracksPlaylist?.enabled !== false && /^[A-Za-z0-9]{22}$/.test(track.track_id ?? "") &&
               (incorrect || track.status === "resolved" || track.status === "mixed")) {
             const action = incorrect ? "View report" : "Report incorrect track";
@@ -2077,6 +2102,37 @@
       } catch {
         if (!signal.aborted && tracksDialog.open) tracksSummary.textContent = "Could not load saved tracks. Try again.";
       }
+    }
+
+    function copyTrackPathButton(path, fallbackContainer, name) {
+      const button = element("button", "Copy file path", "view-tracks");
+      button.type = "button";
+      button.setAttribute("aria-label", `Copy file path for ${name}`);
+      let fallback;
+      button.addEventListener("click", async () => {
+        const status = document.querySelector("#track-copy-status");
+        try {
+          await navigator.clipboard.writeText(path);
+          if (!button.isConnected) return;
+          fallback?.remove();
+          fallback = null;
+          status.textContent = "File path copied.";
+        } catch {
+          if (!button.isConnected || !tracksDialog.open) return;
+          if (!fallback) {
+            fallback = element("textarea", undefined, "track-path-fallback");
+            fallback.readOnly = true;
+            fallback.rows = 2;
+            fallback.value = path;
+            fallback.setAttribute("aria-label", "File path relative to the music library");
+            fallbackContainer.append(fallback);
+          }
+          fallback.focus();
+          fallback.select();
+          status.textContent = "Copy the selected file path manually.";
+        }
+      });
+      return button;
     }
 
     replacementDialog.addEventListener("close", () => {
