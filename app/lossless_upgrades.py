@@ -265,7 +265,8 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     with reconciliation_lock():
         lossy_paths = indexed_lossy_paths()
         for playlist in load_enabled_playlists(config):
-            saved = load_playlist_state(configured_playlist_id(playlist)) or {}
+            identifier = configured_playlist_id(playlist)
+            saved = load_playlist_state(identifier) or {}
             name = saved.get("name") or playlist["name"]
             for track in saved.get("resolved", []):
                 track_id, path = track.get("spotify_track_id"), track.get("path")
@@ -275,6 +276,8 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                     continue
                 key = (track_id, path)
                 if key in rows:
+                    if not any(ref["id"] == identifier for ref in rows[key]["playlist_refs"]):
+                        rows[key]["playlist_refs"].append({"id": identifier, "name": name})
                     if name not in rows[key]["playlists"]:
                         rows[key]["playlists"].append(name)
                     continue
@@ -294,7 +297,8 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                     else "manual_only" if not automatic_enabled
                     else "retry_wait" if retry_at else "next_pass"
                 )
-                rows[key] = describe_work(track, "upgrade", [name], status, retry_at if status == "retry_wait" else None)
+                rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
+                                          retry_at if status == "retry_wait" else None)
         _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
                                                                         "tracks": list(rows.values())})
 

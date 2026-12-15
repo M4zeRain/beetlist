@@ -65,7 +65,7 @@ The transfer display shows the current phase and includes measured transfer data
 
 | View | What it shows |
 | --- | --- |
-| **Queued track actions** | Pending work, retry times, current transfer, and candidates available for review. |
+| **Queued track actions** | Current work, queued tracks, and review candidates grouped by action and playlist. Sort each playlist by next eligible attempt or track title. Cooldown rows show when they become eligible again. |
 | **Download attempt history** | Attempt times and reported provider outcomes. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Finished work clears its associated attempt history. |
 | **Successful downloads** | Confirmed imports and applied replacements or upgrades. The separate limit defaults to 100. |
 

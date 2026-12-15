@@ -11,6 +11,7 @@ from fallback_reviews import TRACK_ID, decision_for, review_candidate
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from snapshot_requests import audio_request_file
 from track_replacements import library_copy_id, replacement_queue
+from upgrade_review import upgrade_approval_path
 
 
 def pending_retry(value: object, now: datetime) -> str | None:
@@ -23,13 +24,16 @@ def pending_retry(value: object, now: datetime) -> str | None:
     return None
 
 
-def describe_work(track: dict, kind: str, playlists: list[str], status: str, retry_at: str | None = None) -> dict:
+def describe_work(
+    track: dict, kind: str, playlists: dict[str, str], status: str, retry_at: str | None = None,
+) -> dict:
     return {
         "track_id": track.get("spotify_track_id"),
         "title": track.get("title"),
         "artists": track.get("artists") or [],
         "kind": kind,
-        "playlists": playlists,
+        "playlists": list(dict.fromkeys(playlists.values())),
+        "playlist_refs": [{"id": identifier, "name": name} for identifier, name in playlists.items()],
         "status": status,
         "retry_at": retry_at,
     }
@@ -73,11 +77,12 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "queued"
                 else:
                     status = "retry_wait" if retry else "next_pass"
-                tracks.append(describe_work(track, "missing", [name], status, retry if status in ("retry_wait", "apply_wait") else None))
+                tracks.append(describe_work(track, "missing", {identifier: name}, status,
+                                            retry if status in ("retry_wait", "apply_wait") else None))
             for track in saved.get("resolved", []):
                 path = track.get("path")
                 if isinstance(path, str) and path and track.get("spotify_track_id"):
-                    copies[(track["spotify_track_id"], library_copy_id(Path(path)))].append((track, name, synced))
+                    copies[(track["spotify_track_id"], library_copy_id(Path(path)))].append((track, identifier, name, synced))
 
         queue = replacement_queue()
         if queue is not None:
@@ -95,21 +100,30 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     continue
                 retry = pending_retry(job.get("apply_retry_at"), now) if status == "approved" else None
                 if (status == "queued" or (status == "approved" and not job.get("apply_retry_at"))) and not any(
-                    synced for _, _, synced in matches
+                    synced for _, _, _, synced in matches
                 ):
                     status = "requires_sync"
                 elif retry:
                     status = "apply_wait"
                 elif status == "stale":
                     status = "failed"
-                names = list(dict.fromkeys(name for _, name, _ in matches))
-                tracks.append(describe_work(matches[0][0], "replacement", names, status, retry))
+                playlists = {identifier: name for _, identifier, name, _ in matches}
+                tracks.append(describe_work(matches[0][0], "replacement", playlists, status, retry))
 
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
         for row in report.get("tracks", []):
             retry = pending_retry(row.get("retry_at"), now)
-            tracks.append({**row, "status": "next_pass" if row["status"] == "retry_wait" and not retry else row["status"],
-                           "retry_at": retry})
+            status = row["status"]
+            if status == "retry_wait" and not retry:
+                status = "next_pass"
+            elif status == "staged" and isinstance(row.get("track_id"), str):
+                request = upgrade_approval_path(row["track_id"])
+                if request is not None and not request.is_symlink():
+                    approval = state_store._read_json(request) or {}
+                    if approval.get("track_id") == row["track_id"]:
+                        retry = pending_retry(approval.get("apply_retry_at"), now)
+                        status = "apply_wait" if retry else "approved"
+            tracks.append({**row, "status": status, "retry_at": retry})
         active = state_store.load_active_audio()
         return 200, {"tracks": tracks, "active": active, "upgrades_checked_at": report.get("generated_at")}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):

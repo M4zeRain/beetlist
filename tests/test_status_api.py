@@ -56,6 +56,9 @@ class StatusApiTests(unittest.TestCase):
             self.assertEqual((wait["status"], wait["retry_at"]), ("retry_wait", retry))
             self.assertEqual(paused["status"], "requires_sync")
             self.assertEqual((staged["status"], staged["playlists"]), ("staged", ["Fixture", "Other"]))
+            self.assertEqual(staged["playlist_refs"], [
+                {"id": PLAYLIST_ID, "name": "Fixture"}, {"id": "other", "name": "Other"},
+            ])
             self.assertNotIn("review_file", staged)
             self.assertNotIn("last_error", wait)
             self.assertIsNone(result["upgrades_checked_at"])
@@ -65,6 +68,25 @@ class StatusApiTests(unittest.TestCase):
                 self.assertEqual(response["active"]["title"], "Missing song")
                 self.assertEqual(response["tracks"][0]["status"], "queued")
             self.assertIsNone(queue.audio_queue_response(self.config)[1]["active"])
+
+    def test_audio_queue_reads_approval_retry_from_a_legacy_upgrade_report(self):
+        queue = importlib.import_module("audio_queue")
+        track_id = "A" * 22
+        retry = "2099-01-01T00:00:00+00:00"
+        self.state._write_json(self.state.STATE_DIR / ".audio-upgrade-queue.json", {"tracks": [{
+            "track_id": track_id, "kind": "upgrade", "status": "staged", "playlists": ["Fixture"],
+        }]})
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent)}):
+            approval = self.config.parent / f"approve-upgrade-{track_id}.json"
+            self.state._write_json(approval, {"track_id": track_id, "apply_retry_at": retry, "original_path": "/private"})
+            code, result = queue.audio_queue_response(self.config)
+            self.assertEqual(code, 200)
+            [track] = result["tracks"]
+            self.assertEqual((track["status"], track["retry_at"], track["playlists"]), ("apply_wait", retry, ["Fixture"]))
+            self.assertNotIn("original_path", track)
+            self.state._write_json(approval, {"track_id": track_id})
+            [track] = queue.audio_queue_response(self.config)[1]["tracks"]
+            self.assertEqual((track["status"], track["retry_at"]), ("approved", None))
 
     def test_track_browser_keeps_playlist_order_duplicates_and_saved_outcomes(self):
         missing = {"spotify_track_id": "missing", "title": "Missing song"}

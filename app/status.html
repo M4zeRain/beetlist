@@ -81,7 +81,7 @@
       padding: .3rem .55rem;
       cursor: pointer;
     }
-    .theme-picker select {
+    .theme-picker select, .queue-sort select {
       font: inherit;
       color: var(--text);
       background: var(--surface);
@@ -89,7 +89,9 @@
       border-radius: .45rem;
       padding: .3rem .55rem;
     }
-    .theme-picker select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .theme-picker select:focus-visible, .queue-sort select:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 3px;
+    }
     #open-review-queue { display: inline-flex; align-items: center; gap: .35rem; }
     #open-review-queue[hidden], #review-count[hidden] { display: none; }
     #review-count {
@@ -432,6 +434,14 @@
     .trash-section { margin-top: 1.25rem; }
     .trash-section h3 { margin: 0; font-size: .95rem; }
     .trash-section .missing-tracks { margin-top: .35rem; }
+    .queue-sort { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .25rem; margin-block: .75rem .25rem; }
+    .queue-sort select { max-inline-size: 100%; }
+    .queue-playlist { margin-block-start: .7rem; }
+    .queue-playlist h4 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+    .queue-active { border-inline-start: 3px solid var(--accent); padding-inline-start: .65rem; overflow-wrap: anywhere; }
+    .queue-status[data-status="queued"], .queue-status[data-status="next_pass"] { color: var(--success); }
+    .queue-status[data-status="apply_wait"], .queue-status[data-status="retry_wait"] { color: var(--warning); }
+    .queue-status[data-status="staged"] { color: var(--accent); }
     .track-balance {
       block-size: .375rem;
       margin-top: .9rem;
@@ -730,7 +740,7 @@
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. It moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
-          <p>Open <strong>Activity → View queued track actions</strong> to see which tracks are eligible, waiting for a retry, running, or ready for review. The upgrade section shows when the monitor last checked audio files for upgrade eligibility.</p>
+          <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
@@ -791,6 +801,14 @@
         <form method="dialog"><button autofocus>Close</button></form>
       </header>
       <p class="notice" id="audio-queue-notice" role="status" hidden></p>
+      <label class="queue-sort">Sort tracks
+        <select id="audio-queue-sort" disabled>
+          <option value="next_asc">Next eligible attempt · earliest first</option>
+          <option value="next_desc">Next eligible attempt · latest first</option>
+          <option value="title_asc">Track title · A–Z</option>
+          <option value="title_desc">Track title · Z–A</option>
+        </select>
+      </label>
       <div class="scrolling-tracks" id="audio-queue-content" tabindex="0"></div>
     </dialog>
     <dialog class="scrolling-dialog" id="download-history-dialog" aria-labelledby="download-history-heading">
@@ -2296,29 +2314,33 @@
     const audioQueueDialog = document.querySelector("#audio-queue-dialog");
     const audioQueueContent = document.querySelector("#audio-queue-content");
     const audioQueueNotice = document.querySelector("#audio-queue-notice");
+    const audioQueueSort = document.querySelector("#audio-queue-sort");
     const audioQueueKinds = new Map([
       ["missing", "Missing downloads"], ["replacement", "Incorrect-track replacements"], ["upgrade", "Lossless upgrades"],
     ]);
     const audioQueueStatuses = new Map([
-      ["next_pass", "Eligible for the next automatic check"],
+      ["next_pass", "Ready for the next automatic check"],
       ["queued", "Queued"],
-      ["retry_wait", "Waiting for retry"],
+      ["retry_wait", "Seven-day cooldown"],
       ["requires_sync", "Waiting for Sync enabled"],
       ["disabled", "Playlist disabled"],
       ["staged", "Ready for review"],
       ["approved", "Approved · waiting to apply"],
-      ["apply_wait", "Approved · waiting to retry"],
+      ["apply_wait", "Approved · short cooldown"],
       ["failed", "Needs a manual retry"],
       ["manual_only", "Waiting for a manual upgrade check"],
       ["replacement_pending", "Waiting for the incorrect-track replacement"],
     ]);
     let audioQueueRequest;
     let audioQueueTimer;
+    let audioQueuePayload;
 
     document.querySelector("#open-audio-queue").addEventListener("click", () => {
       audioQueueRequest?.abort();
       window.clearTimeout(audioQueueTimer);
       audioQueueRequest = new AbortController();
+      audioQueuePayload = null;
+      audioQueueSort.disabled = true;
       audioQueueContent.replaceChildren();
       audioQueueNotice.textContent = "Reading queued work…";
       audioQueueNotice.hidden = false;
@@ -2330,9 +2352,47 @@
       audioQueueRequest?.abort();
       window.clearTimeout(audioQueueTimer);
     });
+    audioQueueSort.addEventListener("change", () => {
+      if (audioQueuePayload) renderAudioQueue(audioQueuePayload);
+    });
 
     function queueTrackName(track) {
       return [track.title || track.track_id || "Unknown track", ...track.artists].join(" · ");
+    }
+
+    function nextQueueAttempt(track) {
+      if (track.retry_at) {
+        const time = Date.parse(track.retry_at);
+        if (Number.isFinite(time)) return time;
+      }
+      return ["next_pass", "queued", "approved"].includes(track.status) ? 0 : null;
+    }
+
+    function compareQueueTracks(first, second) {
+      const [field, direction] = audioQueueSort.value.split("_");
+      const order = direction === "desc" ? -1 : 1;
+      const firstTitle = first.title || first.track_id || "Unknown track";
+      const secondTitle = second.title || second.track_id || "Unknown track";
+      const titles = firstTitle.localeCompare(secondTitle, undefined, { numeric: true, sensitivity: "base" });
+      if (field === "title") return order * titles;
+      const left = nextQueueAttempt(first);
+      const right = nextQueueAttempt(second);
+      if (left === null) return right === null ? titles : 1;
+      if (right === null) return -1;
+      return order * (left - right) || titles;
+    }
+
+    function queuePlaylists(tracks) {
+      const groups = new Map();
+      for (const track of tracks) {
+        const refs = track.playlist_refs ?? track.playlists.map(name => ({ name }));
+        for (const { id, name } of refs.length ? refs : [{ name: "Unknown playlist" }]) {
+          const key = id ? "id:" + id : "name:" + name;
+          if (!groups.has(key)) groups.set(key, { id, name, tracks: [] });
+          groups.get(key).tracks.push(track);
+        }
+      }
+      return [...groups.values()].sort((first, second) => first.name.localeCompare(second.name));
     }
 
     function renderAudioQueue(payload) {
@@ -2341,7 +2401,7 @@
         const { active } = payload;
         const operation = { missing: "Downloading", replacement: "Downloading replacement",
                             upgrade: "Checking lossless upgrade", applying: "Applying replacement", applying_upgrade: "Applying lossless upgrade" };
-        const section = element("section", undefined, "trash-section");
+        const section = element("section", undefined, "trash-section queue-active");
         section.append(element("h3", "In progress"),
           element("p", operation[active.kind] + " · " + queueTrackName(active), "muted"));
         sections.push(section);
@@ -2357,16 +2417,31 @@
             "The monitor has yet to publish upgrade eligibility.";
           section.append(element("p", note, "muted"));
         }
-        const list = element("ul", undefined, "missing-tracks");
-        for (const track of tracks) {
-          const row = element("li");
-          row.append(element("strong", queueTrackName(track)));
-          if (track.playlists.length) row.append(element("p", track.playlists.join(", "), "muted"));
-          const retry = track.retry_at ? " · " + shortTime.format(new Date(track.retry_at)) : "";
-          row.append(element("p", (audioQueueStatuses.get(track.status) ?? "Status unavailable") + retry, "muted"));
-          list.append(row);
+        const playlists = queuePlaylists(tracks);
+        for (const playlist of playlists) {
+          const group = element("section", undefined, "queue-playlist");
+          const list = element("ul", undefined, "missing-tracks");
+          for (const track of playlist.tracks.sort(compareQueueTracks)) {
+            const row = element("li");
+            const status = element("p", audioQueueStatuses.get(track.status) ?? "Status unavailable", "muted queue-status");
+            status.dataset.status = track.status;
+            row.append(element("strong", queueTrackName(track)), status);
+            if (track.retry_at && Number.isFinite(Date.parse(track.retry_at))) {
+              const time = element("time", shortTime.format(new Date(track.retry_at)));
+              time.dateTime = track.retry_at;
+              const retry = element("p", "Eligible again ", "muted");
+              retry.append(time);
+              row.append(retry);
+            }
+            list.append(row);
+          }
+          const heading = element("h4", playlist.name);
+          if (playlist.id && playlists.some(other => other !== playlist && other.name === playlist.name)) {
+            heading.append(" ", element("code", playlist.id));
+          }
+          group.append(heading, list);
+          section.append(group);
         }
-        if (tracks.length) section.append(list);
         sections.push(section);
       }
       audioQueueContent.replaceChildren(...sections);
@@ -2385,6 +2460,8 @@
         if (signal.aborted || !audioQueueDialog.open) return;
         audioQueueNotice.textContent = "No queued track actions.";
         audioQueueNotice.hidden = Boolean(payload.tracks.length || payload.active);
+        audioQueueSort.disabled = !payload.tracks.length;
+        audioQueuePayload = payload;
         const snapshot = JSON.stringify(payload);
         if (snapshot !== previous) renderAudioQueue(payload);
         previous = snapshot;

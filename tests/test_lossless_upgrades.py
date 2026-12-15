@@ -66,6 +66,7 @@ class LosslessUpgradeTests(unittest.TestCase):
         response = queue.audio_queue_response(self.config)[1]
         [track] = response["tracks"]
         self.assertEqual((track["kind"], track["status"], track["playlists"]), ("upgrade", "retry_wait", ["Example"]))
+        self.assertEqual(track["playlist_refs"], [{"id": "example", "name": "Example"}])
         self.assertIsNotNone(response["upgrades_checked_at"])
         (self.review / "candidate.flac").write_bytes(SILENCE_FLAC)
         self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
