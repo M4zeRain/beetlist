@@ -52,7 +52,7 @@ When reconciliation confirms that the last watched reference to a file was remov
 
 In **Settings → Automation → Orphans and trash**, set the grace period and optional permanent deletion periods for orphans in trash, archived incorrect originals, and superseded lossy copies. Each group defaults to keeping its files. The deletion clock starts when the copy is archived. With [trash automation](deployment.md#enable-dashboard-actions) enabled, the monitor moves due orphans to recoverable trash and deletes tracked archives when eligible. A restored or referenced orphan, an archive with no history, and a superseded copy whose replacement is unavailable are retained.
 
-**Activity → Orphans and trash** shows waiting orphans, time until eligibility, saved playlist names, and recoverable trash. **Superseded copies** covers replaced audio and completed upgrades. **View incorrect tracks** also shows pending reports and the applicable archive retention. **Recent changes** in playlist settings shows up to 10 downloads, upgrades, replacements, or orphan events for that playlist.
+**Activity → Orphans and trash** shows waiting orphans, time until eligibility, saved playlist names, and recoverable trash. **Superseded copies** covers replaced audio and completed upgrades. Both views show the file sizes and total size of the audio held for recovery when the saved report includes those sizes. Tracks still in the library and lyrics sidecars are outside those totals. **View incorrect tracks** also shows pending reports and the applicable archive retention. **Recent changes** in playlist settings shows up to 10 downloads, upgrades, replacements, or orphan events for that playlist.
 
 To inspect the report from an environment with the monitor’s configuration and mounts:
 

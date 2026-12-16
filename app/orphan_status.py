@@ -5,6 +5,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from stat import S_ISREG
 
 from audio_formats import AUDIO_EXTS
 from orphan_maintenance import candidate_audio, now_utc, orphan_candidates
@@ -184,27 +185,34 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
 
     upgrades = upgrade_archives(history)
     for audio in sorted(TRASH_DIR.rglob("*")):
-        if audio.is_file() and audio.suffix.lower() in AUDIO_EXTS:
-            info = upgrades.get(audio, {})
-            relative = audio.relative_to(TRASH_DIR)
-            record = managed_orphan(audio, TRASH_DIR)
-            original = Path(record["original_file"]) if record else relative
-            orphaned_at = candidates.get(str(MEDIA_DIR / relative)) if not info else None
-            if record:
-                info = {
-                    "archive_reason": "orphan_trash", "archived_at": record["archived_at"],
-                    "original_file": original.as_posix(),
-                }
-            if info:
-                info = {**info, "storage_location": "library_trash", "size_bytes": audio.stat().st_size}
-            tracks.append({
-                **describe(original, history),
-                **info,
-                "file": relative.as_posix(),
-                "status": "in_trash",
-                "orphaned_at": record["orphaned_at"] if record else orphaned_at.isoformat() if orphaned_at else None,
-                "eligible_at": None,
-            })
+        if audio.suffix.lower() not in AUDIO_EXTS:
+            continue
+        try:
+            file_stat = audio.lstat()
+        except FileNotFoundError:
+            continue
+        if not S_ISREG(file_stat.st_mode):
+            continue
+        info = upgrades.get(audio, {})
+        relative = audio.relative_to(TRASH_DIR)
+        record = managed_orphan(audio, TRASH_DIR)
+        original = Path(record["original_file"]) if record else relative
+        orphaned_at = candidates.get(str(MEDIA_DIR / relative)) if not info else None
+        if record:
+            info = {
+                "archive_reason": "orphan_trash", "archived_at": record["archived_at"],
+                "original_file": original.as_posix(),
+            }
+        tracks.append({
+            **describe(original, history),
+            **info,
+            "file": relative.as_posix(),
+            "status": "in_trash",
+            "storage_location": "library_trash",
+            "size_bytes": file_stat.st_size,
+            "orphaned_at": record["orphaned_at"] if record else orphaned_at.isoformat() if orphaned_at else None,
+            "eligible_at": None,
+        })
     tracks.extend(replacement_archives(history))
     for row in tracks:
         if expiry := configured_expiry(row, retention):
