@@ -769,7 +769,7 @@
           <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
           <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash. The trash section and <strong>Superseded copies</strong> show audio sizes from the saved report. The totals cover the audio listed in each view.</p>
           <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
-          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the time remaining and the date. Before an orphan moves to trash, its earliest deletion date is an estimate. In <strong>View incorrect tracks</strong>, expand <strong>Archived incorrect copies</strong> to see the countdown for originals whose replacements were applied.</p>
+          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. In <strong>View incorrect tracks</strong>, expand <strong>Archived incorrect copies</strong> to see the countdown for originals whose replacements were applied.</p>
           <p>Open <strong>Activity → View superseded copies</strong> to see recoverable originals from lossless upgrades and reviewed replacements. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
         </section>
       </article>
@@ -883,6 +883,7 @@
         <form method="dialog"><button autofocus>Close</button></form>
       </header>
       <p class="muted missing-policy" id="orphan-policy">Files in trash are recoverable.</p>
+      <p class="muted missing-policy" id="orphan-retention-summary" hidden></p>
       <p class="muted missing-policy" id="orphan-generated"></p>
       <p class="notice" id="orphan-notice" role="status" hidden></p>
       <div class="scrolling-tracks" id="orphan-tracks" role="region" aria-labelledby="orphan-heading" tabindex="0" hidden></div>
@@ -1868,6 +1869,7 @@
     const orphanNotice = document.querySelector("#orphan-notice");
     const orphanGenerated = document.querySelector("#orphan-generated");
     const orphanPolicy = document.querySelector("#orphan-policy");
+    const orphanRetentionSummary = document.querySelector("#orphan-retention-summary");
     const orphanTracks = document.querySelector("#orphan-tracks");
     document.querySelector("#open-orphans").addEventListener("click", () => openTrashView(false));
     document.querySelector("#open-upgrade-archives").addEventListener("click", () => openTrashView(true));
@@ -3157,7 +3159,7 @@
           const blocked = {
             orphan_restored_or_unconfirmed: "Kept for recovery · orphan status is no longer confirmed",
             replacement_unavailable: "Kept for recovery · replacement unavailable",
-          }[track.deletion_blocked];
+          }[track.deletion_blocked] ?? (track.deletion_blocked ? "Kept for recovery · deletion blocked" : null);
           const detail = element("p", "", "muted");
           if (blocked || !maintenanceEnabled) {
             detail.textContent = blocked ?? (track.delete_at
@@ -3200,7 +3202,41 @@
       return count + " · " + (validAudioSize(total) ? byteSize(total) : "Total audio size unavailable");
     }
 
+    function renderRetentionSummary(tracks, maintenanceEnabled) {
+      let scheduled = 0;
+      let blocked = 0;
+      let earliest;
+      for (const track of tracks) {
+        const deadline = Date.parse(track.delete_at);
+        if (!Number.isFinite(deadline)) continue;
+        if (track.deletion_blocked) {
+          blocked++;
+          continue;
+        }
+        scheduled++;
+        if (!earliest || deadline < Date.parse(earliest)) earliest = track.delete_at;
+      }
+      const parts = [];
+      if (scheduled) {
+        const files = number.format(scheduled) + (scheduled === 1 ? " file" : " files");
+        if (maintenanceEnabled) {
+          const time = element("time", shortTime.format(new Date(earliest)));
+          time.dateTime = earliest;
+          parts.push(files + " with deletion dates · Earliest eligible ", time);
+        } else {
+          parts.push("Automatic deletion is paused for " + files);
+        }
+      }
+      if (blocked) {
+        if (parts.length) parts.push(" · ");
+        parts.push(number.format(blocked) + (blocked === 1 ? " file" : " files") + " held for recovery");
+      }
+      orphanRetentionSummary.replaceChildren(...parts);
+      orphanRetentionSummary.hidden = !parts.length;
+    }
+
     function renderTrashView(tracks, showArchives, maintenanceEnabled) {
+      renderRetentionSummary(tracks, maintenanceEnabled);
       orphanTracks.hidden = tracks.length === 0;
       if (showArchives) {
         tracks.sort((a, b) => new Date(b.archived_at) - new Date(a.archived_at));
@@ -3231,6 +3267,8 @@
       orphanTracks.replaceChildren();
       orphanTracks.hidden = true;
       orphanGenerated.textContent = "";
+      orphanRetentionSummary.replaceChildren();
+      orphanRetentionSummary.hidden = true;
       orphanHeading.textContent = showArchives ? "Superseded copies" : "Orphans and trash";
       orphanPolicy.textContent = showArchives ? "Archived audio is kept for recovery." : "Files in trash are recoverable.";
       orphanNotice.textContent = showArchives ? "Loading superseded copies…" : "Loading orphans and trash…";
