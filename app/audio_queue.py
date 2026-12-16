@@ -123,8 +123,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                         approval_state["waits_for_sync"] = True
                     if job.get("apply_retry_at"):
                         approval_state.update(apply_failure(job.get("apply_error")))
-                        if synced_playlists:
-                            approval_state["retry_playlist_id"] = synced_playlists[0]
+                if synced_playlists and (status in {"failed", "stale"} or "apply_error" in approval_state):
+                    approval_state["retry_playlist_id"] = synced_playlists[0]
                 if status == "queued" and not synced_playlists:
                     status = "requires_sync"
                 elif retry:

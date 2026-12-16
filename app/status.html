@@ -439,9 +439,18 @@
     .trash-section { margin-top: 1.25rem; }
     .trash-section h3 { margin: 0; font-size: .95rem; }
     .trash-section .missing-tracks { margin-top: .35rem; }
+    #audio-queue-retry-result:empty { margin: 0; }
     .queue-sort { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .25rem; margin-block: .75rem .25rem; }
     .queue-sort select { max-inline-size: 100%; }
     .queue-playlist { margin-block-start: .7rem; }
+    .queue-playlist-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: .25rem .75rem;
+    }
+    .queue-playlist-heading button[aria-disabled="true"] { opacity: .65; cursor: default; }
     .queue-playlist h4 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
     .queue-active { border-inline-start: 3px solid var(--accent); padding-inline-start: .65rem; overflow-wrap: anywhere; }
     .queue-status[data-status="queued"], .queue-status[data-status="next_pass"], .queue-status[data-status="applied"] { color: var(--success); }
@@ -749,7 +758,7 @@
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. It moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
-          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. For a failed replacement, <strong>Retry incorrect tracks</strong> queues a retry for the playlist. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
+          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
@@ -812,6 +821,7 @@
         <form method="dialog"><button autofocus>Close</button></form>
       </header>
       <p class="notice" id="audio-queue-notice" role="status" hidden></p>
+      <p class="muted" id="audio-queue-retry-result" role="status"></p>
       <label class="queue-sort">Sort tracks
         <select id="audio-queue-sort" disabled>
           <option value="next_asc">Next eligible attempt · earliest first</option>
@@ -2381,6 +2391,8 @@
     const audioQueueContent = document.querySelector("#audio-queue-content");
     const audioQueueNotice = document.querySelector("#audio-queue-notice");
     const audioQueueSort = document.querySelector("#audio-queue-sort");
+    const audioQueueRetryResult = document.querySelector("#audio-queue-retry-result");
+    const pendingReplacementRetries = new Set();
     const audioQueueKinds = new Map([
       ["missing", "Missing downloads"], ["replacement", "Incorrect-track replacements"], ["upgrade", "Lossless upgrades"],
     ]);
@@ -2406,6 +2418,7 @@
       window.clearTimeout(audioQueueTimer);
       audioQueueRequest = new AbortController();
       audioQueuePayload = null;
+      audioQueueRetryResult.textContent = "";
       audioQueueSort.disabled = true;
       audioQueueContent.replaceChildren();
       audioQueueNotice.textContent = "Reading queued work…";
@@ -2463,28 +2476,45 @@
       return [...groups.values()].sort((first, second) => first.name.localeCompare(second.name));
     }
 
-    function retryQueuedReplacement(playlistId) {
+    function retryQueuedReplacement(playlist) {
+      const { id, name } = playlist;
       const button = element("button", "Retry incorrect tracks", "view-tracks");
       button.type = "button";
+      button.dataset.retryPlaylist = id;
+      button.setAttribute("aria-label", "Retry incorrect tracks for " + name);
+      button.setAttribute("aria-disabled", pendingReplacementRetries.has(id));
       button.addEventListener("click", async () => {
-        button.disabled = true;
+        if (pendingReplacementRetries.has(id)) return;
+        const signal = audioQueueRequest.signal;
+        pendingReplacementRetries.add(id);
+        button.setAttribute("aria-disabled", "true");
+        audioQueueRetryResult.textContent = "Queuing incorrect-track retries for " + name + "…";
         try {
-          const response = await fetch(`/api/playlists/${encodeURIComponent(playlistId)}/retry-replacements`, {
+          const response = await fetch(`/api/playlists/${encodeURIComponent(id)}/retry-replacements`, {
             method: "POST", headers: { "X-CSRFToken": csrfInput.value }, signal: AbortSignal.timeout(6000),
           });
           if (response.status === 401) { signInAgain(); return; }
           if (!response.ok) throw new Error();
           const { queued } = await response.json();
-          button.textContent = queued ? "Retry queued" : "No requests need a retry";
+          if (!signal.aborted) {
+            audioQueueRetryResult.textContent = queued
+              ? `${number.format(queued)} replacement ${queued === 1 ? "retry" : "retries"} queued for ${name}.`
+              : `No replacement requests need a retry for ${name}.`;
+          }
         } catch {
-          button.textContent = "Could not queue retry. Try again";
-          button.disabled = false;
+          if (!signal.aborted) audioQueueRetryResult.textContent = `Could not queue retries for ${name}. Try again.`;
+        } finally {
+          pendingReplacementRetries.delete(id);
+          audioQueueContent.querySelector(`[data-retry-playlist="${CSS.escape(id)}"]`)
+            ?.setAttribute("aria-disabled", "false");
         }
       });
       return button;
     }
 
     function renderAudioQueue(payload) {
+      const focusedRetry = audioQueueContent.contains(document.activeElement)
+        ? document.activeElement.dataset.retryPlaylist : null;
       const sections = [];
       if (payload.active) {
         const { active } = payload;
@@ -2532,17 +2562,20 @@
               retry.append(time);
               row.append(retry);
             }
-            if (csrfInput && playlist.id && playlist.id === track.retry_playlist_id &&
-                !(payload.active?.kind === "applying" && payload.active.track_id === track.track_id)) {
-              row.append(retryQueuedReplacement(playlist.id));
-            }
             list.append(row);
           }
           const heading = element("h4", playlist.name);
           if (playlist.id && playlists.some(other => other !== playlist && other.name === playlist.name)) {
             heading.append(" ", element("code", playlist.id));
           }
-          group.append(heading, list);
+          const header = element("div", undefined, "queue-playlist-heading");
+          header.append(heading);
+          if (kind === "replacement" && csrfInput && playlist.id && playlist.tracks.some(track =>
+              track.retry_playlist_id === playlist.id &&
+              !(payload.active?.track_id === track.track_id && ["applying", "replacement"].includes(payload.active?.kind)))) {
+            header.append(retryQueuedReplacement(playlist));
+          }
+          group.append(header, list);
           section.append(group);
         }
         sections.push(section);
@@ -2563,6 +2596,10 @@
         sections.push(section);
       }
       audioQueueContent.replaceChildren(...sections);
+      if (focusedRetry) {
+        const button = audioQueueContent.querySelector(`[data-retry-playlist="${CSS.escape(focusedRetry)}"]`);
+        (button ?? audioQueueContent).focus({ preventScroll: true });
+      }
     }
 
     async function refreshAudioQueue(signal, previous) {

@@ -68,6 +68,11 @@ class StatusApiTests(unittest.TestCase):
                 self.assertEqual(response["active"]["title"], "Missing song")
                 self.assertEqual(response["tracks"][0]["status"], "queued")
             self.assertIsNone(queue.audio_queue_response(self.config)[1]["active"])
+            for status in ("failed", "stale"):
+                request.write_text(json.dumps({"track_id": wrong["spotify_track_id"], "status": status}))
+                failure = queue.audio_queue_response(self.config)[1]["tracks"][-1]
+                self.assertEqual(failure["status"], "failed")
+                self.assertEqual(failure["retry_playlist_id"], PLAYLIST_ID)
             request.write_text(json.dumps({"track_id": wrong["spotify_track_id"], "status": "approved",
                                            "apply_retry_at": retry, "apply_error": "index_missing"}))
             replacement = queue.audio_queue_response(self.config)[1]["tracks"][-1]
