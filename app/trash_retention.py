@@ -1,6 +1,7 @@
 """Move confirmed orphans to recoverable trash and expire tracked archives."""
 
 import logging
+import re
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -16,6 +17,7 @@ from track_replacements import has_pending_replacement
 
 
 LOG = logging.getLogger(__name__)
+DELETION_RECEIPT = ".retention-deletion.json"
 RETENTION_BY_REASON = {
     "orphan_trash": "orphan_trash_days",
     "superseded_by_replacement": "incorrect_copy_days",
@@ -158,7 +160,35 @@ def managed_orphan(file: Path, trash_dir: Path) -> dict | None:
     return record
 
 
+def finish_archive_deletion(marker: Path) -> None:
+    receipt = marker.parent / "archive.json"
+    if receipt.is_symlink() or (receipt.exists() and not receipt.is_file()):
+        return
+    if any(member not in (marker, receipt) for member in marker.parent.iterdir()):
+        return
+    receipt.unlink(missing_ok=True)
+    marker.unlink()
+    marker.parent.rmdir()
+
+
+def resume_archive_deletions(trash_dir: Path, state_root: Path) -> None:
+    for root, folders, folder_pattern in (
+        (orphan_archive_root(trash_dir), "*", r"[a-f0-9]{64}"),
+        (state_root / "replacement-originals", "*/*", r"[a-f0-9]{64}/[a-f0-9]{32}"),
+    ):
+        for marker in root.glob(f"{folders}/{DELETION_RECEIPT}"):
+            try:
+                folder = marker.parent.relative_to(root).as_posix()
+                if not re.fullmatch(folder_pattern, folder) or not safe_path(marker, root) or not marker.is_file():
+                    continue
+                if _read_json(marker) == {"deletion_started": True}:
+                    finish_archive_deletion(marker)
+            except (OSError, ValueError, RuntimeError):
+                LOG.exception("Could not clear the receipt for an expired archive.")
+
+
 def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, trash_dir: Path, state_root: Path) -> int:
+    resume_archive_deletions(trash_dir, state_root)
     confirmed = orphan_candidates(config_file) if retention.get("orphan_trash_days") is not None else {}
     deleted = 0
     for row in report.get("tracks", []):
@@ -194,19 +224,28 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                     ):
                         raise ValueError("An expired orphan archive differs from its recorded files.")
                     files.append(member)
-                for member in sorted(files, key=lambda member: member == archive):
-                    member.unlink(missing_ok=True)
-                (archive.parent / "archive.json").unlink()
+                # Keep the audio until all of its sidecars have been removed.
+                files.sort(key=lambda member: member == archive)
             else:
                 replacement = MEDIA_DIR / row["replacement_file"]
                 if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
                     continue
-                archive.unlink()
-                if reason == "superseded_by_replacement":
-                    (archive.parent / "archive.json").unlink(missing_ok=True)
+                files = [archive]
+
+            marker = None
+            if reason in {"orphan_trash", "superseded_by_replacement"}:
+                marker = archive.parent / DELETION_RECEIPT
+                if not safe_path(marker, managed_root):
+                    continue
+                if not marker.exists():
+                    _write_json(marker, {"deletion_started": True})
+                elif _read_json(marker) != {"deletion_started": True}:
+                    raise ValueError("Unexpected archive deletion marker.")
+            for member in files:
+                member.unlink(missing_ok=True)
             deleted += 1
-            if reason in {"orphan_trash", "superseded_by_replacement"} and not any(archive.parent.iterdir()):
-                archive.parent.rmdir()
+            if marker is not None:
+                finish_archive_deletion(marker)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             LOG.exception("Could not delete an expired archive.")
     return deleted

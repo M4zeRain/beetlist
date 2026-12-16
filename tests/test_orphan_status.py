@@ -216,16 +216,17 @@ class OrphanStatusTests(unittest.TestCase):
     def test_completed_upgrade_and_replacement_expiry_requires_a_live_replacement(self):
         worker = importlib.import_module("trash_retention")
         upgraded = self.trash / "upgraded-lossy" / "before.opus"
-        replaced = self.state.STATE_DIR.parent / "replacement-originals" / "before.mp3"
+        state_root = self.state.STATE_DIR.parent
+        replaced = state_root / "replacement-originals" / ("a" * 64) / ("b" * 32) / "before.mp3"
         for archived in (upgraded, replaced):
             archived.parent.mkdir(parents=True)
             archived.write_bytes(b"original")
         rows = [
             {"archive_reason": "superseded_by_upgrade", "file": "upgraded-lossy/before.opus",
              "archived_at": (NOW - timedelta(days=5)).isoformat(), "replacement_file": self.audio.name},
-            {"archive_reason": "superseded_by_replacement", "file": "replacement-originals/before.mp3",
+            {"archive_reason": "superseded_by_replacement", "file": replaced.relative_to(state_root).as_posix(),
              "archived_at": (NOW - timedelta(days=5)).isoformat(), "replacement_file": "Missing.flac"},
-            {"archive_reason": "replacement_backup", "file": "replacement-originals/before.mp3",
+            {"archive_reason": "replacement_backup", "file": replaced.relative_to(state_root).as_posix(),
              "archived_at": (NOW - timedelta(days=5)).isoformat(), "replacement_file": self.audio.name},
         ]
         options = {"config_file": self.config, "trash_dir": self.trash, "state_root": self.state.STATE_DIR.parent}
@@ -240,6 +241,67 @@ class OrphanStatusTests(unittest.TestCase):
             self.assertEqual(worker.purge_expired_archives(report, retention, **options), 1)
         self.assertFalse(replaced.exists())
         self.assertTrue(self.audio.is_file())
+
+    def test_retention_retires_receipts_after_interrupted_audio_deletion(self):
+        worker = importlib.import_module("trash_retention")
+        state_root = self.state.STATE_DIR.parent
+        old = NOW - timedelta(days=5)
+        archive = state_root / "replacement-originals" / ("a" * 64) / ("b" * 32) / "Before.mp3"
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"old audio")
+        receipt = archive.parent / "archive.json"
+        receipt.write_text(json.dumps({"file": archive.name, "archived_at": old.isoformat(),
+                                       "replacement_path": str(self.audio)}))
+        orphan = self.media / "Orphan.flac"
+        orphan.write_bytes(b"orphaned audio")
+        with (
+            patch.object(worker, "MEDIA_DIR", self.media),
+            patch.object(worker, "now_utc", return_value=old),
+        ):
+            self.assertTrue(worker.move_orphan(orphan, old, trash_dir=self.trash))
+        [archived_orphan] = (self.trash / "orphaned").glob("*/Orphan.flac")
+        original_unlink = Path.unlink
+
+        def interrupt_after_audio_unlink(path, *args, **kwargs):
+            if path in {receipt, archived_orphan.parent / "archive.json"}:
+                raise OSError("Interrupted before removing the receipt")
+            original_unlink(path, *args, **kwargs)
+
+        options = dict(config_file=self.config, trash_dir=self.trash, state_root=state_root)
+        retention = {"orphan_trash_days": 3, "incorrect_copy_days": 2}
+        report = self.report.build_report()
+        with (
+            patch.object(worker, "MEDIA_DIR", self.media),
+            patch.object(worker, "now_utc", return_value=NOW),
+            patch.object(worker, "orphan_candidates", return_value={str(orphan): old}),
+        ):
+            with patch.object(Path, "unlink", interrupt_after_audio_unlink), self.assertLogs("trash_retention", "ERROR"):
+                self.assertEqual(worker.purge_expired_archives(report, retention, **options), 2)
+            self.assertFalse(archive.exists())
+            self.assertFalse(archived_orphan.exists())
+            for folder in (archive.parent, archived_orphan.parent):
+                self.assertTrue((folder / "archive.json").is_file())
+                self.assertTrue((folder / worker.DELETION_RECEIPT).is_file())
+            self.assertEqual(worker.purge_expired_archives({"tracks": []}, {}, **options), 0)
+
+        self.assertFalse(archive.parent.exists())
+        self.assertFalse(archived_orphan.parent.exists())
+        self.assertTrue(self.audio.is_file())
+
+    def test_retention_resume_preserves_folders_with_remaining_files_or_no_marker(self):
+        worker = importlib.import_module("trash_retention")
+        root = self.trash / "orphaned"
+        for index in ("a", "b"):
+            folder = root / (index * 64)
+            folder.mkdir(parents=True)
+            (folder / "archive.json").write_text("{}")
+            if index == "a":
+                (folder / worker.DELETION_RECEIPT).write_text('{"deletion_started": true}')
+                (folder / "Still here.flac").write_bytes(b"recoverable audio")
+        worker.resume_archive_deletions(self.trash, self.state.STATE_DIR.parent)
+        self.assertTrue((root / ("a" * 64) / "Still here.flac").is_file())
+        self.assertTrue((root / ("a" * 64) / "archive.json").is_file())
+        self.assertTrue((root / ("b" * 64) / "archive.json").is_file())
 
     def test_orphan_with_dotted_filename_leaves_other_tracks_lyrics_in_place(self):
         worker = importlib.import_module("trash_retention")
