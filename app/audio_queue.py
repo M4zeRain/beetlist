@@ -8,7 +8,7 @@ from pathlib import Path
 import state_store
 from download_history import successful_audio_response
 from failure_backoff import now_utc
-from fallback_reviews import TRACK_ID, decision_for, review_candidate, review_record
+from fallback_reviews import TRACK_ID, decision_for, missing_playlists, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from snapshot_requests import audio_request_file
 from track_replacements import library_copy_id, replacement_queue
@@ -51,6 +51,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         now = now_utc()
         tracks = []
         copies = defaultdict(list)
+        missing_memberships = None
         for playlist in load_playlists(config):
             identifier = configured_playlist_id(playlist)
             if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
@@ -76,7 +77,10 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                         retry = pending_retry(decision.get("retry_at"), now)
                         status = "apply_wait" if retry else "approved"
                         if not synced:
-                            approval_state["waits_for_sync"] = True
+                            if missing_memberships is None:
+                                missing_memberships = missing_playlists(config)
+                            if not any(row["can_import"] for row in missing_memberships.get(track_id, [])):
+                                approval_state["waits_for_sync"] = True
                         if decision.get("retry_at"):
                             approval_state.update(apply_failure(decision.get("apply_error")))
                     else:
@@ -115,7 +119,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 synced_playlists = [identifier for _, identifier, _, synced in matches if synced]
                 approval_state = {}
                 if status == "approved":
-                    if not synced_playlists and not job.get("apply_retry_at"):
+                    if not synced_playlists:
                         approval_state["waits_for_sync"] = True
                     if job.get("apply_retry_at"):
                         approval_state.update(apply_failure(job.get("apply_error")))

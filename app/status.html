@@ -749,7 +749,7 @@
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. It moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
-          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time. For a failed replacement, <strong>Retry incorrect tracks</strong> queues a retry for the playlist. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
+          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. For a failed replacement, <strong>Retry incorrect tracks</strong> queues a retry for the playlist. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
@@ -2428,6 +2428,7 @@
     }
 
     function nextQueueAttempt(track) {
+      if (track.waits_for_sync) return null;
       if (track.retry_at) {
         const time = Date.parse(track.retry_at);
         if (Number.isFinite(time)) return time;
@@ -2514,13 +2515,17 @@
           const list = element("ul", undefined, "missing-tracks");
           for (const track of playlist.tracks.sort(compareQueueTracks)) {
             const row = element("li");
-            const label = track.apply_error ? (track.retry_at ? "Apply failed · short cooldown" : "Apply failed · ready for retry") :
-              track.waits_for_sync ? "Approved · waiting for Sync enabled" : audioQueueStatuses.get(track.status) ?? "Status unavailable";
+            const label = track.waits_for_sync ? "Approved · waiting for Sync enabled" :
+              track.apply_error ? (track.retry_at ? "Apply failed · short cooldown" : "Apply failed · ready for retry") :
+              audioQueueStatuses.get(track.status) ?? "Status unavailable";
             const status = element("p", label, "muted queue-status");
             status.dataset.status = track.apply_error ? "apply_wait" : track.status;
             row.append(element("strong", queueTrackName(track)), status);
-            if (track.apply_error) row.append(element("p", applyFailureReason(track.apply_error), "muted"));
-            if (track.retry_at && Number.isFinite(Date.parse(track.retry_at))) {
+            if (track.apply_error) {
+              const reason = applyFailureReason(track.apply_error);
+              row.append(element("p", track.waits_for_sync ? "Last apply failed · " + reason : reason, "muted"));
+            }
+            if (!track.waits_for_sync && track.retry_at && Number.isFinite(Date.parse(track.retry_at))) {
               const time = element("time", shortTime.format(new Date(track.retry_at)));
               time.dateTime = track.retry_at;
               const retry = element("p", "Eligible again ", "muted");

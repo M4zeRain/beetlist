@@ -74,6 +74,38 @@ class StatusApiTests(unittest.TestCase):
             self.assertEqual(replacement["status"], "apply_wait")
             self.assertEqual(replacement["apply_error"], "index_missing")
             self.assertEqual(replacement["retry_playlist_id"], PLAYLIST_ID)
+            self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, library_only: true}]")
+            paused_replacement = queue.audio_queue_response(self.config)[1]["tracks"][-1]
+            self.assertTrue(paused_replacement["waits_for_sync"])
+            self.assertEqual(paused_replacement["apply_error"], "index_missing")
+            self.assertNotIn("retry_playlist_id", paused_replacement)
+
+    def test_shared_fallback_approval_waits_only_when_no_missing_playlist_can_import(self):
+        queue = importlib.import_module("audio_queue")
+        track_id = "A" * 22
+        track = {"spotify_track_id": track_id, "title": "Shared recording"}
+        retry = "2099-01-01T00:00:00+00:00"
+        decision = {"decision": "approve", "sha256": "digest", "retry_at": retry, "apply_error": "library_import"}
+        self.state.save_playlist_state(PLAYLIST_ID, {"missing": [track]})
+        self.state.save_playlist_state("other", {"missing": [track]})
+        with (
+            patch.object(queue, "review_candidate", return_value=self.config.parent / "candidate.opus"),
+            patch.object(queue, "review_record", return_value={"sha256": "digest"}),
+            patch.object(queue, "decision_for", return_value=decision),
+        ):
+            for mode in ("", ", library_only: true", ", enabled: false"):
+                with self.subTest(other_playlist=mode or "sync enabled"):
+                    self.config.write_text(
+                        "playlists: [{name: Fixture, playlist_id: fixture-playlist, library_only: true}, "
+                        f"{{name: Other, playlist_id: other{mode}}}]"
+                    )
+                    code, response = queue.audio_queue_response(self.config)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(len(response["tracks"]), 2)
+                    for row in response["tracks"]:
+                        self.assertEqual(row.get("waits_for_sync", False), bool(mode))
+                        self.assertEqual(row["apply_error"], "library_import")
+                        self.assertEqual(row["retry_at"], retry)
 
     def test_audio_queue_reads_approval_retry_from_a_legacy_upgrade_report(self):
         queue = importlib.import_module("audio_queue")
