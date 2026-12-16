@@ -259,6 +259,78 @@ class OrphanStatusTests(unittest.TestCase):
         self.assertFalse(own_lyrics.exists())
         self.assertEqual(other_lyrics.read_text(), "Version one lyrics")
 
+    def test_resuming_orphan_move_preserves_newly_shared_lyrics(self):
+        worker = importlib.import_module("trash_retention")
+        original_copy = worker.copy_audio
+        original_unlink = Path.unlink
+        for sidecar_copied in (False, True):
+            with self.subTest(sidecar_copied=sidecar_copied):
+                audio = self.media / f"Interrupted {sidecar_copied}.flac"
+                audio.write_bytes(b"orphaned audio")
+                lyrics = audio.with_suffix(".lrc")
+                lyrics.write_text("Original lyrics")
+
+                def interrupt_before_copy(source, destination, **kwargs):
+                    if source == lyrics:
+                        raise OSError("Interrupted before archiving lyrics")
+                    original_copy(source, destination, **kwargs)
+
+                def interrupt_before_unlink(path, *args, **kwargs):
+                    if path == lyrics:
+                        raise OSError("Interrupted before removing source lyrics")
+                    original_unlink(path, *args, **kwargs)
+
+                fault = (
+                    patch.object(Path, "unlink", interrupt_before_unlink) if sidecar_copied
+                    else patch.object(worker, "copy_audio", interrupt_before_copy)
+                )
+                with patch.object(worker, "MEDIA_DIR", self.media):
+                    with fault, self.assertRaisesRegex(OSError, "Interrupted"):
+                        worker.move_orphan(audio, NOW, trash_dir=self.trash)
+
+                    another_copy = audio.with_suffix(".mp3")
+                    another_copy.write_bytes(b"another recording")
+                    lyrics.write_text("Lyrics now used by the other copy")
+                    with patch.object(worker, "has_pending_replacement", return_value=True):
+                        self.assertFalse(worker.move_orphan(audio, NOW, trash_dir=self.trash))
+                        self.assertTrue(audio.is_file())
+                    self.assertTrue(worker.move_orphan(audio, NOW, trash_dir=self.trash))
+
+                [stored] = (self.trash / "orphaned").glob(f"*/{audio.name}")
+                archive = json.loads((stored.parent / "archive.json").read_text())
+                self.assertEqual(stored.read_bytes(), b"orphaned audio")
+                self.assertFalse(audio.exists())
+                self.assertEqual(another_copy.read_bytes(), b"another recording")
+                self.assertEqual(lyrics.read_text(), "Lyrics now used by the other copy")
+                self.assertEqual(stored.with_suffix(".lrc").exists(), sidecar_copied)
+                self.assertEqual(lyrics.name in archive["files"], sidecar_copied)
+
+    def test_resume_finalizes_archive_after_library_files_were_removed(self):
+        worker = importlib.import_module("trash_retention")
+        write_json = worker._write_json
+        self.audio.write_bytes(b"orphaned audio")
+        lyrics = self.audio.with_suffix(".lrc")
+        lyrics.write_text("Original lyrics")
+
+        def interrupt_before_final_receipt(path, data):
+            if data.get("archived_at"):
+                raise OSError("Interrupted before recording archive time")
+            write_json(path, data)
+
+        with patch.object(worker, "MEDIA_DIR", self.media):
+            with patch.object(worker, "_write_json", interrupt_before_final_receipt):
+                with self.assertRaisesRegex(OSError, "Interrupted"):
+                    worker.move_orphan(self.audio, NOW, trash_dir=self.trash)
+            self.assertFalse(self.audio.exists())
+            self.assertFalse(lyrics.exists())
+            with patch.object(worker, "has_pending_replacement", return_value=True):
+                self.assertTrue(worker.move_orphan(self.audio, NOW, trash_dir=self.trash))
+
+        [stored] = (self.trash / "orphaned").glob("*/Fixture.flac")
+        self.assertEqual(stored.read_bytes(), b"orphaned audio")
+        self.assertEqual(stored.with_suffix(".lrc").read_text(), "Original lyrics")
+        self.assertTrue(json.loads((stored.parent / "archive.json").read_text())["archived_at"])
+
     def test_dashboard_report_distinguishes_completed_upgrades_from_other_trash(self):
         self.save("A", True, True)
         upgraded = self.trash / "upgraded-lossy"

@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from stat import S_IMODE
 
+from audio_formats import lyrics_sidecar_paths
 from failure_backoff import now_utc
 from orphan_maintenance import candidate_audio, orphan_candidates, sidecar_paths
 from replacement_apply import audio_digest, copy_audio
@@ -48,17 +49,25 @@ def move_orphan(path: Path, removed_at: datetime, *, trash_dir: Path = TRASH_DIR
 
     journal = _read_json(receipt)
     relative = path.relative_to(MEDIA_DIR).as_posix()
-    if journal is None:
-        if candidate_audio(str(path)) is None or path.resolve() != path or has_pending_replacement(path):
+    if journal is not None:
+        if journal.get("original_file") != relative or path.name not in journal.get("files", {}):
+            raise ValueError("The orphan archive record does not match the library file.")
+        if journal.get("archived_at"):
             return False
-        # A same-stem audio copy may still need the same sidecar.
-        has_other_audio = any(
-            item != path and item.stem == path.stem and candidate_audio(str(item)) is not None
-            for item in path.parent.iterdir()
-        )
+    if path.exists() and has_pending_replacement(path):
+        return False
+
+    # An interrupted move may resume after another copy has started sharing the lyrics.
+    shared_sidecars = path.parent.is_dir() and any(
+        item != path and item.stem == path.stem and candidate_audio(str(item)) is not None
+        for item in path.parent.iterdir()
+    )
+    if journal is None:
+        if candidate_audio(str(path)) is None or path.resolve() != path:
+            return False
         sources = [path]
-        if not has_other_audio:
-            sources.extend(item for item in sidecar_paths(path) if item.is_file() and item.resolve() == item)
+        if not shared_sidecars:
+            sources.extend(item for item in sidecar_paths(path) if item.resolve() == item)
         if folder.exists():
             if any(folder.iterdir()):
                 raise ValueError("The orphan archive destination is already occupied.")
@@ -68,27 +77,29 @@ def move_orphan(path: Path, removed_at: datetime, *, trash_dir: Path = TRASH_DIR
                    "files": {item.name: audio_digest(item) for item in sources}}
         _write_json(receipt, journal)
 
-    if journal.get("original_file") != relative or path.name not in journal.get("files", {}):
-        raise ValueError("The orphan archive record does not match the library file.")
-    if journal.get("archived_at"):
-        return False
-
     original_paths = []
+    archived_files = {}
+    sidecar_names = {item.name for item in lyrics_sidecar_paths(path)}
     for name, digest in journal["files"].items():
         source, archive = path.parent / name, folder / name
         if not safe_path(source, MEDIA_DIR) or not safe_path(archive, folder) or Path(name).name != name:
             raise ValueError("An orphan archive file is outside the expected directory.")
+        shared = shared_sidecars and name in sidecar_names
         if not archive.exists():
+            if shared:
+                continue
             copy_audio(source, archive, mode=S_IMODE(source.stat().st_mode))
         if not archive.is_file() or audio_digest(archive) != digest:
             raise ValueError("An orphan archive file differs from its recorded checksum.")
-        if source.exists() and (not source.is_file() or audio_digest(source) != digest):
-            raise ValueError("The original changed during orphan archiving.")
-        original_paths.append(source)
+        archived_files[name] = digest
+        if not shared:
+            if source.exists() and (not source.is_file() or audio_digest(source) != digest):
+                raise ValueError("The original changed during orphan archiving.")
+            original_paths.append(source)
 
     for source in sorted(original_paths, key=lambda source: source == path):
         source.unlink(missing_ok=True)
-    _write_json(receipt, {**journal, "archived_at": now_utc().isoformat()})
+    _write_json(receipt, {**journal, "files": archived_files, "archived_at": now_utc().isoformat()})
     return True
 
 
