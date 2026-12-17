@@ -338,6 +338,50 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
         self.assertEqual(self.state.load_playlist_state("playlist-id")["failures"], {})
 
+    def test_manual_download_survives_contention_and_shutdown_without_losing_a_new_request(self):
+        jobs = importlib.import_module("audio_jobs")
+        requests = self.playlist_dir.parent / "requests"
+        requests.mkdir()
+        config = self.playlist_dir.parent / "playlists.yaml"
+        config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+        marker = requests / "download-playlist-id"
+        claimed = jobs.claimed_audio_request(marker)
+        marker.touch()
+
+        def run():
+            jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
+
+        def request_again(*args, **kwargs):
+            self.assertTrue(claimed.is_file())
+            self.assertFalse(marker.exists())
+            with self.assertRaises(jobs.ReconciliationBusy), jobs.claim_audio_request(marker):
+                self.fail("A concurrent job claimed the same request")
+            marker.touch()
+            return False
+
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(jobs, "download_missing", side_effect=jobs.ReconciliationBusy) as download,
+        ):
+            run()
+            self.assertTrue(claimed.is_file())
+            self.assertFalse(marker.exists())
+            download.side_effect = KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                run()
+            self.assertTrue(claimed.is_file())
+            download.side_effect = request_again
+            run()
+            self.assertFalse(claimed.exists())
+            self.assertTrue(marker.is_file())
+            download.side_effect = None
+            download.return_value = False
+            run()
+            self.assertEqual(download.call_count, 4)
+            self.assertTrue(all(call.kwargs["manual"] for call in download.call_args_list))
+            self.assertFalse(claimed.exists())
+            self.assertFalse(marker.exists())
+
     def test_snapshot_capture_and_cached_download_are_independent(self):
         with redirect_stdout(StringIO()):
             self.sync.sync_playlist("playlist-id", "playlist.m3u8", snapshot_only=True)

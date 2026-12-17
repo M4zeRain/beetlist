@@ -1,7 +1,9 @@
 """Run music downloads and stage lossless upgrades from saved playlist state."""
 
+import fcntl
 import logging
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 from audio_quality import publish_audio_quality
@@ -12,7 +14,7 @@ from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
 )
-from snapshot_requests import audio_request_file, request_snapshot
+from snapshot_requests import audio_request_file, audio_request_pending, claimed_audio_request
 from state_store import ReconciliationBusy, load_playlist_state, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
@@ -20,6 +22,39 @@ from track_replacements import apply_queued_replacement, stage_queued_replacemen
 
 
 LOG = logging.getLogger(__name__)
+
+
+@contextmanager
+def claim_audio_request(marker: Path | None):
+    if marker is None:
+        yield False
+        return
+    with (marker.parent / ".audio-requests.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReconciliationBusy("Another audio request is running.") from None
+
+        claimed = claimed_audio_request(marker)
+        # A new request written after the rename stays queued for a later pass.
+        try:
+            marker.replace(claimed)
+        except FileNotFoundError:
+            pass
+        if not claimed.is_file():
+            yield False
+            return
+        acknowledge = True
+        try:
+            yield True
+        except BaseException as error:
+            # Preserve requests after contention or shutdown. An ordinary handled
+            # job failure is a completed attempt and follows the existing backoff.
+            acknowledge = isinstance(error, Exception) and not isinstance(error, ReconciliationBusy)
+            raise
+        finally:
+            if acknowledge:
+                claimed.unlink(missing_ok=True)
 
 
 def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None) -> bool:
@@ -78,7 +113,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set())
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
-            queued = marker is not None and marker.is_file()
+            queued = audio_request_pending(marker)
             if not queued and (action != "download" or (not automatic and not priority)):
                 continue
             try:
@@ -86,27 +121,26 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                     playlist = load_enabled_sqlite_playlist(config, playlist_id)
                     if playlist is None:
                         break
-                if queued:
-                    marker.unlink(missing_ok=True)
-                if action == "download":
-                    if priority and not queued:
-                        download_ids = priority
-                        if automatic:
-                            failures = saved.get("failures", {})
-                            download_ids = priority | {
-                                track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures)
-                            }
-                        downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
+                with claim_audio_request(marker if queued else None) as manual:
+                    if queued and not manual:
+                        continue
+                    if action == "download":
+                        if priority and not manual:
+                            download_ids = priority
+                            if automatic:
+                                failures = saved.get("failures", {})
+                                download_ids = priority | {
+                                    track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures)
+                                }
+                            downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
+                        else:
+                            downloaded = download_missing(playlist, manual=manual, config_file=config)
+                        changed_library = downloaded or changed_library
                     else:
-                        downloaded = download_missing(playlist, manual=queued, config_file=config)
-                    changed_library = downloaded or changed_library
-                else:
-                    requested_upgrade = True
-                    LOG.info("Checking lossless upgrades for %s from its saved snapshot", playlist["name"])
-                    stage_due_upgrade(config, playlist_id=playlist_id, bypass_retry=True)
+                        requested_upgrade = True
+                        LOG.info("Checking lossless upgrades for %s from its saved snapshot", playlist["name"])
+                        stage_due_upgrade(config, playlist_id=playlist_id, bypass_retry=True)
             except ReconciliationBusy:
-                if queued:
-                    request_snapshot(marker)
                 LOG.info("Deferred %s for %s while another reconciliation is running", action, playlist["name"])
             except Exception:
                 LOG.exception("Could not run %s for %s", action, playlist["name"])

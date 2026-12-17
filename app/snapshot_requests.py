@@ -35,6 +35,14 @@ def audio_request_file(action: str, playlist_id: str) -> Path | None:
     return _request_file(action, playlist_id)
 
 
+def claimed_audio_request(marker: Path) -> Path:
+    return marker.with_name(marker.name + ".running")
+
+
+def audio_request_pending(marker: Path | None) -> bool:
+    return marker is not None and (marker.is_file() or claimed_audio_request(marker).is_file())
+
+
 def request_snapshot(path: Path) -> None:
     try:
         with path.open("x"):

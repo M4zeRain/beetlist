@@ -36,7 +36,10 @@ class StatusApiTests(unittest.TestCase):
         with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent),
                                        "BEETLIST_LIBRARY_ONLY": "0"}):
             self.assertFalse(self.get_playlist()["missing_download_queued"])
-            (self.config.parent / f"download-{PLAYLIST_ID}").touch()
+            marker = self.config.parent / f"download-{PLAYLIST_ID}"
+            marker.touch()
+            self.assertTrue(self.get_playlist()["missing_download_queued"])
+            marker.rename(marker.with_name(marker.name + ".running"))
             self.assertTrue(self.get_playlist()["missing_download_queued"])
             for mode in ("library_only: true", "enabled: false"):
                 self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, " + mode + "}]")
