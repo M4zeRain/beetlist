@@ -497,8 +497,10 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
             "album": album if isinstance(album, str) else None,
             "retry": public_retry(failure),
         }
-        if isinstance(track_id, str) and track_id in latest:
-            row["download_attempt"] = latest[track_id]
+        if isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", track_id):
+            row["track_id"] = track_id
+            if track_id in latest:
+                row["download_attempt"] = latest[track_id]
         tracks.append(row)
     result = {"library_only": library_only, "tracks": tracks}
     if not playlist.get("enabled", True):

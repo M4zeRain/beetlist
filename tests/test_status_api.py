@@ -595,6 +595,7 @@ class StatusApiTests(unittest.TestCase):
         code, result = self.api.missing_tracks_response(self.config, PLAYLIST_ID)
         self.assertEqual(code, 200)
         self.assertTrue(result["library_only"])
+        self.assertEqual(result["tracks"][0]["track_id"], "FailedTrack")
         self.assertEqual(result["tracks"][0]["download_attempt"], {
             "status": "failed", "started_at": None, "finished_at": completed,
             "providers": [{"provider": "example", "outcome": "http_error", "http_status": 503}],

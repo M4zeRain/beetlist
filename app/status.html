@@ -760,7 +760,7 @@
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
-          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened.</p>
+          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to see updated results when playlist work finishes.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
@@ -3038,11 +3038,14 @@
     let missingTrigger;
 
     missingDialog.addEventListener("close", () => {
+      if (missingDialog.open) return;
       missingRequest?.abort();
       if (missingTrigger && !missingTrigger.isConnected) {
-        findPlaylistControl(missingTrigger.dataset.playlistId, "missing")?.focus({ preventScroll: true });
+        const control = findPlaylistControl(missingPlaylistId, "missing") ?? dashboardHeading;
+        control.focus({ preventScroll: true });
       }
       missingTrigger = null;
+      missingPlaylistId = null;
     });
 
     function element(tag, text = "", className = "") {
@@ -3437,9 +3440,13 @@
         return [playlist.playlist_id, {
           lossy: playlist.lossy_tracks,
           counts: JSON.stringify([counts?.resolved, counts?.missing, playlist.incorrect_tracks, playlist.lossy_tracks]),
+          missing: JSON.stringify([counts?.missing, playlist.latest_run?.finished_at, playlist.enabled, playlist.library_only]),
         }];
       }));
       if (lastTrackCounts) {
+        if (missingDialog.open && current.get(missingPlaylistId)?.missing !== lastTrackCounts.get(missingPlaylistId)?.missing) {
+          loadMissingTracks(missingPlaylistId, true);
+        }
         if (lossyDialog.open) {
           const id = lossyPlaylist?.playlist_id;
           const changed = id ? current.get(id)?.lossy !== lastTrackCounts.get(id)?.lossy : libraryLossy !== lastLibraryLossy;
@@ -3501,10 +3508,7 @@
       }
     });
 
-    async function openMissingTracks(playlist, trigger) {
-      missingRequest?.abort();
-      missingRequest = new AbortController();
-      const { signal } = missingRequest;
+    function openMissingTracks(playlist, trigger) {
       missingTrigger = trigger;
       missingPlaylistId = playlist.playlist_id;
       missingActions.hidden = true;
@@ -3516,15 +3520,24 @@
       missingPolicy.hidden = true;
       showMissingNotice("Loading the last saved result…");
       missingDialog.showModal();
+      loadMissingTracks(missingPlaylistId);
+    }
 
+    async function loadMissingTracks(playlistId, reload = false) {
+      missingRequest?.abort();
+      missingRequest = new AbortController();
+      const { signal } = missingRequest;
       try {
-        const response = await fetch(`/api/playlists/${encodeURIComponent(playlist.playlist_id)}/missing`,
+        const response = await fetch(`/api/playlists/${encodeURIComponent(playlistId)}/missing`,
           { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted || !missingDialog.open) return;
         if (response.status === 401) {
           signInAgain();
           return;
         }
         if (response.status === 404) {
+          missingActions.hidden = true;
+          replaceMissingTracks([]);
           showMissingNotice("No saved missing-track list is available.");
           return;
         }
@@ -3532,30 +3545,56 @@
         const { tracks, library_only: libraryOnly, disabled } = await response.json();
         if (signal.aborted) return;
         missingPolicy.hidden = !libraryOnly && !disabled;
-        missingActions.hidden = !actionsEnabled || !csrfInput || !tracks.length || libraryOnly || disabled;
+        const hideActions = !actionsEnabled || !csrfInput || !tracks.length || libraryOnly || disabled;
+        if (hideActions && document.activeElement === missingRetry) missingDialog.querySelector(".dialog-heading button").focus();
+        missingActions.hidden = hideActions;
         missingPolicy.textContent = disabled ? "All playlist actions are paused." :
           "Automatic downloads are paused in library-only mode.";
         showMissingNotice(tracks.length ? "" : "No missing tracks in the last saved result.");
-        for (const track of tracks) {
-          const item = element("li");
-          item.append(element("strong", track.title));
-          const release = [...track.artists, track.album].filter(Boolean).join(" · ");
-          if (release) item.append(element("p", release, "muted"));
-          appendRetry(track, libraryOnly || disabled, item);
-          if (track.download_attempt) {
-            const attempt = track.download_attempt;
-            const details = element("details", undefined, "attempt-history");
-            details.append(element("summary", "Latest recorded download · " + downloadStatuses.get(attempt.status)));
-            const timestamp = element("p", undefined, "muted");
-            timestamp.append(downloadAttemptTime(attempt));
-            details.append(timestamp, downloadProviderResults(attempt.providers));
-            item.append(details);
-          }
-          missingTracks.append(item);
-        }
+        replaceMissingTracks(tracks, libraryOnly || disabled);
       } catch {
-        if (!signal.aborted) showMissingNotice("The missing-track list is unavailable. Try opening it again.");
+        if (!signal.aborted) {
+          showMissingNotice(reload ? "Could not refresh the missing-track list. Showing the last loaded result." :
+            "The missing-track list is unavailable. Try opening it again.");
+        }
       }
+    }
+
+    function replaceMissingTracks(tracks, paused) {
+      const focused = missingTracks.contains(document.activeElement)
+        ? document.activeElement.closest("[data-missing-key]")?.dataset.missingKey : null;
+      const expanded = new Set([...missingTracks.querySelectorAll("details[open]")].map(
+        details => details.closest("[data-missing-key]").dataset.missingKey));
+      const occurrences = new Map();
+      const items = [];
+      let focusTarget;
+      for (const track of tracks) {
+        const identity = track.track_id ?? [track.title, track.artists, track.album];
+        const identityKey = JSON.stringify(identity);
+        const instance = (occurrences.get(identityKey) ?? 0) + 1;
+        occurrences.set(identityKey, instance);
+        const key = JSON.stringify([identity, instance]);
+        const item = element("li");
+        item.dataset.missingKey = key;
+        item.append(element("strong", track.title));
+        const release = [...track.artists, track.album].filter(Boolean).join(" · ");
+        if (release) item.append(element("p", release, "muted"));
+        appendRetry(track, paused, item);
+        if (track.download_attempt) {
+          const attempt = track.download_attempt;
+          const details = element("details", undefined, "attempt-history");
+          const summary = element("summary", "Latest recorded download · " + downloadStatuses.get(attempt.status));
+          const timestamp = element("p", undefined, "muted");
+          timestamp.append(downloadAttemptTime(attempt));
+          details.append(summary, timestamp, downloadProviderResults(attempt.providers));
+          details.open = expanded.has(key);
+          item.append(details);
+          if (focused === key) focusTarget = summary;
+        }
+        items.push(item);
+      }
+      missingTracks.replaceChildren(...items);
+      if (focused) (focusTarget ?? missingDialog.querySelector(".dialog-heading button")).focus({ preventScroll: true });
     }
 
     function trackBalance(counts) {
