@@ -760,7 +760,7 @@
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
-          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to see queued or active downloads for that playlist and updated results when the work finishes.</p>
+          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to see queued or active downloads for that playlist and updated results when the work finishes. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
@@ -3043,10 +3043,13 @@
     });
     let missingRequest;
     let missingTrigger;
+    let missingRefreshTimer;
+    let missingListLoaded = false;
 
     missingDialog.addEventListener("close", () => {
       if (missingDialog.open) return;
       missingRequest?.abort();
+      window.clearTimeout(missingRefreshTimer);
       if (missingTrigger && !missingTrigger.isConnected) {
         const control = findPlaylistControl(missingPlaylistId, "missing") ?? dashboardHeading;
         control.focus({ preventScroll: true });
@@ -3109,7 +3112,7 @@
     }
 
     function showMissingNotice(message) {
-      missingNotice.textContent = message;
+      if (missingNotice.textContent !== message) missingNotice.textContent = message;
       missingNotice.hidden = !message;
     }
 
@@ -3452,7 +3455,7 @@
       }));
       if (lastTrackCounts) {
         if (missingDialog.open && current.get(missingPlaylistId)?.missing !== lastTrackCounts.get(missingPlaylistId)?.missing) {
-          loadMissingTracks(missingPlaylistId, true);
+          loadMissingTracks(missingPlaylistId);
         }
         if (lossyDialog.open) {
           const id = lossyPlaylist?.playlist_id;
@@ -3524,6 +3527,7 @@
       missingRetryResult.textContent = retryPending ? "Queuing missing downloads…" : "";
       missingPlaylist.textContent = playlist.display_name ?? playlist.name;
       missingTracks.replaceChildren();
+      missingListLoaded = false;
       missingPolicy.hidden = true;
       showMissingDownloadStatus(playlist);
       showMissingNotice("Loading the last saved result…");
@@ -3531,7 +3535,8 @@
       loadMissingTracks(missingPlaylistId);
     }
 
-    async function loadMissingTracks(playlistId, reload = false) {
+    async function loadMissingTracks(playlistId) {
+      window.clearTimeout(missingRefreshTimer);
       missingRequest?.abort();
       missingRequest = new AbortController();
       const { signal } = missingRequest;
@@ -3544,6 +3549,7 @@
           return;
         }
         if (response.status === 404) {
+          missingListLoaded = false;
           missingActions.hidden = true;
           replaceMissingTracks([]);
           showMissingNotice("No saved missing-track list is available.");
@@ -3560,11 +3566,14 @@
           "Automatic downloads are paused in library-only mode.";
         showMissingNotice(tracks.length ? "" : "No missing tracks in the last saved result.");
         replaceMissingTracks(tracks, libraryOnly || disabled);
+        missingListLoaded = true;
       } catch {
-        if (!signal.aborted) {
-          showMissingNotice(reload ? "Could not refresh the missing-track list. Showing the last loaded result." :
-            "The missing-track list is unavailable. Try opening it again.");
-        }
+        if (signal.aborted || !missingDialog.open) return;
+        showMissingNotice(missingListLoaded ? "Showing the last loaded result. Refresh will retry automatically." :
+          "The missing-track list is temporarily unavailable. Retrying…");
+        missingRefreshTimer = window.setTimeout(() => {
+          if (!signal.aborted && missingDialog.open) loadMissingTracks(playlistId);
+        }, 8000);
       }
     }
 
