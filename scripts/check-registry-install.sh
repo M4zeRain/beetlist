@@ -69,7 +69,8 @@ registry=$(docker run --rm -d --publish 127.0.0.1::5000 \
   registry:3@sha256:66d78699d82f4e3d727920a71d4eea2fca96629a9179a92e3e5374c93283fdf5)
 address=$(docker port "$registry" 5000/tcp)
 [[ "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]
-curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-max-time 30 \
+# The published port can reset connections while the registry is starting.
+curl --silent --show-error --fail --retry 10 --retry-all-errors --retry-max-time 30 \
   --max-time 3 "http://$address/v2/" >/dev/null
 
 for target in "${targets[@]}"; do
