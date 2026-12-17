@@ -345,7 +345,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         config = self.playlist_dir.parent / "playlists.yaml"
         config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
         marker = requests / "download-playlist-id"
-        claimed = jobs.claimed_audio_request(marker)
+        claimed = importlib.import_module("snapshot_requests").claimed_request_file(marker)
         marker.touch()
 
         def run():

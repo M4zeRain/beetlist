@@ -10,7 +10,7 @@ from download_history import successful_audio_response
 from failure_backoff import now_utc
 from fallback_reviews import TRACK_ID, decision_for, missing_playlists, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
-from snapshot_requests import audio_request_file, audio_request_pending
+from snapshot_requests import audio_request_file, request_pending
 from track_replacements import library_copy_id, replacement_queue
 from upgrade_review import upgrade_approval_path
 
@@ -61,7 +61,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             enabled = playlist.get("enabled", True)
             synced = enabled and not playlist_library_only(playlist)
             marker = audio_request_file("download", identifier)
-            queued = synced and audio_request_pending(marker)
+            queued = synced and request_pending(marker)
             seen = set()
             for track in saved.get("missing", []):
                 track_id = track.get("spotify_track_id")

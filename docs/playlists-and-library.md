@@ -27,7 +27,7 @@ docker compose --env-file deploy.env -f compose.deploy.yaml exec -T beetlist pyt
 The default metadata interval is 30 minutes. Use **Settings → Automation** for the default and a playlist’s pencil menu for its own schedule. In YAML, set `poll_interval_seconds: 86400` for daily checks or `0` for manual checks only. Omit the field to inherit the default. The monitor accepts `--interval SECONDS` when no saved default is configured.
 
 - **Check for track changes** checks the snapshot and renews its temporary cover link. The monitor refreshes the track list when the snapshot changes.
-- **Refresh metadata** rereads the full track list and cover information. **Refresh all playlists** queues this work for all enabled playlists, including manual-only ones.
+- **Refresh metadata** rereads the full track list and cover information. **Refresh all playlists** queues this work for all enabled playlists, including manual-only ones. Manual metadata requests survive a monitor restart and still honor Spotify cooldowns.
 - `python app/snapshot_requests.py PLAYLIST_ALIAS` queues a change check from the monitor container when the shared request directory is configured.
 
 Repeated manual requests coalesce. A manual check becomes eligible after the shorter of the playlist’s interval and 15 minutes have elapsed since the previous check. Manual-only playlists use 15 minutes. When Spotify returns HTTP 429, BeetList stores the retry deadline and reported reason across restarts. Manual checks respect that pause. Saved data and independent audio jobs remain available during the wait.

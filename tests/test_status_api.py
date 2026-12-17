@@ -400,7 +400,7 @@ class StatusApiTests(unittest.TestCase):
             self.assertEqual(self.get_playlist()["spotify_check"], {
                 "interval_seconds": 0, "queued": False, "last_attempt_at": now.isoformat(), "next_at": None,
             })
-            (self.config.parent / f"check-spotify-{PLAYLIST_ID}").touch()
+            (self.config.parent / f"check-spotify-{PLAYLIST_ID}.running").touch()
             self.assertEqual(self.get_playlist()["spotify_check"], {
                 "interval_seconds": 0, "queued": True, "last_attempt_at": now.isoformat(),
                 "next_at": cooldown.isoformat(),

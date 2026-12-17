@@ -1,10 +1,12 @@
 import argparse
+import fcntl
 import logging
 import math
 import os
 import re
 import sqlite3
 import time
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -24,7 +26,9 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, configured_playlist_id, load_default_interval, load_enabled_playlists, next_playlist_check,
     is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
 )
-from snapshot_requests import full_refresh_request_file, request_snapshot, snapshot_request_file
+from snapshot_requests import (
+    claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
+)
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
 from state_store import (
@@ -66,6 +70,7 @@ def poll_once(
     checked: Callable[[str], None] | None = None, snapshot_only: bool = False,
     check_outcome: Callable[[str, str], None] | None = None,
     full_refresh_ids: set[str] | None = None,
+    finished: Callable[[str], None] | None = None,
 ) -> bool:
     if playlists is None:
         try:
@@ -85,6 +90,8 @@ def poll_once(
     succeeded = True
     for playlist in playlists:
         name = playlist.get("name", "<unnamed>")
+        processed = False
+        playlist_id = None
         try:
             playlist_id = configured_playlist_id(playlist)
             if is_settings_database(config_file):
@@ -106,12 +113,12 @@ def poll_once(
                 except ReconciliationBusy:
                     raise
                 except Exception as error:
-                    limited = isinstance(error, HTTPError) and error.response is not None and error.response.status_code == 429
-                    if check_outcome is not None and not limited:
+                    if check_outcome is not None and not is_rate_limited(error):
                         check_outcome(playlist_id, "failed")
                     raise
                 if check_outcome is not None:
                     check_outcome(playlist_id, "succeeded")
+                processed = True
                 continue
             if not library_only or snapshot_only:
                 if checked is not None:
@@ -119,8 +126,8 @@ def poll_once(
                 try:
                     metadata = get_playlist_check(playlist_id)
                     snapshot_id = metadata["snapshot_id"]
-                except Exception:
-                    if check_outcome is not None:
+                except Exception as error:
+                    if check_outcome is not None and not is_rate_limited(error):
                         check_outcome(playlist_id, "failed")
                     raise
                 if check_outcome is not None:
@@ -144,6 +151,7 @@ def poll_once(
                                 if artwork is not None or metadata["images"] == []:
                                     refresh_spotify_cover(playlist_id, playlist["m3u_name"], artwork)
                     LOG.info("Playlist %s has no reconciliation due", name)
+                    processed = True
                     continue
             LOG.info("Reconciling playlist %s", name)
             sync_playlist(
@@ -151,20 +159,25 @@ def poll_once(
                 configured_library_only=configured_library_only,
                 **({"snapshot_only": True} if snapshot_only and not library_only else {}),
             )
+            processed = True
         except ReconciliationBusy:
             LOG.info("Playlist %s deferred while another reconciliation is running", name)
             succeeded = False
         except Exception as error:
-            if (
-                isinstance(error, HTTPError)
-                and error.response is not None
-                and error.response.status_code == 429
-            ):
+            if is_rate_limited(error):
                 raise
             LOG.exception("Playlist %s failed", name)
             succeeded = False
+            processed = True
+        finally:
+            if processed and finished is not None and playlist_id is not None:
+                finished(playlist_id)
 
     return succeeded
+
+
+def is_rate_limited(error: Exception) -> bool:
+    return isinstance(error, HTTPError) and error.response is not None and error.response.status_code == 429
 
 
 def spotify_rate_limit_reason(response: Response) -> str:
@@ -241,8 +254,7 @@ def scheduled_playlists(
             except OSError:
                 LOG.exception("Could not queue a full refresh for %s", playlist_id)
                 full_group_queued = False
-        manual = ((marker is not None and marker.is_file()) or
-                  (full_marker is not None and full_marker.is_file()))
+        manual = request_pending(marker) or request_pending(full_marker)
         next_check = next_playlist_check(last_checked.get(playlist_id, -math.inf), period, manual=manual)
         if next_check is not None:
             deadline = min(deadline, next_check)
@@ -259,6 +271,16 @@ def scheduled_playlists(
         except OSError:
             LOG.exception("Could not clear the bulk Spotify refresh request")
     return due, deadline
+
+
+@contextmanager
+def metadata_request_lock(directory: Path):
+    with (directory / ".metadata-requests.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReconciliationBusy("Another metadata check is running.") from None
+        yield
 
 
 def startup_backoff() -> int:
@@ -423,54 +445,61 @@ def main(argv: list[str] | None = None) -> int:
             for playlist in due or ():
                 playlist_id = configured_playlist_id(playlist)
                 marker = full_refresh_request_file(playlist_id)
-                if marker is not None and marker.is_file():
+                if request_pending(marker):
                     full_refreshes[playlist_id] = marker
             checked_at = {}
             outcomes = {}
             current_id = None
-            current_request = None
+            claimed_requests = {}
 
             def checked(playlist_id):
-                nonlocal current_id, current_request
+                nonlocal current_id
                 current_id = playlist_id
-                current_request = None
                 checked_at[playlist_id] = time.monotonic(), now_utc().timestamp()
-                if request is not None:
-                    marker = snapshot_request_file(playlist_id)
+                if request is None:
+                    return
+                claims = claimed_requests.setdefault(playlist_id, {})
+                for marker in (snapshot_request_file(playlist_id), full_refreshes.get(playlist_id)):
+                    if marker is None:
+                        continue
                     try:
-                        if marker is not None:
-                            marker.unlink()
-                            current_request = marker
-                    except FileNotFoundError:
-                        pass
+                        claimed = claim_request_file(marker)
+                        if claimed is not None:
+                            claims[marker] = claimed
                     except OSError:
-                        LOG.exception("Could not clear the manual check for %s", playlist_id)
+                        LOG.exception("Could not claim the metadata request for %s", playlist_id)
+
+            def finished(playlist_id, *, requeue=False):
+                for marker, claimed in claimed_requests.pop(playlist_id, {}).items():
+                    try:
+                        if requeue:
+                            request_snapshot(marker)
+                        claimed.unlink(missing_ok=True)
+                    except OSError:
+                        LOG.exception("Could not update the metadata request for %s", playlist_id)
 
             def record_outcome(playlist_id: str, outcome: str) -> None:
                 outcomes[playlist_id] = {"at": checked_at[playlist_id][1], "outcome": outcome}
-                if outcome != "rate_limited" and playlist_id in full_refreshes:
-                    try:
-                        full_refreshes[playlist_id].unlink(missing_ok=True)
-                    except OSError:
-                        LOG.exception("Could not clear the full refresh for %s", playlist_id)
 
             try:
-                succeeded = poll_once(
-                    args.config, library_only=args.library_only, playlists=due, checked=checked,
-                    snapshot_only=not (args.once and args.library_only),
-                    check_outcome=record_outcome,
-                    full_refresh_ids=set(full_refreshes),
-                )
+                lock = metadata_request_lock(request.parent) if request is not None else nullcontext()
+                with lock:
+                    try:
+                        succeeded = poll_once(
+                            args.config, library_only=args.library_only, playlists=due, checked=checked,
+                            snapshot_only=not (args.once and args.library_only),
+                            check_outcome=record_outcome, finished=finished,
+                            full_refresh_ids=set(full_refreshes),
+                        )
+                    except HTTPError:
+                        if current_id is not None:
+                            finished(current_id, requeue=True)
+                        raise
             except HTTPError as error:
                 # The limited playlist remains queued or due after the pause.
                 if current_id is not None:
                     record_outcome(current_id, "rate_limited")
                     checked_at.pop(current_id, None)
-                if current_request is not None:
-                    try:
-                        request_snapshot(current_request)
-                    except OSError:
-                        LOG.exception("Could not requeue the manual check for %s", current_id)
                 retry_after = error.response.headers.get("Retry-After", "")
                 try:
                     delay = max(args.interval, int(retry_after))
@@ -488,6 +517,12 @@ def main(argv: list[str] | None = None) -> int:
                     LOG.exception("Could not save the Spotify retry window.")
                 spotify_resume = time.monotonic() + delay
                 succeeded = False
+            except (ReconciliationBusy, OSError) as error:
+                LOG.warning("Could not start metadata checks: %s", error)
+                if args.once:
+                    return 1
+                time.sleep(MANUAL_REQUEST_CHECK_INTERVAL)
+                continue
 
             if checked_at and not args.once:
                 if audio_enabled:

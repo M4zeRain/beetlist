@@ -117,10 +117,44 @@ class MonitorTests(unittest.TestCase):
             call("last", "last.m3u8", refresh=True, snapshot_only=True, library_only=True,
                  configured_library_only=True),
         ])
-        self.assertEqual([entry.name for entry in directory.iterdir()], ["refresh-spotify-last"])
+        self.assertEqual([entry.name for entry in directory.glob("refresh-spotify*")], ["refresh-spotify-last"])
         self.assertEqual(self.state.load_spotify_check_outcomes()["last"]["outcome"], "rate_limited")
         self.assertEqual(self.state.load_spotify_backoff()["retry_until"],
                          (self.now + timedelta(hours=1)).isoformat())
+
+    def test_metadata_requests_resume_and_preserve_a_second_request(self):
+        requests = importlib.import_module("snapshot_requests")
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.config.write_text("playlists: [{name: First, playlist_id: first, m3u_name: first.m3u8, poll_interval_seconds: 0}]")
+        args = ["--config", str(self.config)]
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(directory)}),
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt),
+        ):
+            for marker, work in (
+                (requests.snapshot_request_file("first"), self.lookup_snapshot),
+                (requests.full_refresh_request_file("first"), self.sync),
+            ):
+                with self.subTest(marker=marker.name):
+                    self.state.save_playlist_checks({})
+                    marker.touch()
+                    claimed = requests.claimed_request_file(marker)
+                    work.side_effect = KeyboardInterrupt
+                    self.assertEqual(self.monitor.main(args), 0)
+                    self.assertTrue(claimed.is_file())
+                    self.assertFalse(marker.exists())
+
+                    def request_again(*args, **kwargs):
+                        self.assertTrue(claimed.is_file())
+                        requests.request_snapshot(marker)
+                        return {"snapshot_id": "current"}
+
+                    work.side_effect = request_again
+                    self.assertEqual(self.monitor.main(args), 0)
+                    self.assertFalse(claimed.exists())
+                    self.assertTrue(marker.is_file())
+                    marker.unlink()
+                    work.side_effect = None
 
     def test_disabled_playlist_is_skipped_during_an_already_scheduled_batch(self):
         from playlist_config import import_playlist_settings, load_enabled_playlists, save_playlist_settings

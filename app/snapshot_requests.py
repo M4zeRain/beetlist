@@ -35,12 +35,21 @@ def audio_request_file(action: str, playlist_id: str) -> Path | None:
     return _request_file(action, playlist_id)
 
 
-def claimed_audio_request(marker: Path) -> Path:
+def claimed_request_file(marker: Path) -> Path:
     return marker.with_name(marker.name + ".running")
 
 
-def audio_request_pending(marker: Path | None) -> bool:
-    return marker is not None and (marker.is_file() or claimed_audio_request(marker).is_file())
+def request_pending(marker: Path | None) -> bool:
+    return marker is not None and (marker.is_file() or claimed_request_file(marker).is_file())
+
+
+def claim_request_file(marker: Path) -> Path | None:
+    claimed = claimed_request_file(marker)
+    try:
+        marker.replace(claimed)
+    except FileNotFoundError:
+        pass
+    return claimed if claimed.is_file() else None
 
 
 def request_snapshot(path: Path) -> None:

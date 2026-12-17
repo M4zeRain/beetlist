@@ -25,7 +25,7 @@ from playlist_config import (
 )
 from provider_outcomes import validated_outcomes
 from runtime_paths import MEDIA_DIR
-from snapshot_requests import audio_request_file, audio_request_pending, full_refresh_request_file, snapshot_request_file
+from snapshot_requests import audio_request_file, request_pending, full_refresh_request_file, snapshot_request_file
 from state_store import (
     _read_json, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
@@ -92,8 +92,8 @@ def spotify_check_schedule(
 ) -> dict:
     marker = snapshot_request_file(playlist_id)
     full_marker = full_refresh_request_file(playlist_id)
-    full_queued = enabled and (full_group_pending or (full_marker is not None and full_marker.is_file()))
-    queued = enabled and (full_queued or (marker is not None and marker.is_file()) or bool(interval and group_pending))
+    full_queued = enabled and (full_group_pending or request_pending(full_marker))
+    queued = enabled and (full_queued or request_pending(marker) or bool(interval and group_pending))
     last_checked = -math.inf
     if type(checked_at) in (float, int) and math.isfinite(checked_at):
         last_checked = min(checked_at, now_utc().timestamp())
@@ -185,7 +185,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             "local_cover": local_cover_status(playlist_id, playlist.get("m3u_name"), local_cover is not None),
             "display_name": title if isinstance(title, str) and title.strip() else alias,
             "library_only": playlist_is_library_only,
-            "missing_download_queued": audio_request_pending(download_request),
+            "missing_download_queued": request_pending(download_request),
             "enabled": enabled,
             "poll_interval_seconds": playlist_poll_interval(playlist),
             "spotify_check": spotify_check_schedule(

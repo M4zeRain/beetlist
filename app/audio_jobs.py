@@ -14,7 +14,7 @@ from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
 )
-from snapshot_requests import audio_request_file, audio_request_pending, claimed_audio_request
+from snapshot_requests import audio_request_file, claim_request_file, request_pending
 from state_store import ReconciliationBusy, load_playlist_state, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
@@ -35,13 +35,9 @@ def claim_audio_request(marker: Path | None):
         except BlockingIOError:
             raise ReconciliationBusy("Another audio request is running.") from None
 
-        claimed = claimed_audio_request(marker)
         # A new request written after the rename stays queued for a later pass.
-        try:
-            marker.replace(claimed)
-        except FileNotFoundError:
-            pass
-        if not claimed.is_file():
+        claimed = claim_request_file(marker)
+        if claimed is None:
             yield False
             return
         acknowledge = True
@@ -113,7 +109,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set())
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
-            queued = audio_request_pending(marker)
+            queued = request_pending(marker)
             if not queued and (action != "download" or (not automatic and not priority)):
                 continue
             try:
