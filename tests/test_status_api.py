@@ -580,9 +580,26 @@ class StatusApiTests(unittest.TestCase):
                 "OldTrack": {"count": 1, "last_attempt": "invalid", "next_retry_after": "2026-12-02"},
             },
         })
+        completed = "2026-12-01T10:01:00+00:00"
+        self.state._write_json(self.state.STATE_DIR / ".download-history.json", {"attempts": [
+            {"kind": "replacement", "track_id": "FailedTrack", "status": "staged", "finished_at": completed},
+            {"kind": "missing", "track_id": "FailedTrack", "status": "unexpected", "finished_at": completed},
+            {"kind": "missing", "track_id": "FailedTrack", "status": "failed", "finished_at": completed,
+             "last_error": "Private provider detail", "providers": [
+                 {"provider": "example", "outcome": "http_error", "http_status": 503, "url": "private URL"},
+                 {"provider": "invalid provider", "outcome": "failed"},
+             ]},
+            {"kind": "missing", "track_id": "FailedTrack", "status": "downloaded", "finished_at": completed},
+            {"kind": "missing", "track_id": "OldTrack", "status": "failed", "finished_at": "invalid"},
+        ]})
         code, result = self.api.missing_tracks_response(self.config, PLAYLIST_ID)
         self.assertEqual(code, 200)
         self.assertTrue(result["library_only"])
+        self.assertEqual(result["tracks"][0]["download_attempt"], {
+            "status": "failed", "started_at": None, "finished_at": completed,
+            "providers": [{"provider": "example", "outcome": "http_error", "http_status": 503}],
+        })
+        self.assertTrue(all("download_attempt" not in row for row in result["tracks"][1:]))
         self.assertEqual([track["retry"] for track in result["tracks"]], [
             {"failed_attempts": 3, "last_attempt": "2026-12-01T10:00:00+00:00",
              "next_retry_after": "2026-12-08T10:00:00+00:00"},

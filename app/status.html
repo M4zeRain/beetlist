@@ -389,11 +389,11 @@
     }
     .replacement-option { display: flex; align-items: start; gap: .55rem; }
     .replacement-copy { min-width: 0; overflow-wrap: anywhere; }
-    .replacement-history { margin-block-start: .45rem; }
-    .replacement-history summary { cursor: pointer; }
-    .replacement-history ol { margin: .4rem 0 0; padding-inline-start: 1.4rem; }
-    .replacement-history ol > li + li { margin-block-start: .5rem; }
-    .replacement-history ul { margin: .15rem 0 0; padding-inline-start: 1.2rem; }
+    .attempt-history { margin-block-start: .45rem; }
+    .attempt-history summary { cursor: pointer; }
+    .attempt-history ol { margin: .4rem 0 0; padding-inline-start: 1.4rem; }
+    .attempt-history ol > li + li { margin-block-start: .5rem; }
+    .attempt-history ul { margin: .15rem 0 0; padding-inline-start: 1.2rem; }
     .replacement-option input { margin-top: .25rem; }
     #replacement-form { margin-top: .7rem; }
     #replacement-form input, .replacement-source-editor input {
@@ -760,6 +760,7 @@
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
+          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
@@ -2375,7 +2376,7 @@
     }
 
     function renderReplacementHistory(attempts) {
-      const details = element("details", undefined, "replacement-history");
+      const details = element("details", undefined, "attempt-history");
       details.append(element("summary", "Attempt history (" + number.format(attempts.length) + ")"));
       const list = element("ol");
       for (const attempt of attempts) {
@@ -3451,7 +3452,7 @@
       if (!retry) return;
       const count = retry.failed_attempts;
       const attempts = `${number.format(count)} failed attempt${count === 1 ? "" : "s"}`;
-      const last = retry.last_attempt ? ` · Last attempt ${shortTime.format(new Date(retry.last_attempt))}` : "";
+      const last = retry.last_attempt ? ` · Last failed attempt ${shortTime.format(new Date(retry.last_attempt))}` : "";
       item.append(element("p", attempts + last, "muted"));
 
       if (!libraryOnly && retry.next_retry_after) {
@@ -3497,6 +3498,15 @@
           const release = [...track.artists, track.album].filter(Boolean).join(" · ");
           if (release) item.append(element("p", release, "muted"));
           appendRetry(track, libraryOnly || disabled, item);
+          if (track.download_attempt) {
+            const attempt = track.download_attempt;
+            const details = element("details", undefined, "attempt-history");
+            details.append(element("summary", "Latest recorded download · " + downloadStatuses.get(attempt.status)));
+            const timestamp = element("p", undefined, "muted");
+            timestamp.append(downloadAttemptTime(attempt));
+            details.append(timestamp, downloadProviderResults(attempt.providers));
+            item.append(details);
+          }
           missingTracks.append(item);
         }
       } catch {

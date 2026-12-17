@@ -13,6 +13,7 @@ from wsgiref.simple_server import make_server
 
 from yaml import YAMLError
 
+from download_history import download_history_response
 from failure_backoff import now_utc, parse_iso
 from fallback_reviews import list_reviews
 from playlist_artwork import live_spotify_artwork
@@ -22,6 +23,7 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_playlists, next_playlist_check,
     playlist_library_only, playlist_poll_interval,
 )
+from provider_outcomes import validated_outcomes
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import full_refresh_request_file, snapshot_request_file
 from state_store import (
@@ -436,6 +438,29 @@ def public_retry(failure: object) -> dict | None:
     }
 
 
+def latest_missing_attempts(config_file: Path, track_ids: set[str]) -> dict[str, dict]:
+    if not track_ids:
+        return {}
+    code, history = download_history_response(config_file)
+    if code != 200 or not isinstance(history.get("attempts"), list):
+        return {}
+
+    latest = {}
+    for entry in history["attempts"]:
+        if not isinstance(entry, dict) or entry.get("kind") != "missing":
+            continue
+        track_id = entry.get("track_id")
+        if not isinstance(track_id, str) or track_id not in track_ids or track_id in latest:
+            continue
+        started = public_timestamp(entry.get("started_at"))
+        finished = public_timestamp(entry.get("finished_at"))
+        status = entry.get("status")
+        if (started or finished) and status in ("downloaded", "staged", "failed"):
+            latest[track_id] = {"started_at": started, "finished_at": finished, "status": status,
+                                "providers": validated_outcomes(entry.get("providers"))}
+    return latest
+
+
 def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
     try:
         playlists = load_playlists(config_file)
@@ -454,6 +479,10 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     if not isinstance(missing, list):
         return 404, {"error": "No saved missing-track list"}
 
+    latest = latest_missing_attempts(config_file, {
+        track["spotify_track_id"] for track in missing
+        if isinstance(track, dict) and isinstance(track.get("spotify_track_id"), str)
+    })
     tracks = []
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
@@ -462,12 +491,15 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
         album = track.get("album")
         track_id = track.get("spotify_track_id")
         failure = failures.get(track_id) if isinstance(track_id, str) else None
-        tracks.append({
+        row = {
             "title": track["title"],
             "artists": [artist for artist in artists if isinstance(artist, str)] if isinstance(artists, list) else [],
             "album": album if isinstance(album, str) else None,
             "retry": public_retry(failure),
-        })
+        }
+        if isinstance(track_id, str) and track_id in latest:
+            row["download_attempt"] = latest[track_id]
+        tracks.append(row)
     result = {"library_only": library_only, "tracks": tracks}
     if not playlist.get("enabled", True):
         result["disabled"] = True
