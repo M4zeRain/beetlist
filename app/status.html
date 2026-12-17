@@ -439,7 +439,7 @@
     .trash-section { margin-top: 1.25rem; }
     .trash-section h3 { margin: 0; font-size: .95rem; }
     .trash-section .missing-tracks { margin-top: .35rem; }
-    #audio-queue-retry-result:empty { margin: 0; }
+    #audio-queue-retry-result:empty, #missing-retry-result:empty { margin: 0; }
     .queue-sort { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .25rem; margin-block: .75rem .25rem; }
     .queue-sort select { max-inline-size: 100%; }
     .queue-playlist { margin-block-start: .7rem; }
@@ -450,7 +450,7 @@
       justify-content: space-between;
       gap: .25rem .75rem;
     }
-    .queue-playlist-heading button[aria-disabled="true"] { opacity: .65; cursor: default; }
+    .queue-playlist-heading button[aria-disabled="true"], #missing-retry[aria-disabled="true"] { opacity: .65; cursor: default; }
     .queue-playlist h4 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
     .queue-active { border-inline-start: 3px solid var(--accent); padding-inline-start: .65rem; overflow-wrap: anywhere; }
     .queue-status[data-status="queued"], .queue-status[data-status="next_pass"], .queue-status[data-status="applied"] { color: var(--success); }
@@ -751,7 +751,7 @@
           <h3 id="help-downloads" tabindex="-1">Downloads and lossless upgrades</h3>
           <p>Audio jobs use saved playlist data, so they can run during a metadata API cooldown. Scheduled audio checks run every 30 minutes by default. Change the interval and the history limits under <strong>Settings → Automation → Audio jobs</strong>. Manually queued actions can run sooner when the monitor is free. Changing to <strong>Sync enabled</strong> makes waiting work eligible, and any job already running can finish first.</p>
           <ol>
-            <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The first two failures leave a missing track eligible for the next audio pass. From the third failure onward it waits seven days between automatic attempts. A manual retry skips the current wait. If it fails, it still counts toward the next seven-day wait.</li>
+            <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The retry button is available in playlist settings and in the missing-track list. The first two failures leave a missing track eligible for the next audio pass. From the third failure onward it waits seven days between automatic attempts. A manual retry skips the current wait. If it fails, it still counts toward the next seven-day wait.</li>
             <li><strong>Incorrect-track replacements.</strong> The monitor attempts one eligible queued replacement per audio pass. Staging and applying a replacement require at least one <strong>Sync enabled</strong> playlist using that copy for the same track. Approved replacements wait if all such playlists are <strong>Library only</strong> or <strong>Disabled</strong>. If BeetList has already archived the original, it finishes applying the replacement even when sync is paused.</li>
             <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Automatic upgrade attempts wait seven days before trying that track again. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. A manual attempt also starts a fresh seven-day retry window. A staged candidate prevents another attempt.</li>
           </ol>
@@ -876,6 +876,10 @@
       </header>
       <p class="muted missing-policy" id="missing-policy" hidden>Automatic downloads are paused in library-only mode.</p>
       <p class="notice" id="missing-notice" role="status" hidden></p>
+      <div class="playlist-actions missing-policy" id="missing-actions" hidden>
+        <button type="button" id="missing-retry">Retry missing downloads</button>
+      </div>
+      <p class="muted" id="missing-retry-result" role="status"></p>
       <ul class="missing-tracks" id="missing-tracks"></ul>
     </dialog>
     <dialog class="scrolling-dialog" id="orphan-dialog" aria-labelledby="orphan-heading">
@@ -1816,6 +1820,14 @@
       }
     });
 
+    function requestPlaylistAction(playlistId, action) {
+      return fetch(`/api/playlists/${encodeURIComponent(playlistId)}/${action}`, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrfInput.value },
+        signal: AbortSignal.timeout(6000),
+      });
+    }
+
     settingsActions.addEventListener("click", async (event) => {
       const button = event.target.closest("button[data-action]");
       if (!button || !settingsPlaylist || playlistActionDisabled(settingsPlaylist, button.dataset.action)) return;
@@ -1824,13 +1836,7 @@
       settingsResult.hidden = false;
       settingsResult.textContent = "Queuing…";
       try {
-        const csrf = document.querySelector(".logout input[name=csrfmiddlewaretoken]").value;
-        const endpoint = "/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/" + button.dataset.action;
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "X-CSRFToken": csrf },
-          signal: AbortSignal.timeout(6000),
-        });
+        const response = await requestPlaylistAction(playlist.playlist_id, button.dataset.action);
         if (response.status === 401) {
           signInAgain();
           return;
@@ -1878,6 +1884,11 @@
     const missingPlaylist = document.querySelector("#missing-playlist");
     const missingNotice = document.querySelector("#missing-notice");
     const missingPolicy = document.querySelector("#missing-policy");
+    const missingActions = document.querySelector("#missing-actions");
+    const missingRetry = document.querySelector("#missing-retry");
+    const missingRetryResult = document.querySelector("#missing-retry-result");
+    const pendingMissingRetries = new Set();
+    let missingPlaylistId;
     const missingTracks = document.querySelector("#missing-tracks");
     const tracksDialog = document.querySelector("#tracks-dialog");
     const tracksForm = document.querySelector("#tracks-form");
@@ -2493,9 +2504,7 @@
         button.setAttribute("aria-disabled", "true");
         audioQueueRetryResult.textContent = "Queuing incorrect-track retries for " + name + "…";
         try {
-          const response = await fetch(`/api/playlists/${encodeURIComponent(id)}/retry-replacements`, {
-            method: "POST", headers: { "X-CSRFToken": csrfInput.value }, signal: AbortSignal.timeout(6000),
-          });
+          const response = await requestPlaylistAction(id, "retry-replacements");
           if (response.status === 401) { signInAgain(); return; }
           if (!response.ok) throw new Error();
           const { queued } = await response.json();
@@ -3458,16 +3467,50 @@
       if (!libraryOnly && retry.next_retry_after) {
         const eligibleAt = new Date(retry.next_retry_after);
         const waiting = eligibleAt.getTime() > Date.now();
-        const text = waiting ? `Retry eligible after ${shortTime.format(eligibleAt)}` : "Eligible for retry";
+        const text = waiting ? `Automatic retry eligible after ${shortTime.format(eligibleAt)}` : "Eligible for automatic retry";
         item.append(element("p", text, waiting ? "muted retry-pending" : "muted"));
       }
     }
+
+    missingRetry.addEventListener("click", async () => {
+      const id = missingPlaylistId;
+      if (missingActions.hidden || pendingMissingRetries.has(id)) return;
+      pendingMissingRetries.add(id);
+      missingRetry.setAttribute("aria-disabled", "true");
+      missingRetryResult.textContent = "Queuing missing downloads…";
+      try {
+        const response = await requestPlaylistAction(id, "download");
+        if (response.status === 401) { signInAgain(); return; }
+        if (!missingDialog.open || missingPlaylistId !== id) return;
+        if (response.status === 404 || response.status === 409) {
+          if (document.activeElement === missingRetry) missingDialog.querySelector(".dialog-heading button").focus();
+          missingActions.hidden = true;
+          missingRetryResult.textContent = "Missing downloads are unavailable for this playlist. Reopen the list to check its current settings.";
+        } else if (response.ok) {
+          missingRetryResult.textContent = "Retry queued for this playlist. BeetList will skip the current wait for eligible tracks.";
+        } else {
+          throw new Error();
+        }
+      } catch {
+        if (missingDialog.open && missingPlaylistId === id) {
+          missingRetryResult.textContent = "Could not queue missing downloads. Try again.";
+        }
+      } finally {
+        pendingMissingRetries.delete(id);
+        if (missingPlaylistId === id) missingRetry.setAttribute("aria-disabled", "false");
+      }
+    });
 
     async function openMissingTracks(playlist, trigger) {
       missingRequest?.abort();
       missingRequest = new AbortController();
       const { signal } = missingRequest;
       missingTrigger = trigger;
+      missingPlaylistId = playlist.playlist_id;
+      missingActions.hidden = true;
+      const retryPending = pendingMissingRetries.has(missingPlaylistId);
+      missingRetry.setAttribute("aria-disabled", retryPending);
+      missingRetryResult.textContent = retryPending ? "Queuing missing downloads…" : "";
       missingPlaylist.textContent = playlist.display_name ?? playlist.name;
       missingTracks.replaceChildren();
       missingPolicy.hidden = true;
@@ -3489,6 +3532,7 @@
         const { tracks, library_only: libraryOnly, disabled } = await response.json();
         if (signal.aborted) return;
         missingPolicy.hidden = !libraryOnly && !disabled;
+        missingActions.hidden = !actionsEnabled || !csrfInput || !tracks.length || libraryOnly || disabled;
         missingPolicy.textContent = disabled ? "All playlist actions are paused." :
           "Automatic downloads are paused in library-only mode.";
         showMissingNotice(tracks.length ? "" : "No missing tracks in the last saved result.");
