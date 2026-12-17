@@ -760,7 +760,7 @@
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
-          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to see updated results when playlist work finishes.</p>
+          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to see queued or active downloads for that playlist and updated results when the work finishes.</p>
           <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
@@ -880,6 +880,10 @@
         <button type="button" id="missing-retry">Retry missing downloads</button>
       </div>
       <p class="muted" id="missing-retry-result" role="status"></p>
+      <div class="missing-policy" id="missing-download-status" hidden>
+        <p id="missing-download-phase" class="transfer-track" role="status"></p>
+        <p id="missing-download-progress" class="muted transfer-detail" hidden></p>
+      </div>
       <ul class="missing-tracks" id="missing-tracks"></ul>
     </dialog>
     <dialog class="scrolling-dialog" id="orphan-dialog" aria-labelledby="orphan-heading">
@@ -1887,6 +1891,9 @@
     const missingActions = document.querySelector("#missing-actions");
     const missingRetry = document.querySelector("#missing-retry");
     const missingRetryResult = document.querySelector("#missing-retry-result");
+    const missingDownloadStatus = document.querySelector("#missing-download-status");
+    const missingDownloadPhase = document.querySelector("#missing-download-phase");
+    const missingDownloadProgress = document.querySelector("#missing-download-progress");
     const pendingMissingRetries = new Set();
     let missingPlaylistId;
     const missingTracks = document.querySelector("#missing-tracks");
@@ -3494,7 +3501,7 @@
           missingActions.hidden = true;
           missingRetryResult.textContent = "Missing downloads are unavailable for this playlist. Reopen the list to check its current settings.";
         } else if (response.ok) {
-          missingRetryResult.textContent = "Retry queued for this playlist. BeetList will skip the current wait for eligible tracks.";
+          missingRetryResult.textContent = "Retry requested. BeetList will skip the current wait for eligible tracks.";
         } else {
           throw new Error();
         }
@@ -3518,6 +3525,7 @@
       missingPlaylist.textContent = playlist.display_name ?? playlist.name;
       missingTracks.replaceChildren();
       missingPolicy.hidden = true;
+      showMissingDownloadStatus(playlist);
       showMissingNotice("Loading the last saved result…");
       missingDialog.showModal();
       loadMissingTracks(missingPlaylistId);
@@ -3631,6 +3639,34 @@
       ["importing", ["Importing into beets", ""]],
     ]);
 
+    function measuredTransferPercent(download) {
+      const { bytes_downloaded, total_bytes } = download.progress ?? {};
+      if (!Number.isFinite(bytes_downloaded) || !Number.isFinite(total_bytes) ||
+          total_bytes <= 0 || bytes_downloaded < 0 || bytes_downloaded > total_bytes) return null;
+      return Math.floor(100 * bytes_downloaded / total_bytes);
+    }
+
+    function showMissingDownloadStatus(playlist) {
+      const run = playlist?.latest_run;
+      const download = run?.status === "running" ? run.download : null;
+      let phase = "";
+      let progress = "";
+      if (download) {
+        const percent = measuredTransferPercent(download);
+        const heading = transferPhases.get(download.phase)?.[0] ?? (percent === null ? "Preparing download" : "Downloading");
+        phase = [heading, download.title].filter(Boolean).join(" · ");
+        if (percent !== null) progress = percent + "%";
+      } else if (run?.status === "running" && run.operation === "missing_downloads") {
+        phase = "Checking missing downloads";
+      } else if (playlist?.missing_download_queued) {
+        phase = "Missing downloads queued";
+      }
+      missingDownloadStatus.hidden = !phase;
+      if (missingDownloadPhase.textContent !== phase) missingDownloadPhase.textContent = phase;
+      missingDownloadProgress.hidden = !progress;
+      if (missingDownloadProgress.textContent !== progress) missingDownloadProgress.textContent = progress;
+    }
+
     function showActiveTransfer(playlists) {
       const playlist = playlists.find(entry => entry.latest_run?.status === "running" && entry.latest_run.download);
       transferPanel.hidden = !playlist;
@@ -3645,8 +3681,8 @@
       transferPlaylist.textContent = [playlistName, position, download.provider].filter(Boolean).join(" · ");
 
       const { bytes_downloaded, total_bytes, bytes_per_second } = download.progress ?? {};
-      const measured = Number.isFinite(bytes_downloaded) && Number.isFinite(total_bytes) &&
-        total_bytes > 0 && bytes_downloaded >= 0 && bytes_downloaded <= total_bytes;
+      const percent = measuredTransferPercent(download);
+      const measured = percent !== null;
       const [heading, detail] = transferPhases.get(download.phase) ??
         [measured ? "Downloading" : "Preparing download", "Waiting for progress data"];
       if (transferHeading.textContent !== heading) transferHeading.textContent = heading;
@@ -3654,7 +3690,6 @@
       if (measured) {
         transferProgress.max = total_bytes;
         transferProgress.value = bytes_downloaded;
-        const percent = Math.floor(100 * bytes_downloaded / total_bytes);
         const speed = Number.isFinite(bytes_per_second) && bytes_per_second >= 0 ? byteSize(bytes_per_second) + "/s" : "";
         transferDetail.textContent = [percent + "%", byteSize(bytes_downloaded) + " of " + byteSize(total_bytes), speed]
           .filter(Boolean).join(" · ");
@@ -3966,6 +4001,9 @@
         playlistEmpty.hidden = playlists.length > 0;
         refreshTrackViews(playlists, lossyTracks);
         showActiveTransfer(playlists);
+        if (missingDialog.open) {
+          showMissingDownloadStatus(playlists.find(playlist => playlist.playlist_id === missingPlaylistId));
+        }
         if (settingsDialog.open && settingsPlaylist && !coverDeleteSaving) {
           const saved = playlists.find(playlist => playlist.playlist_id === settingsPlaylist.playlist_id);
           if (saved) showPlaylistCoverActions(saved.local_cover);
@@ -3986,6 +4024,10 @@
           transferHeading.textContent = "Live progress unavailable";
           transferDetail.hidden = false;
           transferDetail.textContent = "Showing the last transfer update";
+        }
+        if (missingDialog.open && !missingDownloadStatus.hidden) {
+          missingDownloadProgress.hidden = false;
+          missingDownloadProgress.textContent = "Showing the last download update.";
         }
         showNotice(lastStatus ? "Status unavailable. Showing the last successful update." : "Status unavailable. Retrying…");
       } finally {

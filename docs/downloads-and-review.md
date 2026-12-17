@@ -61,7 +61,7 @@ Set the default audio interval and history limits under **Settings → Automatio
 
 Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** in the missing-track list for a sync-enabled playlist. These actions skip the local wait for eligible work. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two failures and wait seven days from the third failure onward. Automatic upgrade attempts wait seven days between tries. A manual upgrade check tries one eligible track, starting with the least recently tried.
 
-In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. An open list refreshes when work on that playlist finishes.
+In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. An open list shows queued and active downloads for that playlist, then refreshes when the work finishes.
 
 The transfer display shows the current phase and includes measured transfer data when the worker provides it. In Activity:
 

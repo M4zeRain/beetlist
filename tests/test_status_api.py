@@ -32,6 +32,16 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         return result["playlists"][0]
 
+    def test_playlist_status_reports_download_requests_only_while_sync_is_enabled(self):
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent),
+                                       "BEETLIST_LIBRARY_ONLY": "0"}):
+            self.assertFalse(self.get_playlist()["missing_download_queued"])
+            (self.config.parent / f"download-{PLAYLIST_ID}").touch()
+            self.assertTrue(self.get_playlist()["missing_download_queued"])
+            for mode in ("library_only: true", "enabled: false"):
+                self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, " + mode + "}]")
+                self.assertFalse(self.get_playlist()["missing_download_queued"])
+
     def test_audio_queue_reads_saved_waits_manual_markers_and_active_work(self):
         queue = importlib.import_module("audio_queue")
         replacements = importlib.import_module("track_replacements")

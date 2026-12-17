@@ -25,7 +25,7 @@ from playlist_config import (
 )
 from provider_outcomes import validated_outcomes
 from runtime_paths import MEDIA_DIR
-from snapshot_requests import full_refresh_request_file, snapshot_request_file
+from snapshot_requests import audio_request_file, full_refresh_request_file, snapshot_request_file
 from state_store import (
     _read_json, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
@@ -152,6 +152,8 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
         if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
             raise ValueError("Invalid configured playlist ID")
         enabled = playlist.get("enabled", True)
+        playlist_is_library_only = library_only or playlist_library_only(playlist)
+        download_request = audio_request_file("download", playlist_id) if enabled and not playlist_is_library_only else None
         state = optional_playlist_state(playlist_id)
         artwork = live_spotify_artwork(state.get("spotify_artwork"), now_utc())
         local_cover, cover_from_spotify = cover_details(playlist_id, playlist.get("m3u_name"))
@@ -182,7 +184,8 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             "name": alias,
             "local_cover": local_cover_status(playlist_id, playlist.get("m3u_name"), local_cover is not None),
             "display_name": title if isinstance(title, str) and title.strip() else alias,
-            "library_only": library_only or playlist_library_only(playlist),
+            "library_only": playlist_is_library_only,
+            "missing_download_queued": download_request is not None and download_request.is_file(),
             "enabled": enabled,
             "poll_interval_seconds": playlist_poll_interval(playlist),
             "spotify_check": spotify_check_schedule(
