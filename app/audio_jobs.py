@@ -15,7 +15,7 @@ from playlist_config import (
     playlist_library_only,
 )
 from snapshot_requests import audio_request_file, claim_request_file, request_pending
-from state_store import ReconciliationBusy, load_playlist_state, reconciliation_lock
+from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, stage_queued_replacement
@@ -74,6 +74,38 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
                   **({"download_ids": download_ids} if download_ids is not None else {}))
     updated = load_playlist_state(playlist_id) or state
     return len(updated.get("missing", state["missing"])) < len(state["missing"])
+
+
+def reconcile_shared_missing(config: Path) -> bool:
+    playlists = load_enabled_playlists(config)
+    snapshots = {configured_playlist_id(playlist): load_playlist_state(configured_playlist_id(playlist)) or {}
+                 for playlist in playlists}
+    resolved_ids = set().union(*(playlist_track_ids(saved.get("resolved", [])) for saved in snapshots.values()))
+    if not resolved_ids:
+        return False
+
+    reconciled = False
+    for playlist in playlists:
+        playlist_id = configured_playlist_id(playlist)
+        saved = snapshots[playlist_id]
+        if not saved.get("snapshot_id") or not isinstance(saved.get("tracks"), list):
+            continue
+        if resolved_ids.isdisjoint(playlist_track_ids(saved.get("missing", []))):
+            continue
+        try:
+            if is_settings_database(config):
+                playlist = load_enabled_sqlite_playlist(config, playlist_id)
+                if playlist is None:
+                    continue
+            LOG.info("Rechecking shared missing tracks in %s against the local library", playlist["name"])
+            sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config,
+                          library_only=True, configured_library_only=playlist_library_only(playlist))
+            reconciled = True
+        except ReconciliationBusy:
+            LOG.info("Shared track check deferred for %s while another reconciliation is running", playlist["name"])
+        except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
+            LOG.exception("Could not recheck shared missing tracks in %s", playlist["name"])
+    return reconciled
 
 
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
@@ -140,6 +172,12 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                 LOG.info("Deferred %s for %s while another reconciliation is running", action, playlist["name"])
             except Exception:
                 LOG.exception("Could not run %s for %s", action, playlist["name"])
+
+    if automatic or changed_library:
+        try:
+            changed_library = reconcile_shared_missing(config) or changed_library
+        except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
+            LOG.exception("Could not read saved playlists for shared missing tracks")
 
     try:
         stage_queued_replacement(config)

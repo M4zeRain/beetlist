@@ -338,6 +338,55 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
         self.assertEqual(self.state.load_playlist_state("playlist-id")["failures"], {})
 
+    def test_download_rematches_other_enabled_playlists_from_saved_tracks(self):
+        jobs = importlib.import_module("audio_jobs")
+        root = self.playlist_dir.parent
+        config = root / "playlists.yaml"
+        config.write_text("""playlists:
+  - {name: Primary, playlist_id: playlist-id, m3u_name: playlist.m3u8}
+  - {name: Library, playlist_id: library, m3u_name: library.m3u8, library_only: true}
+  - {name: Cooling, playlist_id: cooling, m3u_name: cooling.m3u8}
+  - {name: Disabled, playlist_id: disabled-playlist, m3u_name: off.m3u8, enabled: false}
+""")
+        baseline = self.run_sync("--library-only")
+        for identifier in ("library", "cooling", "disabled-playlist"):
+            self.state.save_playlist_state(identifier, {
+                **baseline, "playlist_id": identifier, "library_only": identifier == "library",
+                "failures": {"track-id": {"count": 3, "next_retry_after": "2099-01-01T00:00:00+00:00"}},
+            })
+        requests = root / "requests"
+        requests.mkdir()
+        (requests / "download-playlist-id").touch()
+        self.download.return_value = [Path("downloaded.flac")]
+        self.import_downloads.side_effect = lambda _files: self.add_library_track()
+
+        def reconcile(playlist_id, *args, **kwargs):
+            if playlist_id == "cooling":
+                raise jobs.ReconciliationBusy()
+            self.sync.sync_playlist(playlist_id, *args, **kwargs)
+
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.sync, "get_playlist", side_effect=AssertionError("unexpected Spotify request")),
+            patch.object(jobs, "publish_audio_quality"),
+            redirect_stdout(StringIO()),
+        ):
+            with patch.object(jobs, "sync_playlist", side_effect=reconcile):
+                jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            self.assertEqual(self.state.load_playlist_state("library")["missing"], [])
+            self.assertTrue(self.state.load_playlist_state("cooling")["missing"])
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+
+        self.download.assert_called_once()
+        for identifier, library_only in (("library", True), ("cooling", False)):
+            saved = self.state.load_playlist_state(identifier)
+            self.assertEqual(saved["missing"], [])
+            self.assertEqual(saved["failures"], {})
+            self.assertEqual(saved["library_only"], library_only)
+            self.assertIn("../media/track.flac", (self.playlist_dir / f"{identifier}.m3u8").read_text())
+        self.assertTrue(self.state.load_playlist_state("disabled-playlist")["missing"])
+        self.assertFalse((self.playlist_dir / "off.m3u8").exists())
+
     def test_manual_download_survives_contention_and_shutdown_without_losing_a_new_request(self):
         jobs = importlib.import_module("audio_jobs")
         requests = self.playlist_dir.parent / "requests"
