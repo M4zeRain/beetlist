@@ -301,6 +301,49 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.sync.call_count, 2)
         self.assertIn("Playlist First deferred", "\n".join(log.output))
 
+    def test_busy_reconciliation_retries_without_advancing_the_playlist_schedule(self):
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                elapsed = 0
+                checks = []
+                marker = self.config.parent / "check-spotify-first"
+                claimed = marker.with_name(marker.name + ".running")
+                self.state.save_playlist_checks({})
+                self.state.save_spotify_check_outcomes({})
+                if manual:
+                    self.config.write_text(self.config.read_text().replace(
+                        "    m3u_name: first.m3u8",
+                        "    m3u_name: first.m3u8\n    poll_interval_seconds: 0",
+                    ))
+                    marker.touch()
+
+                def lookup(playlist_id):
+                    checks.append((elapsed, playlist_id))
+                    return {"snapshot_id": "updated" if playlist_id == "first" else "current"}
+
+                def advance(seconds):
+                    nonlocal elapsed
+                    if elapsed:
+                        raise KeyboardInterrupt
+                    self.assertEqual(self.state.load_playlist_checks(), {"last": self.now.timestamp()})
+                    self.assertEqual(set(self.state.load_spotify_check_outcomes()), {"last"})
+                    self.assertEqual(claimed.is_file(), manual)
+                    self.assertEqual(seconds, self.monitor.MANUAL_REQUEST_CHECK_INTERVAL)
+                    elapsed += seconds
+
+                self.lookup_snapshot.side_effect = lookup
+                self.sync.side_effect = [self.monitor.ReconciliationBusy(), None]
+                with (
+                    patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent)}),
+                    patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+                    patch.object(self.monitor.time, "sleep", side_effect=advance),
+                ):
+                    self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+
+                self.assertEqual(checks, [(0, "first"), (0, "last"), (elapsed, "first")])
+                self.assertEqual(self.state.load_spotify_check_outcomes()["first"]["outcome"], "succeeded")
+                self.assertFalse(marker.exists() or claimed.exists())
+
     def test_failed_playlist_keeps_checking_other_playlists(self):
         self.lookup_snapshot.side_effect = [HTTPError("fake error"), {"snapshot_id": "updated"}]
 

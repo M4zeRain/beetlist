@@ -71,6 +71,7 @@ def poll_once(
     check_outcome: Callable[[str, str], None] | None = None,
     full_refresh_ids: set[str] | None = None,
     finished: Callable[[str], None] | None = None,
+    deferred: Callable[[str], None] | None = None,
 ) -> bool:
     if playlists is None:
         try:
@@ -150,6 +151,8 @@ def poll_once(
         except ReconciliationBusy:
             LOG.info("Playlist %s deferred while another reconciliation is running", name)
             succeeded = False
+            if attempted_metadata and deferred is not None:
+                deferred(playlist_id)
         except Exception as error:
             if is_rate_limited(error):
                 raise
@@ -208,7 +211,7 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
 
 def scheduled_playlists(
     config_file: Path, interval: int, last_checked: dict[str, float],
-    now: float, global_request: Path | None,
+    now: float, global_request: Path | None, *, deferred_until: dict[str, float] | None = None,
 ) -> tuple[list[dict], float]:
     # Re-read config so changes take effect while the monitor is running.
     try:
@@ -219,6 +222,7 @@ def scheduled_playlists(
 
     due = []
     deadline = now + (MANUAL_REQUEST_CHECK_INTERVAL if global_request is not None else interval)
+    deferred_until = deferred_until or {}
     global_pending = global_request is not None and global_request.is_file()
     full_group = full_refresh_request_file() if global_request is not None else None
     full_group_pending = full_group is not None and full_group.is_file()
@@ -247,6 +251,7 @@ def scheduled_playlists(
         manual = request_pending(marker) or request_pending(full_marker)
         next_check = next_playlist_check(last_checked.get(playlist_id, -math.inf), period, manual=manual)
         if next_check is not None:
+            next_check = max(next_check, deferred_until.get(playlist_id, next_check))
             deadline = min(deadline, next_check)
             if now >= next_check:
                 due.append(playlist)
@@ -348,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 LOG.warning("Could not publish the monitor's default audio interval.")
         spotify_resume = now + remaining
+        deferred_until = {}
         while True:
             now = time.monotonic()
             request = snapshot_request_file() if not args.once else None
@@ -376,7 +382,9 @@ def main(argv: list[str] | None = None) -> int:
             elif now < spotify_resume:
                 due, deadline = [], spotify_resume
             else:
-                due, deadline = scheduled_playlists(args.config, interval, last_checked, now, request)
+                due, deadline = scheduled_playlists(
+                    args.config, interval, last_checked, now, request, deferred_until=deferred_until,
+                )
 
             if due == [] and audio_enabled:
                 try:
@@ -445,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
             def checked(playlist_id):
                 nonlocal current_id
                 current_id = playlist_id
+                deferred_until.pop(playlist_id, None)
                 checked_at[playlist_id] = time.monotonic(), now_utc().timestamp()
                 if request is None:
                     return
@@ -458,6 +467,11 @@ def main(argv: list[str] | None = None) -> int:
                             claims[marker] = claimed
                     except OSError:
                         LOG.exception("Could not claim the metadata request for %s", playlist_id)
+
+            def deferred(playlist_id):
+                # Preserve the last completed check and any claimed request for retry.
+                checked_at.pop(playlist_id, None)
+                deferred_until[playlist_id] = time.monotonic() + MANUAL_REQUEST_CHECK_INTERVAL
 
             def finished(playlist_id, *, requeue=False):
                 for marker, claimed in claimed_requests.pop(playlist_id, {}).items():
@@ -478,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
                         succeeded = poll_once(
                             args.config, library_only=args.library_only, playlists=due, checked=checked,
                             snapshot_only=not (args.once and args.library_only),
-                            check_outcome=record_outcome, finished=finished,
+                            check_outcome=record_outcome, finished=finished, deferred=deferred,
                             full_refresh_ids=set(full_refreshes),
                         )
                     except HTTPError:
