@@ -90,7 +90,8 @@ def poll_once(
     succeeded = True
     for playlist in playlists:
         name = playlist.get("name", "<unnamed>")
-        processed = False
+        attempted_metadata = False
+        outcome = None
         playlist_id = None
         try:
             playlist_id = configured_playlist_id(playlist)
@@ -102,36 +103,22 @@ def poll_once(
             # A scheduled library-only check applies the mode to every enabled playlist.
             configured_library_only = playlist_library_only(playlist) or (library_only and snapshot_only)
             if full_refresh_ids and playlist_id in full_refresh_ids:
+                attempted_metadata = True
                 if checked is not None:
                     checked(playlist_id)
                 LOG.info("Refreshing Spotify metadata and items for %s", name)
-                try:
-                    sync_playlist(
-                        playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
-                        library_only=True, configured_library_only=configured_library_only,
-                    )
-                except ReconciliationBusy:
-                    raise
-                except Exception as error:
-                    if check_outcome is not None and not is_rate_limited(error):
-                        check_outcome(playlist_id, "failed")
-                    raise
-                if check_outcome is not None:
-                    check_outcome(playlist_id, "succeeded")
-                processed = True
+                sync_playlist(
+                    playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
+                    library_only=True, configured_library_only=configured_library_only,
+                )
+                outcome = "succeeded"
                 continue
             if not library_only or snapshot_only:
+                attempted_metadata = True
                 if checked is not None:
                     checked(playlist_id)
-                try:
-                    metadata = get_playlist_check(playlist_id)
-                    snapshot_id = metadata["snapshot_id"]
-                except Exception as error:
-                    if check_outcome is not None and not is_rate_limited(error):
-                        check_outcome(playlist_id, "failed")
-                    raise
-                if check_outcome is not None:
-                    check_outcome(playlist_id, "succeeded")
+                metadata = get_playlist_check(playlist_id)
+                snapshot_id = metadata["snapshot_id"]
                 if not needs_reconciliation(
                     snapshot_id, load_playlist_state(playlist_id),
                     library_only=configured_library_only, snapshot_only=snapshot_only,
@@ -151,7 +138,7 @@ def poll_once(
                                 if artwork is not None or metadata["images"] == []:
                                     refresh_spotify_cover(playlist_id, playlist["m3u_name"], artwork)
                     LOG.info("Playlist %s has no reconciliation due", name)
-                    processed = True
+                    outcome = "succeeded"
                     continue
             LOG.info("Reconciling playlist %s", name)
             sync_playlist(
@@ -159,7 +146,7 @@ def poll_once(
                 configured_library_only=configured_library_only,
                 **({"snapshot_only": True} if snapshot_only and not library_only else {}),
             )
-            processed = True
+            outcome = "succeeded"
         except ReconciliationBusy:
             LOG.info("Playlist %s deferred while another reconciliation is running", name)
             succeeded = False
@@ -168,10 +155,13 @@ def poll_once(
                 raise
             LOG.exception("Playlist %s failed", name)
             succeeded = False
-            processed = True
+            outcome = "failed"
         finally:
-            if processed and finished is not None and playlist_id is not None:
-                finished(playlist_id)
+            if outcome is not None and playlist_id is not None:
+                if attempted_metadata and check_outcome is not None:
+                    check_outcome(playlist_id, outcome)
+                if finished is not None:
+                    finished(playlist_id)
 
     return succeeded
 

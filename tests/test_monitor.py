@@ -524,6 +524,21 @@ class MonitorTests(unittest.TestCase):
             "last": {"at": self.now.timestamp(), "outcome": "failed"},
         })
 
+    def test_saves_failed_outcome_when_changed_snapshot_cannot_be_reconciled(self):
+        self.lookup_snapshot.return_value = {"snapshot_id": "new"}
+        self.sync.side_effect = [HTTPError("Track page unavailable"), None]
+        with (
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt),
+            self.assertLogs(self.monitor.LOG, "ERROR"),
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+
+        self.assertEqual(self.sync.call_count, 2)
+        self.assertEqual(self.state.load_spotify_check_outcomes(), {
+            "first": {"at": self.now.timestamp(), "outcome": "failed"},
+            "last": {"at": self.now.timestamp(), "outcome": "succeeded"},
+        })
+
     def test_saves_rate_limit_as_last_outcome_without_advancing_schedule(self):
         self.lookup_snapshot.side_effect = rate_limit("600")
         with (
