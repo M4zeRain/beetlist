@@ -175,6 +175,37 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(retry["next_attempt_at"]) - datetime.fromisoformat(retry["attempted_at"]),
                          timedelta(days=7))
 
+    def test_targeted_retry_resumes_and_stages_only_the_requested_copy(self):
+        jobs = importlib.import_module("audio_jobs")
+        state = importlib.import_module("state_store")
+        requests = importlib.import_module("snapshot_requests")
+        replacements = importlib.import_module("track_replacements")
+        alternate = self.original.with_name("other-copy.opus")
+        alternate.write_bytes(self.original_bytes)
+        first = state.load_playlist_state("example")["resolved"][0]
+        state.save_playlist_state("example", {"resolved": [first, {**first, "path": str(alternate)}]})
+        self.review.mkdir(parents=True)
+        receipt = self.review / "retry.json"
+        receipt.write_text(json.dumps({"status": "failed", "next_attempt_at": "2099-01-01T00:00:00+00:00"}))
+        queue = self.state_root / "requests"
+        queue.mkdir()
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(queue)}),
+            patch.object(self.upgrades, "download_track", side_effect=self.fake_download) as download,
+        ):
+            marker = requests.upgrade_retry_file(TRACK_ID, replacements.library_copy_id(alternate))
+            claimed = requests.claimed_request_file(marker)
+            claimed.touch()
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=False)
+            self.assertFalse(requests.request_pending(marker))
+            self.assertEqual(json.loads(receipt.read_text())["current_path"], str(alternate))
+            self.assertTrue((self.review / "candidate.flac").is_file())
+            marker.touch()
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=False)
+            download.assert_called_once()
+        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+        self.assertEqual(alternate.read_bytes(), self.original_bytes)
+
     def test_apply_approved_flac_updates_export_and_beets_item_and_retries_safely(self):
         apply = importlib.import_module("replacement_apply")
         state_store = importlib.import_module("state_store")

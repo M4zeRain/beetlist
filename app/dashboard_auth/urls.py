@@ -34,7 +34,8 @@ from playlist_activity import recent_playlist_changes
 from playlist_cover_cache import cover_details, local_cover_status
 from playlist_writer import PLAYLIST_DIR
 from snapshot_requests import (
-    audio_request_file, cover_delete_request_file, full_refresh_request_file, request_snapshot, snapshot_request_file,
+    audio_request_file, cover_delete_request_file, full_refresh_request_file, request_pending, request_snapshot,
+    snapshot_request_file, upgrade_retry_file,
 )
 from status_api import (
     FAVICON, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
@@ -244,6 +245,27 @@ def orphans(request):
 @require_safe
 def lossy_tracks(request, playlist_id=None):
     return authenticated_json(request, lossy_tracks_response, CONFIG_FILE, playlist_id, include_reviews=True)
+
+
+@never_cache
+@require_POST
+def queue_upgrade_retry(request, track_id, copy_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    marker = upgrade_retry_file(track_id, copy_id)
+    if marker is None:
+        return JsonResponse({"error": "Manual upgrade requests are unavailable."}, status=503)
+    code, report = lossy_tracks_response(CONFIG_FILE, include_reviews=True)
+    if code != 200:
+        return JsonResponse(report, status=code)
+    if not any(row.get("upgrade_retry_url") == request.path for row in report["tracks"]):
+        return JsonResponse({"error": "This copy is no longer eligible for a lossless retry."}, status=409)
+    try:
+        if not request_pending(marker):
+            request_snapshot(marker)
+    except OSError:
+        return JsonResponse({"error": "Could not queue the lossless retry."}, status=503)
+    return JsonResponse({"queued": True}, status=202)
 
 
 @never_cache
@@ -518,6 +540,8 @@ urlpatterns = [
             download_upgrade_review, name="upgrade-review"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-approval$",
             approve_upgrade, name="upgrade-approval"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-retry/(?P<copy_id>[a-f0-9]{64})$",
+            queue_upgrade_retry, name="upgrade-retry"),
     path("api/lossy", lossy_tracks, name="lossy-tracks"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/lossy$", lossy_tracks, name="playlist-lossy"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing$", missing_tracks, name="missing-tracks"),

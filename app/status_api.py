@@ -20,19 +20,21 @@ from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
 from playlist_config import (
     is_settings_database,
-    CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_playlists, next_playlist_check,
+    CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
     playlist_library_only, playlist_poll_interval,
 )
 from provider_outcomes import validated_outcomes
 from runtime_paths import MEDIA_DIR
-from snapshot_requests import audio_request_file, request_pending, full_refresh_request_file, snapshot_request_file
+from snapshot_requests import (
+    audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
+)
 from state_store import (
     _read_json, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
     load_spotify_request_usage, load_track_file_report,
 )
 from track_replacements import (
-    is_reported_copy, replacement_queue, replacement_status, reported_library_copies,
+    has_pending_replacement, is_reported_copy, library_copy_id, replacement_queue, replacement_status, reported_library_copies,
 )
 from upgrade_review import staged_lossless_reviews, upgrade_approval_path
 
@@ -316,11 +318,32 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
         return 503, {"error": "Pending reviews are unavailable."}
 
 
+def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_ids: set[str]) -> None:
+    if snapshot_request_file() is None:
+        return
+    for playlist in load_enabled_playlists(config_file):
+        for track in optional_playlist_state(configured_playlist_id(playlist)).get("resolved", []):
+            track_id, path = track.get("spotify_track_id"), track.get("path")
+            if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or track_id in staged_ids:
+                continue
+            if not positive_int(track.get("duration_ms")) or not isinstance(path, str) or not path:
+                continue
+            row = inventory.get(os.path.normpath(MEDIA_DIR / path))
+            if row is None or "upgrade_review_url" in row or "upgrade_retry_url" in row or has_pending_replacement(Path(path)):
+                continue
+            copy_id = library_copy_id(Path(path))
+            marker = upgrade_retry_file(track_id, copy_id)
+            row["upgrade_retry_url"] = f"/api/tracks/{track_id}/upgrade-retry/{copy_id}"
+            row["upgrade_retry_queued"] = request_pending(marker)
+
+
 def lossy_tracks_response(config_file: Path, playlist_id: str | None = None, *, include_reviews: bool = False) -> tuple[int, dict]:
     inventory, generated_at = lossy_inventory()
     try:
         if include_reviews and inventory:
+            staged_ids = set()
             for track_id, original, _ in staged_lossless_reviews(config_file):
+                staged_ids.add(track_id)
                 key = str(original)
                 if key in inventory:
                     row = inventory[key]
@@ -334,6 +357,7 @@ def lossy_tracks_response(config_file: Path, playlist_id: str | None = None, *, 
                             row["upgrade_status"] = "approved"
                         else:
                             row["upgrade_approve_url"] = f"/api/tracks/{track_id}/upgrade-approval"
+            add_upgrade_retries(config_file, inventory, staged_ids)
         if playlist_id is None:
             return 200, {"generated_at": generated_at, "tracks": list((inventory or {}).values())}
         playlists = load_playlists(config_file)

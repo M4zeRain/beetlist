@@ -26,7 +26,7 @@ from spotiflac_download import download_track
 import state_store
 from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 from tag_writer import write_track_metadata
-from track_replacements import has_pending_replacement
+from track_replacements import has_pending_replacement, library_copy_id
 from snapshot_requests import snapshot_request_file
 from upgrade_review import staged_lossless_reviews
 from ytptube_fallback import download_fallback
@@ -312,6 +312,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
 
 def upgrade_candidates(
     config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool,
+    target: tuple[str, str] | None = None,
 ) -> Iterator[tuple[dict, Path, dict]]:
     root = STATE_ROOT / "lossless-upgrades"
     lossy_paths = indexed_lossy_paths()
@@ -335,18 +336,20 @@ def upgrade_candidates(
         if not isinstance(saved_path, str) or not saved_path:
             continue
         path = Path(saved_path)
+        if target is not None and target != (track_id, library_copy_id(path)):
+            continue
         if is_lossy_copy(path, track_id, lossy_paths) and not has_pending_replacement(path):
             yield track, folder, retry
 
 
 def stage_due_upgrade(
     config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
-    bypass_retry: bool = False,
+    bypass_retry: bool = False, target: tuple[str, str] | None = None,
 ) -> Path | None:
     """Make at most one lossless attempt and keep the current library copy."""
     now = now or datetime.now(timezone.utc)
     with reconciliation_lock():
-        matches = upgrade_candidates(config_file, playlist_id, now, bypass_retry)
+        matches = upgrade_candidates(config_file, playlist_id, now, bypass_retry, target)
         if bypass_retry:
             # Give untried and least recently tried tracks a turn on repeated manual checks.
             matches = iter(sorted(matches, key=lambda match: match[2].get("attempted_at") or ""))

@@ -6,6 +6,9 @@ import re
 from pathlib import Path
 
 
+UPGRADE_RETRY_NAME = re.compile(r"retry-lossless-([A-Za-z0-9]{22})-([a-f0-9]{64})")
+
+
 def _request_file(name: str, playlist_id: str | None) -> Path | None:
     if playlist_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
         raise ValueError("Invalid playlist ID")
@@ -33,6 +36,20 @@ def audio_request_file(action: str, playlist_id: str) -> Path | None:
     if action not in ("download", "upgrade"):
         raise ValueError("Invalid playlist audio action")
     return _request_file(action, playlist_id)
+
+
+def upgrade_retry_file(track_id: str, copy_id: str) -> Path | None:
+    name = f"retry-lossless-{track_id}-{copy_id}"
+    return _request_file(name, None) if UPGRADE_RETRY_NAME.fullmatch(name) else None
+
+
+def queued_upgrade_retries() -> list[tuple[str, str, Path]]:
+    request = snapshot_request_file()
+    if request is None:
+        return []
+    pending = {path.name.removesuffix(".running") for path in request.parent.glob("retry-lossless-*") if path.is_file()}
+    return [(match[1], match[2], request.parent / name)
+            for name in sorted(pending) if (match := UPGRADE_RETRY_NAME.fullmatch(name))]
 
 
 def claimed_request_file(marker: Path) -> Path:

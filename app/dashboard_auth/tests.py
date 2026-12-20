@@ -629,6 +629,46 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(original.read_bytes(), b"fixture original")
             self.assertEqual(load_playlist_state("first")["resolved"], [saved])
 
+    def test_can_queue_lossless_retry_for_a_specific_enabled_lossy_copy(self):
+        from runtime_paths import MEDIA_DIR
+        from snapshot_requests import claimed_request_file, upgrade_retry_file
+        from state_store import save_audio_quality_report, save_playlist_state
+        from track_replacements import library_copy_id
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Library, playlist_id: library, library_only: true, m3u_name: library.m3u8}]")
+        track_id = "a" * 22
+        copy = MEDIA_DIR / "fixture.opus"
+        copy_id = library_copy_id(copy)
+        url = f"/api/tracks/{track_id}/upgrade-retry/{copy_id}"
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", root / "state"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(root)}),
+        ):
+            save_audio_quality_report({"tracks": [{"path": str(copy), "format": "Opus"}]})
+            save_playlist_state("library", {"resolved": [{"spotify_track_id": track_id, "path": str(copy),
+                                                          "duration_ms": 60000}]})
+            marker = upgrade_retry_file(track_id, copy_id)
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.post(url, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.post(url, secure=True).status_code, 403)
+            self.assertFalse(marker.exists())
+            headers = {"HTTP_X_CSRFTOKEN": token}
+            [row] = self.client.get("/api/playlists/library/lossy", secure=True).json()["tracks"]
+            self.assertEqual(row["upgrade_retry_url"], url)
+            self.assertFalse(row["upgrade_retry_queued"])
+            self.assertEqual(self.client.post(url, secure=True, **headers).status_code, 202)
+            marker.rename(claimed_request_file(marker))
+            self.assertTrue(self.client.get("/api/lossy", secure=True).json()["tracks"][0]["upgrade_retry_queued"])
+            self.assertEqual(self.client.post(url, secure=True, **headers).status_code, 202)
+            self.assertFalse(marker.exists())
+            config.write_text(config.read_text().replace("library_only: true", "enabled: false"))
+            self.assertEqual(self.client.post(url, secure=True, **headers).status_code, 409)
+
     def test_favicon_is_available_on_the_sign_in_screen(self):
         login = self.client.get("/login/", secure=True)
         self.assertContains(login, 'href="/favicon.svg"')

@@ -753,7 +753,7 @@
           <ol>
             <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The retry button is available in playlist settings and in the missing-track list. Manual download and upgrade requests survive a monitor restart. The first two failures leave a missing track eligible for the next audio pass. From the third failure onward it waits seven days between automatic attempts. A manual retry skips the current wait. If it fails, it still counts toward the next seven-day wait. If another enabled playlist resolves the same track, BeetList checks the local library for a match, including for playlists in <strong>Library only</strong> mode or tracks waiting to retry.</li>
             <li><strong>Incorrect-track replacements.</strong> The monitor attempts one eligible queued replacement per audio pass. Staging and applying a replacement require at least one <strong>Sync enabled</strong> playlist using that copy for the same track. Approved replacements wait if all such playlists are <strong>Library only</strong> or <strong>Disabled</strong>. If BeetList has already archived the original, it finishes applying the replacement even when sync is paused.</li>
-            <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Automatic upgrade attempts wait seven days before trying that track again. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. A manual attempt also starts a fresh seven-day retry window. A staged candidate prevents another attempt.</li>
+            <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Automatic upgrade attempts wait seven days before trying that track again. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Retry lossless upgrade</strong> in <strong>Lossy tracks</strong>. A manual attempt also starts a fresh seven-day retry window. A staged candidate prevents another attempt.</li>
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. It moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
@@ -3383,6 +3383,15 @@
         const report = await response.json();
         if (signal.aborted || !lossyDialog.open) return;
 
+        let retryRefreshScheduled = false;
+        function refreshAfterRetry() {
+          if (retryRefreshScheduled) return;
+          retryRefreshScheduled = true;
+          window.setTimeout(() => {
+            if (!signal.aborted && lossyDialog.open) openLossyTracks(playlist, trigger, true);
+          }, 5000);
+        }
+
         const items = document.createDocumentFragment();
         for (const track of report.tracks) {
           const item = element("li");
@@ -3431,6 +3440,37 @@
               review.append(approve);
             }
             item.append(review);
+          } else if (track.upgrade_retry_url) {
+            const controls = element("div", "", "track-review-line");
+            const retry = element("button", "Retry lossless upgrade");
+            retry.type = "button";
+            retry.setAttribute("aria-label", `Retry lossless upgrade for ${track.title}`);
+            retry.disabled = track.upgrade_retry_queued;
+            const status = element("span", retry.disabled ? "Upgrade queued" : "", "muted");
+            status.setAttribute("role", "status");
+            if (retry.disabled) refreshAfterRetry();
+            retry.addEventListener("click", async () => {
+              retry.disabled = true;
+              status.textContent = "Queuing upgrade…";
+              try {
+                const response = await fetch(track.upgrade_retry_url, {
+                  method: "POST",
+                  headers: { "X-CSRFToken": csrfInput.value },
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+                });
+                if (signal.aborted) return;
+                if (response.status === 401) return signInAgain();
+                if (!response.ok) throw new Error((await response.json()).error);
+                status.textContent = "Upgrade queued";
+                refreshAfterRetry();
+              } catch (error) {
+                if (signal.aborted) return;
+                status.textContent = error.name === "Error" ? error.message : "Could not queue the upgrade. Try again.";
+                retry.disabled = false;
+              }
+            });
+            controls.append(retry, status);
+            item.append(controls);
           }
           items.append(item);
         }

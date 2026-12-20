@@ -14,7 +14,7 @@ from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
 )
-from snapshot_requests import audio_request_file, claim_request_file, request_pending
+from snapshot_requests import audio_request_file, claim_request_file, queued_upgrade_retries, request_pending
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
@@ -135,6 +135,17 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         LOG.exception("Could not read fallback review decisions")
 
     requested_upgrade = False
+    for track_id, copy_id, marker in queued_upgrade_retries():
+        try:
+            with claim_audio_request(marker) as manual:
+                if manual:
+                    requested_upgrade = True
+                    stage_due_upgrade(config, bypass_retry=True, target=(track_id, copy_id))
+        except ReconciliationBusy:
+            LOG.info("Lossless retry for %s deferred while another reconciliation is running", track_id)
+        except Exception:
+            LOG.exception("Could not run the queued lossless retry for %s", track_id)
+
     for playlist in load_enabled_playlists(config):
         playlist_id = configured_playlist_id(playlist)
         saved = load_playlist_state(playlist_id) or {}
