@@ -550,7 +550,7 @@
     <div id="activity-view" hidden>
       <div class="header-actions">
         <button id="open-audio-queue" type="button" aria-haspopup="dialog">View queued track actions</button>
-        <button id="open-fallback-reviews" type="button" aria-haspopup="dialog">Review fallback downloads</button>
+        <button id="open-activity-reviews" type="button" aria-haspopup="dialog" hidden>Review tracks</button>
         <button id="open-download-history" type="button" aria-haspopup="dialog">View download attempt history</button>
         <button id="open-successful-audio" type="button" aria-haspopup="dialog">View successful downloads</button>
       </div>
@@ -687,14 +687,6 @@
       </div>
       <ul class="missing-tracks scrolling-tracks" id="review-queue-list" tabindex="0"></ul>
     </dialog>
-    <dialog class="scrolling-dialog" id="fallback-reviews-dialog" aria-labelledby="fallback-reviews-heading">
-      <header class="dialog-heading">
-        <h2 id="fallback-reviews-heading">Fallback downloads</h2>
-        <form method="dialog"><button autofocus>Close</button></form>
-      </header>
-      <p class="muted" id="fallback-reviews-result" role="status"></p>
-      <ul class="missing-tracks scrolling-tracks" id="fallback-reviews-list" tabindex="0"></ul>
-    </dialog>
     <dialog class="scrolling-dialog" id="help-dialog" aria-labelledby="help-heading">
       <header class="dialog-heading">
         <h2 id="help-heading">BeetList help</h2>
@@ -750,8 +742,8 @@
             <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures start a seven-day wait. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Retry lossless upgrade</strong> in <strong>Lossy tracks</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt.</li>
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
-          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
-          <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
+          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
+          <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
@@ -2642,6 +2634,7 @@
     }
 
     const reviewBell = document.querySelector("#open-review-queue");
+    const activityReviews = document.querySelector("#open-activity-reviews");
     const reviewCount = document.querySelector("#review-count");
     const reviewQueueDialog = document.querySelector("#review-queue-dialog");
     const reviewQueueNotice = document.querySelector("#review-queue-notice");
@@ -2661,6 +2654,7 @@
       upgrade: "Lossless upgrade",
     };
     let pendingReviews;
+    let reviewTrigger;
     let reviewQueueRequest;
     let playingReview;
     let reviewSaving = false;
@@ -2674,7 +2668,8 @@
     }
 
     function showPendingReviews(payload) {
-      const changed = JSON.stringify(payload) !== JSON.stringify(pendingReviews);
+      const changed = payload.count !== pendingReviews?.count ||
+        JSON.stringify(payload.tracks) !== JSON.stringify(pendingReviews?.tracks);
       pendingReviews = payload;
       reviewCount.hidden = payload.count === 0;
       reviewCount.textContent = number.format(payload.count);
@@ -2719,14 +2714,30 @@
         download.download = "";
         download.dataset.reviewId = track.id;
         download.dataset.reviewAction = "download";
-        const approve = element("button", "Approve");
-        approve.type = "button";
-        approve.dataset.reviewId = track.id;
-        approve.dataset.reviewAction = "approve";
-        approve.disabled = !track.approve_url || reviewSaving;
-        if (!track.approve_url) approve.title = "An eligible playlist and the monitor request directory are required.";
-        approve.addEventListener("click", () => approvePendingReview(track, warningText));
-        actions.append(listen, download, approve);
+        actions.append(listen, download);
+        if (track.kind === "fallback" && /^https?:\/\//i.test(track.source ?? "")) {
+          const source = element("a", "Open source");
+          source.href = track.source;
+          source.target = "_blank";
+          source.rel = "noopener noreferrer";
+          source.dataset.reviewId = track.id;
+          source.dataset.reviewAction = "source";
+          actions.append(source);
+        }
+        const decisions = [["approve", "Approve", track.approve_url]];
+        if (track.kind === "fallback") decisions.push(["reject", "Reject copy", track.reject_url]);
+        for (const [decision, label, endpoint] of decisions) {
+          const button = element("button", label);
+          button.type = "button";
+          button.dataset.reviewId = track.id;
+          button.dataset.reviewAction = decision;
+          button.disabled = !endpoint || reviewSaving;
+          if (!endpoint && decision === "approve") {
+            button.title = "An eligible playlist and the monitor request directory are required.";
+          }
+          button.addEventListener("click", () => savePendingReview(track, decision, endpoint, warningText));
+          actions.append(button);
+        }
         item.append(actions);
         return item;
       }));
@@ -2739,29 +2750,34 @@
         tracks.length ? "" : "No tracks waiting for review.");
     }
 
-    async function approvePendingReview(track, warning) {
-      if (reviewSaving || !track.approve_url) return;
-      const prompt = "Approve this candidate for the monitor to import or apply?";
-      if (!window.confirm(warning ? warning + "\n\n" + prompt : prompt)) return;
+    async function savePendingReview(track, decision, endpoint, warning) {
+      if (reviewSaving || !endpoint) return;
+      const approving = decision === "approve";
+      const prompt = approving ? "Approve this candidate for the monitor to import or apply?" :
+        "Discard this fallback copy and skip its source in future searches?";
+      if (!window.confirm(approving && warning ? warning + "\n\n" + prompt : prompt)) return;
       reviewSaving = true;
       reviewQueueRequest?.abort();
-      for (const button of reviewQueueList.querySelectorAll('[data-review-action="approve"]')) button.disabled = true;
+      for (const button of reviewQueueList.querySelectorAll('[data-review-action="approve"], [data-review-action="reject"]')) {
+        button.disabled = true;
+      }
       let message;
       try {
-        const response = await fetch(track.approve_url, {
+        const payload = approving ? track.approval : { decision: "reject" };
+        const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-          body: track.approval ? JSON.stringify(track.approval) : undefined,
+          body: payload ? JSON.stringify(payload) : undefined,
           signal: AbortSignal.timeout(6000),
         });
         if (response.status === 401) { signInAgain(); return; }
         if (!response.ok) throw new Error((await response.json()).error);
         const tracks = pendingReviews.tracks.filter(row => row.id !== track.id);
         showPendingReviews({ tracks, count: new Set(tracks.map(row => row.track_id)).size });
-        reviewApprovalActions.hidden = false;
-        message = "Approved · waiting to apply";
+        if (approving) reviewApprovalActions.hidden = false;
+        message = approving ? "Approved · waiting to apply" : "Rejection queued.";
       } catch {
-        message = "Could not save approval. Try again.";
+        message = approving ? "Could not save approval. Try again." : "Could not queue rejection. Try again.";
       } finally {
         reviewSaving = false;
         if (reviewQueueDialog.open) renderPendingReviews(message);
@@ -2791,104 +2807,25 @@
       }
     }
 
-    if (csrfInput) {
-      reviewBell.hidden = false;
-      reviewBell.addEventListener("click", () => {
-        reviewApprovalActions.hidden = true;
-        reviewQueueDialog.showModal();
-        if (pendingReviews) renderPendingReviews();
-        else reviewQueueNotice.textContent = "Loading reviews…";
-        refreshPendingReviews();
-      });
-      reviewQueueDialog.addEventListener("close", clearReviewPreview);
+    function openReviewQueue(event) {
+      reviewTrigger = event.currentTarget;
+      reviewApprovalActions.hidden = true;
+      reviewQueueDialog.showModal();
+      if (pendingReviews) renderPendingReviews();
+      else reviewQueueNotice.textContent = "Loading reviews…";
       refreshPendingReviews();
-      window.setInterval(refreshPendingReviews, 8000);
     }
 
-    const fallbackReviewsDialog = document.querySelector("#fallback-reviews-dialog");
-    const fallbackReviewsResult = document.querySelector("#fallback-reviews-result");
-    const fallbackReviewsList = document.querySelector("#fallback-reviews-list");
-
-    document.querySelector("#open-fallback-reviews").addEventListener("click", () => {
-      fallbackReviewsDialog.showModal();
-      loadFallbackReviews();
-    });
-
-    async function loadFallbackReviews(message = "") {
-      fallbackReviewsList.replaceChildren();
-      fallbackReviewsResult.textContent = "Loading fallback downloads…";
-      try {
-        const response = await fetch("/api/fallback-reviews", { signal: AbortSignal.timeout(6000) });
-        if (response.status === 401) { signInAgain(); return; }
-        if (!response.ok) throw new Error();
-        const { tracks } = await response.json();
-        fallbackReviewsResult.textContent = message || (tracks.length ? "" : "No fallback downloads pending review.");
-        for (const track of tracks) {
-          const endpoint = "/api/tracks/" + encodeURIComponent(track.track_id) + "/fallback-review";
-          const row = element("li");
-          const title = element("strong", queueTrackName(track));
-          const meta = element("p", track.playlists.join(", "), "muted");
-          const actions = element("div", undefined, "playlist-actions");
-          const download = element("a", "Download");
-          download.href = endpoint;
-          actions.append(download);
-          const source = element("a", "Open source");
-          source.href = track.source;
-          source.target = "_blank";
-          source.rel = "noopener noreferrer";
-          actions.append(source);
-          if (!track.decision) {
-            for (const [label, decision, prompt] of [
-              ["Approve import", "approve", "Import this fallback into the library?"],
-              ["Reject copy", "reject", "Discard this copy and skip its source in future searches?"],
-            ]) {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.textContent = label;
-              button.disabled = decision === "approve" && !track.can_approve;
-              button.addEventListener("click", async () => {
-                if (!window.confirm(prompt)) return;
-                const buttons = Array.from(actions.querySelectorAll("button:enabled"));
-                buttons.forEach(control => control.disabled = true);
-                try {
-                  const result = await fetch(endpoint, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-                    body: JSON.stringify({ decision }),
-                    signal: AbortSignal.timeout(6000),
-                  });
-                  if (result.status === 401) { signInAgain(); return; }
-                  if (!result.ok) throw new Error((await result.json()).error);
-                  refreshPendingReviews();
-                  await loadFallbackReviews(decision === "approve" ? "Approved · waiting to apply" : "Rejection queued.");
-                } catch (error) {
-                  fallbackReviewsResult.textContent = error.message || "Could not queue the review decision.";
-                  buttons.forEach(control => control.disabled = false);
-                }
-              });
-              actions.append(button);
-            }
-          }
-          let status = "Ready for review";
-          if (track.decision === "approve") {
-            status = track.retry_at ? "Apply failed · retry after " + shortTime.format(new Date(track.retry_at)) : "Approved · waiting to apply";
-          } else if (track.decision === "reject") {
-            status = "Rejection queued";
-          } else if (!track.can_approve) {
-            status = "Approval requires a synced playlist using this track.";
-          }
-          row.append(title, meta, element("p", status, "muted"));
-          if (track.duration_warning) {
-            const { expected_seconds, received_seconds } = track.duration_warning;
-            row.append(element("p", `Duration mismatch · expected ${expected_seconds} s, received ${received_seconds} s`,
-              "replacement-duration-warning"));
-          }
-          row.append(actions);
-          fallbackReviewsList.append(row);
-        }
-      } catch {
-        fallbackReviewsResult.textContent = "Could not load fallback downloads. Reopen this view to retry.";
-      }
+    if (csrfInput) {
+      reviewBell.hidden = activityReviews.hidden = false;
+      reviewBell.addEventListener("click", openReviewQueue);
+      activityReviews.addEventListener("click", openReviewQueue);
+      reviewQueueDialog.addEventListener("close", () => {
+        clearReviewPreview();
+        reviewTrigger?.focus({ preventScroll: true });
+      });
+      refreshPendingReviews();
+      window.setInterval(refreshPendingReviews, 8000);
     }
 
     const downloadHistoryDialog = document.querySelector("#download-history-dialog");
@@ -3106,7 +3043,6 @@
       if (lossyDialog.open) lossyDialog.close();
       if (replacementDialog.open) replacementDialog.close();
       if (reviewQueueDialog.open) reviewQueueDialog.close();
-      if (fallbackReviewsDialog.open) fallbackReviewsDialog.close();
       if (downloadHistoryDialog.open) downloadHistoryDialog.close();
       if (audioQueueDialog.open) audioQueueDialog.close();
       if (tracksDialog.open) tracksDialog.close();

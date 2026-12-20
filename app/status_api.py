@@ -261,6 +261,7 @@ def playlist_lossy_tracks(state: dict, inventory: dict[str, dict] | None) -> lis
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
+        can_reject = snapshot_request_file() is not None
         for review in list_reviews(config_file):
             if review["decision"] is not None:
                 continue
@@ -271,6 +272,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "title": review["title"], "artists": review["artists"], "playlists": review["playlists"],
                 "download_url": url, "approve_url": url if review["can_approve"] else None,
                 "approval": {"decision": "approve"}, "duration_warning": review.get("duration_warning"),
+                "source": review["source"], "reject_url": url if can_reject else None,
             })
 
         queue = replacement_queue()

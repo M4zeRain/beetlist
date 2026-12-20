@@ -355,6 +355,8 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(pending.json()["count"], 1)
             item, = pending.json()["tracks"]
             self.assertEqual((item["kind"], item["download_url"], item["approve_url"]), ("fallback", endpoint, endpoint))
+            self.assertEqual(item["source"], source)
+            self.assertEqual(item["reject_url"], endpoint)
             preview = self.client.get(endpoint + "?preview=1", secure=True)
             self.assertTrue(preview["Content-Disposition"].startswith("inline"))
             self.assertEqual(b"".join(preview.streaming_content), audio)
