@@ -3,13 +3,16 @@
 
 import argparse
 from base64 import b64decode, b64encode
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
 
@@ -103,8 +106,29 @@ def file_signature(info: os.stat_result) -> tuple[int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
+@contextmanager
+def wait_for_reconciliation():
+    deadline = monotonic() + 120
+    announced = False
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(reconciliation_lock())
+            except ReconciliationBusy:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise ReconciliationBusy("Reconciliation is still running. Apply can retry without a new rehearsal.") from None
+                if not announced:
+                    print("Waiting for the current reconciliation to finish…", file=sys.stderr)
+                    announced = True
+                sleep(min(2, remaining))
+            else:
+                break
+        yield
+
+
 def embed_cover(path: Path, image: bytes, backup_dir: Path, verified_signature: tuple[int, int, int, int]) -> Path:
-    with reconciliation_lock():
+    with wait_for_reconciliation():
         before = path.stat()
         if path.resolve() != path or before.st_nlink != 1:
             raise ValueError("The audio file is a symlink or has additional hard links.")
