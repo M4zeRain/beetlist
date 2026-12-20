@@ -98,9 +98,14 @@ def find_releases(
 
 
 def verify_release(
-    session: requests.Session, release_id: UUID, audio: MediaFile, *, alternate_release_cover: bool = False,
-) -> tuple[str | None, str]:
-    includes = "recordings+artist-credits+isrcs" if alternate_release_cover else "recordings+artist-credits"
+    session: requests.Session, release_id: UUID, audio: MediaFile, *,
+    alternate_release_cover: bool = False, allow_release_group_cover: bool = False,
+) -> tuple[str | None, str, UUID | None]:
+    includes = "recordings+artist-credits"
+    if alternate_release_cover:
+        includes += "+isrcs"
+    if allow_release_group_cover:
+        includes += "+release-groups"
     with session.get(
         f"https://musicbrainz.org/ws/2/release/{release_id}?inc={includes}&fmt=json",
         timeout=(5, 25), allow_redirects=False,
@@ -130,11 +135,27 @@ def verify_release(
         raise ValueError("The release does not list a matching recording.")
     if alternate_release_cover and len(matches) != 1:
         raise ValueError("Several recordings on this alternate release match the file. Choose a more specific release.")
-    return (str(UUID(next(iter(matches)))) if len(matches) == 1 else None), release_title
+    recording_id = str(UUID(next(iter(matches)))) if len(matches) == 1 else None
+    group_id = (release.get("release-group") or {}).get("id") if allow_release_group_cover else None
+    return recording_id, release_title, UUID(group_id) if group_id else None
 
 
-def fetch_front_cover(session: requests.Session, release_id: UUID) -> bytes:
-    url = f"https://coverartarchive.org/release/{release_id}/front-500"
+def fetch_front_cover(
+    session: requests.Session, release_id: UUID, release_group_id: UUID | None = None,
+) -> bytes:
+    base = "https://coverartarchive.org"
+    try:
+        return fetch_archive_image(session, f"{base}/release/{release_id}/front-500")
+    except requests.HTTPError as error:
+        if release_group_id is None or error.response is None or error.response.status_code != 404:
+            raise
+
+    image = fetch_archive_image(session, f"{base}/release-group/{release_group_id}/front-500")
+    print("The verified edition has no front cover in the archive. Using its release group's cover.")
+    return image
+
+
+def fetch_archive_image(session: requests.Session, url: str) -> bytes:
     for _ in range(5):
         endpoint = urlsplit(url)
         host = endpoint.hostname or ""
@@ -176,7 +197,8 @@ def load_prepared_cover(receipt: Path, expected: dict) -> tuple[bytes, str | Non
         raise ValueError("No prepared cover. Run the rehearsal first.") from None
     prepared = _read_json(receipt)
     if (not isinstance(prepared, dict)
-            or prepared.get("alternate_release_cover", False) != expected.get("alternate_release_cover", False)
+            or any(prepared.get(flag, False) != expected.get(flag, False)
+                   for flag in ("alternate_release_cover", "allow_release_group_cover"))
             or any(prepared.get(key) != value for key, value in expected.items())):
         raise ValueError("The prepared cover belongs to a different file or release. Run the rehearsal again.")
     if not isinstance(prepared.get("image"), str):
@@ -274,7 +296,11 @@ def main() -> None:
                         help="Allow verified artwork to replace a YTPTube thumbnail.")
     parser.add_argument("--alternate-release-cover", action="store_true",
                         help="Allow cover art from another verified release of the recording without retagging it.")
+    parser.add_argument("--allow-release-group-cover", action="store_true",
+                        help="Use the verified edition's release group cover if the edition has no front cover.")
     args = parser.parse_args()
+    if args.allow_release_group_cover and args.release is None:
+        parser.error("--allow-release-group-cover requires --release.")
     if args.alternate_release_cover and (args.image_file is not None or args.write_musicbrainz_ids):
         parser.error("--alternate-release-cover is for MusicBrainz artwork only and cannot write MusicBrainz IDs.")
     if (args.image_file is None) != (args.expect is None):
@@ -309,6 +335,8 @@ def main() -> None:
         expected["replace_ytptube_cover"] = True
     if args.alternate_release_cover:
         expected["alternate_release_cover"] = True
+    if args.allow_release_group_cover:
+        expected["allow_release_group_cover"] = True
     image = None
     recording_id = None
     if args.image_file is not None:
@@ -331,12 +359,13 @@ def main() -> None:
             session.mount("https://musicbrainz.org/", requests.adapters.HTTPAdapter(max_retries=Retry(
                 total=2, status_forcelist=(429, 502, 503, 504), backoff_factor=1, respect_retry_after_header=False,
             )))
-            recording_id, release_title = verify_release(
+            recording_id, release_title, release_group_id = verify_release(
                 session, args.release, audio, alternate_release_cover=args.alternate_release_cover,
+                allow_release_group_cover=args.allow_release_group_cover,
             )
             if args.alternate_release_cover:
                 print(f"Verified the recording on {release_title}. The file's album and MusicBrainz IDs stay as tagged.")
-            image = fetch_front_cover(session, args.release)
+            image = fetch_front_cover(session, args.release, release_group_id)
     musicbrainz_ids = None
     if args.write_musicbrainz_ids:
         if recording_id is None:
