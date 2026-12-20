@@ -13,6 +13,7 @@ from mutagen import MutagenError
 from mutagen.oggopus import OggOpus
 
 from beets_query import normalize
+from library_artwork import has_ytptube_artwork
 from runtime_paths import MEDIA_DIR
 
 
@@ -51,8 +52,13 @@ def inspect_track(row: sqlite3.Row, media_dir: Path) -> dict:
 
     report["path"] = audio.relative_to(media_dir).as_posix()
     try:
-        images = [image for image in MediaFile(audio).images or [] if image.data]
-        report.update(embedded_images=len(images), embedded_front=any(image.type == ImageType.front for image in images))
+        tagged = MediaFile(audio)
+        images = [image for image in tagged.images or () if image.data]
+        report.update(
+            embedded_images=len(images),
+            embedded_front=any(image.type == ImageType.front for image in images),
+            embedded_ytptube_thumbnail=bool(images) and has_ytptube_artwork(tagged),
+        )
     except (OSError, ValueError, UnreadableFileError):
         report.update(embedded_images=None, status="could not read audio tags")
 
@@ -95,8 +101,8 @@ def artwork_report(database: Path, media_dir: Path, tracks: list[tuple[str, str]
 
 
 def coverage_report(database: Path, media_dir: Path) -> dict:
-    summary = {"total": 0, "embedded_front": 0, "embedded_without_front": 0,
-               "no_embedded_artwork": 0, "unavailable": 0}
+    summary = {"total": 0, "embedded_front": 0, "embedded_ytptube_thumbnail": 0,
+               "embedded_without_front": 0, "no_embedded_artwork": 0, "unavailable": 0}
     tracks = []
     for row in library_rows(database):
         report = inspect_track(row, media_dir)
@@ -105,6 +111,8 @@ def coverage_report(database: Path, media_dir: Path) -> dict:
             category = "unavailable"
         elif not count:
             category = "no_embedded_artwork"
+        elif report["embedded_ytptube_thumbnail"]:
+            category = "embedded_ytptube_thumbnail"
         else:
             category = "embedded_front" if report["embedded_front"] else "embedded_without_front"
         summary["total"] += 1
