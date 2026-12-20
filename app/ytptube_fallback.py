@@ -19,6 +19,7 @@ from mutagen.oggopus import OggOpus
 
 from download_staging import STAGING_MARKER, new_staging_directory
 from runtime_paths import DOWNLOAD_DIR
+from library_artwork import embedded_artwork
 from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from tag_writer import write_track_metadata
 
@@ -634,6 +635,10 @@ def record_fallback_outcome(provider_outcomes: list[dict], download, *, provider
     else:
         if audio is not None:
             result["outcome"] = "downloaded"
+            path = audio[0] if isinstance(audio, tuple) else audio
+            artwork = embedded_artwork(path)
+            if artwork is not None:
+                result["embedded_artwork"] = artwork
         return audio
     finally:
         provider_outcomes.append(result)

@@ -739,4 +739,4 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual((cover.type, cover.data), (ImageType.front, FRONT_COVER))
         self.assertEqual(self.original.read_bytes(), before)
         self.assertEqual(list(self.downloads.iterdir()), [])
-        self.assertEqual(outcomes, [{"provider": "ytptube", "outcome": "downloaded"}])
+        self.assertEqual(outcomes, [{"provider": "ytptube", "outcome": "downloaded", "embedded_artwork": "none"}])

@@ -632,9 +632,12 @@ def _reconcile_playlist(
     resolved_ids = state_store.playlist_track_ids(resolved)
     completed_at = now_utc().isoformat()
     imported_playlists = success_playlists(config_file, imported_attempts.keys() & resolved_ids)
+    imported_paths = {track["spotify_track_id"]: track.get("path") for track in resolved
+                      if track.get("spotify_track_id") in imported_playlists}
     record_audio_successes([
         success_entry("missing", f"missing:{track_id}:{attempt['finished_at']}", track, completed_at, attempt["providers"],
-                      playlist_ids=imported_playlists[track_id] or [playlist_id], reviewed=track_id in prepared_reviews)
+                      playlist_ids=imported_playlists[track_id] or [playlist_id], reviewed=track_id in prepared_reviews,
+                      library_path=imported_paths.get(track_id))
         for track_id, (track, attempt) in imported_attempts.items() if track_id in imported_playlists
     ], config_file)
     recovered_reviews = {track_id for track_id in (download_ids or set()) & resolved_ids

@@ -557,7 +557,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
                 {"provider": "ext:qobuz-web", "outcome": "unavailable"},
                 {"provider": "ytptube:bandcamp", "outcome": "no_search_match"},
                 {"provider": "ytptube:soundcloud", "outcome": "no_search_match"},
-                {"provider": "ytptube", "outcome": "downloaded"},
+                {"provider": "ytptube", "outcome": "downloaded", "embedded_artwork": "none"},
             ])
             self.assertEqual(tags["spotify_track_id"], ["trackid"])
             self.assertEqual(tags["BEETLIST_DOWNLOAD_SOURCE"], ["ytptube"])

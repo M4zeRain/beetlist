@@ -7,6 +7,7 @@ from pathlib import Path
 
 OUTCOMES_FILENAME = ".provider-outcomes.json"
 PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
+ARTWORK_STATES = {"front", "other", "thumbnail", "none"}
 OUTCOMES = {
     "downloaded", "not_found", "unavailable", "verification_failed", "verification_paused", "http_error", "failed", "skipped",
     "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "timed_out", "duration_mismatch", "rejected_result",
@@ -26,6 +27,9 @@ def validated_outcomes(rows: object) -> list[dict]:
         if not isinstance(outcome, str) or outcome not in OUTCOMES:
             continue
         result = {"provider": provider, "outcome": outcome}
+        artwork = row.get("embedded_artwork")
+        if outcome == "downloaded" and isinstance(artwork, str) and artwork in ARTWORK_STATES:
+            result["embedded_artwork"] = artwork
         code = row.get("http_status")
         if outcome == "http_error" and type(code) is int and 400 <= code <= 599:
             result["http_status"] = code

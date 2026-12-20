@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import subprocess
 import sys
@@ -57,6 +58,33 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         lyrics = audio.with_suffix(".lrc")
         self.assertTrue(lyrics.is_file())
         self.assertEqual(self.downloader.list_run_files(), {audio, lyrics})
+
+    def test_history_distinguishes_artwork_received_from_artwork_after_import(self):
+        from mediafile import Image, ImageType, MediaFile
+
+        providers = importlib.import_module("provider_outcomes")
+        history = importlib.import_module("download_history")
+
+        def create_coverless_provider_output(command, **_kwargs):
+            attempt = Path(command[-1])
+            (attempt / "track.flac").write_bytes(SILENCE_FLAC)
+            (attempt / providers.OUTCOMES_FILENAME).write_text(
+                json.dumps([{"provider": "ext:tidal-web", "outcome": "downloaded"}]),
+            )
+
+        self.run.side_effect = create_coverless_provider_output
+        outcomes = []
+        [download] = self.downloader.download_track("fixture", provider_outcomes=outcomes)
+        [source] = providers.validated_outcomes(outcomes)
+        self.assertEqual(source["embedded_artwork"], "none")
+        imported = MediaFile(download)
+        imported.images = [Image(bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c000000000100010000020144003b"),
+                                 type=ImageType.front)]
+        imported.save()
+        row = history.success_entry("missing", "fixture", {}, "2026-01-01T10:00:00+00:00",
+                                    outcomes, library_path=download)
+        self.assertEqual(row["embedded_artwork"], "front")
+        self.assertEqual(outcomes[0]["embedded_artwork"], "none")
 
     def test_batch_cleanup_removes_only_marked_staging_directories(self):
         staging = importlib.import_module("download_staging")

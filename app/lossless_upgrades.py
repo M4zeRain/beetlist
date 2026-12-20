@@ -226,7 +226,7 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
                 event_id = "superseded_by_upgrade:" + archive.relative_to(TRASH_DIR).as_posix()
                 playlists = success_playlists(config_file, {folder.name}, library_path=record["replacement_path"])[folder.name]
                 entry = success_entry("upgrade", event_id, track, record["archived_at"], record.get("providers") or [],
-                                      playlist_ids=playlists or None)
+                                      playlist_ids=playlists or None, library_path=record["replacement_path"])
                 record_audio_successes([entry], config_file)
             (folder / "candidate.flac").unlink(missing_ok=True)
             _write_json(record_path, {key: value for key, value in record.items() if key not in extra})

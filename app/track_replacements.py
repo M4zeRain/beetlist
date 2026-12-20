@@ -350,7 +350,8 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 archive_id = "superseded_by_replacement:" + archive.relative_to(STATE_ROOT).as_posix()
                 playlists = success_playlists(config, {track_id}, library_path=str(target))[track_id]
                 record_audio_successes([
-                    success_entry("replacement", archive_id, track, applied_at, providers, playlist_ids=playlists or None)
+                    success_entry("replacement", archive_id, track, applied_at, providers,
+                                  playlist_ids=playlists or None, library_path=target)
                 ], config)
                 job.update(status="applied", applied_at=applied_at, replacement_path=str(target))
                 job.pop("apply_retry_at", None)

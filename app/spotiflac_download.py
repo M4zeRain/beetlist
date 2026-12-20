@@ -10,6 +10,7 @@ from mutagen import File as MutagenFile, MutagenError
 
 from audio_formats import AUDIO_EXTS
 from download_staging import STAGING_MARKER, clear_managed_staging
+from library_artwork import embedded_artwork
 from provider_outcomes import read_provider_outcomes
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 
@@ -98,6 +99,7 @@ def download_track(
         (attempt / STAGING_MARKER).touch(exist_ok=False)
         if on_attempt is not None:
             on_attempt(attempt)
+        outcomes = []
         error_file = attempt / ".downloader-error"
         env = {**os.environ, "BEETLIST_DOWNLOAD_ERROR_FILE": str(error_file.resolve())}
         try:
@@ -111,7 +113,8 @@ def download_track(
             raise
         finally:
             if provider_outcomes is not None:
-                provider_outcomes.extend(read_provider_outcomes(attempt))
+                outcomes = read_provider_outcomes(attempt)
+                provider_outcomes.extend(outcomes)
 
         audio_files = [
             path for path in list_run_files(attempt)
@@ -123,6 +126,11 @@ def download_track(
             raise RuntimeError(f"Expected one downloaded audio file, found {len(audio_files)}")
 
         audio = audio_files[0]
+        reported_downloads = [row for row in outcomes if row["outcome"] == "downloaded"]
+        if len(reported_downloads) == 1:
+            artwork = embedded_artwork(audio)
+            if artwork is not None:
+                reported_downloads[0]["embedded_artwork"] = artwork
         try:
             validate_audio(audio, duration_ms)
         except DurationMismatch as error:
