@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 import unittest
+from base64 import b64decode
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
+from mediafile import Image, ImageType, MediaFile
 from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
 
@@ -147,6 +149,37 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(self.original.read_bytes(), self.original_bytes)
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
+
+    def test_same_album_upgrade_carries_front_cover_into_review(self):
+        image = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=")
+        other = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+        for album, provider_cover, expected in (
+            ("Album", None, image),
+            ("Other release", None, None),
+            ("Album", other, other),
+        ):
+            with self.subTest(album=album, provider_cover=provider_cover is not None):
+                original = MediaFile(self.original)
+                original.album = album
+                original.images = [Image(image, type=ImageType.front)]
+                original.save()
+                before = self.original.read_bytes()
+
+                def download(*args, **kwargs):
+                    [audio] = self.fake_download(*args, **kwargs)
+                    if provider_cover:
+                        source = MediaFile(audio)
+                        source.images = [Image(provider_cover, type=ImageType.front)]
+                        source.save()
+                    return [audio]
+
+                with patch.object(self.upgrades, "download_track", side_effect=download):
+                    candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started, bypass_retry=True)
+                self.assertEqual(candidate, self.review / "candidate.flac")
+                self.assertEqual(self.original.read_bytes(), before)
+                self.assertEqual([cover.data for cover in MediaFile(candidate).images or []],
+                                 [expected] if expected else [])
+                candidate.unlink()
 
     def test_duration_mismatch_with_matching_tags_stages_only_for_review(self):
         downloader = importlib.import_module("spotiflac_download")

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from mediafile import ImageType, MediaFile, UnreadableFileError
 from mutagen import MutagenError
 from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
@@ -100,7 +101,7 @@ def matching_review_tags(track: dict, tags: FLAC) -> bool:
 
 def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
-    duration_warning: dict | None = None,
+    duration_warning: dict | None = None, artwork_source: Path | None = None,
 ) -> Path:
     def review_mismatch(path: Path, error: DurationMismatch) -> None:
         if path.suffix.casefold() != ".flac" or not matching_review_tags(track, FLAC(path)):
@@ -121,18 +122,42 @@ def stage_candidate(
         if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
             raise UpgradeCandidateError("isrc_mismatch", "The lossless candidate has a different ISRC.")
 
-        return publish_candidate(audio, folder, track)
+        return publish_candidate(audio, folder, track, artwork_source=artwork_source)
     finally:
         remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
 
 
-def publish_candidate(audio: Path, folder: Path, track: dict | None = None) -> Path:
+def keep_upgrade_front_cover(original: Path, staged: Path) -> None:
+    candidate = MediaFile(staged)
+    album = normalize(candidate.album)
+    images = candidate.images or []
+    if not album or any(image.type == ImageType.front for image in images):
+        return
+
+    try:
+        existing = MediaFile(original)
+        if normalize(existing.album) != album:
+            return
+        front = next((image for image in existing.images or [] if image.type == ImageType.front), None)
+    except (OSError, ValueError, UnreadableFileError):
+        LOG.debug("Could not read album artwork from the existing library copy.", exc_info=True)
+        return
+    if front is not None:
+        candidate.images = [front, *images]
+        candidate.save()
+
+
+def publish_candidate(
+    audio: Path, folder: Path, track: dict | None = None, *, artwork_source: Path | None = None,
+) -> Path:
     candidate = folder / f"candidate{audio.suffix.lower()}"
     with TemporaryDirectory(dir=folder) as directory:
         staged = Path(directory) / candidate.name
         shutil.copyfile(audio, staged)
         if track is not None:
             write_track_metadata(staged, track)
+        if artwork_source is not None:
+            keep_upgrade_front_cover(artwork_source, staged)
         candidate.hardlink_to(staged)
     return candidate
 
@@ -387,7 +412,8 @@ def stage_due_upgrade(
         for track, folder, previous in matches:
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
-            original = Path(track["path"]).stat()
+            original_path = Path(track["path"])
+            original = original_path.stat()
             attempt = {
                 "original_signature": [original.st_ino, original.st_size, original.st_mtime_ns],
                 "spotify_track_id": track_id,
@@ -404,7 +430,7 @@ def stage_due_upgrade(
                     outcomes = history["providers"]
                     try:
                         candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes,
-                                                    duration_warning=duration_warning)
+                                                    duration_warning=duration_warning, artwork_source=original_path)
                     except UpgradeCandidateError as error:
                         history["failure_reason"] = error.reason
                         raise

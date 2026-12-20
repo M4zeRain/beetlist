@@ -42,7 +42,7 @@ BeetList caches the current Spotify cover beside the export, such as `Road Trip.
 
 You can supply a JPEG beside the M3U8, or add `<source-playlist-id>.jpg` in `playlist-covers/` beside the settings file. Local covers take precedence. With the [cover management mounts](deployment.md#enable-dashboard-actions) available, **Delete local playlist cover** removes the supplied image and sidecar. Use **Refresh metadata** to fetch an updated cover.
 
-Playlist cover sidecars and album artwork on individual tracks are separate. BeetList imports downloaded audio as beets singletons. The singleton import preserves artwork already embedded in an Opus file under the standard import settings. It does not create an album record or fetch a missing album cover.
+Playlist cover sidecars and album artwork on individual tracks are separate. BeetList imports downloaded audio as beets singletons. The singleton import preserves artwork already embedded in an Opus file under the standard import settings. It does not create an album record or fetch a missing album cover. When a lossless upgrade has no front cover, BeetList carries over the current copy’s embedded front cover if both copies have the same album name. The cover is already embedded when the FLAC appears for listening review.
 
 If a track shows no artwork in your player, inspect its exact library copy and any matching beets album record first. Run the [artwork audit](../scripts/check-track-artwork.py) inside the monitor environment with `--track "Title" "Artist"`. Repeat `--track` to check multiple recordings. The audit opens the library database read-only and reports each matching copy, embedded images, registered beets album art, and common cover files beside the audio.
 
