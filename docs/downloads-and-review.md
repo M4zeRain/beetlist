@@ -34,10 +34,58 @@ On the YTPTube service, create an audio-only Opus preset. Set these values on th
 | `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
 | `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
 | `BEETLIST_YTPTUBE_ALLOW_WEB_URLS` | Set to `1` on both the monitor and dashboard to allow manual public HTTP(S) links from other sites. Defaults to off. |
+| `BEETLIST_YTPTUBE_WEB_URL` | Required on the monitor for URLs outside the default list. Base URL of a separately isolated YTPTube instance. |
+| `BEETLIST_YTPTUBE_WEB_API_KEY_FILE` | Required on the monitor for that instance. Mount its separate API key read-only. |
+| `BEETLIST_YTPTUBE_WEB_PRESET` | Preset on the isolated instance. Defaults to `beetlist-opus`. |
+
+### Isolated connector for public web links
+
+Use the [standalone Compose example](../examples/ytptube-web/compose.yaml) with Docker Engine 28 or later and Compose 2.33.1 or later. Set pinned YTPTube and Stripe Smokescreen image references. The example uses Docker's isolated bridge mode for the API and proxy networks. YTPTube has no direct route to the internet, and its outbound HTTP and HTTPS go through Smokescreen. Connect the BeetList monitor to the API network only. Do not join the extractor or proxy to a general-purpose application network.
+
+Set `BEETLIST_WEB_DENY_PUBLIC_ADDRESS` to the public IP address used to reach your LAN services. Add a `--deny-address` entry for each additional public LAN ingress address and a `--deny-range` entry for any internal subnet that uses public address space. The proxy also blocks private destinations. The web extractor requires its own YTPTube account, API key, and Opus preset. Set these up over a temporary local admin connection and remove that connection before enabling manual web URLs. Keep media, cookies, browser services, and solver services outside this example.
+
+Rehearse the connector in isolation before enabling it in BeetList. Run the network check from the repository after setting the standalone stack's image and address variables.
+
+```bash
+docker compose -f examples/ytptube-web/compose.yaml up -d
+docker compose -f examples/ytptube-web/compose.yaml exec -T ytptube-web python - \
+  < examples/ytptube-web/check-egress.py
+```
+
+The check requires successful public HTTP and HTTPS through the proxy, a failed direct public connection, and explicit refusal of the proxy's private service alias. Also verify the actual YTPTube metadata and download API with audio you are authorized to download, including a failed link.
+
+On the regular BeetList monitor, add the API network and the isolated service credentials through a Compose overlay. Set the key file's host path to the API key for the new account.
+
+```yaml
+services:
+  beetlist:
+    environment:
+      BEETLIST_YTPTUBE_ALLOW_WEB_URLS: "1"
+      BEETLIST_YTPTUBE_WEB_URL: http://ytptube-web:8081
+      BEETLIST_YTPTUBE_WEB_API_KEY_FILE: /run/beetlist/ytptube-web-key
+    volumes:
+      - type: bind
+        source: ${BEETLIST_YTPTUBE_WEB_KEY_HOST_FILE:?Set the isolated API key file path}
+        target: /run/beetlist/ytptube-web-key
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      default:
+      ytptube-web-api:
+
+networks:
+  ytptube-web-api:
+    external: true
+    name: ${BEETLIST_YTPTUBE_WEB_NETWORK:-beetlist-ytptube-web-api}
+```
+
+Set `BEETLIST_YTPTUBE_ALLOW_WEB_URLS=1` for the dashboard's Compose configuration. The dashboard needs only this flag. Automatic discovery and URLs on the original list continue using their existing connector.
+
 
 For a missing track, the configured fallback searches Bandcamp, SoundCloud, then YouTube after lossless download attempts fail. It moves to the next service when there is no confident match or a download fails. Bandcamp uses the album to disambiguate when possible, SoundCloud requires a unique title, artist, and duration match, and YouTube requires agreement between two searches. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger.
 
-In a sync-enabled playlist’s missing-track list, use **Add fallback URL** to queue an individual HTTPS track link from Bandcamp, SoundCloud, YouTube, or YouTube Music. This uses the supplied link directly and always stages the result for review. A duration mismatch appears beside the candidate. A failed manual fallback keeps its URL available to edit or retry. With broader manual links enabled, BeetList passes other public web URLs to YTPTube, rejects collections, and reports when extraction or a download fails. Enable this only for a trusted dashboard with YTPTube network policy that blocks outbound connections to internal services, including following redirects. Automatic discovery continues to use its configured sources.
+In a sync-enabled playlist’s missing-track list, use **Add fallback URL** to queue an individual HTTPS track link from Bandcamp, SoundCloud, YouTube, or YouTube Music. This uses the supplied link directly and always stages the result for review. A duration mismatch appears beside the candidate. A failed manual fallback keeps its URL available to edit or retry. With broader manual links enabled, BeetList passes other public web URLs to YTPTube, rejects collections, and reports when extraction or a download fails. BeetList uses the isolated connector for these links and rejects requests if its endpoint is missing. Automatic discovery continues to use its configured sources.
 
 By default, automatic search is enabled when the connector is configured and a candidate waits for review. In **Settings → Automation → Download fallback**, you can turn search off or opt in to automatic imports for missing tracks. **Activity → Review fallback downloads** lets you listen, download, approve, or reject a candidate. Rejection excludes its source from future searches. Imported fallback audio is flagged for a lossless upgrade.
 

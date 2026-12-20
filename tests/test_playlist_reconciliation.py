@@ -861,6 +861,33 @@ class PlaylistReconciliationTests(unittest.TestCase):
                     connector.queue_fallback(MagicMock(), "https://ytptube.invalid", source, "beetlist-opus")
                 request.assert_called_once()
 
+    def test_nonallowlisted_url_never_uses_the_discovery_connector(self):
+        connector = importlib.import_module("ytptube_fallback")
+        key = self.playlist_dir.parent / "manual.key"
+        key.write_text("test-key")
+        source = "https://audio.example.net/track"
+        environment = {
+            "BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "1",
+            "BEETLIST_YTPTUBE_URL": "http://shared-ytptube:8081",
+            "BEETLIST_YTPTUBE_WEB_API_KEY_FILE": str(key),
+            "BEETLIST_YTPTUBE_WEB_PRESET": "manual-opus",
+        }
+        with patch.dict(os.environ, {**environment, "BEETLIST_YTPTUBE_WEB_URL": ""}):
+            with self.assertRaisesRegex(ValueError, "BEETLIST_YTPTUBE_WEB_URL"):
+                connector.download_from_source({}, source)
+        with patch.dict(os.environ, {**environment, "BEETLIST_YTPTUBE_WEB_URL": "http://shared-ytptube:8081/"}):
+            with self.assertRaisesRegex(ValueError, "separate YTPTube endpoint"):
+                connector.download_from_source({}, source)
+        with (
+            patch.dict(os.environ, {**environment, "BEETLIST_YTPTUBE_WEB_URL": "http://isolated-ytptube:8081"}),
+            patch.object(connector, "matching_jobs", side_effect=RuntimeError("stop after routing")) as matching,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "stop after routing"):
+                connector.download_from_source({}, source)
+            session, base_url, kind, preset, sent = matching.call_args.args
+            self.assertEqual((base_url, kind, preset, sent), ("http://isolated-ytptube:8081", "done", "manual-opus", source))
+            self.assertEqual(session.headers["Authorization"], "Bearer test-key")
+
     def test_ytptube_search_duration_window(self):
         connector = importlib.import_module("ytptube_fallback")
         for expected, received, accepted in (

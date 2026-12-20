@@ -270,15 +270,23 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
     return destination
 
 
-def connection_settings() -> tuple[str, str]:
-    base_url = os.environ.get("BEETLIST_YTPTUBE_URL", "").rstrip("/")
+def connection_settings(*, public_web: bool = False) -> tuple[str, str]:
+    prefix = "BEETLIST_YTPTUBE_WEB" if public_web else "BEETLIST_YTPTUBE"
+    base_url = os.environ.get(f"{prefix}_URL", "").rstrip("/")
     endpoint = urlsplit(base_url)
     if endpoint.scheme not in ("http", "https") or not endpoint.hostname or endpoint.username is not None \
             or endpoint.query or endpoint.fragment:
-        raise ValueError("Set BEETLIST_YTPTUBE_URL to the YTPTube service base URL.")
-    key_file = os.environ.get("BEETLIST_YTPTUBE_API_KEY_FILE")
+        raise ValueError(f"Set {prefix}_URL to the YTPTube service base URL.")
+    if public_web:
+        regular_url = urlsplit(os.environ.get("BEETLIST_YTPTUBE_URL", ""))
+        default_ports = {"http": 80, "https": 443}
+        endpoint_port = endpoint.port or default_ports[endpoint.scheme]
+        regular_port = regular_url.port or default_ports.get(regular_url.scheme)
+        if endpoint.hostname.rstrip(".") == (regular_url.hostname or "").rstrip(".") and endpoint_port == regular_port:
+            raise ValueError("Public web downloads require a separate YTPTube endpoint.")
+    key_file = os.environ.get(f"{prefix}_API_KEY_FILE")
     if not key_file:
-        raise ValueError("Set BEETLIST_YTPTUBE_API_KEY_FILE to the YTPTube key file.")
+        raise ValueError(f"Set {prefix}_API_KEY_FILE to the YTPTube key file.")
     key = Path(key_file).read_text(encoding="utf-8").strip()
     if not key:
         raise ValueError("The YTPTube API key file is empty.")
@@ -326,8 +334,12 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
     source = manual_fallback_url(source)
     if on_status:
         on_status("waiting", None)
-    base_url, key = connection_settings()
-    preset = os.environ.get("BEETLIST_YTPTUBE_PRESET", "beetlist-opus")
+    if known_fallback_url(source):
+        base_url, key = connection_settings()
+        preset = os.environ.get("BEETLIST_YTPTUBE_PRESET", "beetlist-opus")
+    else:
+        base_url, key = connection_settings(public_web=True)
+        preset = os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET", "beetlist-opus")
 
     with requests.Session() as session:
         session.trust_env = False
@@ -642,7 +654,8 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        base_url, key = connection_settings()
+        source = manual_fallback_url(args.source_url)
+        base_url, key = connection_settings(public_web=True) if not known_fallback_url(source) else connection_settings()
         with requests.Session() as session:
             session.trust_env = False
             session.headers["Authorization"] = f"Bearer {key}"

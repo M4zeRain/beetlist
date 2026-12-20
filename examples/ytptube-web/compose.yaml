@@ -1,0 +1,66 @@
+name: beetlist-ytptube-web
+services:
+  ytptube-web:
+    image: ${BEETLIST_YTPTUBE_WEB_IMAGE:?Set a pinned YTPTube image}
+    networks:
+      api:
+      proxy:
+    environment:
+      YTP_HOST: "0.0.0.0"
+      YTP_PORT: "8081"
+      YTP_DISABLE_AUTH: "false"
+      YTP_DOWNLOAD_PATH: /downloads
+      YTP_TEMP_PATH: /downloads/tmp
+      YTP_FILE_LOGGING: "false"
+      YTP_ACCESS_LOG: "false"
+      YTP_BGUTIL_ENABLED: "false"
+      YTP_YTDLP_AUTO_UPDATE: "false"
+      YTP_PIP_IGNORE_UPDATES: "true"
+      HTTP_PROXY: http://web-egress:4750
+      HTTPS_PROXY: http://web-egress:4750
+      NO_PROXY: localhost,127.0.0.1
+      http_proxy: http://web-egress:4750
+      https_proxy: http://web-egress:4750
+      no_proxy: localhost,127.0.0.1
+    volumes:
+      - config:/config
+      - downloads:/downloads
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  web-egress:
+    image: ${BEETLIST_WEB_EGRESS_IMAGE:?Set a pinned Stripe Smokescreen image}
+    command:
+      - --listen-ip
+      - 0.0.0.0
+      - --deny-address
+      - ${BEETLIST_WEB_DENY_PUBLIC_ADDRESS:?Set the public IP of the LAN ingress}
+    networks:
+      proxy:
+      outbound:
+        gw_priority: 1
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+networks:
+  api:
+    name: ${BEETLIST_YTPTUBE_WEB_NETWORK:-beetlist-ytptube-web-api}
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  proxy:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  outbound:
+    driver: bridge
+    enable_ipv6: false
+
+volumes:
+  config:
+  downloads:
