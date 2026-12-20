@@ -124,6 +124,8 @@ The transfer display shows the current phase and includes measured transfer data
 | **Download attempt history** | Attempt times, provider outcomes, and embedded artwork observed in incoming downloads. When Mornye supplies one matching JPEG or PNG alongside the track, BeetList can embed it if the file has no artwork. Invalid or ambiguous cover files leave the audio available for the normal import or review flow. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
 | **Successful downloads** | Confirmed imports and applied replacements or upgrades, with embedded artwork observed in the library file at completion. The separate limit defaults to 100. |
 
+When downloaded audio has no artwork or only a YTPTube thumbnail, BeetList can reuse an unambiguous embedded FLAC cover from the same album. If there is no embedded FLAC cover, it can use a JPEG or PNG registered to one matching beets album and stored in the library. When the incoming track already has a MusicBrainz release ID, the album must have the same ID.
+
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
 
 The bell beside **Help** opens the list of tracks waiting for review. Archive retention is independent of request and attempt history.

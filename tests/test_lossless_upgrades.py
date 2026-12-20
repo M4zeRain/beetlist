@@ -15,6 +15,7 @@ from unittest.mock import ANY, MagicMock, patch
 from mediafile import Image, ImageType, MediaFile
 from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
+from PIL import Image as PillowImage
 
 from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
 
@@ -188,6 +189,65 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual([cover.data for cover in imported.images], [FRONT_COVER])
         self.assertFalse(artwork.has_ytptube_artwork(imported))
         self.assertEqual(source.read_bytes(), before)
+
+    def test_import_uses_only_unambiguous_registered_beets_album_art(self):
+        importer = importlib.import_module("beets_import")
+        artwork = importlib.import_module("library_artwork")
+
+        media = self.original.parent
+        cover = media / "art.png"
+        PillowImage.new("RGB", (4, 4), "red").save(cover)
+        outside = media.parent / "outside.png"
+        outside.write_bytes(cover.read_bytes())
+        linked = media / "linked.png"
+        linked.symlink_to(cover)
+        corrupt = media / "bad.png"
+        corrupt.write_bytes(b"corrupt image")
+        release = "90ef2057-e262-4c93-baca-861022728cd8"
+        other_release = "6d127e71-98af-47e0-b814-9280b158c788"
+        candidate = media.parent / "candidate.opus"
+        database = self.state_root / "artwork.db"
+        good = (os.fsencode(cover.name), release)
+        other = (os.fsencode(cover), other_release)
+        with closing(sqlite3.connect(database)) as conn, conn:
+            conn.execute("CREATE TABLE items(path BLOB, album TEXT, albumartist TEXT, artist TEXT)")
+            conn.execute("CREATE TABLE albums(album TEXT, albumartist TEXT, artpath BLOB, mb_albumid TEXT)")
+
+        for albums, expected_release, embedded, expected in (
+            ([good], None, None, "front"),
+            ([good], release, FRONT_COVER, "front"),
+            ([good, other], release, None, "front"),
+            ([good, other], None, None, "none"),
+            ([other], release, None, "none"),
+            ([(os.fsencode(outside), release)], release, None, "none"),
+            ([(os.fsencode(linked), release)], release, None, "none"),
+            ([(os.fsencode(corrupt), release)], release, None, "none"),
+        ):
+            with self.subTest(albums=albums, expected_release=expected_release, embedded=bool(embedded)):
+                with closing(sqlite3.connect(database)) as conn, conn:
+                    conn.execute("DELETE FROM albums")
+                    conn.executemany("INSERT INTO albums VALUES ('Album', 'Artist', ?, ?)", albums)
+                candidate.write_bytes(SILENCE_OPUS)
+                audio = MediaFile(candidate)
+                audio.album, audio.albumartist, audio.mb_albumid = "Album", "Artist", expected_release
+                if embedded:
+                    audio.images = [Image(embedded, type=ImageType.front)]
+                audio.save()
+
+                with (
+                    patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database)}),
+                    patch.object(artwork, "MEDIA_DIR", media),
+                    patch.object(importer.subprocess, "run") as process,
+                ):
+                    importer.import_downloads([candidate])
+                    process.assert_called_once()
+
+                self.assertEqual(artwork.embedded_artwork(candidate), expected)
+                if expected == "front":
+                    imported = MediaFile(candidate)
+                    self.assertEqual(imported.images[0].data, embedded or cover.read_bytes())
+                    if not embedded:
+                        self.assertEqual(imported.mgfile[artwork.ARTWORK_SOURCE], ["beets-album"])
 
     def test_same_album_upgrade_carries_front_cover_into_review(self):
         other = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")

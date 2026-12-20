@@ -1,4 +1,4 @@
-"""Reuse unambiguous embedded front artwork from the local beets library."""
+"""Reuse unambiguous front artwork from the local beets library."""
 
 from contextlib import closing
 from io import BytesIO
@@ -55,7 +55,7 @@ def album_identity(audio: MediaFile) -> tuple[str, str]:
     return normalize(audio.album), normalize(audio.albumartist or audio.artist)
 
 
-def library_cover(database: Path, audio: MediaFile):
+def library_cover(database: Path, audio: MediaFile) -> tuple[Image, str] | None:
     album, artist = album_identity(audio)
     if not album or not artist:
         return None
@@ -94,7 +94,38 @@ def library_cover(database: Path, audio: MediaFile):
                 return None
         except (OSError, RuntimeError, ValueError, UnreadableFileError):
             LOG.debug("Could not read a possible album artwork source.", exc_info=True)
-    return next(iter(covers.values()), None)
+    if covers:
+        return next(iter(covers.values())), "library-flac"
+    cover = registered_album_cover(database, audio, media, target_release, releases)
+    return (cover, "beets-album") if cover is not None else None
+
+
+def registered_album_cover(
+    database: Path, audio: MediaFile, media: Path, release: str, sibling_releases: set[str],
+) -> Image | None:
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as connection:
+        rows = connection.execute(
+            "SELECT artpath, mb_albumid FROM albums WHERE album = ? COLLATE NOCASE "
+            "AND albumartist = ? COLLATE NOCASE",
+            (audio.album.strip(), (audio.albumartist or audio.artist).strip()),
+        ).fetchall()
+
+    albums = [(path, normalize(album_release)) for path, album_release in rows
+              if not release or normalize(album_release) == release]
+    if len(albums) != 1:
+        return None
+    artpath, album_release = albums[0]
+    if not artpath or (sibling_releases and album_release not in sibling_releases):
+        return None
+
+    path = media / os.fsdecode(artpath)
+    try:
+        if path.is_symlink() or not path.resolve().is_relative_to(media):
+            return None
+        return read_separate_cover(path)
+    except (OSError, RuntimeError, ValueError, SyntaxError, PillowImage.DecompressionBombError):
+        LOG.debug("Could not read the artwork registered for the beets album.", exc_info=True)
+        return None
 
 
 def write_staged_cover(path: Path, cover: Image, source: str) -> None:
@@ -108,19 +139,26 @@ def write_staged_cover(path: Path, cover: Image, source: str) -> None:
         staged.replace(path)
 
 
+def read_separate_cover(path: Path) -> Image | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    with path.open("rb") as source:
+        data = source.read(MAX_PROVIDER_COVER_BYTES + 1)
+    if not data or len(data) > MAX_PROVIDER_COVER_BYTES:
+        return None
+    with PillowImage.open(BytesIO(data)) as image:
+        if image.format not in {"JPEG", "PNG"} or max(image.size) > 4000:
+            return None
+        image.verify()
+    return Image(data, type=ImageType.front)
+
+
 def embed_provider_cover(path: Path, sidecar: Path) -> bool:
-    if sidecar.is_symlink() or not sidecar.is_file():
-        return False
     try:
-        with sidecar.open("rb") as source:
-            data = source.read(MAX_PROVIDER_COVER_BYTES + 1)
-        if not data or len(data) > MAX_PROVIDER_COVER_BYTES:
+        cover = read_separate_cover(sidecar)
+        if cover is None:
             return False
-        with PillowImage.open(BytesIO(data)) as image:
-            if image.format not in {"JPEG", "PNG"} or max(image.size) > 4000:
-                return False
-            image.verify()
-        write_staged_cover(path, Image(data, type=ImageType.front), "provider-file")
+        write_staged_cover(path, cover, "provider-file")
         return True
     except (OSError, ValueError, SyntaxError, UnreadableFileError, PillowImage.DecompressionBombError):
         LOG.debug("Could not embed the provider's separate cover file.", exc_info=True)
@@ -136,10 +174,9 @@ def reuse_library_cover(path: Path) -> None:
         audio = MediaFile(path)
         if any(image.data for image in audio.images or ()) and not has_ytptube_artwork(audio):
             return
-        cover = library_cover(database, audio)
-        if cover is None:
-            return
-
-        write_staged_cover(path, cover, "library-flac")
+        result = library_cover(database, audio)
+        if result is not None:
+            cover, source = result
+            write_staged_cover(path, cover, source)
     except (OSError, ValueError, UnreadableFileError, sqlite3.Error):
         LOG.debug("Could not reuse local album artwork. Continuing the audio import.", exc_info=True)
