@@ -116,6 +116,22 @@ class MornyeWorkerTests(unittest.TestCase):
 
         self.assertEqual(list(self.staging.iterdir()), [])
 
+    def test_reports_a_cooled_provider_even_when_mornye_skips_its_result_row(self):
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+        }):
+            self.start_worker("fallback-cooldown")
+            outcomes = []
+            with self.assertRaises(RuntimeError):
+                self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
+
+        self.assertEqual(outcomes, [
+            {"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 240},
+            {"provider": "ext:qobuz-web", "outcome": "failed"},
+            {"provider": "ext:amazon", "outcome": "verification_paused", "cooldown_seconds": 300},
+        ])
+        self.assertEqual(list(self.staging.iterdir()), [])
+
     def test_records_safe_outcomes_for_all_reported_providers_on_failure(self):
         with patch.dict(os.environ, {
             "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
@@ -129,6 +145,6 @@ class MornyeWorkerTests(unittest.TestCase):
             {"provider": "ext:tidal-web", "outcome": "not_found"},
             {"provider": "ext:qobuz-web", "outcome": "unavailable"},
             {"provider": "ext:deezer", "outcome": "http_error", "http_status": 503},
-            {"provider": "ext:amazon", "outcome": "verification_paused"},
+            {"provider": "ext:amazon", "outcome": "verification_paused", "cooldown_seconds": 300},
         ])
         self.assertEqual(list(self.staging.iterdir()), [])

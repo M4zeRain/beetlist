@@ -40,7 +40,9 @@ def reported_tracks(stdout: str, track_id: str) -> list[dict]:
     return tracks
 
 
-def save_provider_outcomes(tracks: list[dict], providers: list[str], output_dir: Path) -> None:
+def save_provider_outcomes(
+    tracks: list[dict], providers: list[str], output_dir: Path, *, cooldowns: dict[str, int] | None = None,
+) -> None:
     rows = []
     for track in tracks:
         provider, status = track.get("provider"), track.get("status")
@@ -55,6 +57,9 @@ def save_provider_outcomes(tracks: list[dict], providers: list[str], output_dir:
                 row.update(outcome="http_error", http_status=int(http[1]))
             elif "verification paused" in detail:
                 row["outcome"] = "verification_paused"
+                wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
+                if wait:
+                    row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
             elif "verification" in detail or "turnstile" in detail:
                 row["outcome"] = "verification_failed"
             elif "not found" in detail or "not_found" in detail:
@@ -62,6 +67,14 @@ def save_provider_outcomes(tracks: list[dict], providers: list[str], output_dir:
             elif "not available" in detail or "unavailable" in detail:
                 row["outcome"] = "unavailable"
         rows.append(row)
+    if cooldowns:
+        reported = {row["provider"] for row in rows if row["outcome"] != "skipped"}
+        cooling = {provider: seconds for provider, seconds in cooldowns.items()
+                   if provider in providers and provider not in reported}
+        rows = [row for row in rows if row["provider"] not in cooling]
+        rows.extend({"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": seconds}
+                    for provider, seconds in cooling.items())
+        rows.sort(key=lambda row: providers.index(row["provider"]))
     if outcomes := validated_outcomes(rows):
         try:
             (output_dir / OUTCOMES_FILENAME).write_text(json.dumps(outcomes), encoding="utf-8")
@@ -100,11 +113,14 @@ def reported_audio(tracks: list[dict], staging: Path, providers: list[str]) -> P
 
 SIZE = r"(\d{1,9}(?:\.\d{1,4})?)\s*(B|KB|MB|GB|KiB|MiB|GiB)"
 TRANSFER = re.compile(r"⬇.*?·\s*\d+%\s*·\s*" + SIZE + r"\s*/\s*" + SIZE)
+COOLDOWN_SKIP = re.compile(r"\[circuit\] Skipping ([A-Za-z0-9:_-]{1,64}): failing, retried in ([0-9]{1,6}) s\s*$")
 UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3,
          "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
 
 
-def run_with_progress(command: list[str], progress_file: Path) -> subprocess.CompletedProcess:
+def run_mornye(
+    command: list[str], progress_file: Path | None, cooldowns: dict[str, int],
+) -> subprocess.CompletedProcess:
     started = time.monotonic()
     deadline = started + 480
     last_sample = (started, 0)
@@ -115,6 +131,10 @@ def run_with_progress(command: list[str], progress_file: Path) -> subprocess.Com
         message = line.decode("utf-8", errors="replace")
         sys.stderr.write(message)
         sys.stderr.flush()
+        if cooldown := COOLDOWN_SKIP.search(message):
+            cooldowns[cooldown[1]] = int(cooldown[2])
+        if progress_file is None:
+            return
         sample = TRANSFER.search(message)
         if "Download starting:" in message:
             last_sample = (time.monotonic(), 0)
@@ -192,18 +212,19 @@ def download(url: str, output_dir: Path, *, progress: bool = False) -> None:
         ]
         if len(providers) > 1:
             command.extend(("--timeout", "90"))
-        if progress:
-            result = run_with_progress(command, output_dir / PROGRESS_FILENAME)
-        else:
-            result = subprocess.run(command, stdout=subprocess.PIPE, text=True, encoding="utf-8", timeout=480)
+        tracks = []
+        cooldowns = {}
         try:
-            tracks = reported_tracks(result.stdout, match[1])
-            save_provider_outcomes(tracks, providers, output_dir)
-            audio = reported_audio(tracks, staging, providers)
-        except RuntimeError as error:
-            if result.returncode:
-                raise RuntimeError(f"Mornye exited with status {result.returncode}: {error}") from error
-            raise
+            result = run_mornye(command, output_dir / PROGRESS_FILENAME if progress else None, cooldowns)
+            try:
+                tracks = reported_tracks(result.stdout, match[1])
+                audio = reported_audio(tracks, staging, providers)
+            except RuntimeError as error:
+                if result.returncode:
+                    raise RuntimeError(f"Mornye exited with status {result.returncode}: {error}") from error
+                raise
+        finally:
+            save_provider_outcomes(tracks, providers, output_dir, cooldowns=cooldowns)
         if result.returncode:
             raise RuntimeError(f"Mornye exited with status {result.returncode}")
 

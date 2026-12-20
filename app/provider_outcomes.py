@@ -9,7 +9,7 @@ OUTCOMES_FILENAME = ".provider-outcomes.json"
 PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
 OUTCOMES = {
     "downloaded", "not_found", "unavailable", "verification_failed", "verification_paused", "http_error", "failed", "skipped",
-    "not_configured", "no_approved_source", "no_search_match", "timed_out", "duration_mismatch", "rejected_result",
+    "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "timed_out", "duration_mismatch", "rejected_result",
 }
 
 
@@ -29,6 +29,9 @@ def validated_outcomes(rows: object) -> list[dict]:
         code = row.get("http_status")
         if outcome == "http_error" and type(code) is int and 400 <= code <= 599:
             result["http_status"] = code
+        cooldown = row.get("cooldown_seconds")
+        if outcome in ("provider_cooldown", "verification_paused") and type(cooldown) is int and 0 <= cooldown <= 86400:
+            result["cooldown_seconds"] = cooldown
         if outcome == "duration_mismatch":
             for key in ("expected_seconds", "received_seconds"):
                 seconds = row.get(key)

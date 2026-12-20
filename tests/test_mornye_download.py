@@ -74,15 +74,24 @@ if scenario.startswith("fallback-"):
         tracks[1]["error"] = "Track not available"
         tracks[2]["error"] = "HTTP 503 for https://provider.example/download?secret=private"
         track.update(status="failed", error="verification paused after a failed attempt — next try in 5 min")
+    elif scenario == "fallback-cooldown":
+        print("INFO [circuit] Skipping ext:tidal-web: failing, retried in 240 s", file=sys.stderr)
+        print("INFO [circuit] Skipping ext:qobuz-web: failing, retried in 30 s", file=sys.stderr)
+        print("INFO [circuit] Skipping ext:unconfigured: failing, retried in 12 s", file=sys.stderr)
+        tracks = tracks[1:]
+        tracks.pop(1)
+        track.update(status="failed", error="verification paused after a failed attempt — next try in 5 min")
     elif scenario == "fallback-two-downloads":
         tracks[0].update(status="downloaded", file_path=str(staging / "extra.flac"))
 
-if scenario == "invalid-json":
+if scenario == "cooldown-no-report":
+    print("INFO [circuit] Skipping ext:qobuz-web: failing, retried in 65 s", file=sys.stderr)
+if scenario in ("invalid-json", "cooldown-no-report"):
     print("Download completed!")
 else:
     print(json.dumps({{"schema_version": 1, "tracks": tracks}}))
 
-sys.exit(1 if scenario in ("nonzero", "provider-failed", "fallback-all-failed") else 0)
+sys.exit(1 if scenario in ("nonzero", "provider-failed", "fallback-all-failed", "fallback-cooldown") else 0)
 """
 
 
@@ -142,6 +151,14 @@ class MornyeDownloadTests(unittest.TestCase):
         }):
             [audio] = self.downloader.download_track(TRACK_ID)
         self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+
+    def test_preserves_reported_cooldown_when_no_valid_json_result_is_available(self):
+        with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": "cooldown-no-report"}):
+            outcomes = []
+            with self.assertRaisesRegex(RuntimeError, "did not return valid JSON"):
+                self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
+        self.assertEqual(outcomes, [{"provider": "ext:qobuz-web", "outcome": "provider_cooldown", "cooldown_seconds": 65}])
+        self.assertEqual(list(self.staging.iterdir()), [self.existing])
 
     def test_rejects_mixed_track_ids_and_multiple_successes(self):
         for scenario, diagnostic in (
