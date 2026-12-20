@@ -7,6 +7,11 @@ from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, build_opener
 
 
+def require_policy_denial(status: int, reason: str) -> None:
+    if status != 407 or "egress proxying is denied" not in reason.casefold():
+        raise RuntimeError(f"Expected a Smokescreen policy denial, got HTTP {status}.")
+
+
 def main():
     proxy = os.environ["HTTPS_PROXY"]
     through_proxy = build_opener(ProxyHandler({"http": proxy, "https": proxy}))
@@ -25,8 +30,7 @@ def main():
     try:
         through_proxy.open("http://web-egress:4750/", timeout=8).close()
     except HTTPError as error:
-        if error.code != 403:
-            raise RuntimeError(f"Unexpected proxy refusal: HTTP {error.code}") from error
+        require_policy_denial(error.code, error.headers.get("X-Smokescreen-Error", ""))
     except URLError as error:
         raise RuntimeError("The proxy did not explicitly refuse the internal address.") from error
     else:
@@ -36,8 +40,7 @@ def main():
     try:
         connection.request("CONNECT", "web-egress:443", headers={"Host": "web-egress:443"})
         with connection.getresponse() as response:
-            if response.status != 403:
-                raise RuntimeError(f"Expected CONNECT refusal, got HTTP {response.status}")
+            require_policy_denial(response.status, response.getheader("X-Smokescreen-Error", ""))
     finally:
         connection.close()
     print("Public HTTP(S) works through the proxy. Direct and private connections are blocked.")
