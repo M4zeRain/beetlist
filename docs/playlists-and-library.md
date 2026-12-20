@@ -46,6 +46,8 @@ Playlist cover sidecars and album artwork on individual tracks are separate. Bee
 
 If a track shows no artwork in your player, inspect its exact library copy and any matching beets album record first. Run the [artwork audit](../scripts/check-track-artwork.py) inside the monitor environment with `--track "Title" "Artist"`. Repeat `--track` to check multiple recordings. The audit opens the library database read-only and reports each matching copy, embedded images, registered beets album art, and common cover files beside the audio.
 
+For a singleton with a known MusicBrainz release ID, the [release artwork tool](../scripts/embed-release-artwork.py) verifies the album, track title, and artist against MusicBrainz, then retrieves the front cover from the Cover Art Archive. Run it in the monitor environment with a library-relative audio path and `--release RELEASE_ID`. It defaults to a dry run. Add `--apply --backup-dir DIRECTORY` to embed the cover and keep the original file outside the library. It skips files that already contain artwork.
+
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. **Browse tracks** and **Search tracks** show the file format and any sidecars found beside that copy.
 
 Use **Copy file path** in either track view to copy the path relative to the music library’s root. Expand **File paths** when there are multiple copies. Paths become available when the monitor next refreshes the track file report.

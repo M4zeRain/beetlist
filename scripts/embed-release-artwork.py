@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Embed a verified Cover Art Archive image into one library track."""
+
+import argparse
+from io import BytesIO
+import os
+from pathlib import Path
+import shutil
+import stat
+from tempfile import TemporaryDirectory
+from urllib.parse import urljoin, urlsplit
+from uuid import UUID
+
+from mediafile import Image, ImageType, MediaFile
+from PIL import Image as PillowImage
+import requests
+from urllib3.util.retry import Retry
+
+from beets_query import normalize
+from runtime_paths import MEDIA_DIR
+from state_store import ReconciliationBusy, reconciliation_lock
+
+
+AGENT = "BeetList/1.0 (https://github.com/M4zeRain/beetlist)"
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def artist_credit(credits: list[dict]) -> str:
+    return "".join(credit["name"] + credit.get("joinphrase", "") for credit in credits)
+
+
+def verify_release(session: requests.Session, release_id: UUID, audio: MediaFile) -> None:
+    with session.get(
+        f"https://musicbrainz.org/ws/2/release/{release_id}?inc=recordings+artist-credits&fmt=json",
+        timeout=(5, 25), allow_redirects=False,
+    ) as response:
+        response.raise_for_status()
+        release = response.json()
+    if normalize(audio.album) != normalize(release["title"]) or not normalize(audio.album):
+        raise ValueError("The MusicBrainz release title does not match the file's album.")
+    expected = normalize(audio.title), normalize(audio.artist)
+    if not all(expected):
+        raise ValueError("The file needs title and artist tags for release verification.")
+    tracks = (track for medium in release.get("media", []) for track in medium.get("tracks", []))
+    if not any((normalize(track.get("title") or track["recording"]["title"]),
+                normalize(artist_credit(track.get("artist-credit") or release["artist-credit"]))) == expected
+               for track in tracks):
+        raise ValueError("The release does not list a recording matching the file's title and artist.")
+
+
+def fetch_front_cover(session: requests.Session, release_id: UUID) -> bytes:
+    url = f"https://coverartarchive.org/release/{release_id}/front-500"
+    for _ in range(5):
+        endpoint = urlsplit(url)
+        host = endpoint.hostname or ""
+        if (endpoint.scheme != "https" or endpoint.username is not None or endpoint.port not in (None, 443)
+                or not (host in {"coverartarchive.org", "archive.org"} or host.endswith(".archive.org"))):
+            raise ValueError("The cover URL left the Cover Art Archive.")
+        with session.get(url, timeout=(5, 25), stream=True, allow_redirects=False) as response:
+            if response.is_redirect:
+                url = urljoin(url, response.headers["Location"])
+                continue
+            response.raise_for_status()
+            image = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                image.extend(chunk)
+                if len(image) > MAX_IMAGE_BYTES:
+                    raise ValueError("The cover image exceeds the size limit.")
+            break
+    else:
+        raise ValueError("Too many redirects for the cover image.")
+
+    with PillowImage.open(BytesIO(image)) as cover:
+        if cover.format not in {"JPEG", "PNG"} or max(cover.size) > 4000:
+            raise ValueError("Expected bounded JPEG or PNG artwork.")
+        cover.verify()
+    return bytes(image)
+
+
+def file_signature(info: os.stat_result) -> tuple[int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def embed_cover(path: Path, image: bytes, backup_dir: Path, verified_signature: tuple[int, int, int, int]) -> Path:
+    with reconciliation_lock():
+        before = path.stat()
+        if path.resolve() != path or before.st_nlink != 1:
+            raise ValueError("The audio file is a symlink or has additional hard links.")
+        if file_signature(before) != verified_signature:
+            raise ValueError("The library file changed after release verification.")
+        if MediaFile(path).images:
+            raise ValueError("The file already contains embedded artwork.")
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup = backup_dir / path.name
+        with TemporaryDirectory(prefix=".artwork-", dir=path.parent) as temp:
+            candidate = Path(temp) / path.name
+            shutil.copy2(path, candidate)
+            staged = MediaFile(candidate)
+            staged.images = [Image(image, type=ImageType.front)]
+            staged.save()
+            [verified] = MediaFile(candidate).images
+            if verified.type != ImageType.front or verified.data != image:
+                raise ValueError("Verification of the embedded front cover failed.")
+            os.chmod(candidate, stat.S_IMODE(before.st_mode))
+            staged_info = candidate.stat()
+            if (staged_info.st_uid, staged_info.st_gid) != (before.st_uid, before.st_gid):
+                os.chown(candidate, before.st_uid, before.st_gid)
+            current = path.stat()
+            if file_signature(current) != verified_signature:
+                raise ValueError("The library file changed during artwork staging.")
+            with backup.open("xb") as target, path.open("rb") as source:
+                shutil.copyfileobj(source, target)
+            shutil.copystat(path, backup)
+            candidate.replace(path)
+    return backup
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("track", type=Path, help="Track path relative to the beets media directory")
+    parser.add_argument("--release", required=True, type=UUID, help="Verified MusicBrainz release ID")
+    parser.add_argument("--media-dir", type=Path, default=MEDIA_DIR)
+    parser.add_argument("--apply", action="store_true", help="Embed the image after backing up the exact file")
+    parser.add_argument("--backup-dir", type=Path)
+    args = parser.parse_args()
+    root = args.media_dir.resolve()
+    path = root / args.track
+    if args.track.is_absolute() or path.resolve() != path or not path.is_relative_to(root) or not path.is_file():
+        parser.error("Choose an existing track by its library-relative path.")
+    if args.apply and (args.backup_dir is None or args.backup_dir.resolve().is_relative_to(root)):
+        parser.error("--apply requires a backup directory outside the media library.")
+    signature = file_signature(path.stat())
+    audio = MediaFile(path)
+    if audio.images:
+        print("The file already contains embedded artwork.")
+        return
+    with requests.Session() as session:
+        session.headers["User-Agent"] = AGENT
+        session.mount("https://musicbrainz.org/", requests.adapters.HTTPAdapter(max_retries=Retry(
+            total=2, status_forcelist=(429, 502, 503, 504), backoff_factor=1, respect_retry_after_header=False,
+        )))
+        verify_release(session, args.release, audio)
+        image = fetch_front_cover(session, args.release)
+    print(f"Verified the front cover for {audio.artist} · {audio.album} · {audio.title}.")
+    if args.apply:
+        backup = embed_cover(path, image, args.backup_dir, signature)
+        print(f"Embedded front cover. Original saved to {backup}.")
+    else:
+        print("Dry run passed. The library file is unchanged.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, requests.RequestException, ReconciliationBusy) as error:
+        raise SystemExit(f"Artwork embedding did not complete: {error}") from None
