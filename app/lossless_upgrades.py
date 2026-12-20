@@ -22,6 +22,7 @@ from audio_queue import describe_work, pending_retry
 from beets_query import normalize
 from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
 from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
+from library_artwork import has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
@@ -131,19 +132,27 @@ def keep_existing_front_cover(original: Path, staged: Path) -> None:
     candidate = MediaFile(staged)
     album = normalize(candidate.album)
     images = candidate.images or []
-    if not album or any(image.type == ImageType.front for image in images):
+    weak_candidate_cover = has_ytptube_artwork(candidate)
+    if not album or (any(image.type == ImageType.front for image in images) and not weak_candidate_cover):
         return
 
     try:
         existing = MediaFile(original)
         if normalize(existing.album) != album:
             return
-        front = next((image for image in existing.images or [] if image.type == ImageType.front), None)
+        existing_release, candidate_release = normalize(existing.mb_albumid), normalize(candidate.mb_albumid)
+        if existing_release and candidate_release and existing_release != candidate_release:
+            return
+        weak_existing_cover = has_ytptube_artwork(existing)
+        if weak_candidate_cover and images and (weak_existing_cover or not isinstance(existing.mgfile, FLAC)):
+            return
+        front = next((image for image in existing.images or [] if image.type == ImageType.front and image.data), None)
     except (OSError, ValueError, UnreadableFileError):
         LOG.debug("Could not read album artwork from the existing library copy.", exc_info=True)
         return
     if front is not None:
-        candidate.images = [front, *images]
+        candidate.images = [front] if weak_candidate_cover else [front, *images]
+        set_artwork_source(candidate, "ytptube" if weak_existing_cover else "library")
         candidate.save()
 
 
@@ -156,6 +165,7 @@ def publish_candidate(
         shutil.copyfile(audio, staged)
         if track is not None:
             write_track_metadata(staged, track)
+        reuse_library_cover(staged)
         if artwork_source is not None:
             keep_existing_front_cover(artwork_source, staged)
         candidate.hardlink_to(staged)

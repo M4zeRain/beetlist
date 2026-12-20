@@ -1,12 +1,15 @@
 import subprocess
 from pathlib import Path
 
+from library_artwork import reuse_library_cover
 from runtime_paths import BEET_CMD, DOWNLOAD_DIR
 
 
 def import_downloads(files: list[Path] | None = None) -> None:
     if files is not None:
         if files:
+            for path in files:
+                reuse_library_cover(path)
             subprocess.run([*BEET_CMD, "import", "-A", "-s", *map(str, files)], check=True)
         return
 

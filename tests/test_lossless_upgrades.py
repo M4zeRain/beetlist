@@ -151,6 +151,44 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
 
+    def test_local_flac_artwork_replaces_ytptube_thumbnail_before_import(self):
+        importer = importlib.import_module("beets_import")
+        artwork = importlib.import_module("library_artwork")
+        original_thumbnail = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+        release = "90ef2057-e262-4c93-baca-861022728cd8"
+        media = self.original.parent
+        source = media / "album.flac"
+        source.write_bytes(SILENCE_FLAC)
+        source_audio = MediaFile(source)
+        source_audio.album, source_audio.albumartist, source_audio.mb_albumid = "Album", "Artist", release
+        source_audio.images = [Image(FRONT_COVER, type=ImageType.front)]
+        source_audio.save()
+        self.downloads.mkdir()
+        candidate = self.downloads / "fallback.opus"
+        candidate.write_bytes(self.original_bytes)
+        fallback = MediaFile(candidate)
+        fallback.album, fallback.albumartist = "Album", "Artist"
+        fallback.images = [Image(original_thumbnail, type=ImageType.front)]
+        fallback.save()
+        database = self.state_root / "artwork.db"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as conn, conn:
+            conn.execute("CREATE TABLE items(path BLOB, album TEXT, albumartist TEXT, artist TEXT)")
+            conn.execute("INSERT INTO items VALUES (?, 'Album', 'Artist', 'Artist')", (os.fsencode(source),))
+
+        before = source.read_bytes()
+        with (
+            patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database)}),
+            patch.object(artwork, "MEDIA_DIR", media),
+            patch.object(importer.subprocess, "run") as process,
+        ):
+            importer.import_downloads([candidate])
+            process.assert_called_once()
+        imported = MediaFile(candidate)
+        self.assertEqual([cover.data for cover in imported.images], [FRONT_COVER])
+        self.assertFalse(artwork.has_ytptube_artwork(imported))
+        self.assertEqual(source.read_bytes(), before)
+
     def test_same_album_upgrade_carries_front_cover_into_review(self):
         other = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
         for album, provider_cover, expected in (
