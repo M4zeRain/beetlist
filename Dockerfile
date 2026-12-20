@@ -28,7 +28,7 @@ FROM base AS playlist-capture
 COPY tests/compose_download_pilot.py tests/compose_playlist_pilot.py ./tests/
 
 # Pin the image index so BuildKit can select the AMD64 or ARM64 image of this revision.
-FROM ghcr.io/mornyeapp/mornye-python:sha-ed1c858@sha256:4cb7ce096a0c78f6bdf3a432b8530579ec2e8c0a8f3402bac962429363331130 AS mornye-base
+FROM ghcr.io/mornyeapp/mornye-python:sha-0c31287@sha256:f1f479b6d128c3497b79636ea2fbea9c5f45f62e40c3b1202e83b8ca0a9e8bfa AS mornye-base
 
 FROM mornye-base AS download-pilot
 

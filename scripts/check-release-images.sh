@@ -60,6 +60,10 @@ from mornye.extensions import ExtensionManager
 from mornye_worker import __file__ as worker_script
 
 assert shutil.which("mornye"), "Mornye executable is missing from the downloader image"
+help_text = subprocess.check_output(["mornye", "--help"], text=True, timeout=30)
+for flag in ("--service", "--quality", "--json", "--no-fallback", "--timeout"):
+    assert flag in help_text, f"Mornye CLI is missing {flag}"
+print("The Mornye CLI exposes the flags BeetList needs.")
 with TemporaryDirectory() as temporary:
     env = {**os.environ, "BEETLIST_DOWNLOAD_EXCHANGE_DIR": temporary}
     socket_path = Path(temporary) / "download.sock"
