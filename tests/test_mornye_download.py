@@ -1,3 +1,4 @@
+from base64 import b64decode
 import json
 import os
 import sys
@@ -11,6 +12,7 @@ from stub_downloader import SILENCE_FLAC
 
 ROOT = Path(__file__).resolve().parents[1]
 TRACK_ID = "2vpkLvyod4DAhOe57yWmmb"
+COVER = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP8z4AATAxEcQAz0QEHOoQ+uAAAAABJRU5ErkJggg==")
 
 MORNYE_FIXTURE = """
 import json
@@ -34,6 +36,25 @@ audio = staging / "track.flac"
 audio.write_bytes({audio_bytes!r})
 audio.with_suffix(".lrc").write_text("lyrics", encoding="utf-8")
 (staging / "extra.flac").write_bytes({audio_bytes!r})
+if scenario in ("separate-cover", "embedded-and-separate"):
+    (staging / "Cover.PNG").write_bytes({cover_bytes!r})
+    if scenario == "embedded-and-separate":
+        from mutagen.flac import FLAC, Picture
+        tagged = FLAC(audio)
+        picture = Picture()
+        picture.type = 3
+        picture.mime = "image/png"
+        picture.data = {cover_bytes!r}
+        tagged.add_picture(picture)
+        tagged.save()
+elif scenario == "ambiguous-cover":
+    (staging / "Cover.PNG").write_bytes({cover_bytes!r})
+    (staging / "track.png").write_bytes({cover_bytes!r})
+elif scenario == "corrupt-cover":
+    (staging / "Cover.PNG").write_bytes({cover_bytes!r}[:34])
+elif scenario == "symlink-cover":
+    (staging / "unrelated.png").write_bytes({cover_bytes!r})
+    (staging / "cover.png").symlink_to(staging / "unrelated.png")
 
 if scenario == "progress":
     print("Download starting: fixture", file=sys.stderr, flush=True)
@@ -124,7 +145,7 @@ class MornyeDownloadTests(unittest.TestCase):
 
         fixture = root / "mornye"
         fixture.write_text(
-            "#!/usr/bin/env python3\n" + MORNYE_FIXTURE.format(audio_bytes=SILENCE_FLAC),
+            "#!/usr/bin/env python3\n" + MORNYE_FIXTURE.format(audio_bytes=SILENCE_FLAC, cover_bytes=COVER),
             encoding="utf-8",
         )
         fixture.chmod(0o755)
@@ -143,6 +164,34 @@ class MornyeDownloadTests(unittest.TestCase):
         lyrics = audio.with_suffix(".lrc")
         self.assertEqual(lyrics.read_text(encoding="utf-8"), "lyrics")
         self.assertEqual(self.downloader.list_run_files(), {self.existing, audio, lyrics})
+
+    def test_embeds_one_valid_separate_cover_and_reports_it(self):
+        from mediafile import ImageType, MediaFile
+
+        with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": "separate-cover"}):
+            outcomes = []
+            [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50, provider_outcomes=outcomes)
+
+        [image] = MediaFile(audio).images
+        self.assertEqual((image.type, image.data), (ImageType.front, COVER))
+        self.assertEqual(outcomes, [{"provider": "ext:qobuz-web", "outcome": "downloaded",
+                                     "embedded_artwork": "none", "cover_file_embedded": True}])
+        self.assertEqual(self.downloader.list_run_files(), {self.existing, audio, audio.with_suffix(".lrc")})
+
+    def test_preserves_an_existing_embedded_cover(self):
+        with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": "embedded-and-separate"}):
+            outcomes = []
+            [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50, provider_outcomes=outcomes)
+        self.assertEqual(self.downloader.embedded_artwork(audio), "front")
+        self.assertEqual(outcomes, [{"provider": "ext:qobuz-web", "outcome": "downloaded", "embedded_artwork": "front"}])
+
+    def test_unusable_separate_covers_do_not_block_audio(self):
+        for scenario in ("ambiguous-cover", "corrupt-cover", "symlink-cover"):
+            with self.subTest(scenario=scenario), patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": scenario}):
+                outcomes = []
+                [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50, provider_outcomes=outcomes)
+                self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+                self.assertEqual(outcomes, [{"provider": "ext:qobuz-web", "outcome": "downloaded", "embedded_artwork": "none"}])
 
     def test_passes_the_provider_order_and_accepts_a_later_provider(self):
         with patch.dict(os.environ, {

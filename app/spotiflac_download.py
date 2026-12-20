@@ -10,8 +10,8 @@ from mutagen import File as MutagenFile, MutagenError
 
 from audio_formats import AUDIO_EXTS
 from download_staging import STAGING_MARKER, clear_managed_staging
-from library_artwork import embedded_artwork
-from provider_outcomes import read_provider_outcomes
+from library_artwork import embed_provider_cover, embedded_artwork
+from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 
 
@@ -127,16 +127,19 @@ def download_track(
 
         audio = audio_files[0]
         reported_downloads = [row for row in outcomes if row["outcome"] == "downloaded"]
-        if len(reported_downloads) == 1:
-            artwork = embedded_artwork(audio)
-            if artwork is not None:
-                reported_downloads[0]["embedded_artwork"] = artwork
+        sidecar_cover = attempt / PROVIDER_COVER_FILENAME
+        artwork = embedded_artwork(audio) if reported_downloads or sidecar_cover.exists() else None
+        if len(reported_downloads) == 1 and artwork is not None:
+            reported_downloads[0]["embedded_artwork"] = artwork
         try:
             validate_audio(audio, duration_ms)
         except DurationMismatch as error:
             if review_duration_mismatch is None:
                 raise
             review_duration_mismatch(audio, error)
+
+        if artwork == "none" and embed_provider_cover(audio, sidecar_cover) and len(reported_downloads) == 1:
+            reported_downloads[0]["cover_file_embedded"] = True
 
         verified = attempt / ".verified"
         verified.mkdir()

@@ -2,4 +2,5 @@ requests
 pyyaml
 mutagen
 mediafile
+pillow
 python-dotenv

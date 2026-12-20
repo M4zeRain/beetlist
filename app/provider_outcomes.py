@@ -6,6 +6,8 @@ from pathlib import Path
 
 
 OUTCOMES_FILENAME = ".provider-outcomes.json"
+PROVIDER_COVER_FILENAME = ".provider-cover"
+MAX_PROVIDER_COVER_BYTES = 5 * 1024 * 1024
 PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
 ARTWORK_STATES = {"front", "other", "thumbnail", "none"}
 OUTCOMES = {
@@ -30,6 +32,8 @@ def validated_outcomes(rows: object) -> list[dict]:
         artwork = row.get("embedded_artwork")
         if outcome == "downloaded" and isinstance(artwork, str) and artwork in ARTWORK_STATES:
             result["embedded_artwork"] = artwork
+        if outcome == "downloaded" and row.get("cover_file_embedded") is True:
+            result["cover_file_embedded"] = True
         code = row.get("http_status")
         if outcome == "http_error" and type(code) is int and 400 <= code <= 599:
             result["http_status"] = code

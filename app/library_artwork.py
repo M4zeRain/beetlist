@@ -1,6 +1,7 @@
 """Reuse unambiguous embedded front artwork from the local beets library."""
 
 from contextlib import closing
+from io import BytesIO
 import logging
 import os
 from pathlib import Path
@@ -8,11 +9,13 @@ import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from mediafile import ImageType, MediaFile, UnreadableFileError
+from mediafile import Image, ImageType, MediaFile, UnreadableFileError
+from PIL import Image as PillowImage
 from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
 
 from beets_query import normalize
+from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from runtime_paths import MEDIA_DIR
 
 
@@ -94,6 +97,36 @@ def library_cover(database: Path, audio: MediaFile):
     return next(iter(covers.values()), None)
 
 
+def write_staged_cover(path: Path, cover: Image, source: str) -> None:
+    with TemporaryDirectory(prefix=".artwork-", dir=path.parent) as work:
+        staged = Path(work) / path.name
+        shutil.copy2(path, staged)
+        staged_audio = MediaFile(staged)
+        staged_audio.images = [cover]
+        set_artwork_source(staged_audio, source)
+        staged_audio.save()
+        staged.replace(path)
+
+
+def embed_provider_cover(path: Path, sidecar: Path) -> bool:
+    if sidecar.is_symlink() or not sidecar.is_file():
+        return False
+    try:
+        with sidecar.open("rb") as source:
+            data = source.read(MAX_PROVIDER_COVER_BYTES + 1)
+        if not data or len(data) > MAX_PROVIDER_COVER_BYTES:
+            return False
+        with PillowImage.open(BytesIO(data)) as image:
+            if image.format not in {"JPEG", "PNG"} or max(image.size) > 4000:
+                return False
+            image.verify()
+        write_staged_cover(path, Image(data, type=ImageType.front), "provider-file")
+        return True
+    except (OSError, ValueError, SyntaxError, UnreadableFileError, PillowImage.DecompressionBombError):
+        LOG.debug("Could not embed the provider's separate cover file.", exc_info=True)
+        return False
+
+
 def reuse_library_cover(path: Path) -> None:
     default = Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db"
     database = Path(os.environ.get("BEETLIST_BEETS_DB") or default)
@@ -107,13 +140,6 @@ def reuse_library_cover(path: Path) -> None:
         if cover is None:
             return
 
-        with TemporaryDirectory(prefix=".artwork-", dir=path.parent) as work:
-            staged = Path(work) / path.name
-            shutil.copy2(path, staged)
-            staged_audio = MediaFile(staged)
-            staged_audio.images = [cover]
-            set_artwork_source(staged_audio, "library-flac")
-            staged_audio.save()
-            staged.replace(path)
+        write_staged_cover(path, cover, "library-flac")
     except (OSError, ValueError, UnreadableFileError, sqlite3.Error):
         LOG.debug("Could not reuse local album artwork. Continuing the audio import.", exc_info=True)

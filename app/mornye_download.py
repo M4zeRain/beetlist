@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from mornye_bundles import configured_providers
-from provider_outcomes import OUTCOMES_FILENAME, validated_outcomes
+from provider_outcomes import MAX_PROVIDER_COVER_BYTES, OUTCOMES_FILENAME, PROVIDER_COVER_FILENAME, validated_outcomes
 
 
 PROGRESS_FILENAME = ".download-progress.json"
@@ -109,6 +109,19 @@ def reported_audio(tracks: list[dict], staging: Path, providers: list[str]) -> P
         raise RuntimeError("Mornye did not produce a non-empty FLAC")
     return audio
 
+
+def move_provider_cover(audio: Path, output_dir: Path) -> None:
+    cover_names = {audio.stem.casefold(), "cover", "front", "folder"}
+    try:
+        covers = [
+            path for path in audio.parent.iterdir()
+            if path.stem.casefold() in cover_names and path.suffix.casefold() in {".jpg", ".jpeg", ".png"}
+            and not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= MAX_PROVIDER_COVER_BYTES
+        ]
+        if len(covers) == 1:
+            covers[0].rename(output_dir / PROVIDER_COVER_FILENAME)
+    except OSError:
+        print("Could not carry the separate cover file into BeetList staging.", file=sys.stderr)
 
 
 SIZE = r"(\d{1,9}(?:\.\d{1,4})?)\s*(B|KB|MB|GB|KiB|MiB|GiB)"
@@ -232,6 +245,7 @@ def download(url: str, output_dir: Path, *, progress: bool = False) -> None:
             sidecar = audio.with_suffix(suffix)
             if not sidecar.is_symlink() and sidecar.is_file():
                 sidecar.rename(output_dir / sidecar.name)
+        move_provider_cover(audio, output_dir)
         audio.rename(output_dir / audio.name)
 
 

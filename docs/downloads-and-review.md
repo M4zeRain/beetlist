@@ -121,7 +121,7 @@ The transfer display shows the current phase and includes measured transfer data
 | View | What it shows |
 | --- | --- |
 | **Queued track actions** | Current work, queued tracks, and review candidates grouped by action and playlist. Sort each playlist by next eligible attempt or track title. Cooldown rows show when they become eligible again. |
-| **Download attempt history** | Attempt times, provider outcomes, and embedded artwork observed in incoming downloads. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
+| **Download attempt history** | Attempt times, provider outcomes, and embedded artwork observed in incoming downloads. When Mornye supplies one matching JPEG or PNG alongside the track, BeetList can embed it if the file has no artwork. Invalid or ambiguous cover files leave the audio available for the normal import or review flow. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
 | **Successful downloads** | Confirmed imports and applied replacements or upgrades, with embedded artwork observed in the library file at completion. The separate limit defaults to 100. |
 
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.

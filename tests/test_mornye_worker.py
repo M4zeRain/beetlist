@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from stub_downloader import SILENCE_FLAC
-from test_mornye_download import MORNYE_FIXTURE, ROOT, TRACK_ID
+from test_mornye_download import COVER, MORNYE_FIXTURE, ROOT, TRACK_ID
 
 
 class MornyeWorkerTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class MornyeWorkerTests(unittest.TestCase):
 
         fixture = self.root / "mornye"
         fixture.write_text(
-            "#!/usr/bin/env python3\n" + MORNYE_FIXTURE.format(audio_bytes=SILENCE_FLAC),
+            "#!/usr/bin/env python3\n" + MORNYE_FIXTURE.format(audio_bytes=SILENCE_FLAC, cover_bytes=COVER),
             encoding="utf-8",
         )
         fixture.chmod(0o755)
@@ -57,7 +57,7 @@ class MornyeWorkerTests(unittest.TestCase):
             time.sleep(0.01)
 
     def test_worker_stages_verified_audio_and_rejects_non_attempt_paths(self):
-        self.start_worker("downloaded")
+        self.start_worker("separate-cover")
         with socket.socket(socket.AF_UNIX) as connection:
             connection.settimeout(5)
             connection.connect(str(self.socket))
@@ -66,8 +66,10 @@ class MornyeWorkerTests(unittest.TestCase):
             with connection.makefile("rb") as response:
                 self.assertEqual(json.loads(response.readline())["error"], "Invalid download attempt name")
 
-        [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50)
-        self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+        outcomes = []
+        [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50, provider_outcomes=outcomes)
+        self.assertEqual(self.downloader.embedded_artwork(audio), "front")
+        self.assertTrue(outcomes[0]["cover_file_embedded"])
         self.assertEqual(self.downloader.list_run_files(), {audio, audio.with_suffix(".lrc")})
 
     def test_transfer_progress_reaches_running_status_before_the_worker_finishes(self):
