@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Embed a verified Cover Art Archive image into one library track."""
+"""Embed verified release artwork into one library track."""
 
 import argparse
 from base64 import b64decode, b64encode
+from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
@@ -139,12 +140,17 @@ def embed_cover(path: Path, image: bytes, backup_dir: Path, verified_signature: 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("track", type=Path, help="Track path relative to the beets media directory")
-    parser.add_argument("--release", required=True, type=UUID, help="Verified MusicBrainz release ID")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--release", type=UUID, help="Verified MusicBrainz release ID")
+    source.add_argument("--image-file", type=Path, help="Local album cover from a verified release")
+    parser.add_argument("--expect", nargs=3, metavar=("TITLE", "ARTIST", "ALBUM"), help="Exact tags required with --image-file")
     parser.add_argument("--media-dir", type=Path, default=MEDIA_DIR)
     parser.add_argument("--apply", action="store_true", help="Embed the image after backing up the exact file")
     parser.add_argument("--backup-dir", type=Path)
     parser.add_argument("--receipt", type=Path, help="Save the verified cover during rehearsal and reuse it during apply")
     args = parser.parse_args()
+    if (args.image_file is None) != (args.expect is None):
+        parser.error("--image-file and --expect must be used together.")
     root = args.media_dir.resolve()
     path = root / args.track
     if args.track.is_absolute() or path.resolve() != path or not path.is_relative_to(root) or not path.is_file():
@@ -159,10 +165,22 @@ def main() -> None:
         print("The file already contains embedded artwork.")
         return
     expected = {"track": str(path), "release": str(args.release), "file_signature": list(signature)}
+    image = None
+    if args.image_file is not None:
+        identity = (audio.title, audio.artist, audio.album)
+        expected_tags = tuple(normalize(tag) for tag in args.expect)
+        if not all(expected_tags) or tuple(normalize(tag) for tag in identity) != expected_tags:
+            raise ValueError("The tag values differ from the title, artist, and album specified for this cover.")
+        with args.image_file.open("rb") as source_file:
+            image = validated_cover(source_file.read(MAX_IMAGE_BYTES + 1))
+        expected["image_sha256"] = sha256(image).hexdigest()
+
     if args.apply and args.receipt is not None:
         image = load_prepared_cover(args.receipt, expected)
+        if "image_sha256" in expected and sha256(image).hexdigest() != expected["image_sha256"]:
+            raise ValueError("The prepared cover differs from the verified local image.")
         print(f"Using the prepared front cover for {audio.artist} · {audio.album} · {audio.title}.")
-    else:
+    elif image is None:
         with requests.Session() as session:
             session.headers["User-Agent"] = AGENT
             session.mount("https://musicbrainz.org/", requests.adapters.HTTPAdapter(max_retries=Retry(
@@ -170,6 +188,7 @@ def main() -> None:
             )))
             verify_release(session, args.release, audio)
             image = fetch_front_cover(session, args.release)
+    if not (args.apply and args.receipt is not None):
         if args.receipt is not None:
             _write_json(args.receipt, {**expected, "image": b64encode(image).decode("ascii")})
         print(f"Verified the front cover for {audio.artist} · {audio.album} · {audio.title}.")
