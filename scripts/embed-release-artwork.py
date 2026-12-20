@@ -24,6 +24,7 @@ from urllib3.util.retry import Retry
 
 from beets_query import normalize
 from runtime_paths import MEDIA_DIR
+from spotiflac_download import duration_matches
 from state_store import ReconciliationBusy, _read_json, _write_json, reconciliation_lock
 
 
@@ -35,60 +36,101 @@ def artist_credit(credits: list[dict]) -> str:
     return "".join(credit["name"] + credit.get("joinphrase", "") for credit in credits)
 
 
-def find_releases(session: requests.Session, audio: MediaFile) -> list[dict]:
+def matches_alternate_recording(audio: MediaFile, recording: dict, title: str, credits: list[dict], length) -> bool:
+    if normalize(artist_credit(credits)) != normalize(audio.artist):
+        return False
+    saved_id = normalize(audio.mb_trackid)
+    if saved_id:
+        return saved_id == normalize(recording.get("id"))
+    saved_isrc = normalize(audio.isrc)
+    release_isrcs = {normalize(code) for code in recording.get("isrcs", []) if code}
+    if saved_isrc and release_isrcs:
+        return saved_isrc in release_isrcs
+    if normalize(title) != normalize(audio.title):
+        return False
+    duration = audio.length or 0
+    return type(length) is int and length > 0 and duration > 0 and duration_matches(duration, length / 1000, minimum_seconds=5)
+
+
+def find_releases(
+    session: requests.Session, audio: MediaFile, *, alternate_release_cover: bool = False,
+) -> list[dict]:
     title, artist, album = map(normalize, (audio.title, audio.artist, audio.album))
     if not all((title, artist, album)):
         raise ValueError("The file needs title, artist, and album tags for release discovery.")
     text_match = f"recording:{json.dumps(audio.title, ensure_ascii=False)} AND artist:{json.dumps(audio.artist, ensure_ascii=False)}"
     isrc = normalize(audio.isrc)
     recording_match = f"(isrc:{json.dumps(isrc)} OR ({text_match}))" if isrc else f"({text_match})"
-    query = recording_match + f" AND release:{json.dumps(audio.album, ensure_ascii=False)}"
-    with session.get("https://musicbrainz.org/ws/2/recording", params={"query": query, "fmt": "json", "limit": 50},
-                     timeout=(5, 15), allow_redirects=False) as response:
+    query = recording_match
+    if not alternate_release_cover:
+        query += f" AND release:{json.dumps(audio.album, ensure_ascii=False)}"
+    url = "https://musicbrainz.org/ws/2/recording"
+    params = {"query": query, "fmt": "json", "limit": 50}
+    lookup = alternate_release_cover and audio.mb_trackid
+    if lookup:
+        url += f"/{UUID(audio.mb_trackid)}"
+        params = {"inc": "artist-credits+isrcs+releases", "fmt": "json"}
+    with session.get(url, params=params, timeout=(5, 15), allow_redirects=False) as response:
         response.raise_for_status()
-        recordings = response.json().get("recordings", [])
+        result = response.json()
+        recordings = [result] if lookup else result.get("recordings", [])
 
     matches = {}
     for recording in recordings:
         actual = normalize(recording.get("title")), normalize(artist_credit(recording.get("artist-credit") or []))
         isrc_matches = isrc and isrc in {normalize(code) for code in recording.get("isrcs", [])}
-        if actual != (title, artist) and not (isrc_matches and actual[1] == artist):
-            continue
+        strict_match = actual == (title, artist) or (isrc_matches and actual[1] == artist)
+        alternate_match = alternate_release_cover and matches_alternate_recording(
+            audio, recording, recording.get("title") or "", recording.get("artist-credit") or [], recording.get("length"),
+        )
         for release in recording.get("releases", []):
-            if normalize(release.get("title")) != album:
+            same_album = normalize(release.get("title")) == album
+            if not (strict_match if same_album else alternate_match):
                 continue
             release_id = str(UUID(release["id"]))
             recording_id = str(UUID(recording["id"]))
             matches[(release_id, recording_id)] = {
                 "release_id": release_id, "recording_id": recording_id, "title": recording["title"],
                 "album": release["title"], "country": release.get("country"), "date": release.get("date"),
-                "isrc_match": bool(isrc_matches),
+                "isrc_match": bool(isrc_matches), "album_matches": same_album,
             }
-    return list(matches.values())
+    return sorted(matches.values(), key=lambda match: not match["album_matches"])
 
 
-def verify_release(session: requests.Session, release_id: UUID, audio: MediaFile) -> str | None:
+def verify_release(
+    session: requests.Session, release_id: UUID, audio: MediaFile, *, alternate_release_cover: bool = False,
+) -> tuple[str | None, str]:
+    includes = "recordings+artist-credits+isrcs" if alternate_release_cover else "recordings+artist-credits"
     with session.get(
-        f"https://musicbrainz.org/ws/2/release/{release_id}?inc=recordings+artist-credits&fmt=json",
+        f"https://musicbrainz.org/ws/2/release/{release_id}?inc={includes}&fmt=json",
         timeout=(5, 25), allow_redirects=False,
     ) as response:
         response.raise_for_status()
         release = response.json()
-    if normalize(audio.album) != normalize(release["title"]) or not normalize(audio.album):
+    release_title = release["title"]
+    album = normalize(audio.album)
+    if not album or (album != normalize(release_title) and not alternate_release_cover):
         raise ValueError("The MusicBrainz release title does not match the file's album.")
     expected = normalize(audio.title), normalize(audio.artist)
     if not all(expected):
         raise ValueError("The file needs title and artist tags for release verification.")
     tracks = (track for medium in release.get("media", []) for track in medium.get("tracks", []))
-    matches = {
-        track["recording"]["id"]
-        for track in tracks
-        if (normalize(track.get("title") or track["recording"]["title"]),
-            normalize(artist_credit(track.get("artist-credit") or release["artist-credit"]))) == expected
-    }
+    matches = set()
+    for track in tracks:
+        recording = track["recording"]
+        title = track.get("title") or recording["title"]
+        credits = track.get("artist-credit") or recording.get("artist-credit") or release["artist-credit"]
+        if alternate_release_cover:
+            matches_file = matches_alternate_recording(audio, recording, title, credits, track.get("length") or recording.get("length"))
+        else:
+            matches_file = (normalize(title), normalize(artist_credit(credits))) == expected
+        if matches_file:
+            matches.add(recording["id"])
     if not matches:
-        raise ValueError("The release does not list a recording matching the file's title and artist.")
-    return str(UUID(next(iter(matches)))) if len(matches) == 1 else None
+        raise ValueError("The release does not list a matching recording.")
+    if alternate_release_cover and len(matches) != 1:
+        raise ValueError("Several recordings on this alternate release match the file. Choose a more specific release.")
+    return (str(UUID(next(iter(matches)))) if len(matches) == 1 else None), release_title
 
 
 def fetch_front_cover(session: requests.Session, release_id: UUID) -> bytes:
@@ -133,7 +175,9 @@ def load_prepared_cover(receipt: Path, expected: dict) -> tuple[bytes, str | Non
     except FileNotFoundError:
         raise ValueError("No prepared cover. Run the rehearsal first.") from None
     prepared = _read_json(receipt)
-    if not isinstance(prepared, dict) or any(prepared.get(key) != value for key, value in expected.items()):
+    if (not isinstance(prepared, dict)
+            or prepared.get("alternate_release_cover", False) != expected.get("alternate_release_cover", False)
+            or any(prepared.get(key) != value for key, value in expected.items())):
         raise ValueError("The prepared cover belongs to a different file or release. Run the rehearsal again.")
     if not isinstance(prepared.get("image"), str):
         raise ValueError("The prepared cover is missing its image. Run the rehearsal again.")
@@ -228,7 +272,11 @@ def main() -> None:
                         help="Also write verified release and recording IDs to the audio file.")
     parser.add_argument("--replace-ytptube-cover", action="store_true",
                         help="Allow verified artwork to replace a YTPTube thumbnail.")
+    parser.add_argument("--alternate-release-cover", action="store_true",
+                        help="Allow cover art from another verified release of the recording without retagging it.")
     args = parser.parse_args()
+    if args.alternate_release_cover and (args.image_file is not None or args.write_musicbrainz_ids):
+        parser.error("--alternate-release-cover is for MusicBrainz artwork only and cannot write MusicBrainz IDs.")
     if (args.image_file is None) != (args.expect is None):
         parser.error("--image-file and --expect must be used together.")
     if args.write_musicbrainz_ids and args.release is None:
@@ -248,7 +296,8 @@ def main() -> None:
             parser.error("--find-release is read-only and cannot prepare or apply artwork.")
         with requests.Session() as session:
             session.headers["User-Agent"] = AGENT
-            print(json.dumps(find_releases(session, audio), ensure_ascii=False, indent=2))
+            print(json.dumps(find_releases(session, audio, alternate_release_cover=args.alternate_release_cover),
+                             ensure_ascii=False, indent=2))
         return
     if audio.images:
         from library_artwork import has_ytptube_artwork
@@ -258,6 +307,8 @@ def main() -> None:
     expected = {"track": str(path), "release": str(args.release), "file_signature": list(signature)}
     if args.replace_ytptube_cover:
         expected["replace_ytptube_cover"] = True
+    if args.alternate_release_cover:
+        expected["alternate_release_cover"] = True
     image = None
     recording_id = None
     if args.image_file is not None:
@@ -280,7 +331,11 @@ def main() -> None:
             session.mount("https://musicbrainz.org/", requests.adapters.HTTPAdapter(max_retries=Retry(
                 total=2, status_forcelist=(429, 502, 503, 504), backoff_factor=1, respect_retry_after_header=False,
             )))
-            recording_id = verify_release(session, args.release, audio)
+            recording_id, release_title = verify_release(
+                session, args.release, audio, alternate_release_cover=args.alternate_release_cover,
+            )
+            if args.alternate_release_cover:
+                print(f"Verified the recording on {release_title}. The file's album and MusicBrainz IDs stay as tagged.")
             image = fetch_front_cover(session, args.release)
     musicbrainz_ids = None
     if args.write_musicbrainz_ids:
