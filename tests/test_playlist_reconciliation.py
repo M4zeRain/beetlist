@@ -602,6 +602,38 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(result["resolved"][0]["spotify_track_id"], "trackid")
         self.assertEqual(result["failures"], {})
 
+    def test_provider_outage_does_not_count_as_missing_track_failure(self):
+        backoff = importlib.import_module("failure_backoff")
+        first = datetime(2026, 12, 20, tzinfo=timezone.utc)
+        state = self.run_sync("--library-only")
+        state["failures"] = {"track-id": {"count": 2}}
+        self.state.save_playlist_state("playlist-id", state)
+
+        def temporary_failure(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 60})
+            raise RuntimeError("Provider unavailable")
+
+        def missing_recording(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "not_found"})
+            raise RuntimeError("Track not found")
+
+        self.download.side_effect = temporary_failure
+        with patch.object(backoff, "now_utc", return_value=first):
+            state = self.run_sync()
+        failed = state["failures"]["track-id"]
+        self.assertEqual(failed["count"], 2)
+        self.assertEqual(failed["provider_failures"], 1)
+        self.assertEqual(failed["next_retry_after"], (first + timedelta(minutes=30)).isoformat())
+
+        second = first + timedelta(minutes=30)
+        self.download.side_effect = missing_recording
+        with patch.object(backoff, "now_utc", return_value=second):
+            state = self.run_sync()
+        failed = state["failures"]["track-id"]
+        self.assertEqual(failed["count"], 3)
+        self.assertNotIn("provider_failures", failed)
+        self.assertEqual(failed["next_retry_after"], (second + timedelta(days=7)).isoformat())
+
     def test_new_snapshot_prioritizes_only_new_missing_tracks(self):
         old = self.run_sync("--library-only")
         retry_at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()

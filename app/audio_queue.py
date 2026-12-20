@@ -68,7 +68,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 if not track_id or track_id in seen:
                     continue
                 seen.add(track_id)
-                retry = pending_retry(saved.get("failures", {}).get(track_id, {}).get("next_retry_after"), now)
+                failure = saved.get("failures", {}).get(track_id, {})
+                retry = pending_retry(failure.get("next_retry_after"), now)
                 approval_state = {}
                 candidate = TRACK_ID.fullmatch(track_id) and review_candidate(track_id) is not None
                 if candidate:
@@ -95,6 +96,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "retry_wait" if retry else "next_pass"
                 tracks.append({**describe_work(track, "missing", {identifier: name}, status,
                                                retry if status in ("retry_wait", "apply_wait") else None),
+                               **({"provider_outage": True} if status == "retry_wait" and failure.get("provider_failures") else {}),
                                **approval_state})
             for track in saved.get("resolved", []):
                 path = track.get("path")

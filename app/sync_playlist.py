@@ -493,6 +493,7 @@ def _reconcile_playlist(
             "index": index,
             "count": len(download_candidates),
         }
+        primary_failures = None
         try:
             with download_attempt("missing", track, config_file=config_file) as attempt:
                 try:
@@ -503,6 +504,7 @@ def _reconcile_playlist(
                         on_attempt=lambda attempt: set_run_download(run_status, {**transfer, "attempt": attempt.name}),
                     )
                 except (RuntimeError, subprocess.SubprocessError) as lossless_error:
+                    primary_failures = list(attempt["providers"])
                     if not fallback_settings.search_enabled:
                         raise
                     try:
@@ -536,7 +538,7 @@ def _reconcile_playlist(
                 attempt["status"] = "downloaded"
             imported_attempts[track["spotify_track_id"]] = (track, attempt)
         except Exception as exc:
-            register_failure(track, failures, str(exc))
+            register_failure(track, failures, str(exc), provider_outcomes=primary_failures)
             print(f"  DOWNLOAD FAILED: {', '.join(track['artists'])} - {track['title']}")
             print(f"    Error: {exc}")
 

@@ -147,6 +147,28 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
 
+    def test_provider_outage_retries_upgrade_with_backoff_and_honors_reported_wait(self):
+        def fail(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.extend([
+                {"provider": "ext:tidal-web", "outcome": "verification_paused", "cooldown_seconds": 2700},
+                {"provider": "ext:qobuz-web", "outcome": "http_error", "http_status": 503},
+            ])
+            raise RuntimeError("No provider available")
+
+        receipt = self.review / "retry.json"
+        with patch.object(self.upgrades, "download_track", side_effect=fail) as downloader:
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
+            retry = json.loads(receipt.read_text())
+            self.assertEqual(retry["next_attempt_at"], (self.started + timedelta(minutes=45)).isoformat())
+            self.assertEqual(retry["provider_failures"], 1)
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(minutes=30)))
+            downloader.assert_called_once()
+            second = self.started + timedelta(minutes=45)
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=second))
+            retry = json.loads(receipt.read_text())
+            self.assertEqual(retry["next_attempt_at"], (second + timedelta(hours=1)).isoformat())
+            self.assertEqual(retry["provider_failures"], 2)
+
     def test_queued_upgrade_bypasses_cooldown_without_replacing_a_staged_candidate(self):
         jobs = importlib.import_module("audio_jobs")
         self.review.mkdir(parents=True)

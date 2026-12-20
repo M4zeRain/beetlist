@@ -456,10 +456,12 @@ def public_retry(failure: object) -> dict | None:
     if not isinstance(failure, dict):
         return None
     attempts = failure.get("count")
-    if type(attempts) is not int or attempts < 1:
+    provider_outage = bool(failure.get("provider_failures"))
+    if type(attempts) is not int or (attempts < 1 and not provider_outage):
         return None
     return {
         "failed_attempts": attempts,
+        **({"provider_outage": True} if provider_outage else {}),
         "last_attempt": public_timestamp(failure.get("last_attempt")),
         "next_retry_after": public_timestamp(failure.get("next_retry_after")),
     }

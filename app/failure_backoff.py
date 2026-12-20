@@ -1,5 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
+from provider_outcomes import validated_outcomes
+
+
+PROVIDER_RETRY_START = timedelta(minutes=30)
+RETRY_LIMIT = timedelta(days=7)
+TEMPORARY_OUTCOMES = {"provider_cooldown", "verification_paused", "verification_failed", "timed_out"}
+TEMPORARY_HTTP_CODES = {408, 429, 500, 502, 503, 504}
+
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
@@ -30,19 +38,35 @@ def should_retry(track: dict, failures: dict) -> bool:
     return now_utc() >= parse_iso(next_retry_after)
 
 
-def register_failure(track: dict, failures: dict, error: str) -> None:
+def temporary_provider_retry(outcomes: object, previous: dict) -> tuple[int, timedelta] | None:
+    rows = validated_outcomes(outcomes)
+    if not rows or any(row["outcome"] not in TEMPORARY_OUTCOMES and not (
+        row["outcome"] == "http_error" and row.get("http_status") in TEMPORARY_HTTP_CODES
+    ) for row in rows):
+        return None
+    saved_count = previous.get("provider_failures", 0)
+    count = min(max(saved_count, 0) + 1, 10) if type(saved_count) is int else 1
+    delay = min(PROVIDER_RETRY_START * 2 ** (count - 1), RETRY_LIMIT)
+    reported_wait = max(row.get("cooldown_seconds", 0) for row in rows)
+    return count, max(delay, timedelta(seconds=reported_wait))
+
+
+def register_failure(track: dict, failures: dict, error: str, *, provider_outcomes: list[dict] | None = None) -> None:
     key = track_key(track)
     current = failures.get(key, {})
-    count = int(current.get("count", 0)) + 1
-
-    current["count"] = count
-    current["last_attempt"] = iso(now_utc())
+    now = now_utc()
+    count = int(current.get("count", 0))
+    current["last_attempt"] = iso(now)
     current["last_error"] = error
-
-    if count >= 3:
-        current["next_retry_after"] = iso(now_utc() + timedelta(days=7))
+    provider_retry = temporary_provider_retry(provider_outcomes, current)
+    if provider_retry is not None:
+        current["provider_failures"], delay = provider_retry
     else:
-        current["next_retry_after"] = iso(now_utc())
+        current.pop("provider_failures", None)
+        count += 1
+        delay = RETRY_LIMIT if count >= 3 else timedelta()
+    current["count"] = count
+    current["next_retry_after"] = iso(now + delay)
 
     failures[key] = current
 

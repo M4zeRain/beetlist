@@ -18,7 +18,7 @@ from mutagen.oggopus import OggOpus
 
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
-from failure_backoff import now_utc
+from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
 from download_history import clear_completed_history, download_attempt, record_audio_successes, success_entry, success_playlists
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
@@ -33,7 +33,7 @@ from ytptube_fallback import download_fallback
 
 
 LOG = logging.getLogger(__name__)
-RETRY_INTERVAL = timedelta(days=7)
+RETRY_INTERVAL = RETRY_LIMIT
 
 
 def resolved_tracks(config_file: Path, playlist_id: str | None = None) -> Iterator[dict]:
@@ -306,6 +306,8 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
                                           retry_at if status == "retry_wait" else None)
+                if status == "retry_wait" and retry.get("provider_failures"):
+                    rows[key]["provider_outage"] = True
         _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
                                                                         "tracks": list(rows.values())})
 
@@ -347,13 +349,14 @@ def stage_due_upgrade(
     bypass_retry: bool = False, target: tuple[str, str] | None = None,
 ) -> Path | None:
     """Make at most one lossless attempt and keep the current library copy."""
-    now = now or datetime.now(timezone.utc)
+    clock = now_utc if now is None else lambda: now
+    started = clock()
     with reconciliation_lock():
-        matches = upgrade_candidates(config_file, playlist_id, now, bypass_retry, target)
+        matches = upgrade_candidates(config_file, playlist_id, started, bypass_retry, target)
         if bypass_retry:
             # Give untried and least recently tried tracks a turn on repeated manual checks.
             matches = iter(sorted(matches, key=lambda match: match[2].get("attempted_at") or ""))
-        for track, folder, _ in matches:
+        for track, folder, previous in matches:
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
             original = Path(track["path"]).stat()
@@ -361,16 +364,23 @@ def stage_due_upgrade(
                 "original_signature": [original.st_ino, original.st_size, original.st_mtime_ns],
                 "spotify_track_id": track_id,
                 "current_path": track["path"],
-                "attempted_at": now.isoformat(),
-                "next_attempt_at": (now + RETRY_INTERVAL).isoformat(),
+                "attempted_at": started.isoformat(),
+                "next_attempt_at": (started + RETRY_INTERVAL).isoformat(),
                 "status": "attempted",
             }
             _write_json(retry_file, attempt)
+            outcomes = []
             try:
                 with download_attempt("upgrade", track, config_file=config_file) as history:
-                    candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=history["providers"])
+                    outcomes = history["providers"]
+                    candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes)
                     history["status"] = "staged"
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
+                previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
+                provider_retry = temporary_provider_retry(outcomes, previous_copy)
+                if provider_retry is not None:
+                    attempt["provider_failures"], delay = provider_retry
+                    attempt["next_attempt_at"] = (clock() + delay).isoformat()
                 _write_json(retry_file, {**attempt, "status": "failed", "error": str(error)[:350]})
                 LOG.warning("Lossless upgrade attempt for %s failed: %s", track_id, error)
                 return None
