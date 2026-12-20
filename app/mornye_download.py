@@ -53,6 +53,8 @@ def save_provider_outcomes(tracks: list[dict], providers: list[str], output_dir:
             http = re.search(r"\bhttp(?:\s+status)?\s+([45]\d{2})\b", detail)
             if http:
                 row.update(outcome="http_error", http_status=int(http[1]))
+            elif "verification paused" in detail:
+                row["outcome"] = "verification_paused"
             elif "verification" in detail or "turnstile" in detail:
                 row["outcome"] = "verification_failed"
             elif "not found" in detail or "not_found" in detail:

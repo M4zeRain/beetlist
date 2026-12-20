@@ -8,7 +8,7 @@ from pathlib import Path
 OUTCOMES_FILENAME = ".provider-outcomes.json"
 PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
 OUTCOMES = {
-    "downloaded", "not_found", "unavailable", "verification_failed", "http_error", "failed", "skipped",
+    "downloaded", "not_found", "unavailable", "verification_failed", "verification_paused", "http_error", "failed", "skipped",
     "not_configured", "no_approved_source", "no_search_match", "timed_out", "duration_mismatch", "rejected_result",
 }
 

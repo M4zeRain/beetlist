@@ -63,7 +63,7 @@ Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless
 
 When BeetList finds the same track resolved in another enabled playlist, it checks the local library and updates the missing entry and export if it finds a match. This also applies to playlists in **Library only** mode and tracks waiting out a download cooldown.
 
-In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. An open list shows queued and active downloads for that playlist, then refreshes to show how the download check ended and how many tracks are still missing. If the refresh fails, the dialog keeps the last loaded result and retries while it stays open.
+In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. **Provider verification paused** means the downloader reported a temporary pause in verification. An open list shows queued and active downloads for that playlist, then refreshes to show how the download check ended and how many tracks are still missing. If the refresh fails, the dialog keeps the last loaded result and retries while it stays open.
 
 The transfer display shows the current phase and includes measured transfer data when the worker provides it. In Activity:
 

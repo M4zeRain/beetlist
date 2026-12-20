@@ -129,6 +129,6 @@ class MornyeWorkerTests(unittest.TestCase):
             {"provider": "ext:tidal-web", "outcome": "not_found"},
             {"provider": "ext:qobuz-web", "outcome": "unavailable"},
             {"provider": "ext:deezer", "outcome": "http_error", "http_status": 503},
-            {"provider": "ext:amazon", "outcome": "verification_failed"},
+            {"provider": "ext:amazon", "outcome": "verification_paused"},
         ])
         self.assertEqual(list(self.staging.iterdir()), [])

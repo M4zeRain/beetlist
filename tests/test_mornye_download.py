@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -86,6 +87,21 @@ sys.exit(1 if scenario in ("nonzero", "provider-failed", "fallback-all-failed") 
 
 
 class MornyeDownloadTests(unittest.TestCase):
+    def test_records_verification_failure_and_pause_as_different_outcomes(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            from mornye_download import save_provider_outcomes
+            from provider_outcomes import OUTCOMES_FILENAME
+
+        providers = ["ext:tidal-web", "ext:qobuz-web"]
+        save_provider_outcomes([
+            {"provider": providers[0], "status": "failed", "error": "Provider verification failed"},
+            {"provider": providers[1], "status": "failed", "error": "verification paused after a failed attempt"},
+        ], providers, self.staging)
+        self.assertEqual(json.loads((self.staging / OUTCOMES_FILENAME).read_text()), [
+            {"provider": providers[0], "outcome": "verification_failed"},
+            {"provider": providers[1], "outcome": "verification_paused"},
+        ])
+
     def setUp(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
             import spotiflac_download
