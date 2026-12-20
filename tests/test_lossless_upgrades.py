@@ -21,6 +21,7 @@ from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 TRACK_ID = "1" * 22
+FRONT_COVER = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=")
 
 
 class LosslessUpgradeTests(unittest.TestCase):
@@ -151,17 +152,16 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
 
     def test_same_album_upgrade_carries_front_cover_into_review(self):
-        image = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=")
         other = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
         for album, provider_cover, expected in (
-            ("Album", None, image),
+            ("Album", None, FRONT_COVER),
             ("Other release", None, None),
             ("Album", other, other),
         ):
             with self.subTest(album=album, provider_cover=provider_cover is not None):
                 original = MediaFile(self.original)
                 original.album = album
-                original.images = [Image(image, type=ImageType.front)]
+                original.images = [Image(FRONT_COVER, type=ImageType.front)]
                 original.save()
                 before = self.original.read_bytes()
 
@@ -673,6 +673,14 @@ class LosslessUpgradeTests(unittest.TestCase):
         source = self.downloads / "ytptube-fixture" / "track.opus"
         source.parent.mkdir(parents=True)
         source.write_bytes(self.original_bytes)
+        downloaded = MediaFile(source)
+        downloaded.album = "Album"
+        downloaded.save()
+        original = MediaFile(self.original)
+        original.album = "Album"
+        original.images = [Image(FRONT_COVER, type=ImageType.front)]
+        original.save()
+        before = self.original.read_bytes()
         folder = self.state_root / "replacement"
         folder.mkdir(parents=True)
         track = {"spotify_track_id": TRACK_ID, "duration_ms": 60}
@@ -683,10 +691,14 @@ class LosslessUpgradeTests(unittest.TestCase):
             patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Unavailable")),
             patch.object(connector, "download_approved_fallback", return_value=source),
         ):
-            candidate = self.upgrades.stage_replacement_candidate(track, folder, outcomes)
+            candidate = self.upgrades.stage_replacement_candidate(track, folder, outcomes, original=self.original)
 
         self.assertEqual(candidate, folder / "candidate.opus")
-        self.assertEqual(candidate.read_bytes(), self.original_bytes)
-        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+        tags = OggOpus(candidate)
+        self.assertEqual(tags["spotify_track_id"], [TRACK_ID])
+        self.assertEqual(tags["BEETLIST_DOWNLOAD_SOURCE"], ["ytptube"])
+        [cover] = MediaFile(candidate).images
+        self.assertEqual((cover.type, cover.data), (ImageType.front, FRONT_COVER))
+        self.assertEqual(self.original.read_bytes(), before)
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertEqual(outcomes, [{"provider": "ytptube", "outcome": "downloaded"}])

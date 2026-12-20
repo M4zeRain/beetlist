@@ -127,7 +127,7 @@ def stage_candidate(
         remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
 
 
-def keep_upgrade_front_cover(original: Path, staged: Path) -> None:
+def keep_existing_front_cover(original: Path, staged: Path) -> None:
     candidate = MediaFile(staged)
     album = normalize(candidate.album)
     images = candidate.images or []
@@ -157,7 +157,7 @@ def publish_candidate(
         if track is not None:
             write_track_metadata(staged, track)
         if artwork_source is not None:
-            keep_upgrade_front_cover(artwork_source, staged)
+            keep_existing_front_cover(artwork_source, staged)
         candidate.hardlink_to(staged)
     return candidate
 
@@ -176,7 +176,8 @@ def stage_replacement_candidate(
     search_replacement: bool = False, original: Path | None = None,
 ) -> Path:
     try:
-        return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes)
+        return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes,
+                               artwork_source=original)
     except (RuntimeError, subprocess.SubprocessError, MutagenError) as lossless_error:
         try:
             audio = download_fallback(track, provider_outcomes, source_url=source_url,
@@ -187,7 +188,7 @@ def stage_replacement_candidate(
             raise
     try:
         # The connector has already validated and tagged the Opus.
-        return publish_candidate(audio, folder)
+        return publish_candidate(audio, folder, artwork_source=original)
     finally:
         remove_candidate_download(audio, r"ytptube-[A-Za-z0-9_]+")
 
