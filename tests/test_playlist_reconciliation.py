@@ -730,7 +730,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
     def test_manual_missing_source_can_retry_and_stages_with_duration_warning(self):
         reviews = importlib.import_module("fallback_reviews")
         track_id = "a" * 22
-        source = "https://artist.bandcamp.com/track/title"
+        source = "https://artist.example.net/track/title?media=fixture"
         root = self.playlist_dir.parent
         audio = root / "incoming.opus"
         audio.write_bytes(SILENCE_OPUS)
@@ -742,7 +742,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
             {"spotify_track_id": track_id, "title": "Title", "duration_ms": 171400},
         ]})
         with (
-            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "1"}),
             patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
             patch.object(reviews, "download_from_source", side_effect=[RuntimeError("Extractor failed"), audio]) as download,
         ):
@@ -830,6 +830,36 @@ class PlaylistReconciliationTests(unittest.TestCase):
                 self.assertEqual(connector.canonical_fallback_url(supplied), expected)
                 self.assertTrue(connector.job_source_matches({"url": supplied}, expected))
                 self.assertFalse(connector.job_source_matches({"url": "https://example.test/artist/track"}, expected))
+
+    def test_open_web_link_queues_exact_url_and_rejects_collections(self):
+        connector = importlib.import_module("ytptube_fallback")
+        source = "https://audio.example.net/track?id=123&token=fixture"
+        metadata = MagicMock()
+        metadata.__enter__.return_value = metadata
+        metadata.json.return_value = {"id": "123", "title": "Title", "duration": 180}
+        queued = MagicMock()
+        queued.__enter__.return_value = queued
+        queued.json.return_value = [{"status": True}]
+        with patch.dict(os.environ, {"BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "0"}):
+            with self.assertRaises(ValueError):
+                connector.manual_fallback_url(source)
+        with patch.dict(os.environ, {"BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "1"}):
+            self.assertEqual(connector.manual_fallback_url(" " + source + " "), source)
+            self.assertTrue(connector.job_source_matches({"original_url": source}, source))
+            for invalid in ("file:///tmp/file.opus", "http://127.0.0.1/track", "http://[::1]/track",
+                            "https://anywhere.local/track", "https://user@example.com/track"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    connector.manual_fallback_url(invalid)
+            with patch.object(connector, "request", side_effect=[metadata, queued]) as request:
+                connector.queue_fallback(MagicMock(), "https://ytptube.invalid", source, "beetlist-opus")
+                self.assertEqual(request.call_args_list[0].kwargs["params"]["url"], source)
+                self.assertEqual(request.call_args.kwargs["json"]["url"], source)
+                self.assertEqual(request.call_args.kwargs["json"]["cli"], "--no-playlist")
+            metadata.json.return_value = {"_type": "playlist", "entries": [{"id": "123"}]}
+            with patch.object(connector, "request", return_value=metadata) as request:
+                with self.assertRaises(connector.YTPTubeValidationError):
+                    connector.queue_fallback(MagicMock(), "https://ytptube.invalid", source, "beetlist-opus")
+                request.assert_called_once()
 
     def test_ytptube_search_duration_window(self):
         connector = importlib.import_module("ytptube_fallback")

@@ -702,6 +702,11 @@ class DashboardAuthTests(TestCase):
             [row] = self.client.get("/api/tracks?status=missing", secure=True).json()["tracks"]
             self.assertEqual(row["fallback_playlist_id"], "library")
             self.assertEqual(row["fallback_source"]["url"], source)
+            with patch.dict("os.environ", {"BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "1"}):
+                web_source = "https://music.example.net/track?recording=fixture"
+                self.assertContains(self.client.get("/", secure=True), 'id="manual-web-urls-enabled"')
+                (root / f"missing-source-{track_id}.json").unlink()
+                self.assertEqual(post(web_source, token).json(), {"queued": True, "source_url": web_source})
             config.write_text(config.read_text().replace("m3u_name", "enabled: false, m3u_name"))
             self.assertEqual(post(source, token).status_code, 409)
 

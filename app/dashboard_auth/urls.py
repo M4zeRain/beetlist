@@ -49,7 +49,7 @@ from track_replacements import (
     save_replacement_source,
 )
 from upgrade_review import approve_lossless_upgrade, staged_lossless_reviews
-from ytptube_fallback import FALLBACK_URL_ERROR, canonical_fallback_url
+from ytptube_fallback import manual_fallback_url, manual_source_help, manual_web_urls_enabled
 
 
 DASHBOARD = (Path(__file__).resolve().parents[1] / "status.html").read_text(encoding="utf-8")
@@ -65,6 +65,8 @@ def dashboard(request):
         '<button type="submit">Sign out</button></form>'
     )
     controls = '<span id="playlist-actions-enabled" hidden></span>' if snapshot_request_file() else ""
+    if manual_web_urls_enabled():
+        controls += '<span id="manual-web-urls-enabled" hidden></span>'
     return HttpResponse(DASHBOARD.replace("<!-- account controls -->", controls + logout))
 
 
@@ -116,9 +118,9 @@ def queue_missing_fallback(request, playlist_id, track_id):
         source = body.get("source_url") if isinstance(body, dict) else None
         if not isinstance(source, str) or len(source) > 2048:
             raise ValueError
-        source = canonical_fallback_url(source)
+        source = manual_fallback_url(source)
     except (ValueError, RecursionError):
-        return JsonResponse({"error": FALLBACK_URL_ERROR}, status=400)
+        return JsonResponse({"error": manual_source_help()}, status=400)
     try:
         if not queue_missing_source(CONFIG_FILE, playlist_id, track_id, source):
             return JsonResponse({"error": "This track is unavailable or already has a fallback pending."}, status=409)
@@ -162,13 +164,13 @@ def replace_track(request, track_id):
                 return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
             raw_source = body.get("source_url")
             if raw_source is not None and (not isinstance(raw_source, str) or len(raw_source) > 2048):
-                return JsonResponse({"error": FALLBACK_URL_ERROR}, status=400)
+                return JsonResponse({"error": manual_source_help()}, status=400)
             try:
                 source_url = raw_source
                 if raw_source is not None:
-                    source_url = canonical_fallback_url(raw_source) if raw_source.strip() else ""
+                    source_url = manual_fallback_url(raw_source) if raw_source.strip() else ""
             except ValueError:
-                return JsonResponse({"error": FALLBACK_URL_ERROR}, status=400)
+                return JsonResponse({"error": manual_source_help()}, status=400)
             if body.get("action") == "save_source":
                 result = save_replacement_source(CONFIG_FILE, track_id, copy_id, playlist_id, source_url or "")
                 if result == "saved":

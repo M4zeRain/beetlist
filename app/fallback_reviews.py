@@ -25,7 +25,7 @@ from spotiflac_download import duration_matches
 
 import state_store
 from ytptube_fallback import (
-    canonical_fallback_url, download_from_source, fallback_provider, record_fallback_outcome, youtube_id,
+    download_from_source, fallback_provider, manual_fallback_url, public_web_url, record_fallback_outcome, youtube_id,
 )
 
 
@@ -74,7 +74,7 @@ def stage_review(track: dict, audio: Path, source: str, *, duration_warning: dic
     if candidate.is_symlink() or candidate.exists():
         raise ValueError("A fallback is already staged for this track.")
     digest = audio_digest(audio)
-    source = canonical_fallback_url(source)
+    source = manual_fallback_url(source)
     state_store._write_json(folder / "record.json", {
         **record, "title": track.get("title"), "artists": track.get("artists") or [], "source": source,
         "sha256": digest, "staged_at": now_utc().isoformat(), "duration_warning": duration_warning,
@@ -117,7 +117,7 @@ def queue_missing_source(config_file: Path, playlist_id: str, track_id: str, sou
     request = source_request(track_id)
     if request is None:
         raise OSError("Manual fallback requests are unavailable.")
-    source = canonical_fallback_url(source)
+    source = manual_fallback_url(source)
     with (request.parent / ".fallback-sources.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         membership = missing_playlists(config_file).get(track_id, [])
@@ -161,7 +161,7 @@ def stage_requested_source(config_file: Path) -> None:
             track = next((row for row in saved.get("missing", []) if row.get("spotify_track_id") == track_id), None)
             if track is None:
                 continue
-            source = canonical_fallback_url(record["source"])
+            source = manual_fallback_url(record["source"])
             with download_attempt("missing", track, config_file=config_file) as attempt:
                 audio = record_fallback_outcome(
                     attempt["providers"], lambda _: download_from_source(track, source, allow_duration_mismatch=True),
@@ -276,7 +276,7 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     record = review_record(track_id)
     request = review_request(track_id)
     if reject and record.get("source"):
-        source = canonical_fallback_url(record["source"])
+        source = public_web_url(record["source"])
         # Keep compatibility with existing rejected YouTube video IDs.
         key = youtube_id(source) if urlsplit(source).netloc == "www.youtube.com" else source
         rejected = [item for item in record.get("rejected", []) if item != key]

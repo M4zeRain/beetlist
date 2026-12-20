@@ -13,6 +13,7 @@ services:
     tmpfs:
       - /tmp:mode=1777,size=64m
     environment:
+      BEETLIST_YTPTUBE_ALLOW_WEB_URLS: ${BEETLIST_YTPTUBE_ALLOW_WEB_URLS:-0}
       BEETLIST_DASHBOARD_HOSTS: ${BEETLIST_DASHBOARD_HOSTS:?Set the dashboard hostnames}
       BEETLIST_DASHBOARD_SECRET_FILE: /run/beetlist/secret
       BEETLIST_DASHBOARD_AUTH_DB: /accounts/auth.sqlite3

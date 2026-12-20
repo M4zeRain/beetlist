@@ -14,6 +14,7 @@ services:
     tmpfs:
       - /tmp:mode=1777,size=256m
     environment:
+      BEETLIST_YTPTUBE_ALLOW_WEB_URLS: ${BEETLIST_YTPTUBE_ALLOW_WEB_URLS:-0}
       BEETSDIR: /opt/appdata/beets
       BEETLIST_PUBLISH_AUDIO_QUALITY: "1"
       BEETLIST_BEETS_DB: ${BEETLIST_BEETS_DB:-/opt/appdata/beets/library.db}

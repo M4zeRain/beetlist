@@ -33,14 +33,15 @@ On the YTPTube service, create an audio-only Opus preset. Set these values on th
 | `BEETLIST_YTPTUBE_API_KEY_FILE` | Path inside the monitor to a private, read-only API key file. |
 | `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
 | `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
+| `BEETLIST_YTPTUBE_ALLOW_WEB_URLS` | Set to `1` on both the monitor and dashboard to allow manual public HTTP(S) links from other sites. Defaults to off. |
 
 For a missing track, the configured fallback searches Bandcamp, SoundCloud, then YouTube after lossless download attempts fail. It moves to the next service when there is no confident match or a download fails. Bandcamp uses the album to disambiguate when possible, SoundCloud requires a unique title, artist, and duration match, and YouTube requires agreement between two searches. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger.
 
-In a sync-enabled playlist’s missing-track list, use **Add fallback URL** to queue an individual HTTPS track link from Bandcamp, SoundCloud, YouTube, or YouTube Music. This uses the supplied link directly and always stages the result for review. A duration mismatch appears beside the candidate. A failed manual fallback keeps its URL available to edit or retry.
+In a sync-enabled playlist’s missing-track list, use **Add fallback URL** to queue an individual HTTPS track link from Bandcamp, SoundCloud, YouTube, or YouTube Music. This uses the supplied link directly and always stages the result for review. A duration mismatch appears beside the candidate. A failed manual fallback keeps its URL available to edit or retry. With broader manual links enabled, BeetList passes other public web URLs to YTPTube, rejects collections, and reports when extraction or a download fails. Enable this only for a trusted dashboard with YTPTube network policy that blocks outbound connections to internal services, including following redirects. Automatic discovery continues to use its configured sources.
 
 By default, automatic search is enabled when the connector is configured and a candidate waits for review. In **Settings → Automation → Download fallback**, you can turn search off or opt in to automatic imports for missing tracks. **Activity → Review fallback downloads** lets you listen, download, approve, or reject a candidate. Rejection excludes its source from future searches. Imported fallback audio is flagged for a lossless upgrade.
 
-For an incorrect-track report, paste an individual public track link from YouTube, YouTube Music, SoundCloud, or Bandcamp into **Fallback source URL**. A supplied URL takes priority over an optional source map, such as:
+For an incorrect-track report, paste an individual public track link from YouTube, YouTube Music, SoundCloud, or Bandcamp into **Fallback source URL**. With broader manual links enabled, this form also accepts other public web URLs. A supplied URL takes priority over an optional source map, such as:
 
 ```json
 {"SPOTIFY_TRACK_ID": "https://www.youtube.com/watch?v=VIDEO_ID"}

@@ -1,6 +1,7 @@
 """Stage fallback audio from an external YTPTube instance."""
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -90,14 +91,66 @@ def canonical_fallback_url(value: str) -> str:
     raise ValueError(FALLBACK_URL_ERROR)
 
 
-def job_source_matches(job: dict, source: str) -> bool:
-    url = job.get("url")
-    if not isinstance(url, str):
-        return False
+def manual_web_urls_enabled() -> bool:
+    return os.environ.get("BEETLIST_YTPTUBE_ALLOW_WEB_URLS") == "1"
+
+
+def manual_source_help() -> str:
+    if manual_web_urls_enabled():
+        return "Paste a public HTTP or HTTPS link to one recording."
+    return FALLBACK_URL_ERROR
+
+
+def public_web_url(value: str) -> str:
+    url = value.strip()
+    if not url.isprintable() or any(char.isspace() for char in url) or chr(92) in url:
+        raise ValueError("Invalid web URL.")
+    parsed = urlsplit(url)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None
+            or parsed.port == 0):
+        raise ValueError("Invalid web URL.")
+    host = parsed.hostname.rstrip(".").lower()
     try:
-        return canonical_fallback_url(url) == source
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z][a-z0-9-]*", host.encode("idna").decode()):
+            raise ValueError("Expected a public DNS name.") from None
+        if host.rsplit(".", 1)[-1] in {"localhost", "local", "lan", "internal", "home", "corp", "onion"}:
+            raise ValueError("Expected a public DNS name.")
+    else:
+        if not address.is_global or address.is_multicast:
+            raise ValueError("Expected a public IP address.")
+    return url
+
+
+def known_fallback_url(source: str) -> bool:
+    try:
+        canonical_fallback_url(source)
     except ValueError:
         return False
+    return True
+
+
+def manual_fallback_url(value: str) -> str:
+    try:
+        return canonical_fallback_url(value)
+    except ValueError:
+        if not manual_web_urls_enabled():
+            raise
+    return public_web_url(value)
+
+
+def job_source_matches(job: dict, source: str) -> bool:
+    for key in ("url", "original_url"):
+        url = job.get(key)
+        if not isinstance(url, str):
+            continue
+        try:
+            if manual_fallback_url(url) == source:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def request(session: requests.Session, method: str, url: str, **kwargs) -> requests.Response:
@@ -109,14 +162,22 @@ def request(session: requests.Session, method: str, url: str, **kwargs) -> reque
 
 
 def queue_fallback(session: requests.Session, base_url: str, source_url: str, preset: str) -> None:
-    canonical = canonical_fallback_url(source_url)
+    canonical = manual_fallback_url(source_url)
     job = {
         "url": canonical,
         "preset": preset,
         "folder": "beetlist",
         "auto_start": True,
     }
-    if urlsplit(canonical).netloc.endswith(".bandcamp.com"):
+    if not known_fallback_url(canonical):
+        with request(session, "GET", f"{base_url}/api/yt-dlp/url/info",
+                     params={"url": canonical, "preset": preset, "entries": "true", "args": "--no-playlist"},
+                     timeout=(5, 90)) as response:
+            info = response.json()
+        if not isinstance(info, dict) or info.get("_type") in ("playlist", "multi_video") or info.get("entries"):
+            raise YTPTubeValidationError("The URL must point to a single recording.")
+        job["cli"] = "--no-playlist"
+    elif urlsplit(canonical).netloc.endswith(".bandcamp.com"):
         # Bandcamp can serve a client challenge to yt-dlp's default Chrome profile.
         job["cli"] = "--impersonate firefox"
     with request(session, "POST", f"{base_url}/api/history/", params={"sync": "true"}, json=job) as response:
@@ -140,7 +201,7 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
     track_id = track["spotify_track_id"]
     if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9]+", track_id) or not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
         raise ValueError("Invalid Spotify track ID or YTPTube job ID.")
-    source = canonical_fallback_url(source_url)
+    source = manual_fallback_url(source_url)
     duration = track.get("duration_ms")
     if type(duration) is not int or duration <= 0:
         raise ValueError("The missing track has no saved duration to verify against.")
@@ -202,7 +263,8 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
         audio = OggOpus(candidate)
         audio["BEETLIST_DOWNLOAD_SOURCE"] = ["ytptube"]
         audio["BEETLIST_UPGRADE_NEEDED"] = ["1"]
-        audio["BEETLIST_SOURCE_URL"] = [source]
+        if known_fallback_url(source):
+            audio["BEETLIST_SOURCE_URL"] = [source]
         audio.save()
         destination.hardlink_to(candidate)
     return destination
@@ -261,7 +323,7 @@ def download_approved_fallback(
 
 def download_from_source(track: dict, source: str, *, on_status: TransferStatus | None = None,
                          allow_duration_mismatch: bool = False, minimum_tolerance_seconds: float = 3.0) -> Path:
-    source = canonical_fallback_url(source)
+    source = manual_fallback_url(source)
     if on_status:
         on_status("waiting", None)
     base_url, key = connection_settings()
