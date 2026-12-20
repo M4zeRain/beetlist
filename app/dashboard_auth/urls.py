@@ -1,6 +1,7 @@
 """Protect the dashboard and its JSON endpoint with BeetList sessions."""
 
 import json
+import os
 import sqlite3
 from dataclasses import asdict
 from html import escape
@@ -18,7 +19,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 
 from audio_queue import audio_queue_response
 from audio_settings import load_audio_settings, save_audio_settings
-from fallback_reviews import list_reviews, queue_decision, review_candidate
+from fallback_reviews import list_reviews, queue_decision, queue_missing_source, review_candidate
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from download_history import download_history_response, successful_audio_response
 from orphan_settings import (
@@ -101,6 +102,29 @@ def playlist_changes(request, playlist_id):
 @require_safe
 def missing_tracks(request, playlist_id):
     return authenticated_json(request, missing_tracks_response, CONFIG_FILE, playlist_id)
+
+
+@never_cache
+@require_POST
+def queue_missing_fallback(request, playlist_id, track_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if os.environ.get("BEETLIST_LIBRARY_ONLY") == "1":
+        return JsonResponse({"error": "Downloads are paused in library-only mode."}, status=409)
+    try:
+        body = json.loads(request.body)
+        source = body.get("source_url") if isinstance(body, dict) else None
+        if not isinstance(source, str) or len(source) > 2048:
+            raise ValueError
+        source = canonical_fallback_url(source)
+    except (ValueError, RecursionError):
+        return JsonResponse({"error": FALLBACK_URL_ERROR}, status=400)
+    try:
+        if not queue_missing_source(CONFIG_FILE, playlist_id, track_id, source):
+            return JsonResponse({"error": "This track is unavailable or already has a fallback pending."}, status=409)
+    except (OSError, ValueError, TypeError, KeyError, YAMLError):
+        return JsonResponse({"error": "Could not queue the fallback download."}, status=503)
+    return JsonResponse({"queued": True, "source_url": source}, status=202)
 
 
 @never_cache
@@ -545,6 +569,8 @@ urlpatterns = [
     path("api/lossy", lossy_tracks, name="lossy-tracks"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/lossy$", lossy_tracks, name="playlist-lossy"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing$", missing_tracks, name="missing-tracks"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing/(?P<track_id>[A-Za-z0-9]{22})/fallback$",
+            queue_missing_fallback, name="queue-missing-fallback"),
     path("login/", LoginView.as_view(template_name="login.html"), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),
 ]

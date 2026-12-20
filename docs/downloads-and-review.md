@@ -36,6 +36,8 @@ On the YTPTube service, create an audio-only Opus preset. Set these values on th
 
 For a missing track, the configured fallback searches Bandcamp, SoundCloud, then YouTube after lossless download attempts fail. It moves to the next service when there is no confident match or a download fails. Bandcamp uses the album to disambiguate when possible, SoundCloud requires a unique title, artist, and duration match, and YouTube requires agreement between two searches. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger.
 
+In a sync-enabled playlist’s missing-track list, use **Add fallback URL** to queue an individual HTTPS track link from Bandcamp, SoundCloud, YouTube, or YouTube Music. This uses the supplied link directly and always stages the result for review. A duration mismatch appears beside the candidate. A failed manual fallback keeps its URL available to edit or retry.
+
 By default, automatic search is enabled when the connector is configured and a candidate waits for review. In **Settings → Automation → Download fallback**, you can turn search off or opt in to automatic imports for missing tracks. **Activity → Review fallback downloads** lets you listen, download, approve, or reject a candidate. Rejection excludes its source from future searches. Imported fallback audio is flagged for a lossless upgrade.
 
 For an incorrect-track report, paste an individual public track link from YouTube, YouTube Music, SoundCloud, or Bandcamp into **Fallback source URL**. A supplied URL takes priority over an optional source map, such as:
@@ -70,7 +72,7 @@ The transfer display shows the current phase and includes measured transfer data
 | View | What it shows |
 | --- | --- |
 | **Queued track actions** | Current work, queued tracks, and review candidates grouped by action and playlist. Sort each playlist by next eligible attempt or track title. Cooldown rows show when they become eligible again. |
-| **Download attempt history** | Attempt times and reported provider outcomes. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Finished work clears its associated attempt history. |
+| **Download attempt history** | Attempt times and reported provider outcomes. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
 | **Successful downloads** | Confirmed imports and applied replacements or upgrades. The separate limit defaults to 100. |
 
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.

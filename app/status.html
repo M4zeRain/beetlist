@@ -430,8 +430,6 @@
     #playlist-recent-changes summary { cursor: pointer; }
     #playlist-recent-notice { margin-top: .45rem; }
     #playlist-recent-list { margin-top: .4rem; }
-    #incorrect-archives { margin-top: .85rem; }
-    #incorrect-archives summary { cursor: pointer; }
     .missing-policy { margin-top: .85rem; }
     .retry-pending, .orphan-waiting, .value.incorrect, .track-incorrect { color: var(--warning); }
     .orphan-eligible { color: var(--danger); }
@@ -567,12 +565,8 @@
           <button id="open-orphans" type="button">View orphans and trash</button>
         </section>
         <section class="dashboard-panel">
-          <h2>Incorrect tracks</h2>
-          <button id="open-incorrect-tracks" type="button" aria-haspopup="dialog">View incorrect tracks</button>
-        </section>
-        <section class="dashboard-panel">
-          <h2>Superseded copies</h2>
-          <button id="open-upgrade-archives" type="button">View superseded copies</button>
+          <h2>Missing and incorrect tracks</h2>
+          <button id="open-track-issues" type="button" aria-haspopup="dialog">View missing and incorrect tracks</button>
         </section>
         <section class="dashboard-panel">
           <h2>Lossy tracks</h2>
@@ -638,7 +632,7 @@
                 <label class="muted">Successful downloads <input type="number" name="success_history_limit" min="1" max="1000" required></label>
               </div>
             </fieldset>
-            <p class="muted">Lowering a limit removes older history entries when the monitor next reads the settings. Archived audio remains available in Superseded copies.</p>
+            <p class="muted">Lowering a limit removes older history entries when the monitor next reads the settings. Archived audio remains available in Orphans and trash.</p>
             <button type="submit" disabled>Save audio settings</button>
           </form>
           <p class="muted" id="audio-automation-result" role="status" hidden></p>
@@ -743,7 +737,7 @@
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
-          <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View incorrect tracks</strong> to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
+          <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View missing and incorrect tracks</strong> and choose Incorrect tracks to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
           <p>For a resolved track that contains the wrong audio, select <strong>Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording on YouTube, YouTube Music, SoundCloud, or Bandcamp, paste its link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it if the lossless providers fail. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Reopen the report and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
         </section>
 
@@ -756,22 +750,22 @@
             <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures start a seven-day wait. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Retry lossless upgrade</strong> in <strong>Lossy tracks</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt.</li>
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
-          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. It moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
+          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review fallback downloads</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. Open it to listen to, download, or approve staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
-          <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. BeetList removes attempt history when the track's matching, replacement, or upgrade work is complete. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
+          <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. A provider can report a download even when BeetList fails to stage the file. The attempt shows the reason when available. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
-          <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original in <strong>Activity → View superseded copies</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
+          <p>Upgrade and replacement candidates wait for review. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. If the FLAC is correct, select <strong>Approve upgrade</strong> and confirm. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded lossy copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
         </section>
 
         <section>
           <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
-          <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash. The trash section and <strong>Superseded copies</strong> show audio sizes from the saved report. The totals cover the audio listed in each view.</p>
+          <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash. Each trash section shows audio sizes from the saved report.</p>
           <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
-          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. In <strong>View incorrect tracks</strong>, expand <strong>Archived incorrect copies</strong> to see the countdown for originals whose replacements were applied.</p>
-          <p>Open <strong>Activity → View superseded copies</strong> to see recoverable originals from lossless upgrades and reviewed replacements. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
+          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. Find originals whose replacements were applied under <strong>Archived incorrect copies</strong>.</p>
+          <p>Open <strong>Superseded lossy copies</strong> in the trash view to see recoverable originals from lossless upgrades. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
         </section>
       </article>
     </dialog>
@@ -803,13 +797,14 @@
       </form>
       <p class="muted" id="tracks-summary" role="status" hidden></p>
       <p class="muted" id="track-copy-status" role="status"></p>
-      <p class="muted" id="incorrect-retention-note" hidden></p>
+      <label id="track-issue-filter" hidden>Show
+        <select id="track-issue-status">
+          <option value="missing">Missing tracks</option>
+          <option value="incorrect">Incorrect tracks</option>
+        </select>
+      </label>
       <div class="scrolling-tracks" id="track-results-scroll" hidden>
         <ul class="missing-tracks" id="track-results" aria-label="Saved track results" tabindex="0" hidden></ul>
-        <details id="incorrect-archives" hidden>
-          <summary>Archived incorrect copies</summary>
-          <div id="incorrect-archive-list"></div>
-        </details>
       </div>
       <div class="track-pagination" id="track-pagination" hidden>
         <button type="button" id="tracks-previous">Previous</button>
@@ -885,6 +880,23 @@
         <p id="missing-download-progress" class="muted transfer-detail" hidden></p>
       </div>
       <ul class="missing-tracks" id="missing-tracks"></ul>
+    </dialog>
+    <dialog id="missing-source-dialog" aria-labelledby="missing-source-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="missing-source-heading">Fallback source</h2>
+          <p id="missing-source-title" class="muted"></p>
+        </div>
+        <form method="dialog"><button>Close</button></form>
+      </header>
+      <form id="missing-source-form">
+        <label for="missing-source-url">Fallback source URL</label>
+        <input id="missing-source-url" type="text" inputmode="url" autocomplete="off" maxlength="2048" required autofocus
+               aria-describedby="missing-source-help">
+        <p id="missing-source-help" class="muted">Enter a single track link from YouTube, YouTube Music, SoundCloud, or Bandcamp. The download will wait for review.</p>
+        <div class="playlist-actions"><button type="submit">Queue fallback</button></div>
+        <p id="missing-source-result" class="muted" role="status"></p>
+      </form>
     </dialog>
     <dialog class="scrolling-dialog" id="orphan-dialog" aria-labelledby="orphan-heading">
       <header class="dialog-heading">
@@ -1876,14 +1888,12 @@
     });
 
     const orphanDialog = document.querySelector("#orphan-dialog");
-    const orphanHeading = document.querySelector("#orphan-heading");
     const orphanNotice = document.querySelector("#orphan-notice");
     const orphanGenerated = document.querySelector("#orphan-generated");
     const orphanPolicy = document.querySelector("#orphan-policy");
     const orphanRetentionSummary = document.querySelector("#orphan-retention-summary");
     const orphanTracks = document.querySelector("#orphan-tracks");
-    document.querySelector("#open-orphans").addEventListener("click", () => openTrashView(false));
-    document.querySelector("#open-upgrade-archives").addEventListener("click", () => openTrashView(true));
+    document.querySelector("#open-orphans").addEventListener("click", openTrashView);
     const missingDialog = document.querySelector("#missing-dialog");
     const missingPlaylist = document.querySelector("#missing-playlist");
     const missingNotice = document.querySelector("#missing-notice");
@@ -1945,53 +1955,16 @@
     let trackOffset;
     let trackPageSize;
     const trackResultsScroll = document.querySelector("#track-results-scroll");
-    const incorrectRetentionNote = document.querySelector("#incorrect-retention-note");
-    const incorrectArchives = document.querySelector("#incorrect-archives");
-    const incorrectArchiveList = document.querySelector("#incorrect-archive-list");
-    let incorrectArchiveRequest;
-    let incorrectArchiveReport;
-
-    function updateIncorrectArchives() {
-      const search = trackQuery?.toLocaleLowerCase() ?? "";
-      const archived = (incorrectArchiveReport?.tracks ?? []).filter(track =>
-        track.archive_reason === "superseded_by_replacement" && track.delete_at &&
-        [track.title, ...track.artists].join(" ").toLocaleLowerCase().includes(search));
-      archived.sort((left, right) => new Date(left.delete_at) - new Date(right.delete_at));
-      incorrectArchives.hidden = !archived.length;
-      incorrectArchiveList.replaceChildren();
-      if (archived.length) {
-        incorrectArchiveList.append(trashList(archived, incorrectArchiveReport.maintenance_enabled));
-      }
-      trackResultsScroll.hidden = trackResults.hidden && incorrectArchives.hidden;
-    }
-
-    async function loadIncorrectRetention(playlist) {
-      incorrectArchiveRequest?.abort();
-      incorrectArchiveRequest = new AbortController();
-      const { signal } = incorrectArchiveRequest;
-      try {
-        const response = await fetch("/api/orphans", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-        if (!response.ok || signal.aborted || !tracksDialog.open) return;
-        const report = await response.json();
-        if (signal.aborted || !tracksDialog.open) return;
-        const days = report.retention?.incorrect_copy_days;
-        if (Number.isSafeInteger(days)) {
-          incorrectRetentionNote.textContent =
-            "The " + gracePeriodLabel(days) + " retention period starts after an approved replacement is applied.";
-          incorrectRetentionNote.hidden = false;
-        }
-        if (!playlist) {
-          incorrectArchiveReport = report;
-          updateIncorrectArchives();
-        }
-      } catch {
-        // The saved track results remain available if the trash report cannot be read.
-      }
-    }
+    const trackIssueFilter = document.querySelector("#track-issue-filter");
+    const trackIssueStatus = document.querySelector("#track-issue-status");
 
     document.querySelector("#open-track-search").addEventListener("click", event => openTracks(null, event.currentTarget));
-    document.querySelector("#open-incorrect-tracks").addEventListener("click",
-      event => openTracks(null, event.currentTarget, "incorrect"));
+    document.querySelector("#open-track-issues").addEventListener("click",
+      event => openTracks(null, event.currentTarget, "missing", true));
+    trackIssueStatus.addEventListener("change", () => {
+      trackFilter = trackIssueStatus.value;
+      loadTracks(0);
+    });
     browsePlaylistTracks.addEventListener("click", event => openTracks(settingsPlaylist, event.currentTarget));
     tracksForm.addEventListener("submit", event => {
       event.preventDefault();
@@ -2003,30 +1976,24 @@
     tracksDialog.addEventListener("close", () => {
       if (tracksDialog.open) return;
       trackRequest?.abort();
-      incorrectArchiveRequest?.abort();
       const trigger = tracksTrigger?.isConnected ? tracksTrigger :
         findPlaylistControl(tracksPlaylist?.playlist_id, "incorrect");
       trigger?.focus({ preventScroll: true });
     });
 
-    function openTracks(playlist, trigger, filter = "") {
+    function openTracks(playlist, trigger, filter = "", showIssues = false) {
       tracksPlaylist = playlist;
       tracksTrigger = trigger;
       trackQuery = "";
       trackFilter = filter;
       tracksForm.elements.query.value = "";
-      document.querySelector("#tracks-heading").textContent = filter === "incorrect" ? "Reported incorrect tracks" :
+      trackIssueFilter.hidden = !showIssues;
+      trackIssueStatus.value = filter || "missing";
+      document.querySelector("#tracks-heading").textContent = showIssues ? "Missing and incorrect tracks" : filter === "incorrect" ? "Reported incorrect tracks" :
         playlist ? "Playlist tracks" : "Search tracks";
       document.querySelector("#tracks-scope").textContent = playlist ? playlist.display_name ?? playlist.name : "";
-      incorrectArchiveRequest?.abort();
-      incorrectArchiveReport = null;
-      incorrectRetentionNote.hidden = true;
-      incorrectArchives.open = false;
-      incorrectArchives.hidden = true;
-      incorrectArchiveList.replaceChildren();
       tracksDialog.showModal();
       loadTracks(0);
-      if (filter === "incorrect") loadIncorrectRetention(playlist);
     }
 
     async function loadTracks(offset, focusResults = false) {
@@ -2040,8 +2007,7 @@
       trackResults.hidden = true;
       trackResults.replaceChildren();
       document.querySelector("#track-copy-status").textContent = "";
-      if (incorrectArchiveReport) updateIncorrectArchives();
-      else trackResultsScroll.hidden = true;
+      trackResultsScroll.hidden = true;
       tracksSummary.hidden = false;
       tracksSummary.textContent = "Loading saved tracks…";
       try {
@@ -2064,6 +2030,7 @@
           tracksSummary.textContent = !report.available ? "No saved tracks yet." :
             trackQuery ? "No tracks match this search." :
             trackFilter === "incorrect" ? "No tracks reported incorrect." :
+            trackFilter === "missing" ? "No missing tracks in the saved playlists." :
             tracksPlaylist ? "No tracks in this saved playlist." : "No saved playlists contain tracks.";
           return;
         }
@@ -2122,6 +2089,9 @@
             report.setAttribute("aria-label", `${action}: ${track.title}`);
             report.addEventListener("click", () => openReplacement(track));
             actions.append(report);
+          }
+          if (actionsEnabled && csrfInput && track.fallback_source) {
+            addMissingSourceControl(track, actions, track.fallback_playlist_id);
           }
           item.append(details, actions);
           trackResults.append(item);
@@ -2897,7 +2867,13 @@
           } else if (!track.can_approve) {
             status = "Approval requires a synced playlist using this track.";
           }
-          row.append(title, meta, element("p", status, "muted"), actions);
+          row.append(title, meta, element("p", status, "muted"));
+          if (track.duration_warning) {
+            const { expected_seconds, received_seconds } = track.duration_warning;
+            row.append(element("p", `Duration mismatch · expected ${expected_seconds} s, received ${received_seconds} s`,
+              "replacement-duration-warning"));
+          }
+          row.append(actions);
           fallbackReviewsList.append(row);
         }
       } catch {
@@ -2961,6 +2937,15 @@
           const kind = downloadKinds.get(attempt.kind) ?? "Download";
           const details = element("details", undefined, "download-history-details");
           details.append(element("summary", kind + " · " + status), downloadProviderResults(attempt.providers));
+          if (attempt.status === "failed" && attempt.providers.some(provider => provider.outcome === "downloaded")) {
+            const warning = attempt.duration_warning;
+            const reason = {
+              isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
+              duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
+              not_flac: "The provider did not return a FLAC file.",
+            }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not stage the file.";
+            details.append(element("p", reason, "replacement-duration-warning"));
+          }
           row.append(header, details);
           downloadHistoryList.append(row);
         }
@@ -3268,19 +3253,22 @@
       orphanRetentionSummary.hidden = !parts.length;
     }
 
-    function renderTrashView(tracks, showArchives, maintenanceEnabled) {
+    function renderTrashView(tracks, maintenanceEnabled) {
       renderRetentionSummary(tracks, maintenanceEnabled);
       orphanTracks.hidden = tracks.length === 0;
-      if (showArchives) {
-        tracks.sort((a, b) => new Date(b.archived_at) - new Date(a.archived_at));
-        orphanTracks.replaceChildren(trashList(tracks, maintenanceEnabled));
-        return;
-      }
-
       const categories = [
-        ["Orphaned tracks", tracks.filter(track => track.status !== "in_trash"), false],
-        ["Files in trash", tracks.filter(track => track.status === "in_trash"), true],
+        ["Orphaned tracks", tracks.filter(track => track.status !== "in_trash" && !archiveStatuses.has(track.archive_reason)), false],
+        ["Orphans in trash", tracks.filter(track => track.status === "in_trash" && !archiveStatuses.has(track.archive_reason)), true],
       ];
+      for (const [reason, title] of [
+        ["superseded_by_replacement", "Archived incorrect copies"],
+        ["superseded_by_upgrade", "Superseded lossy copies"],
+        ["replacement_backup", "Replacement recovery backups"],
+      ]) {
+        const copies = tracks.filter(track => track.archive_reason === reason)
+          .sort((a, b) => new Date(b.archived_at) - new Date(a.archived_at));
+        categories.push([title, copies, true]);
+      }
       const sections = [];
       for (const [title, rows, showSize] of categories) {
         if (!rows.length) continue;
@@ -3293,7 +3281,7 @@
       orphanTracks.replaceChildren(...sections);
     }
 
-    function openTrashView(showArchives) {
+    function openTrashView() {
       orphanRequest?.abort();
       window.clearTimeout(orphanTimer);
       orphanRequest = new AbortController();
@@ -3302,15 +3290,14 @@
       orphanGenerated.textContent = "";
       orphanRetentionSummary.replaceChildren();
       orphanRetentionSummary.hidden = true;
-      orphanHeading.textContent = showArchives ? "Superseded copies" : "Orphans and trash";
-      orphanPolicy.textContent = showArchives ? "Archived audio is kept for recovery." : "Files in trash are recoverable.";
-      orphanNotice.textContent = showArchives ? "Loading superseded copies…" : "Loading orphans and trash…";
+      orphanPolicy.textContent = "Files in trash are recoverable.";
+      orphanNotice.textContent = "Loading orphans and trash…";
       orphanNotice.hidden = false;
       orphanDialog.showModal();
-      refreshTrashView(orphanRequest.signal, showArchives);
+      refreshTrashView(orphanRequest.signal);
     }
 
-    async function refreshTrashView(signal, showArchives, lastReportTime) {
+    async function refreshTrashView(signal, lastReportTime) {
       if (signal.aborted || !orphanDialog.open) return;
 
       try {
@@ -3324,27 +3311,17 @@
         if (!response.ok) throw new Error("Orphan report request failed");
         const report = await response.json();
         if (signal.aborted || !orphanDialog.open) return;
-        const tracks = report.tracks.filter(track => archiveStatuses.has(track.archive_reason) === showArchives);
-        const emptyMessage = showArchives ? "No superseded copies in the saved report." :
-          "No orphaned tracks or other files in trash.";
-        orphanNotice.textContent = report.generated_at ? emptyMessage : "No trash report has been published.";
+        const tracks = report.tracks;
+        orphanNotice.textContent = report.generated_at ? "No orphaned tracks or files in trash." : "No trash report has been published.";
         orphanNotice.hidden = tracks.length > 0;
         if (report.generated_at === lastReportTime) return;
 
-        if (showArchives && tracks.length) {
-          orphanPolicy.textContent = trashAudioSummary(tracks) + " · Kept for recovery";
-        } else if (showArchives) {
-          orphanPolicy.textContent = "Archived audio is kept for recovery.";
-        } else {
-          const grace = Number.isSafeInteger(report.grace_days)
-            ? "Grace period · " + gracePeriodLabel(report.grace_days) + ". "
-            : "";
-          orphanPolicy.textContent = grace + "Files in trash are recoverable.";
-        }
+        const grace = Number.isSafeInteger(report.grace_days) ? "Grace period · " + gracePeriodLabel(report.grace_days) + ". " : "";
+        orphanPolicy.textContent = grace + "Files in trash are recoverable.";
         orphanGenerated.textContent = report.generated_at
           ? `Report from ${shortTime.format(new Date(report.generated_at))}`
           : "";
-        renderTrashView(tracks, showArchives, report.maintenance_enabled);
+        renderTrashView(tracks, report.maintenance_enabled);
         lastReportTime = report.generated_at;
       } catch {
         if (signal.aborted || !orphanDialog.open) return;
@@ -3354,7 +3331,7 @@
         orphanNotice.hidden = false;
       } finally {
         if (!signal.aborted && orphanDialog.open) {
-          orphanTimer = window.setTimeout(() => refreshTrashView(signal, showArchives, lastReportTime), 10000);
+          orphanTimer = window.setTimeout(() => refreshTrashView(signal, lastReportTime), 10000);
         }
       }
     }
@@ -3620,6 +3597,11 @@
         showMissingNotice(tracks.length ? "" : "No missing tracks in the last saved result.");
         replaceMissingTracks(tracks, libraryOnly || disabled);
         missingListLoaded = true;
+        if (tracks.some(track => track.fallback_source?.status === "queued")) {
+          missingRefreshTimer = window.setTimeout(() => {
+            if (!signal.aborted && missingDialog.open) loadMissingTracks(playlistId);
+          }, 5000);
+        }
       } catch {
         if (signal.aborted || !missingDialog.open) return;
         showMissingNotice(missingListLoaded ? "Showing the last loaded result. Refresh will retry automatically." :
@@ -3628,6 +3610,114 @@
           if (!signal.aborted && missingDialog.open) loadMissingTracks(playlistId);
         }, 8000);
       }
+    }
+
+    const missingSourceDialog = document.querySelector("#missing-source-dialog");
+    const missingSourceForm = document.querySelector("#missing-source-form");
+    const missingSourceUrl = document.querySelector("#missing-source-url");
+    const missingSourceResult = document.querySelector("#missing-source-result");
+    const missingSourceSubmit = missingSourceForm.querySelector("button[type=submit]");
+    let missingSourceSelection;
+    let missingSourceTimer;
+
+    function displayMissingSourceStatus(status) {
+      missingSourceUrl.disabled = missingSourceSubmit.disabled = status === "queued" || status === "staged" || status === "resolved";
+      missingSourceResult.textContent = {
+        queued: "Fallback download queued.",
+        staged: "Fallback ready for review in Activity.",
+        resolved: "This track is no longer missing from the playlist.",
+        failed: "Manual URL yt-dlp download failed.",
+      }[status] ?? "";
+    }
+
+    function openMissingSource(track, playlistId) {
+      window.clearTimeout(missingSourceTimer);
+      const selection = { playlist: playlistId, track: track.track_id };
+      missingSourceSelection = selection;
+      document.querySelector("#missing-source-title").textContent = track.title;
+      missingSourceUrl.value = track.fallback_source.url ?? "";
+      displayMissingSourceStatus(track.fallback_source.status);
+      missingSourceDialog.showModal();
+      if (track.fallback_source.status === "queued") refreshMissingSource(selection);
+    }
+
+    function refreshMissingSourceParent(selection) {
+      if (missingDialog.open && missingPlaylistId === selection.playlist) loadMissingTracks(selection.playlist);
+      if (tracksDialog.open && trackFilter === "missing") loadTracks(trackOffset);
+    }
+
+    function refreshMissingSource(selection) {
+      missingSourceTimer = window.setTimeout(async () => {
+        if (!missingSourceDialog.open || missingSourceSelection !== selection) return;
+        try {
+          const endpoint = `/api/playlists/${encodeURIComponent(selection.playlist)}/missing`;
+          const response = await fetch(endpoint, { signal: AbortSignal.timeout(6000) });
+          if (response.status === 401) return signInAgain();
+          if (!response.ok) throw new Error();
+          const { tracks } = await response.json();
+          if (!missingSourceDialog.open || missingSourceSelection !== selection) return;
+          const track = tracks.find(row => row.track_id === selection.track);
+          const status = track ? track.fallback_source?.status : "resolved";
+          displayMissingSourceStatus(status);
+          if (status !== "queued") {
+            refreshMissingSourceParent(selection);
+            return;
+          }
+        } catch {
+          if (!missingSourceDialog.open || missingSourceSelection !== selection) return;
+          missingSourceResult.textContent = "Could not check the fallback status. Retrying…";
+        }
+        refreshMissingSource(selection);
+      }, 5000);
+    }
+
+    missingSourceDialog.addEventListener("close", () => {
+      if (!missingSourceDialog.open) window.clearTimeout(missingSourceTimer);
+    });
+
+    missingSourceForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const selection = missingSourceSelection;
+      missingSourceSubmit.disabled = true;
+      missingSourceResult.textContent = "Queuing fallback…";
+      try {
+        const endpoint = `/api/playlists/${encodeURIComponent(selection.playlist)}/missing/${encodeURIComponent(selection.track)}/fallback`;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: JSON.stringify({source_url: missingSourceUrl.value}),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) return signInAgain();
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        if (missingSourceDialog.open && missingSourceSelection === selection) {
+          missingSourceUrl.value = result.source_url;
+          displayMissingSourceStatus("queued");
+          refreshMissingSource(selection);
+        }
+        refreshMissingSourceParent(selection);
+      } catch (error) {
+        if (missingSourceDialog.open && missingSourceSelection === selection) {
+          missingSourceSubmit.disabled = false;
+          missingSourceResult.textContent = error.name === "Error" ? error.message : "Could not queue the fallback. Try again.";
+        }
+      }
+    });
+
+    function addMissingSourceControl(track, row, playlistId) {
+      const status = track.fallback_source.status;
+      if (status === "staged") {
+        row.append(element("p", "Fallback ready for review in Activity", "muted"));
+        return;
+      }
+      const labels = { queued: "Fallback download queued", failed: "Edit or retry fallback URL" };
+      const source = element("button", labels[status] ?? "Add fallback URL", "view-tracks");
+      source.type = "button";
+      source.setAttribute("aria-label", `${source.textContent} for ${track.title}`);
+      source.addEventListener("click", () => openMissingSource(track, playlistId));
+      row.append(source);
+      if (status === "failed") row.append(element("p", "Manual URL yt-dlp download failed.", "muted"));
     }
 
     function replaceMissingTracks(tracks, paused) {
@@ -3661,6 +3751,7 @@
           item.append(details);
           if (focused === key) focusTarget = summary;
         }
+        if (!paused && track.fallback_source && csrfInput) addMissingSourceControl(track, item, missingPlaylistId);
         items.push(item);
       }
       missingTracks.replaceChildren(...items);

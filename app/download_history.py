@@ -39,25 +39,6 @@ def trim_download_history(limit: int) -> None:
         state_store._write_json(path, {"attempts": log["attempts"][:limit]})
 
 
-def clear_completed_history(kind: str, track_ids: set[str]) -> None:
-    if not track_ids:
-        return
-    path = state_store.STATE_DIR / ".download-history.json"
-    try:
-        log = state_store._read_json(path)
-        if log is None:
-            return
-        attempts = log["attempts"]
-        retained = [
-            entry for entry in attempts
-            if entry.get("kind") != kind or entry.get("track_id") not in track_ids
-        ]
-        if len(retained) != len(attempts):
-            state_store._write_json(path, {"attempts": retained})
-    except (OSError, KeyError, TypeError, ValueError):
-        LOG.warning("Could not clear completed %s download history.", kind, exc_info=True)
-
-
 @contextmanager
 def download_attempt(kind: str, track: dict, *, config_file=CONFIG_FILE):
     attempt = {"started_at": datetime.now(timezone.utc).isoformat(), "status": "failed", "providers": []}

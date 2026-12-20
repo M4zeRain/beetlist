@@ -19,10 +19,10 @@ from mutagen.oggopus import OggOpus
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
 from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
-from download_history import clear_completed_history, download_attempt, record_audio_successes, success_entry, success_playlists
+from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
-from spotiflac_download import download_track
+from spotiflac_download import DurationMismatch, download_track
 import state_store
 from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 from tag_writer import write_track_metadata
@@ -79,19 +79,25 @@ def is_lossy_copy(path: Path, track_id: str, lossy_paths: set[Path]) -> bool:
     return path in lossy_paths or tagged_fallback(path, track_id)
 
 
+class UpgradeCandidateError(RuntimeError):
+    def __init__(self, reason: str, message: str):
+        self.reason = reason
+        super().__init__(message)
+
+
 def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
 ) -> Path:
     [audio] = download_track(track["spotify_track_id"], duration_ms=duration, provider_outcomes=provider_outcomes)
     try:
         if audio.suffix.casefold() != ".flac":
-            raise RuntimeError("The lossless downloader did not return FLAC audio.")
+            raise UpgradeCandidateError("not_flac", "The lossless downloader did not return FLAC audio.")
 
         before = FLAC(audio)
         expected_isrc = (track.get("isrc") or "").upper()
         reported_isrc = {value.upper() for value in before.get("isrc", []) if value}
         if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
-            raise RuntimeError("The lossless candidate has a different ISRC.")
+            raise UpgradeCandidateError("isrc_mismatch", "The lossless candidate has a different ISRC.")
 
         return publish_candidate(audio, folder, track)
     finally:
@@ -165,7 +171,6 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
                                       playlist_ids=playlists or None)
                 record_audio_successes([entry], config_file)
             (folder / "candidate.flac").unlink(missing_ok=True)
-            clear_completed_history("upgrade", {folder.name})
             _write_json(record_path, {key: value for key, value in record.items() if key not in extra})
 
 
@@ -306,6 +311,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
                                           retry_at if status == "retry_wait" else None)
+                rows[key]["copy_id"] = library_copy_id(Path(path))
                 if status == "retry_wait" and retry.get("provider_failures"):
                     rows[key]["provider_outage"] = True
         _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
@@ -373,7 +379,20 @@ def stage_due_upgrade(
             try:
                 with download_attempt("upgrade", track, config_file=config_file) as history:
                     outcomes = history["providers"]
-                    candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes)
+                    try:
+                        candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes)
+                    except UpgradeCandidateError as error:
+                        history["failure_reason"] = error.reason
+                        raise
+                    except DurationMismatch as error:
+                        history["failure_reason"] = "duration_mismatch"
+                        history["duration_warning"] = {"expected_seconds": round(error.expected, 1),
+                                                       "received_seconds": round(error.received, 1)}
+                        raise
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError):
+                        if any(row.get("outcome") == "downloaded" for row in outcomes):
+                            history["failure_reason"] = "could_not_stage"
+                        raise
                     history["status"] = "staged"
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}

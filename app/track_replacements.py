@@ -13,7 +13,7 @@ from uuid import uuid4
 from mutagen import MutagenError
 
 from download_history import (
-    audio_settings_for_history, clear_completed_history, download_attempt, record_audio_successes, success_entry, success_playlists,
+    audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
 from failure_backoff import now_utc
 from fallback_settings import load_fallback_settings
@@ -293,8 +293,6 @@ def clean_applied_replacement(request: Path, job: dict) -> None:
     completed = {key: job[key] for key in ("track_id", "status", "approval_id", "applied_at", "replacement_path")
                  if key in job}
     _write_json(request, completed)
-    if track_id not in reported_library_copies():
-        clear_completed_history("replacement", {track_id})
 
 
 def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:

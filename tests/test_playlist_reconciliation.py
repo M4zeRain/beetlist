@@ -591,7 +591,8 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertIsNone(self.state.load_run_status("playlist-id")["download"])
         self.assertEqual(len(queued), 1)
         history = importlib.import_module("download_history")
-        self.assertEqual(history.download_history_response()[1]["attempts"], [])
+        [attempt] = history.download_history_response()[1]["attempts"]
+        self.assertEqual(attempt["status"], "downloaded")
         [completed] = history.successful_audio_response()[1]["entries"]
         self.assertEqual(completed["kind"], "missing")
         self.assertEqual(completed["providers"], ["ytptube"])
@@ -692,7 +693,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
             self.import_downloads.assert_not_called()
             self.assertIsNotNone(reviews.review_candidate(track_id))
             self.sync.sync_playlist("playlist-id", "playlist.m3u8", bypass_retry=True, cached_only=True, config_file=config)
-            self.download.assert_called_once()
+            self.assertEqual(self.download.call_count, 2)
             self.assertTrue(reviews.queue_decision(config, track_id, "approve"))
             [approval] = reviews.pending_approvals(config)["playlist-id"]
             self.assertEqual(approval, track_id)
@@ -717,7 +718,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
             self.assertIsNone(self.state.load_active_audio())
             self.assertIsNone(reviews.review_candidate(track_id))
         self.import_downloads.assert_called_once()
-        self.download.assert_called_once()
+        self.assertEqual(self.download.call_count, 2)
         self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
         history = importlib.import_module("download_history")
         completed, = history.successful_audio_response()[1]["entries"]
@@ -725,6 +726,39 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertTrue(completed["reviewed"])
         queue = importlib.import_module("audio_queue")
         self.assertEqual(queue.audio_queue_response(config)[1]["applied"], [completed])
+
+    def test_manual_missing_source_can_retry_and_stages_with_duration_warning(self):
+        reviews = importlib.import_module("fallback_reviews")
+        track_id = "a" * 22
+        source = "https://artist.bandcamp.com/track/title"
+        root = self.playlist_dir.parent
+        audio = root / "incoming.opus"
+        audio.write_bytes(SILENCE_OPUS)
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+        requests = root / "requests"
+        requests.mkdir()
+        self.state.save_playlist_state("playlist-id", {"missing": [
+            {"spotify_track_id": track_id, "title": "Title", "duration_ms": 171400},
+        ]})
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
+            patch.object(reviews, "download_from_source", side_effect=[RuntimeError("Extractor failed"), audio]) as download,
+        ):
+            self.assertTrue(reviews.queue_missing_source(config, "playlist-id", track_id, " " + source + " "))
+            self.assertFalse(reviews.queue_missing_source(config, "playlist-id", track_id, source + "-other"))
+            with self.assertLogs(reviews.LOG, "ERROR"):
+                reviews.stage_requested_source(config)
+            self.assertEqual(reviews.requested_source(track_id), {"source": source, "status": "failed"})
+            self.assertTrue(reviews.queue_missing_source(config, "playlist-id", track_id, source))
+            reviews.stage_requested_source(config)
+            [review] = reviews.list_reviews(config)
+            self.assertEqual(review["duration_warning"]["expected_seconds"], 171.4)
+            self.assertEqual(download.call_args.args[1], source)
+            self.assertTrue(download.call_args.kwargs["allow_duration_mismatch"])
+            self.assertEqual(reviews.requested_source(track_id), {})
+        self.import_downloads.assert_not_called()
 
     def test_bad_approved_fallback_does_not_block_another_approval(self):
         reviews = importlib.import_module("fallback_reviews")

@@ -8,9 +8,9 @@ from pathlib import Path
 import state_store
 from download_history import successful_audio_response
 from failure_backoff import now_utc
-from fallback_reviews import TRACK_ID, decision_for, missing_playlists, review_candidate, review_record
+from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requested_source, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
-from snapshot_requests import audio_request_file, request_pending
+from snapshot_requests import audio_request_file, queued_upgrade_retries, request_pending
 from track_replacements import library_copy_id, replacement_queue
 from upgrade_review import upgrade_approval_path
 
@@ -52,6 +52,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         tracks = []
         copies = defaultdict(list)
         missing_memberships = None
+        pending_upgrades = {(track_id, copy_id) for track_id, copy_id, _ in queued_upgrade_retries()}
+        playlist_upgrades = set()
         for playlist in load_playlists(config):
             identifier = configured_playlist_id(playlist)
             if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
@@ -62,6 +64,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             synced = enabled and not playlist_library_only(playlist)
             marker = audio_request_file("download", identifier)
             queued = synced and request_pending(marker)
+            if enabled and request_pending(audio_request_file("upgrade", identifier)):
+                playlist_upgrades.add(identifier)
             seen = set()
             for track in saved.get("missing", []):
                 track_id = track.get("spotify_track_id")
@@ -90,7 +94,9 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "disabled"
                 elif not synced:
                     status = "requires_sync"
-                elif queued or track_id in saved.get("new_missing_downloads", []):
+                elif queued or track_id in saved.get("new_missing_downloads", []) or (
+                    TRACK_ID.fullmatch(track_id) and requested_source(track_id).get("status") == "queued"
+                ):
                     status = "queued"
                 else:
                     status = "retry_wait" if retry else "next_pass"
@@ -137,9 +143,21 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
+        missing_copy_ids = defaultdict(set)
+        for track_id, copy_id in copies:
+            missing_copy_ids[track_id].add(copy_id)
         for row in report.get("tracks", []):
             retry = pending_retry(row.get("retry_at"), now)
             status = row["status"]
+            track_id = row.get("track_id")
+            copy_ids = missing_copy_ids[track_id]
+            copy_id = row.get("copy_id") or (next(iter(copy_ids)) if len(copy_ids) == 1 else None)
+            key = track_id, copy_id
+            if status in {"next_pass", "retry_wait", "manual_only"} and (
+                key in pending_upgrades or any(ref["id"] in playlist_upgrades for ref in row["playlist_refs"])
+            ):
+                status, retry = "queued", None
+            pending_upgrades.discard(key)
             approval_state = {}
             if status == "retry_wait" and not retry:
                 status = "next_pass"
@@ -153,6 +171,11 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                         if approval.get("apply_retry_at"):
                             approval_state.update(apply_failure(approval.get("apply_error")))
             tracks.append({**row, "status": status, "retry_at": retry, **approval_state})
+        for key in sorted(pending_upgrades):
+            matches = copies.get(key)
+            if matches:
+                playlists = {identifier: name for _, identifier, name, _ in matches}
+                tracks.append(describe_work(matches[0][0], "upgrade", playlists, "queued"))
         active = state_store.load_active_audio()
         code, history = successful_audio_response(config)
         applied = None if code != 200 else [entry for entry in history["entries"]

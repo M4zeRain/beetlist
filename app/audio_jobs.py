@@ -8,7 +8,7 @@ from pathlib import Path
 
 from audio_quality import publish_audio_quality
 from failure_backoff import should_retry
-from fallback_reviews import pending_approvals
+from fallback_reviews import pending_approvals, stage_requested_source
 from lossless_upgrades import apply_queued_upgrade, clean_applied_upgrades, publish_upgrade_queue, stage_due_upgrade
 from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
@@ -129,6 +129,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     try:
         with reconciliation_lock():
             approvals = pending_approvals(config)
+            stage_requested_source(config)
     except ReconciliationBusy:
         LOG.info("Fallback approvals deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):

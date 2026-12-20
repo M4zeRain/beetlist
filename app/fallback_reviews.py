@@ -1,26 +1,35 @@
 """Keep automatically discovered Opus files outside the library until reviewed."""
 
 import fcntl
+import logging
 import re
 import shutil
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from stat import S_IMODE
+from urllib.parse import urlsplit
 
-from download_history import clear_completed_history
+from mutagen import MutagenError
+from mutagen.oggopus import OggOpus
+from requests import RequestException
+
+from download_history import download_attempt
 from download_staging import new_staging_directory
 from failure_backoff import now_utc
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from replacement_apply import audio_digest, copy_audio
 from runtime_paths import DOWNLOAD_DIR
 from snapshot_requests import snapshot_request_file
-from urllib.parse import urlsplit
+from spotiflac_download import duration_matches
 
 import state_store
-from ytptube_fallback import canonical_fallback_url, youtube_id
+from ytptube_fallback import (
+    canonical_fallback_url, download_from_source, fallback_provider, record_fallback_outcome, youtube_id,
+)
 
 
+LOG = logging.getLogger(__name__)
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 
 
@@ -56,7 +65,7 @@ def rejected_sources(track_id: str) -> set[str]:
     return set(review_record(track_id).get("rejected", [])) if TRACK_ID.fullmatch(track_id) else set()
 
 
-def stage_review(track: dict, audio: Path, source: str) -> None:
+def stage_review(track: dict, audio: Path, source: str, *, duration_warning: dict | None = None) -> None:
     track_id = track["spotify_track_id"]
     folder = review_folder(track_id)
     folder.mkdir(parents=True, exist_ok=True)
@@ -68,7 +77,7 @@ def stage_review(track: dict, audio: Path, source: str) -> None:
     source = canonical_fallback_url(source)
     state_store._write_json(folder / "record.json", {
         **record, "title": track.get("title"), "artists": track.get("artists") or [], "source": source,
-        "sha256": digest, "staged_at": now_utc().isoformat(),
+        "sha256": digest, "staged_at": now_utc().isoformat(), "duration_warning": duration_warning,
     })
     copy_audio(audio, candidate, mode=S_IMODE(audio.stat().st_mode))
     audio.unlink()
@@ -87,6 +96,97 @@ def missing_playlists(config_file: Path) -> dict[str, list[dict]]:
                 "can_import": playlist.get("enabled", True) and not playlist_library_only(playlist),
             })
     return membership
+
+
+def source_request(track_id: str) -> Path | None:
+    marker = snapshot_request_file()
+    if marker is not None and TRACK_ID.fullmatch(track_id):
+        return marker.parent / f"missing-source-{track_id}.json"
+    return None
+
+
+def requested_source(track_id: str) -> dict:
+    request = source_request(track_id)
+    if request is None or request.is_symlink():
+        return {}
+    record = state_store._read_json(request)
+    return record if isinstance(record, dict) else {}
+
+
+def queue_missing_source(config_file: Path, playlist_id: str, track_id: str, source: str) -> bool:
+    request = source_request(track_id)
+    if request is None:
+        raise OSError("Manual fallback requests are unavailable.")
+    source = canonical_fallback_url(source)
+    with (request.parent / ".fallback-sources.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        membership = missing_playlists(config_file).get(track_id, [])
+        if (not any(row["id"] == playlist_id and row["can_import"] for row in membership)
+                or request.is_symlink() or review_candidate(track_id) is not None):
+            return False
+        existing = requested_source(track_id)
+        if existing.get("status") == "queued":
+            return existing.get("source") == source
+        state_store._write_json(request, {"source": source, "status": "queued"})
+    return True
+
+
+def stage_requested_source(config_file: Path) -> None:
+    """Handle one saved manual source under the reconciliation lock."""
+    marker = snapshot_request_file()
+    if marker is None:
+        return
+    memberships = None
+    for request in sorted(marker.parent.glob("missing-source-*.json")):
+        track_id = request.stem.removeprefix("missing-source-")
+        if not TRACK_ID.fullmatch(track_id):
+            continue
+        record = {}
+        try:
+            record = requested_source(track_id)
+            if not record:
+                continue
+            if memberships is None:
+                memberships = missing_playlists(config_file)
+            rows = memberships.get(track_id, [])
+            if not rows or review_candidate(track_id) is not None:
+                request.unlink(missing_ok=True)
+                continue
+            if record.get("status") != "queued":
+                continue
+            playlist = next((row for row in rows if row["can_import"]), None)
+            if playlist is None:
+                continue
+            saved = state_store.load_playlist_state(playlist["id"]) or {}
+            track = next((row for row in saved.get("missing", []) if row.get("spotify_track_id") == track_id), None)
+            if track is None:
+                continue
+            source = canonical_fallback_url(record["source"])
+            with download_attempt("missing", track, config_file=config_file) as attempt:
+                audio = record_fallback_outcome(
+                    attempt["providers"], lambda _: download_from_source(track, source, allow_duration_mismatch=True),
+                    provider=fallback_provider(source),
+                )
+                try:
+                    expected = (track.get("duration_ms") or 0) / 1000
+                    actual = OggOpus(audio).info.length
+                    warning = None
+                    if expected and not duration_matches(expected, actual):
+                        warning = {"expected_seconds": round(expected, 1), "received_seconds": round(actual, 1)}
+                    stage_review(track, audio, source, duration_warning=warning)
+                finally:
+                    audio.unlink(missing_ok=True)
+                attempt["status"] = "staged"
+            request.unlink(missing_ok=True)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, MutagenError, RequestException):
+            # Keep the canonical URL for editing or an explicit retry. The private
+            # log and structured attempt history hold diagnostics.
+            LOG.exception("Could not stage a manual fallback for %s", track_id)
+            if record.get("status") != "queued":
+                continue
+            if not request.is_symlink():
+                state_store._write_json(request, {**record, "status": "failed"})
+        return
 
 
 def review_request(track_id: str) -> Path | None:
@@ -133,6 +233,7 @@ def list_reviews(config_file: Path) -> list[dict]:
         rows.append({
             **{key: record[key] for key in ("title", "artists", "source", "staged_at")},
             "track_id": track_id, "playlists": [row["name"] for row in playlists], "decision": decision,
+            **({"duration_warning": record["duration_warning"]} if record.get("duration_warning") else {}),
             "retry_at": queued.get("retry_at") if decision == "approve" else None,
             "can_approve": review_request(track_id) is not None and any(row["can_import"] for row in playlists),
         })
@@ -188,7 +289,6 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     if not reject and folder.is_dir():
         (folder / "record.json").unlink(missing_ok=True)
         folder.rmdir()
-        clear_completed_history("missing", {track_id})
 
 
 def pending_approvals(config_file: Path) -> dict[str, set[str]]:

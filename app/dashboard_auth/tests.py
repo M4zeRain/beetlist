@@ -669,6 +669,42 @@ class DashboardAuthTests(TestCase):
             config.write_text(config.read_text().replace("library_only: true", "enabled: false"))
             self.assertEqual(self.client.post(url, secure=True, **headers).status_code, 409)
 
+    def test_missing_source_requires_authenticated_playlist_and_retains_canonical_link(self):
+        from state_store import save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Library, playlist_id: library, m3u_name: library.m3u8}]")
+        track_id = "a" * 22
+        url = f"/api/playlists/library/missing/{track_id}/fallback"
+        with (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", root / "state"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(root)}),
+        ):
+            track = {"spotify_track_id": track_id, "title": "Fixture", "artists": ["Artist"]}
+            save_playlist_state("library", {"tracks": [track], "missing": [track]})
+            token = csrf_token(self.client.get("/login/", secure=True))
+
+            def post(source, csrf):
+                return self.client.post(url, {"source_url": source}, content_type="application/json",
+                                        secure=True, HTTP_X_CSRFTOKEN=csrf)
+
+            source = "https://artist.bandcamp.com/track/title"
+            self.assertEqual(post(source, token).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(post(source, "").status_code, 403)
+            self.assertEqual(post("https://example.test/track/title", token).status_code, 400)
+            self.assertEqual(post(" " + source + "?extra=value ", token).status_code, 202)
+            [row] = self.client.get("/api/playlists/library/missing", secure=True).json()["tracks"]
+            self.assertEqual(row["fallback_source"], {"status": "queued", "url": source})
+            [row] = self.client.get("/api/tracks?status=missing", secure=True).json()["tracks"]
+            self.assertEqual(row["fallback_playlist_id"], "library")
+            self.assertEqual(row["fallback_source"]["url"], source)
+            config.write_text(config.read_text().replace("m3u_name", "enabled: false, m3u_name"))
+            self.assertEqual(post(source, token).status_code, 409)
+
     def test_favicon_is_available_on_the_sign_in_screen(self):
         login = self.client.get("/login/", secure=True)
         self.assertContains(login, 'href="/favicon.svg"')

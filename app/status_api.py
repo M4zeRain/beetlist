@@ -15,7 +15,7 @@ from yaml import YAMLError
 
 from download_history import download_history_response
 from failure_backoff import now_utc, parse_iso
-from fallback_reviews import list_reviews
+from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
 from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
 from playlist_config import (
@@ -270,7 +270,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "id": f"fallback:{track_id}", "track_id": track_id, "kind": "fallback",
                 "title": review["title"], "artists": review["artists"], "playlists": review["playlists"],
                 "download_url": url, "approve_url": url if review["can_approve"] else None,
-                "approval": {"decision": "approve"},
+                "approval": {"decision": "approve"}, "duration_warning": review.get("duration_warning"),
             })
 
         queue = replacement_queue()
@@ -490,6 +490,13 @@ def latest_missing_attempts(config_file: Path, track_ids: set[str]) -> dict[str,
     return latest
 
 
+def missing_fallback_status(track_id: str) -> dict:
+    if review_candidate(track_id) is not None:
+        return {"status": "staged"}
+    source = requested_source(track_id)
+    return {"status": source.get("status"), "url": source.get("source")}
+
+
 def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
     try:
         playlists = load_playlists(config_file)
@@ -513,6 +520,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
         if isinstance(track, dict) and isinstance(track.get("spotify_track_id"), str)
     })
     tracks = []
+    manual_fallback = snapshot_request_file() is not None and not library_only and playlist.get("enabled", True)
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
             continue
@@ -530,6 +538,11 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
             row["track_id"] = track_id
             if track_id in latest:
                 row["download_attempt"] = latest[track_id]
+            if manual_fallback and TRACK_ID.fullmatch(track_id):
+                try:
+                    row["fallback_source"] = missing_fallback_status(track_id)
+                except (OSError, ValueError):
+                    pass
         tracks.append(row)
     result = {"library_only": library_only, "tracks": tracks}
     if not playlist.get("enabled", True):
@@ -619,12 +632,13 @@ def tracks_response(
     status: str = "",
 ) -> tuple[int, dict]:
     if (len(query) > 160 or not re.fullmatch(r"[0-9]{1,9}", offset)
-            or limit not in TRACK_PAGE_SIZES or status not in ("", "incorrect")):
+            or limit not in TRACK_PAGE_SIZES or status not in ("", "incorrect", "missing")):
         return 400, {"error": "Invalid track search"}
     start, page_size = int(offset), int(limit)
     terms = search_text(query).split()
     try:
-        playlists = [(configured_playlist_id(playlist), playlist["name"]) for playlist in load_playlists(config_file)]
+        configured = load_playlists(config_file)
+        playlists = [(configured_playlist_id(playlist), playlist["name"]) for playlist in configured]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
         return 503, {"error": "Playlist status is unavailable"}
     if playlist_id is not None:
@@ -635,6 +649,11 @@ def tracks_response(
     results = []
     by_id = {}
     matching_ids = set()
+    fallback_playlists = {
+        configured_playlist_id(playlist)
+        for playlist in configured
+        if playlist.get("enabled", True) and not playlist_library_only(playlist)
+    } if status == "missing" and snapshot_request_file() is not None else set()
     reports = reported_library_copies()
     try:
         file_report = load_track_file_report()
@@ -652,6 +671,8 @@ def tracks_response(
         title = state.get("name")
         playlist_name = title if isinstance(title, str) and title.strip() else name
         for position, row in enumerate(tracks, 1):
+            if status == "missing" and row["status"] != "missing":
+                continue
             searchable = search_text(" ".join((row["title"], *row["artists"], row["album"])))
             matched = all(term in searchable for term in terms)
             if playlist_id is not None:
@@ -675,6 +696,13 @@ def tracks_response(
                 reported_in = match.setdefault("reported_in", [])
                 if identifier not in reported_in:
                     reported_in.append(identifier)
+            if (status == "missing" and identifier in fallback_playlists and "fallback_source" not in match
+                    and TRACK_ID.fullmatch(row["track_id"] or "")):
+                try:
+                    match["fallback_source"] = missing_fallback_status(row["track_id"])
+                    match["fallback_playlist_id"] = identifier
+                except (OSError, ValueError):
+                    pass
             if not any(entry["id"] == identifier for entry in match["playlists"]):
                 match["playlists"].append({"id": identifier, "name": playlist_name})
 

@@ -9,7 +9,7 @@ from requests import HTTPError
 
 from beets_import import import_downloads
 from beets_query import build_library_index
-from download_history import clear_completed_history, download_attempt, record_audio_successes, success_entry, success_playlists
+from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
 from failure_backoff import should_retry, register_failure, now_utc
 from fallback_settings import load_fallback_settings
 from fallback_reviews import (
@@ -269,7 +269,7 @@ def sync_playlist(
             finish_run_status(status, "completed", resolved=resolved, missing=missing)
 
 
-def clear_resolved_missing_history(resolved: list[dict]) -> None:
+def remove_resolved_fallback_reviews(resolved: list[dict]) -> None:
     resolved_ids = state_store.playlist_track_ids(resolved)
     if not resolved_ids:
         return
@@ -279,12 +279,11 @@ def clear_resolved_missing_history(resolved: list[dict]) -> None:
                 continue
             state = state_store.load_playlist_state(path.stem) or {}
             resolved_ids -= state_store.playlist_track_ids(state.get("missing") or [])
-        clear_completed_history("missing", resolved_ids)
         for track_id in resolved_ids:
             if TRACK_ID.fullmatch(track_id) and review_folder(track_id).is_dir():
                 remove_review(track_id)
     except (OSError, TypeError, ValueError):
-        # A stale or unreadable playlist must not cause another playlist's history to be discarded.
+        # Keep review candidates when the saved membership cannot be checked.
         return
 
 
@@ -424,7 +423,7 @@ def _reconcile_playlist(
                 for track_id in state_store.playlist_track_ids(resolved) & (download_ids or set()):
                     if TRACK_ID.fullmatch(track_id) and decision_for(track_id).get("decision") == "approve":
                         remove_review(track_id)
-            clear_resolved_missing_history(resolved)
+            remove_resolved_fallback_reviews(resolved)
         if library_only:
             print(f"Library-only run complete. Playlist written to: {playlist_path}")
         elif snapshot_only:
@@ -439,6 +438,7 @@ def _reconcile_playlist(
     skipped_due_to_backoff = []
 
     approved_reviews = set()
+    awaiting_review = set()
     seen = set()
     for track in missing:
         track_id = track["spotify_track_id"]
@@ -449,8 +449,7 @@ def _reconcile_playlist(
             if approved_for_import(track_id):
                 approved_reviews.add(track_id)
             else:
-                queued_ids.discard(track_id)
-                continue
+                awaiting_review.add(track_id)
         if track_id in approved_reviews or track_id in queued_ids or bypass_retry or should_retry(track, failures):
             download_candidates.append(track)
         else:
@@ -505,7 +504,7 @@ def _reconcile_playlist(
                     )
                 except (RuntimeError, subprocess.SubprocessError) as lossless_error:
                     primary_failures = list(attempt["providers"])
-                    if not fallback_settings.search_enabled:
+                    if track_id in awaiting_review or not fallback_settings.search_enabled:
                         raise
                     try:
                         fallback = download_discovered_fallback(
@@ -645,7 +644,7 @@ def _reconcile_playlist(
             remove_review(track_id)
         else:
             defer_approval(track_id, "unmatched")
-    clear_resolved_missing_history(resolved)
+    remove_resolved_fallback_reviews(resolved)
 
     return len(resolved), len(missing)
 

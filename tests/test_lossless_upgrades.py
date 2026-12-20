@@ -147,6 +147,21 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
 
+    def test_upgrade_reports_validation_failure_after_provider_download(self):
+        def mismatched(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "downloaded"})
+            raise self.upgrades.DurationMismatch(181, 168.2)
+
+        with patch.object(self.upgrades, "download_track", side_effect=mismatched), self.assertLogs(
+            self.upgrades.LOG, "WARNING",
+        ):
+            self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
+        [attempt] = importlib.import_module("download_history").download_history_response()[1]["attempts"]
+        self.assertEqual(attempt["status"], "failed")
+        self.assertEqual(attempt["providers"], [{"provider": "ext:tidal-web", "outcome": "downloaded"}])
+        self.assertEqual(attempt["duration_warning"], {"expected_seconds": 181, "received_seconds": 168.2})
+        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+
     def test_provider_outage_retries_upgrade_with_backoff_and_honors_reported_wait(self):
         def fail(*_args, provider_outcomes, **_kwargs):
             provider_outcomes.extend([
@@ -375,9 +390,10 @@ class LosslessUpgradeTests(unittest.TestCase):
         }))
         state_store = importlib.import_module("state_store")
         history = importlib.import_module("download_history")
+        failed = {"kind": "replacement", "track_id": TRACK_ID, "status": "failed"}
         other = {"kind": "replacement", "track_id": "2" * 22, "status": "failed"}
         state_store._write_json(state_store.STATE_DIR / ".download-history.json", {
-            "attempts": [{"kind": "replacement", "track_id": TRACK_ID, "status": "staged"}, other],
+            "attempts": [{"kind": "replacement", "track_id": TRACK_ID, "status": "staged"}, failed, other],
         })
         with (
             patch.object(apply, "MEDIA_DIR", self.original.parent),
@@ -422,7 +438,9 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertNotIn("attempts", applied)
         self.assertNotIn("review_file", applied)
         self.assertNotIn("approved_sha256", applied)
-        self.assertEqual(history.download_history_response()[1]["attempts"], [other])
+        self.assertEqual(history.download_history_response()[1]["attempts"], [
+            {"kind": "replacement", "track_id": TRACK_ID, "status": "staged"}, failed, other,
+        ])
         [completed] = history.successful_audio_response()[1]["entries"]
         self.assertEqual(completed["kind"], "replacement")
         self.assertEqual(completed["title"], "Track")
