@@ -77,6 +77,13 @@ print("The built downloader opened its private socket and passed its health chec
 PYTHON
 fi
 
+if [[ "$downloader_target" == downloader ]]; then
+  docker run --rm -i --network none --read-only --tmpfs /tmp:mode=1777,size=128m \
+    -e HOME=/tmp -e MORNYE_DATA_DIR=/tmp/mornye -e MORNYE_DOWNLOAD_DIR=/tmp/downloads \
+    -e MORNYE_DB_PATH=/tmp/mornye.db -e MORNYE_REGISTRIES= \
+    beetlist-downloader:rehearsal python - < scripts/check-mornye-web-handoff.py
+fi
+
 docker compose -f compose.smoke.yaml run --build --rm smoke
 
 (
