@@ -1,0 +1,36 @@
+name: Isolated YTPTube rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BEETLIST_YTPTUBE_WEB_IMAGE: ghcr.io/arabcoders/ytptube:v2.8.4@sha256:c9387b1ab1d2399f32ad3df4cfe83bbd45155c3d76e20fc4963dd52c1ab43568
+      BEETLIST_WEB_EGRESS_IMAGE: ghcr.io/stripe/smokescreen:v1.0.1@sha256:e62052a184ce5ef97c32b00a32583fc5376d4ca5d9ec941cf9a4566eef0556e8
+      BEETLIST_WEB_DENY_PUBLIC_ADDRESS: 192.0.2.1
+      BEETLIST_YTPTUBE_WEB_NETWORK: beetlist-web-rehearsal-api
+      COMPOSE_PROJECT_NAME: beetlist-web-rehearsal
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the monitor fixture and start YTPTube
+        run: |
+          docker build --target base --tag beetlist-web-probe .
+          docker compose -f examples/ytptube-web/compose.yaml up -d
+      - name: Check egress and stage the public-domain tone
+        run: |
+          docker compose -f examples/ytptube-web/compose.yaml exec -T ytptube-web python - \
+            < examples/ytptube-web/check-egress.py
+          docker run --rm -i --network "$BEETLIST_YTPTUBE_WEB_NETWORK" --entrypoint python beetlist-web-probe - \
+            < examples/ytptube-web/check-connector.py
+      - name: Remove the disposable stack
+        if: always()
+        run: docker compose -f examples/ytptube-web/compose.yaml down --volumes
