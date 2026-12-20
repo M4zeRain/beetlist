@@ -492,7 +492,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     search_replacement=load_fallback_settings(config).replacement_search_enabled,
                 )
                 attempt["status"] = "staged"
-        if candidate.suffix == ".opus" and job.get("source_url"):
+        if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and job.get("source_url")):
             try:
                 validate_audio(candidate, track["duration_ms"])
             except DurationMismatch as error:

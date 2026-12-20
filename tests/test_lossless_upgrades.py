@@ -8,6 +8,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
 from mutagen.flac import FLAC
@@ -111,7 +112,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertEqual(row["playlists"], ["Something"])
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
             self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
-            download.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY)
+            download.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY, review_duration_mismatch=ANY)
 
         self.assertEqual(candidate, self.review / "candidate.flac")
         self.assertEqual(FLAC(candidate)["spotify_track_id"], [TRACK_ID])
@@ -128,7 +129,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertEqual(retry["status"], "failed")
             self.assertEqual(retry["next_attempt_at"], (self.started + timedelta(days=7)).isoformat())
             self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=6)))
-            downloader.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY)
+            downloader.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY, review_duration_mismatch=ANY)
             downloader.side_effect = self.fake_download
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=7))
             self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=30)))
@@ -146,6 +147,53 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(self.original.read_bytes(), self.original_bytes)
         self.assertEqual(list(self.downloads.iterdir()), [])
         self.assertEqual(json.loads((self.review / "retry.json").read_text())["status"], "staged")
+
+    def test_duration_mismatch_with_matching_tags_stages_only_for_review(self):
+        downloader = importlib.import_module("spotiflac_download")
+        state = importlib.import_module("state_store")
+        saved = state.load_playlist_state("example")
+        saved["resolved"][0]["duration_ms"] = 217_800
+        state.save_playlist_state("example", saved)
+
+        title, album, isrc = "Other track", "Other release", "USABC0100001"
+
+        def produce_audio(command, **_kwargs):
+            path = Path(command[-1]) / "candidate.flac"
+            path.write_bytes(SILENCE_FLAC)
+            tags = FLAC(path)
+            tags["title"] = [title]
+            tags["artist"] = ["Artist"]
+            tags["album"] = [album]
+            tags["isrc"] = [isrc]
+            tags.save()
+
+        warning = {"expected_seconds": 217.8, "received_seconds": 222.3}
+        with (
+            patch.object(downloader, "HOST_DOWNLOAD_DIR", self.downloads),
+            patch.object(downloader, "MutagenFile", return_value=SimpleNamespace(info=SimpleNamespace(length=222.3))),
+            patch.object(downloader, "download_command", side_effect=lambda url, directory: [url, directory]),
+            patch.object(downloader.subprocess, "run", side_effect=produce_audio),
+        ):
+            with self.assertRaises(downloader.DurationMismatch):
+                downloader.download_track(TRACK_ID, duration_ms=217_800)
+            track = saved["resolved"][0]
+            with self.assertRaises(downloader.DurationMismatch):
+                self.upgrades.stage_candidate(track, 217_800, self.review)
+            title, album, isrc = "Track", "Album", "USABC0100002"
+            with self.assertRaisesRegex(self.upgrades.UpgradeCandidateError, "different ISRC"):
+                self.upgrades.stage_candidate(track, 217_800, self.review)
+            title, album, isrc = "Track", "Other release", "USABC0100001"
+            candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
+        self.assertEqual(candidate, self.review / "candidate.flac")
+        self.assertEqual(self.original.read_bytes(), self.original_bytes)
+        [attempt] = importlib.import_module("download_history").download_history_response()[1]["attempts"]
+        self.assertEqual(attempt["status"], "staged")
+        self.assertEqual(attempt["duration_warning"], warning)
+        code, response = importlib.import_module("status_api").review_queue_response(self.config)
+        self.assertEqual(code, 200)
+        [review] = response["tracks"]
+        self.assertEqual(review["duration_warning"], warning)
+        self.assertEqual(list(self.downloads.iterdir()), [])
 
     def test_upgrade_reports_validation_failure_after_provider_download(self):
         def mismatched(*_args, provider_outcomes, **_kwargs):

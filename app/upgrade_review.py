@@ -60,6 +60,11 @@ def staged_lossless_reviews(
                     return
 
 
+def review_duration_warning(candidate: Path) -> dict | None:
+    record = (state_store._read_json(candidate.with_name("retry.json")) or {})
+    return record.get("duration_warning")
+
+
 def upgrade_approval_path(track_id: str) -> Path | None:
     if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
         return None

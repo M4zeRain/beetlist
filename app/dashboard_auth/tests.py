@@ -443,6 +443,7 @@ class DashboardAuthTests(TestCase):
     def test_incorrect_track_request_stages_review_copy_and_preserves_original(self):
         from audio_jobs import run_audio_jobs
         from lossless_upgrades import stage_due_upgrade
+        from spotiflac_download import DurationMismatch
         from state_store import load_playlist_state, save_playlist_state
         from track_replacements import library_copy_id
         from ytptube_fallback import YTPTubeHTTPError
@@ -562,9 +563,11 @@ class DashboardAuthTests(TestCase):
             ])
             self.assertEqual(legacy, {"finished_at": legacy_finished_at, "status": "failed", "providers": []})
             self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 1})
-            run_audio_jobs(config, automatic=False, stage_upgrades=False)
+            with patch("track_replacements.validate_audio", side_effect=DurationMismatch(180, 184.5)):
+                run_audio_jobs(config, automatic=False, stage_upgrades=False)
             [copy] = self.client.get(endpoint, secure=True).json()["copies"]
             self.assertEqual(copy["status"], "staged")
+            self.assertEqual(copy["duration_warning"], {"expected_seconds": 180, "received_seconds": 184.5})
             staged, *history = copy["attempts"]
             self.assertEqual(history, [failed, legacy])
             self.assertEqual(staged["providers"], [{"provider": "ext:amazon", "outcome": "downloaded"}])

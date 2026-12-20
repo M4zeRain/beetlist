@@ -87,6 +87,7 @@ def validate_audio(path: Path, duration_ms: int | None, *, minimum_tolerance_sec
 def download_track(
     spotify_track_id: str, *, duration_ms: int | None = None, on_attempt: Callable[[Path], None] | None = None,
     provider_outcomes: list[dict] | None = None,
+    review_duration_mismatch: Callable[[Path, DurationMismatch], None] | None = None,
 ) -> list[Path]:
     HOST_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     url = f"https://open.spotify.com/track/{spotify_track_id}"
@@ -122,7 +123,12 @@ def download_track(
             raise RuntimeError(f"Expected one downloaded audio file, found {len(audio_files)}")
 
         audio = audio_files[0]
-        validate_audio(audio, duration_ms)
+        try:
+            validate_audio(audio, duration_ms)
+        except DurationMismatch as error:
+            if review_duration_mismatch is None:
+                raise
+            review_duration_mismatch(audio, error)
 
         verified = attempt / ".verified"
         verified.mkdir()

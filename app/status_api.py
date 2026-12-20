@@ -36,7 +36,7 @@ from state_store import (
 from track_replacements import (
     has_pending_replacement, is_reported_copy, library_copy_id, replacement_queue, replacement_status, reported_library_copies,
 )
-from upgrade_review import staged_lossless_reviews, upgrade_approval_path
+from upgrade_review import review_duration_warning, staged_lossless_reviews, upgrade_approval_path
 
 
 FAVICON = Path(__file__).with_name("favicon.svg").read_bytes()
@@ -302,7 +302,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
 
         inventory, _ = lossy_inventory()
         eligible_upgrades = {track_id for track_id, _, _ in staged_lossless_reviews(config_file, enabled_only=True)}
-        for track_id, original, _ in staged_lossless_reviews(config_file):
+        for track_id, original, candidate in staged_lossless_reviews(config_file):
             approval = upgrade_approval_path(track_id)
             if approval is not None and approval.is_file():
                 continue
@@ -313,6 +313,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "title": playable.get("title") or original.stem,
                 "artists": [playable["artist"]] if playable.get("artist") else [],
                 "download_url": f"{url}/upgrade-review",
+                "duration_warning": review_duration_warning(candidate),
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
             })
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}
@@ -344,12 +345,13 @@ def lossy_tracks_response(config_file: Path, playlist_id: str | None = None, *, 
     try:
         if include_reviews and inventory:
             staged_ids = set()
-            for track_id, original, _ in staged_lossless_reviews(config_file):
+            for track_id, original, candidate in staged_lossless_reviews(config_file):
                 staged_ids.add(track_id)
                 key = str(original)
                 if key in inventory:
                     row = inventory[key]
                     row["upgrade_review_url"] = f"/api/tracks/{track_id}/upgrade-review"
+                    row["duration_warning"] = review_duration_warning(candidate)
                     approval_path = upgrade_approval_path(track_id)
                     if approval_path is not None:
                         approval = _read_json(approval_path) or {}

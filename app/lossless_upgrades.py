@@ -18,6 +18,7 @@ from mutagen.oggopus import OggOpus
 
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
+from beets_query import normalize
 from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
 from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
@@ -85,10 +86,31 @@ class UpgradeCandidateError(RuntimeError):
         super().__init__(message)
 
 
+def matching_review_tags(track: dict, tags: FLAC) -> bool:
+    title = normalize(track.get("title"))
+    artist = normalize(", ".join(track.get("artists") or []))
+    album = normalize(track.get("album"))
+    isrc = normalize(track.get("isrc"))
+    source_artist = normalize(", ".join(tags.get("artist", [])))
+    release_matches = (album and album in {normalize(tag) for tag in tags.get("album", [])})
+    recording_matches = (isrc and isrc in {normalize(tag) for tag in tags.get("isrc", [])})
+    return bool(title and title in {normalize(tag) for tag in tags.get("title", [])}
+                and artist and artist == source_artist and (release_matches or recording_matches))
+
+
 def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
+    duration_warning: dict | None = None,
 ) -> Path:
-    [audio] = download_track(track["spotify_track_id"], duration_ms=duration, provider_outcomes=provider_outcomes)
+    def review_mismatch(path: Path, error: DurationMismatch) -> None:
+        if path.suffix.casefold() != ".flac" or not matching_review_tags(track, FLAC(path)):
+            raise error
+        if duration_warning is not None:
+            duration_warning.update(expected_seconds=round(error.expected, 1),
+                                    received_seconds=round(error.received, 1))
+
+    [audio] = download_track(track["spotify_track_id"], duration_ms=duration, provider_outcomes=provider_outcomes,
+                             review_duration_mismatch=review_mismatch)
     try:
         if audio.suffix.casefold() != ".flac":
             raise UpgradeCandidateError("not_flac", "The lossless downloader did not return FLAC audio.")
@@ -376,11 +398,13 @@ def stage_due_upgrade(
             }
             _write_json(retry_file, attempt)
             outcomes = []
+            duration_warning = {}
             try:
                 with download_attempt("upgrade", track, config_file=config_file) as history:
                     outcomes = history["providers"]
                     try:
-                        candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes)
+                        candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes,
+                                                    duration_warning=duration_warning)
                     except UpgradeCandidateError as error:
                         history["failure_reason"] = error.reason
                         raise
@@ -394,6 +418,8 @@ def stage_due_upgrade(
                             history["failure_reason"] = "could_not_stage"
                         raise
                     history["status"] = "staged"
+                    if duration_warning:
+                        history["duration_warning"] = duration_warning
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
                 provider_retry = temporary_provider_retry(outcomes, previous_copy)
@@ -405,7 +431,8 @@ def stage_due_upgrade(
                 return None
 
             _write_json(retry_file, {**attempt, "status": "staged", "candidate": candidate.name,
-                                     "providers": history["providers"]})
+                                     "providers": history["providers"],
+                                     "duration_warning": duration_warning or None})
             LOG.info("Staged lossless candidate for %s at %s", track_id, candidate)
             return candidate
     return None
