@@ -82,6 +82,10 @@ if [[ "$downloader_target" == downloader ]]; then
     -e HOME=/tmp -e MORNYE_DATA_DIR=/tmp/mornye -e MORNYE_DOWNLOAD_DIR=/tmp/downloads \
     -e MORNYE_DB_PATH=/tmp/mornye.db -e MORNYE_REGISTRIES= \
     beetlist-downloader:rehearsal python - < scripts/check-mornye-web-handoff.py
+  docker run --rm --network none --read-only --tmpfs /tmp:mode=1777,size=128m \
+    -e HOME=/tmp -e MORNYE_REGISTRIES= \
+    --mount "type=bind,src=$source_dir/scripts/check-mornye-web-restart.py,dst=/restart-fixture.py,readonly" \
+    beetlist-downloader:rehearsal python /restart-fixture.py
 fi
 
 docker compose -f compose.smoke.yaml run --build --rm smoke
