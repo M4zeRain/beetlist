@@ -741,6 +741,28 @@ def tracks_response(
     }
 
 
+def track_file_details_response(library_path: str) -> tuple[int, dict]:
+    path = Path(library_path)
+    if (not path.parts or path.is_absolute() or ".." in path.parts or "\0" in library_path
+            or len(library_path) > 4096):
+        return 400, {"error": "Choose a saved library copy."}
+    try:
+        report = load_track_file_report()
+    except (OSError, ValueError):
+        return 503, {"error": "Track file details are unavailable."}
+    for details in report.values():
+        if isinstance(details, dict) and details.get("library_path") == library_path:
+            metadata = details.get("metadata")
+            size = details.get("size_bytes")
+            return 200, {
+                "library_path": library_path,
+                "format": details.get("format"),
+                "size_bytes": size if type(size) is int and size >= 0 else None,
+                "metadata": metadata if isinstance(metadata, dict) else None,
+            }
+    return 404, {"error": "This library copy is no longer in the saved file report."}
+
+
 def orphan_response() -> tuple[int, dict]:
     try:
         report = load_orphan_report()

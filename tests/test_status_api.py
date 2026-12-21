@@ -1,5 +1,6 @@
 import importlib
 import json
+import os
 import sqlite3
 import sys
 import unittest
@@ -257,6 +258,55 @@ class StatusApiTests(unittest.TestCase):
         _, page = self.api.tracks_response(self.config, PLAYLIST_ID, offset="1", limit="10", file_format="flac")
         self.assertEqual((page["total"], page["page_size"], [row["position"] for row in page["tracks"]]), (2, 10, [3]))
         self.assertEqual(self.api.tracks_response(self.config, playlist="../other")[0], 400)
+
+    def test_file_details_cache_audio_metadata_and_follow_retagging(self):
+        from mediafile import MediaFile
+        from stub_downloader import SILENCE_FLAC
+
+        track_files = importlib.import_module("track_files")
+        media = self.config.parent / "media"
+        media.mkdir()
+        path = media / "saved.flac"
+        path.write_bytes(SILENCE_FLAC)
+        tags = MediaFile(path)
+        tags.title, tags.albumartist, tags.comments = "Original title", "Fixture artist", "Private comment"
+        tags.save()
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "tracks": [{"title": "Expected title"}], "resolved": [{"title": "Expected title", "path": str(path)}],
+        })
+        with (
+            patch.object(track_files, "MEDIA_DIR", media),
+            patch.object(track_files, "audio_metadata", wraps=track_files.audio_metadata) as inspect,
+        ):
+            track_files.publish_track_files(self.config)
+            track_files.publish_track_files(self.config)
+            inspect.assert_called_once_with(path)
+            code, result = self.api.track_file_details_response(path.name)
+            self.assertEqual(code, 200)
+            metadata = result["metadata"]
+            self.assertEqual((metadata["codec"], metadata["artwork"]), ("FLAC", "none"))
+            self.assertEqual(metadata["tags"]["title"], "Original title")
+            self.assertEqual(metadata["tags"]["albumartist"], "Fixture artist")
+            self.assertGreater(metadata["sample_rate_hz"], 0)
+            self.assertGreater(metadata["duration_seconds"], 0)
+            self.assertEqual(result["size_bytes"], path.stat().st_size)
+            self.assertNotIn("Private comment", json.dumps(result))
+            self.assertNotIn(str(media), json.dumps(result))
+            self.assertNotIn("fingerprint", result)
+            before = path.stat()
+            tags = MediaFile(path)
+            tags.title = "Renamed title"
+            tags.save()
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+            track_files.publish_track_files(self.config)
+            self.assertEqual(inspect.call_count, 2)
+            self.assertEqual(self.api.track_file_details_response(path.name)[1]["metadata"]["tags"]["title"], "Renamed title")
+            path.unlink()
+            track_files.publish_track_files(self.config)
+            self.assertEqual(self.api.track_file_details_response(path.name)[0], 404)
+
+        self.assertEqual(self.api.track_file_details_response(str(path))[0], 400)
+        self.assertEqual(self.api.track_file_details_response("../saved.flac")[0], 400)
 
     def test_track_paths_keep_distinct_copies_and_skip_outside_files(self):
         track_files = importlib.import_module("track_files")

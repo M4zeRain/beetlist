@@ -377,6 +377,13 @@
     .track-search-filters summary { cursor: pointer; }
     .track-filter-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-block-start: .45rem; }
     .track-filter-fields label[hidden] { display: none; }
+    #track-file-dialog { width: min(38rem, calc(100% - 2rem)); }
+    #track-file-copy-label { display: grid; gap: .25rem; margin-block: .65rem; }
+    #track-file-copy-label[hidden] { display: none; }
+    #track-file-copy { max-inline-size: 100%; }
+    .track-file-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .45rem .8rem; }
+    .track-file-details dt { color: var(--muted); }
+    .track-file-details dd { margin: 0; overflow-wrap: anywhere; }
     .track-pagination[hidden] { display: none; }
     .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .35rem .85rem; }
     .track-title-line {
@@ -737,6 +744,7 @@
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
           <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
+          <p>Select <strong>File details</strong> for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and whether it has artwork when those details are available. BeetList refreshes the details when the library file changes.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View missing and incorrect tracks</strong> and choose Incorrect tracks to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
@@ -829,6 +837,22 @@
       <div class="track-pagination" id="track-pagination" hidden>
         <button type="button" id="tracks-previous">Previous</button>
         <button type="button" id="tracks-next">Next</button>
+      </div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="track-file-dialog" aria-labelledby="track-file-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="track-file-heading">File details</h2>
+          <p class="muted" id="track-file-title"></p>
+        </div>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <label id="track-file-copy-label" class="muted" hidden>Library copy
+        <select id="track-file-copy"></select>
+      </label>
+      <p class="muted" id="track-file-summary" role="status" hidden></p>
+      <div class="scrolling-tracks" id="track-file-content">
+        <dl class="track-file-details" id="track-file-fields"></dl>
       </div>
     </dialog>
     <dialog class="scrolling-dialog" id="audio-queue-dialog" aria-labelledby="audio-queue-heading">
@@ -2200,6 +2224,13 @@
           }
           actions.append(element("span", trackOutcome[track.status], incorrect ? "track-incorrect" : "muted"));
           const paths = [...new Set((track.files ?? []).map(file => file.library_path).filter(Boolean))];
+          if (csrfInput && paths.length) {
+            const fileDetails = element("button", "File details", "view-tracks");
+            fileDetails.type = "button";
+            fileDetails.setAttribute("aria-label", `File details for ${track.title}`);
+            fileDetails.addEventListener("click", () => openTrackFileDetails(track.title, paths, fileDetails));
+            actions.append(fileDetails);
+          }
           if (paths.length === 1) actions.append(copyTrackPathButton(paths[0], details, track.title));
           if (paths.length > 1) {
             const copies = element("details", undefined, "track-file-paths");
@@ -2241,6 +2272,90 @@
         if (focusResults) trackResults.focus({ preventScroll: true });
       } catch {
         if (!signal.aborted && tracksDialog.open) tracksSummary.textContent = "Could not load saved tracks. Try again.";
+      }
+    }
+
+    const trackFileDialog = document.querySelector("#track-file-dialog");
+    const trackFileCopy = document.querySelector("#track-file-copy");
+    const trackFileSummary = document.querySelector("#track-file-summary");
+    const trackFileFields = document.querySelector("#track-file-fields");
+    let trackFileRequest;
+    let trackFileTrigger;
+
+    trackFileCopy.addEventListener("change", loadTrackFileDetails);
+    trackFileDialog.addEventListener("close", () => {
+      if (trackFileDialog.open) return;
+      trackFileRequest?.abort();
+      (trackFileTrigger?.isConnected ? trackFileTrigger : tracksForm.elements.query).focus({ preventScroll: true });
+    });
+
+    function openTrackFileDetails(title, paths, trigger) {
+      trackFileTrigger = trigger;
+      document.querySelector("#track-file-title").textContent = title;
+      document.querySelector("#track-file-copy-label").hidden = paths.length === 1;
+      trackFileCopy.replaceChildren(...paths.map(path => new Option(path, path)));
+      trackFileDialog.showModal();
+      loadTrackFileDetails();
+    }
+
+    async function loadTrackFileDetails() {
+      trackFileRequest?.abort();
+      trackFileRequest = new AbortController();
+      const { signal } = trackFileRequest;
+      function field(label, value) {
+        if (value != null && value !== "") {
+          trackFileFields.append(element("dt", label), element("dd", String(value)));
+        }
+      }
+      const path = trackFileCopy.value;
+      trackFileFields.replaceChildren();
+      field("Library path", path);
+      trackFileSummary.hidden = false;
+      trackFileSummary.textContent = "Loading file details…";
+      try {
+        const response = await fetch(`/api/track-file?${new URLSearchParams({ path })}`,
+          { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted || !trackFileDialog.open) return;
+        if (response.status === 401) {
+          signInAgain();
+          return;
+        }
+        if (response.status === 404) {
+          trackFileSummary.textContent = "This copy is no longer in the saved file report.";
+          return;
+        }
+        if (!response.ok) throw new Error("Track file request failed.");
+        const data = await response.json();
+        if (signal.aborted || !trackFileDialog.open) return;
+        const metadata = data.metadata;
+        field("File format", data.format);
+        if (data.size_bytes != null) field("File size", byteSize(data.size_bytes));
+        if (!metadata) {
+          trackFileSummary.textContent = "The saved report has no additional details for this copy.";
+          return;
+        }
+        if (metadata.codec !== data.format) field("Codec", metadata.codec);
+        if (metadata.duration_seconds) {
+          const seconds = Math.round(metadata.duration_seconds);
+          field("Duration", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+        }
+        if (metadata.bitrate_bps) field("Bitrate", `${amount.format(metadata.bitrate_bps / 1000)} kbps`);
+        if (metadata.sample_rate_hz) field("Sample rate", `${amount.format(metadata.sample_rate_hz / 1000)} kHz`);
+        if (metadata.bit_depth) field("Bit depth", `${number.format(metadata.bit_depth)} bit`);
+        field("Channels", metadata.channels);
+        field("Artwork", embeddedArtworkLabels.get(metadata.artwork));
+
+        for (const [label, key] of [
+          ["Title", "title"], ["Artist", "artist"], ["Album", "album"], ["Album artist", "albumartist"],
+          ["Genre", "genre"], ["Year", "year"], ["Track number", "track"], ["Tracks on disc", "tracktotal"],
+          ["Disc number", "disc"], ["Discs", "disctotal"], ["ISRC", "isrc"],
+          ["MusicBrainz recording ID", "mb_trackid"], ["MusicBrainz release ID", "mb_albumid"],
+        ]) {
+          field(label, metadata.tags?.[key]);
+        }
+        trackFileSummary.hidden = true;
+      } catch {
+        if (!signal.aborted && trackFileDialog.open) trackFileSummary.textContent = "Could not load file details. Try again.";
       }
     }
 

@@ -200,6 +200,26 @@ class DashboardAuthTests(TestCase):
             token = csrf_token(self.client.get("/", secure=True))
             self.assertEqual(self.client.post(paths[0], secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
 
+    def test_track_file_details_require_sign_in_and_accept_only_saved_relative_paths(self):
+        from state_store import save_track_file_report
+
+        endpoint = "/api/track-file"
+        root = Path(self.enterContext(TemporaryDirectory()))
+        with patch("state_store.STATE_DIR", root):
+            save_track_file_report({"/private/song.opus": {
+                "library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
+                "fingerprint": [1, 2, 3], "metadata": {"codec": "Opus"},
+            }})
+            self.assertEqual(self.client.get(endpoint, {"path": "Artist/song.opus"}, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            response = self.client.get(endpoint, {"path": "Artist/song.opus"}, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
+                                               "metadata": {"codec": "Opus"}})
+            self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
+            self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
+
     def test_orphan_grace_period_uses_sqlite_and_requires_csrf(self):
         from orphan_settings import load_orphan_grace_days
         from playlist_config import import_playlist_settings

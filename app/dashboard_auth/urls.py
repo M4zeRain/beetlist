@@ -40,7 +40,7 @@ from snapshot_requests import (
 )
 from status_api import (
     FAVICON, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
-    status_response, tracks_response,
+    status_response, track_file_details_response, tracks_response,
 )
 
 
@@ -138,6 +138,12 @@ def tracks(request, playlist_id=None):
         artist=request.GET.get("artist", ""), album=request.GET.get("album", ""),
         playlist=request.GET.get("playlist", ""), file_format=request.GET.get("format", ""),
     )
+
+
+@never_cache
+@require_safe
+def track_file_details(request):
+    return authenticated_json(request, track_file_details_response, request.GET.get("path", ""))
 
 
 @never_cache
@@ -562,6 +568,7 @@ urlpatterns = [
     path("api/audio-queue", audio_queue, name="audio-queue"),
     path("api/orphans", orphans, name="orphans"),
     path("api/tracks", tracks, name="track-search"),
+    path("api/track-file", track_file_details, name="track-file-details"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",
             download_replacement_review, name="replacement-review"),
