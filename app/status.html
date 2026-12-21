@@ -507,7 +507,8 @@
       gap: .25rem .75rem;
     }
     .queue-playlist-heading button[aria-disabled="true"], #missing-retry[aria-disabled="true"] { opacity: .65; cursor: default; }
-    .queue-playlist h4 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+    .queue-waiting-kind h4 { margin: .7rem 0 .25rem; font-size: .9rem; }
+    .queue-playlist h5 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
     .queue-active { border-inline-start: 3px solid var(--accent); padding-inline-start: .65rem; overflow-wrap: anywhere; }
     .queue-status[data-status="queued"], .queue-status[data-status="next_pass"], .queue-status[data-status="applied"] { color: var(--success); }
     .queue-status[data-status="apply_wait"], .queue-status[data-status="retry_wait"] { color: var(--warning); }
@@ -599,6 +600,7 @@
     <nav class="dashboard-nav" aria-label="BeetList">
       <a href="#playlists" id="nav-playlists" aria-current="page">Playlists</a>
       <a href="#activity" id="nav-activity">Activity</a>
+      <a href="#logs" id="nav-logs" hidden>Logs</a>
       <a href="#settings" id="nav-settings">Settings</a>
     </nav>
     <p class="notice" id="notice" role="status">Loading BeetList status…</p>
@@ -615,9 +617,7 @@
       <div class="header-actions">
         <button id="open-audio-queue" type="button" aria-haspopup="dialog">View queued track actions</button>
         <button id="open-activity-reviews" type="button" aria-haspopup="dialog" hidden>Review tracks</button>
-        <button id="open-download-history" type="button" aria-haspopup="dialog">View download attempt history</button>
-        <button id="open-successful-audio" type="button" aria-haspopup="dialog">View successful downloads</button>
-        <button id="open-service-logs" type="button" aria-haspopup="dialog" hidden>View service logs</button>
+        <button id="open-download-history" type="button" aria-haspopup="dialog">View download history</button>
       </div>
       <section class="activity-runs" aria-labelledby="activity-runs-heading">
         <h2 id="activity-runs-heading">Latest playlist runs</h2>
@@ -640,6 +640,29 @@
         </section>
       </div>
     </div>
+    <section id="logs-view" aria-label="Service logs" hidden>
+      <div class="track-toolbar">
+        <label class="muted">Component
+          <select id="service-log-component">
+            <option value="">All components</option>
+            <option value="monitor">Monitor</option>
+            <option value="downloader">Downloader</option>
+            <option value="dashboard">Dashboard</option>
+          </select>
+        </label>
+        <label class="muted">Severity
+          <select id="service-log-level">
+            <option value="">All severities</option>
+            <option value="info">Info</option>
+            <option value="warning">Warning</option>
+            <option value="error">Error</option>
+          </select>
+        </label>
+        <button type="button" id="refresh-service-logs">Refresh</button>
+      </div>
+      <p class="muted" id="service-log-message" role="status" hidden></p>
+      <ol class="missing-tracks scrolling-tracks" id="service-log-list" aria-label="Recent service events" tabindex="0" hidden></ol>
+    </section>
     <div id="settings-view" hidden>
       <section class="dashboard-panel" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading">Appearance</h2>
@@ -813,10 +836,10 @@
           <p>The <strong>Track work</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports. Select it to see the action and the track when available. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
-          <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
+          <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
-          <p>Open <strong>Activity → View download attempt history</strong> for the most recent completed attempts across missing downloads, replacements, and upgrades. Each entry shows the track, start time, and recorded provider outcomes. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
-          <p>Open <strong>Activity → View successful downloads</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
+          <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
+          <p>Open <strong>Activity → View download history</strong> and select <strong>Completed</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve upgrade</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded lossy copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
         </section>
 
@@ -829,7 +852,7 @@
         </section>
         <section>
           <h3 id="help-service-logs" tabindex="-1">Service logs</h3>
-          <p>Open <strong>Activity → View service logs</strong> for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and select <strong>Refresh</strong> to fetch new entries. To see the outcome from each provider for a particular track, open <strong>View download attempt history</strong>. BeetList keeps up to 200 diagnostic events each for the monitor and dashboard. Full process output remains available in the service’s container logs.</p>
+          <p>Open the <strong>Logs</strong> tab for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and select <strong>Refresh</strong> to fetch new entries. To see the outcome from each provider for a particular track, open <strong>Activity → View download history</strong> and select <strong>Attempts</strong>. BeetList keeps up to 200 diagnostic events each for the monitor and dashboard. Full process output remains available in the service’s container logs.</p>
         </section>
       </article>
     </dialog>
@@ -929,40 +952,29 @@
     </dialog>
     <dialog class="scrolling-dialog" id="download-history-dialog" aria-labelledby="download-history-heading">
       <header class="dialog-heading">
-        <h2 id="download-history-heading">Download attempt history</h2>
-        <form method="dialog"><button autofocus>Close</button></form>
-      </header>
-      <p class="muted" id="download-history-message" role="status"></p>
-      <div class="scrolling-tracks">
-        <ol class="missing-tracks" id="download-history-list" aria-label="Recent download attempts"></ol>
-      </div>
-    </dialog>
-    <dialog class="scrolling-dialog" id="service-logs-dialog" aria-labelledby="service-logs-heading">
-      <header class="dialog-heading">
-        <h2 id="service-logs-heading">Service logs</h2>
+        <h2 id="download-history-heading">Download history</h2>
         <form method="dialog"><button autofocus>Close</button></form>
       </header>
       <div class="track-toolbar">
-        <label class="muted">Component
-          <select id="service-log-component">
-            <option value="">All components</option>
-            <option value="monitor">Monitor</option>
-            <option value="downloader">Downloader</option>
-            <option value="dashboard">Dashboard</option>
+        <label class="muted">Show
+          <select id="download-history-view">
+            <option value="attempts">Attempts</option>
+            <option value="completed">Completed</option>
           </select>
         </label>
-        <label class="muted">Severity
-          <select id="service-log-level">
-            <option value="">All severities</option>
-            <option value="info">Info</option>
-            <option value="warning">Warning</option>
-            <option value="error">Error</option>
+        <label class="muted">Action
+          <select id="download-history-kind">
+            <option value="">All actions</option>
+            <option value="missing">Downloads</option>
+            <option value="upgrade">Upgrades</option>
+            <option value="replacement">Replacements</option>
           </select>
         </label>
-        <button type="button" id="refresh-service-logs">Refresh</button>
       </div>
-      <p class="muted" id="service-log-message" role="status" hidden></p>
-      <ol class="missing-tracks scrolling-tracks" id="service-log-list" aria-label="Recent service events" tabindex="0" hidden></ol>
+      <p class="muted" id="download-history-message" role="status"></p>
+      <div class="scrolling-tracks">
+        <ol class="missing-tracks" id="download-history-list" aria-label="Download history"></ol>
+      </div>
     </dialog>
     <dialog class="scrolling-dialog" id="replacement-dialog" aria-labelledby="replacement-heading">
       <header class="dialog-heading">
@@ -1202,12 +1214,14 @@
     const list = document.querySelector("#playlist-list");
     const playlistEmpty = document.querySelector("#playlist-empty");
     const dashboardHeading = document.querySelector("#dashboard-heading");
+    const logsView = document.querySelector("#logs-view");
     const activityRuns = document.querySelector("#activity-runs-list");
     const activityRunsEmpty = document.querySelector("#activity-runs-empty");
     const dashboardViews = [
       { hash: "#playlists", view: "#playlist-view", link: "#nav-playlists", title: "Playlist status" },
       { hash: "#activity", view: "#activity-view", link: "#nav-activity", title: "Activity" },
       { hash: "#settings", view: "#settings-view", link: "#nav-settings", title: "Settings" },
+      ...(document.querySelector(".logout") ? [{ hash: "#logs", view: "#logs-view", link: "#nav-logs", title: "Logs" }] : []),
     ];
 
     function showDashboardView() {
@@ -1216,6 +1230,7 @@
         const current = entry === selected;
         document.querySelector(entry.view).hidden = !current;
         const link = document.querySelector(entry.link);
+        link.hidden = false;
         if (current) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
       }
@@ -1226,6 +1241,8 @@
     showDashboardView();
     window.addEventListener("hashchange", () => {
       showDashboardView();
+      if (logsView.hidden) serviceLogRequest?.abort();
+      else loadServiceLogs();
       dashboardHeading.focus();
     });
     const notice = document.querySelector("#notice");
@@ -2921,11 +2938,63 @@
         }
         sections.push(section);
       }
+      const activeKinds = { applying: "replacement", applying_upgrade: "upgrade", applying_import: "missing" };
+      const activeKind = activeKinds[payload.active?.kind] ?? payload.active?.kind;
+      const activeIds = new Set((payload.active?.batch ?? (payload.active ? [payload.active] : [])).map(track => track.track_id));
+      const remaining = payload.tracks.filter(track => {
+        if (track.kind !== activeKind || !activeIds.has(track.track_id)) return true;
+        // A shared track can have distinct upgrade or replacement jobs for different copies.
+        return track.kind !== "missing" && payload.tracks.filter(row =>
+          row.track_id === track.track_id && row.kind === track.kind).length > 1;
+      });
+      const scheduled = [];
+      const queued = [];
+      const queuedDownloads = new Map();
+      for (const track of remaining) {
+        const ready = track.status === "queued" ||
+          (track.status === "approved" && !track.waits_for_sync && !track.apply_error);
+        if (!ready) {
+          scheduled.push(track);
+        } else if (track.kind === "missing" && track.track_id) {
+          const previous = queuedDownloads.get(track.track_id);
+          if (previous) previous.playlists = [...new Set([...previous.playlists, ...track.playlists])];
+          else {
+            const row = { ...track };
+            queuedDownloads.set(track.track_id, row);
+            queued.push(row);
+          }
+        } else {
+          queued.push(track);
+        }
+      }
+      const waitingTracks = scheduled.filter(track => {
+        if (track.kind !== "missing" || track.status !== "next_pass") return true;
+        const queuedTrack = queuedDownloads.get(track.track_id);
+        if (!queuedTrack) return true;
+        queuedTrack.playlists = [...new Set([...queuedTrack.playlists, ...track.playlists])];
+        return false;
+      });
+      if (queued.length) {
+        const section = element("section", undefined, "trash-section queue-queued");
+        const list = element("ul", undefined, "missing-tracks");
+        for (const track of queued.sort(compareQueueTracks)) {
+          const row = element("li");
+          const kind = { missing: "Download", replacement: "Replacement", upgrade: "Lossless upgrade" }[track.kind];
+          const action = track.status === "approved" ? "Apply approved copy" : kind;
+          row.append(element("strong", queueTrackName(track)),
+            element("p", [action, ...track.playlists].filter(Boolean).join(" · "), "muted"));
+          list.append(row);
+        }
+        section.append(element("h3", "Queued now"), list);
+        sections.push(section);
+      }
+      const waiting = element("section", undefined, "trash-section queue-waiting");
+      waiting.append(element("h3", "Scheduled and waiting"));
       for (const [kind, title] of audioQueueKinds) {
-        const tracks = payload.tracks.filter(row => row.kind === kind);
+        const tracks = waitingTracks.filter(row => row.kind === kind);
         if (!tracks.length && kind !== "upgrade") continue;
-        const section = element("section", undefined, "trash-section");
-        section.append(element("h3", title));
+        const section = element("section", undefined, "queue-waiting-kind");
+        section.append(element("h4", title));
         if (kind === "upgrade") {
           const time = payload.upgrades_checked_at;
           const note = time ? "Upgrade eligibility checked " + shortTime.format(new Date(time)) :
@@ -2958,7 +3027,7 @@
             }
             list.append(row);
           }
-          const heading = element("h4", playlist.name);
+          const heading = element("h5", playlist.name);
           if (playlist.id && playlists.some(other => other !== playlist && other.name === playlist.name)) {
             heading.append(" ", element("code", playlist.id));
           }
@@ -2972,8 +3041,9 @@
           group.append(header, list);
           section.append(group);
         }
-        sections.push(section);
+        waiting.append(section);
       }
+      if (waiting.childElementCount > 1) sections.push(waiting);
       if (payload.applied?.length) {
         const section = element("section", undefined, "trash-section");
         const list = element("ul", undefined, "missing-tracks");
@@ -3227,8 +3297,6 @@
       window.setInterval(refreshPendingReviews, 8000);
     }
 
-    const serviceLogsButton = document.querySelector("#open-service-logs");
-    const serviceLogsDialog = document.querySelector("#service-logs-dialog");
     const serviceLogComponent = document.querySelector("#service-log-component");
     const serviceLogLevel = document.querySelector("#service-log-level");
     const serviceLogList = document.querySelector("#service-log-list");
@@ -3239,21 +3307,6 @@
     let serviceEvents = [];
     let serviceLogsUnavailable = false;
 
-    serviceLogsButton.hidden = !csrfInput;
-    serviceLogsButton.addEventListener("click", () => {
-      serviceLogComponent.value = "";
-      serviceLogLevel.value = "";
-      serviceEvents = [];
-      serviceLogList.replaceChildren();
-      serviceLogList.hidden = true;
-      serviceLogsDialog.showModal();
-      loadServiceLogs();
-    });
-    serviceLogsDialog.addEventListener("close", () => {
-      if (serviceLogsDialog.open) return;
-      serviceLogRequest?.abort();
-      serviceLogsButton.focus({ preventScroll: true });
-    });
     document.querySelector("#refresh-service-logs").addEventListener("click", loadServiceLogs);
     serviceLogComponent.addEventListener("change", renderServiceLogs);
     serviceLogLevel.addEventListener("change", renderServiceLogs);
@@ -3292,20 +3345,22 @@
       showServiceLogMessage("Loading service logs…");
       try {
         const response = await fetch("/api/service-logs", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-        if (signal.aborted || !serviceLogsDialog.open) return;
+        if (signal.aborted || logsView.hidden) return;
         if (response.status === 401) { signInAgain(); return; }
         if (!response.ok) throw new Error();
         const result = await response.json();
-        if (signal.aborted || !serviceLogsDialog.open) return;
+        if (signal.aborted || logsView.hidden) return;
         serviceEvents = result.entries;
         serviceLogsUnavailable = result.unavailable;
         renderServiceLogs();
       } catch {
-        if (!signal.aborted && serviceLogsDialog.open) {
+        if (!signal.aborted && !logsView.hidden) {
           showServiceLogMessage("Could not load service logs. Select Refresh to try again.");
         }
       }
     }
+
+    if (!logsView.hidden) loadServiceLogs();
 
     const downloadHistoryDialog = document.querySelector("#download-history-dialog");
     const downloadHistoryList = document.querySelector("#download-history-list");
@@ -3316,17 +3371,28 @@
     const downloadStatuses = new Map([
       ["downloaded", "Downloaded for import"], ["staged", "Ready for review"], ["failed", "Failed"],
     ]);
+    const downloadHistoryView = document.querySelector("#download-history-view");
+    const downloadHistoryKind = document.querySelector("#download-history-kind");
     let downloadHistoryRequest;
+    let downloadHistoryEntries = [];
     downloadHistoryDialog.addEventListener("close", () => {
       if (!downloadHistoryDialog.open) downloadHistoryRequest?.abort();
     });
-    document.querySelector("#open-download-history").addEventListener("click", () => openDownloadHistory(false));
-    document.querySelector("#open-successful-audio").addEventListener("click", () => openDownloadHistory(true));
-
-    async function openDownloadHistory(successOnly) {
-      document.querySelector("#download-history-heading").textContent = successOnly ? "Successful downloads" : "Download attempt history";
-      downloadHistoryList.setAttribute("aria-label", successOnly ? "Recent successful downloads" : "Recent download attempts");
+    document.querySelector("#open-download-history").addEventListener("click", () => {
+      downloadHistoryView.value = "attempts";
+      downloadHistoryKind.value = "";
       downloadHistoryDialog.showModal();
+      loadDownloadHistory();
+    });
+    downloadHistoryView.addEventListener("change", loadDownloadHistory);
+    downloadHistoryKind.addEventListener("change", () => {
+      if (!downloadHistoryKind.disabled) renderDownloadHistory();
+    });
+
+    async function loadDownloadHistory() {
+      const successOnly = downloadHistoryView.value === "completed";
+      downloadHistoryEntries = [];
+      downloadHistoryKind.disabled = true;
       downloadHistoryRequest?.abort();
       downloadHistoryRequest = new AbortController();
       const { signal } = downloadHistoryRequest;
@@ -3342,52 +3408,61 @@
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (signal.aborted || !downloadHistoryDialog.open) return;
-        const entries = successOnly ? data.entries : data.attempts;
-        downloadHistoryMessage.textContent = successOnly ? "No successful downloads recorded yet." : "No download attempts recorded yet.";
-        downloadHistoryMessage.hidden = entries.length > 0;
-        for (const attempt of entries) {
-          const row = element("li");
-          const header = element("div", undefined, "download-history");
-          const track = element("div");
-          track.append(element("strong", attempt.title || attempt.track_id || "Unknown track"));
-          if (attempt.artists.length) track.append(element("p", attempt.artists.join(", "), "muted"));
-          header.append(track, downloadAttemptTime(successOnly ? { finished_at: attempt.completed_at } : attempt));
-          if (successOnly) {
-            const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied" };
-            const providers = attempt.providers.map(provider => downloadProviderNames.get(provider) ?? provider);
-            const artwork = artworkSourceLabels.get(attempt.artwork_source)
-              ?? embeddedArtworkLabels.get(attempt.embedded_artwork);
-            row.append(header, element("p", [status[attempt.kind], ...providers, artwork].filter(Boolean).join(" · "), "muted"));
-            downloadHistoryList.append(row);
-            continue;
-          }
-          const receivedButFailed = attempt.status === "failed" &&
-            attempt.providers.some(provider => provider.outcome === "downloaded");
-          const status = attempt.kind === "upgrade" && receivedButFailed
-            ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
-          const kind = downloadKinds.get(attempt.kind) ?? "Download";
-          const details = element("details", undefined, "download-history-details");
-          details.append(element("summary", kind + " · " + status));
-          const warning = attempt.duration_warning;
-          if (receivedButFailed) {
-            const reason = {
-              isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
-              duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
-              not_flac: "The provider did not return a FLAC file.",
-            }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
-            details.append(element("p", reason, "replacement-duration-warning"));
-          } else if (attempt.status === "staged" && warning) {
-            details.append(durationWarningNotice(warning));
-          }
-          details.append(downloadProviderResults(attempt.providers));
-          row.append(header, details);
-          downloadHistoryList.append(row);
-        }
+        downloadHistoryEntries = successOnly ? data.entries : data.attempts;
+        downloadHistoryKind.disabled = false;
+        renderDownloadHistory();
       } catch {
         if (signal.aborted || !downloadHistoryDialog.open) return;
-        downloadHistoryList.replaceChildren();
         downloadHistoryMessage.hidden = false;
-        downloadHistoryMessage.textContent = "History is unavailable. Try opening it again.";
+        downloadHistoryMessage.textContent = "History is unavailable. Switch views or reopen history to retry.";
+      }
+    }
+
+    function renderDownloadHistory() {
+      const successOnly = downloadHistoryView.value === "completed";
+      const entries = downloadHistoryEntries.filter(entry => !downloadHistoryKind.value || entry.kind === downloadHistoryKind.value);
+      downloadHistoryList.replaceChildren();
+      downloadHistoryList.parentElement.scrollTop = 0;
+      downloadHistoryMessage.textContent = downloadHistoryEntries.length ? "No entries match this action." :
+        successOnly ? "No completed work recorded yet." : "No download attempts recorded yet.";
+      downloadHistoryMessage.hidden = entries.length > 0;
+      for (const attempt of entries) {
+        const row = element("li");
+        const header = element("div", undefined, "download-history");
+        const track = element("div");
+        track.append(element("strong", attempt.title || attempt.track_id || "Unknown track"));
+        if (attempt.artists.length) track.append(element("p", attempt.artists.join(", "), "muted"));
+        header.append(track, downloadAttemptTime(successOnly ? { finished_at: attempt.completed_at } : attempt));
+        if (successOnly) {
+          const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied" };
+          const providers = attempt.providers.map(provider => downloadProviderNames.get(provider) ?? provider);
+          const artwork = artworkSourceLabels.get(attempt.artwork_source)
+            ?? embeddedArtworkLabels.get(attempt.embedded_artwork);
+          row.append(header, element("p", [status[attempt.kind], ...providers, artwork].filter(Boolean).join(" · "), "muted"));
+          downloadHistoryList.append(row);
+          continue;
+        }
+        const receivedButFailed = attempt.status === "failed" &&
+          attempt.providers.some(provider => provider.outcome === "downloaded");
+        const status = attempt.kind === "upgrade" && receivedButFailed
+          ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
+        const kind = downloadKinds.get(attempt.kind) ?? "Download";
+        const details = element("details", undefined, "download-history-details");
+        details.append(element("summary", kind + " · " + status));
+        const warning = attempt.duration_warning;
+        if (receivedButFailed) {
+          const reason = {
+            isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
+            duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
+            not_flac: "The provider did not return a FLAC file.",
+          }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
+          details.append(element("p", reason, "replacement-duration-warning"));
+        } else if (attempt.status === "staged" && warning) {
+          details.append(durationWarningNotice(warning));
+        }
+        details.append(downloadProviderResults(attempt.providers));
+        row.append(header, details);
+        downloadHistoryList.append(row);
       }
     }
 
@@ -3535,7 +3610,9 @@
       if (audioQueueDialog.open) audioQueueDialog.close();
       if (tracksDialog.open) tracksDialog.close();
       if (discardPlaylistDialog.open) discardPlaylistDialog.close();
-      if (serviceLogsDialog.open) serviceLogsDialog.close();
+      serviceLogRequest?.abort();
+      serviceLogList.replaceChildren();
+      serviceEvents = [];
       if (earlierChangesDialog.open) earlierChangesDialog.close();
       if (settingsDialog.open) settingsDialog.close();
       showNotice("Your session expired. Sign in again to view playlist status.");

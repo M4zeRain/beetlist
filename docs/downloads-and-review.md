@@ -120,9 +120,11 @@ The transfer display shows the current phase and includes measured transfer data
 
 | View | What it shows |
 | --- | --- |
-| **Queued track actions** | Current work, queued tracks, and review candidates grouped by action and playlist. Sort each playlist by next eligible attempt or track title. Cooldown rows show when they become eligible again. |
-| **Download attempt history** | Attempt times, provider outcomes, and embedded artwork observed in incoming downloads. When Mornye supplies one matching JPEG or PNG alongside the track, BeetList can embed it if the file lacks a front cover and its existing images are tagged as secondary artwork or it has no images. Invalid or ambiguous cover files leave the audio available for the normal import or review flow. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
-| **Successful downloads** | Confirmed imports and applied replacements or upgrades, with embedded artwork observed in the library file at completion. When the file records a cover source, the entry shows where the cover came from. The separate limit defaults to 100. |
+| **Queued track actions** | **In progress** shows what BeetList is processing. **Queued now** puts ready requests together across playlists. **Scheduled and waiting** groups automatic work, cooldowns, and review candidates by action and playlist. Sort the displayed rows by next eligible attempt or title. |
+| **Download history → Attempts** | Attempt times, provider outcomes, and embedded artwork observed in incoming downloads. When Mornye supplies one matching JPEG or PNG alongside the track, BeetList can embed it if the file lacks a front cover and its existing images are tagged as secondary artwork or it has no images. Invalid or ambiguous cover files leave the audio available for the normal import or review flow. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
+| **Download history → Completed** | Confirmed imports and applied replacements or upgrades, with embedded artwork observed in the library file at completion. When the file records a cover source, the entry shows where the cover came from. The separate limit defaults to 100. |
+
+The **Action** filter narrows either history view to downloads, upgrades, or replacements.
 
 BeetList can reuse an unambiguous embedded FLAC cover from the same album when downloaded audio has no images, has only images tagged as secondary artwork, or has a YTPTube thumbnail. Existing back covers and booklet art stay embedded. If there is no embedded FLAC cover, it can use a JPEG or PNG registered to one matching beets album and stored in the library. When the incoming track already has a MusicBrainz release ID, the album must have the same ID.
 
@@ -132,6 +134,6 @@ The bell beside **Help** opens the list of tracks waiting for review. Archive re
 
 ## Service logs
 
-Open **Activity → View service logs** for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and choose **Refresh** to fetch new entries. Use **View download attempt history** for provider outcomes on individual tracks.
+Open the **Logs** tab for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and choose **Refresh** to fetch new entries. Use **View download history → Attempts** for provider outcomes on individual tracks.
 
 The monitor retains its most recent 200 diagnostic events, including downloader failures, in the playlist state directory. The dashboard retains its most recent 200 authenticated API failures beside its authentication database. The web view uses fixed diagnostic messages. Use the container logs when you need full process output.
