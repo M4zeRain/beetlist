@@ -1,7 +1,10 @@
 """Move confirmed orphans to recoverable trash and expire tracked archives."""
 
 import logging
+import os
 import re
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -18,6 +21,8 @@ from track_replacements import has_pending_replacement
 
 LOG = logging.getLogger(__name__)
 DELETION_RECEIPT = ".retention-deletion.json"
+DELETION_STARTED = {"deletion_started": True}
+ORPHAN_DELETION_STARTED = {**DELETION_STARTED, "clean_orphan_index": True}
 RETENTION_BY_REASON = {
     "orphan_trash": "orphan_trash_days",
     "superseded_by_replacement": "incorrect_copy_days",
@@ -160,18 +165,51 @@ def managed_orphan(file: Path, trash_dir: Path) -> dict | None:
     return record
 
 
-def finish_archive_deletion(marker: Path) -> None:
+def remove_orphan_index_entry(original: Path) -> None:
+    default = Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db"
+    database = Path(os.environ.get("BEETLIST_BEETS_DB") or default)
+    paths = (os.fsencode(original), os.fsencode(original.relative_to(MEDIA_DIR)))
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not safe_path(original, MEDIA_DIR) or original.exists() or original.is_symlink():
+            return
+        rows = db.execute("SELECT id, album_id FROM items WHERE CAST(path AS BLOB) IN (?, ?)", paths).fetchall()
+        if len(rows) == 1 and rows[0][1] is None:
+            item_id = rows[0][0]
+            db.execute("DELETE FROM item_attributes WHERE entity_id = ?", (item_id,))
+            db.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        elif rows:
+            LOG.warning("Kept beets index entries for an expired orphan with a duplicate path or an album record.")
+
+
+def finish_archive_deletion(
+    marker: Path, *, trash_dir: Path | None = None, confirmed: dict[str, datetime] | None = None,
+) -> None:
     receipt = marker.parent / "archive.json"
     if receipt.is_symlink() or (receipt.exists() and not receipt.is_file()):
         return
     if any(member not in (marker, receipt) for member in marker.parent.iterdir()):
         return
+    if trash_dir is not None and receipt.exists():
+        manifest = _read_json(receipt)
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("original_file"), str):
+            raise ValueError("Invalid orphan archive receipt during index cleanup.")
+        original = MEDIA_DIR / manifest["original_file"]
+        archive = receipt.parent / original.name
+        record = managed_orphan(archive, trash_dir)
+        if record is None:
+            raise ValueError("Could not verify the orphan archive receipt during index cleanup.")
+        removed_at = (confirmed or {}).get(str(original))
+        # The existing deletion marker keeps the receipt available if the database is temporarily busy.
+        if removed_at is not None and removed_at.isoformat() == record["orphaned_at"]:
+            if not original.exists() and not original.is_symlink():
+                remove_orphan_index_entry(original)
     receipt.unlink(missing_ok=True)
     marker.unlink()
     marker.parent.rmdir()
 
 
-def resume_archive_deletions(trash_dir: Path, state_root: Path) -> None:
+def resume_archive_deletions(trash_dir: Path, state_root: Path, config_file: Path | None = None) -> None:
     for root, folders, folder_pattern in (
         (orphan_archive_root(trash_dir), "*", r"[a-f0-9]{64}"),
         (state_root / "replacement-originals", "*/*", r"[a-f0-9]{64}/[a-f0-9]{32}"),
@@ -181,14 +219,17 @@ def resume_archive_deletions(trash_dir: Path, state_root: Path) -> None:
                 folder = marker.parent.relative_to(root).as_posix()
                 if not re.fullmatch(folder_pattern, folder) or not safe_path(marker, root) or not marker.is_file():
                     continue
-                if _read_json(marker) == {"deletion_started": True}:
+                deletion = _read_json(marker)
+                if deletion == DELETION_STARTED:
                     finish_archive_deletion(marker)
-            except (OSError, ValueError, RuntimeError):
+                elif deletion == ORPHAN_DELETION_STARTED and root == orphan_archive_root(trash_dir):
+                    finish_archive_deletion(marker, trash_dir=trash_dir, confirmed=orphan_candidates(config_file))
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
                 LOG.exception("Could not clear the receipt for an expired archive.")
 
 
 def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, trash_dir: Path, state_root: Path) -> int:
-    resume_archive_deletions(trash_dir, state_root)
+    resume_archive_deletions(trash_dir, state_root, config_file)
     confirmed = orphan_candidates(config_file) if retention.get("orphan_trash_days") is not None else {}
     deleted = 0
     for row in report.get("tracks", []):
@@ -237,15 +278,19 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                 marker = archive.parent / DELETION_RECEIPT
                 if not safe_path(marker, managed_root):
                     continue
+                expected = ORPHAN_DELETION_STARTED if reason == "orphan_trash" else DELETION_STARTED
                 if not marker.exists():
-                    _write_json(marker, {"deletion_started": True})
-                elif _read_json(marker) != {"deletion_started": True}:
+                    _write_json(marker, expected)
+                elif _read_json(marker) not in (DELETION_STARTED, expected):
                     raise ValueError("Unexpected archive deletion marker.")
             for member in files:
                 member.unlink(missing_ok=True)
             deleted += 1
             if marker is not None:
-                finish_archive_deletion(marker)
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            LOG.exception("Could not delete an expired archive.")
+                if reason == "orphan_trash" and _read_json(marker) == ORPHAN_DELETION_STARTED:
+                    finish_archive_deletion(marker, trash_dir=trash_dir, confirmed=confirmed)
+                else:
+                    finish_archive_deletion(marker)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+            LOG.exception("Could not finish expiring an archive.")
     return deleted

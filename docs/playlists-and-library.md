@@ -54,6 +54,8 @@ Use **Copy file path** in either track view to copy the path relative to the mus
 
 ## Orphans and retention
 
+When a confirmed orphan expires from BeetList-managed trash, BeetList can also remove its exact standalone item and track attributes from the beets index. It keeps entries that point to restored files, belong to a beets album, or share an ambiguous path. If the beets database is temporarily unavailable, BeetList retries index cleanup before removing the archive receipt.
+
 When reconciliation confirms that the last watched reference to a file was removed, the orphan grace period begins. Disabling a playlist, importing unrelated audio, or losing a match alone leaves a file in place. The default grace period is 14 days.
 
 In **Settings → Automation → Orphans and trash**, set the grace period and optional permanent deletion periods for orphans in trash, archived incorrect originals, and superseded lossy copies. Each group defaults to keeping its files. The deletion clock starts when the copy is archived. With [trash automation](deployment.md#enable-dashboard-actions) enabled, the monitor moves due orphans to recoverable trash and deletes tracked archives when eligible. A restored or referenced orphan, an archive with no history, and a superseded copy whose replacement is unavailable are retained.

@@ -1,9 +1,11 @@
 import importlib
 import io
 import json
+import os
+import sqlite3
 import sys
 import unittest
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +30,11 @@ class OrphanStatusTests(unittest.TestCase):
         self.trash = root / "_trash"
         self.media.mkdir()
         self.trash.mkdir()
+        self.beets_db = root / "library.db"
+        stack.enter_context(patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(self.beets_db)}))
+        with closing(sqlite3.connect(self.beets_db)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, album_id INTEGER)")
+            db.execute("CREATE TABLE item_attributes (entity_id INTEGER, key TEXT)")
         self.config = root / "playlists.yaml"
         self.config.write_text("playlists: [{name: A, playlist_id: A}, {name: B, playlist_id: B}]")
         playlists = root / "state" / "playlists"
@@ -174,6 +181,10 @@ class OrphanStatusTests(unittest.TestCase):
         self.save("A", False, days_ago=20)
         lyrics = self.audio.with_suffix(".lrc")
         lyrics.write_text("lyrics")
+        with closing(sqlite3.connect(self.beets_db)) as db, db:
+            db.execute("INSERT INTO items VALUES (1, ?, NULL)", (os.fsencode(self.audio.name),))
+            db.execute("INSERT INTO items VALUES (2, ?, 10)", (os.fsencode("Other album.flac"),))
+            db.execute("INSERT INTO item_attributes VALUES (1, 'spotify_track_id'), (2, 'spotify_track_id')")
         legacy = self.trash / "unknown.mp3"
         legacy.write_bytes(b"legacy")
 
@@ -201,6 +212,8 @@ class OrphanStatusTests(unittest.TestCase):
             clock.return_value += timedelta(days=2)
             self.report.publish_report(config_file=database, maintain=True)
             self.assertTrue(stored.is_file())
+            with closing(sqlite3.connect(self.beets_db)) as db:
+                self.assertEqual(db.execute("SELECT id FROM items ORDER BY id").fetchall(), [(1,), (2,)])
 
             clock.return_value += timedelta(days=2)
             self.save("B", True)
@@ -212,6 +225,29 @@ class OrphanStatusTests(unittest.TestCase):
             self.assertFalse(stored.exists())
             self.assertFalse(stored.with_suffix(".lrc").exists())
             self.assertEqual([row["file"] for row in completed["tracks"]], [legacy.name])
+        with closing(sqlite3.connect(self.beets_db)) as db:
+            self.assertEqual(db.execute("SELECT id FROM items").fetchall(), [(2,)])
+            self.assertEqual(db.execute("SELECT entity_id FROM item_attributes").fetchall(), [(2,)])
+
+    def test_expired_orphan_index_cleanup_keeps_restored_album_and_duplicate_entries(self):
+        worker = importlib.import_module("trash_retention")
+        album = self.media / "Album.flac"
+        duplicate = self.media / "Duplicate.flac"
+        with closing(sqlite3.connect(self.beets_db)) as db, db:
+            db.executemany("INSERT INTO items VALUES (?, ?, ?)", [
+                (1, os.fsencode(self.audio), None),
+                (2, os.fsencode(album), 10),
+                (3, os.fsencode(duplicate), None),
+                (4, os.fsencode(duplicate.name), None),
+            ])
+        with patch.object(worker, "MEDIA_DIR", self.media):
+            worker.remove_orphan_index_entry(self.audio)
+            with self.assertLogs("trash_retention", "WARNING") as logs:
+                worker.remove_orphan_index_entry(album)
+                worker.remove_orphan_index_entry(duplicate)
+            self.assertEqual(len(logs.records), 2)
+        with closing(sqlite3.connect(self.beets_db)) as db:
+            self.assertEqual(db.execute("SELECT id FROM items ORDER BY id").fetchall(), [(1,), (2,), (3,), (4,)])
 
     def test_completed_upgrade_and_replacement_expiry_requires_a_live_replacement(self):
         worker = importlib.import_module("trash_retention")
@@ -254,6 +290,8 @@ class OrphanStatusTests(unittest.TestCase):
                                        "replacement_path": str(self.audio)}))
         orphan = self.media / "Orphan.flac"
         orphan.write_bytes(b"orphaned audio")
+        with closing(sqlite3.connect(self.beets_db)) as db, db:
+            db.execute("INSERT INTO items VALUES (1, ?, NULL)", (os.fsencode(orphan),))
         with (
             patch.object(worker, "MEDIA_DIR", self.media),
             patch.object(worker, "now_utc", return_value=old),
@@ -275,15 +313,23 @@ class OrphanStatusTests(unittest.TestCase):
             patch.object(worker, "now_utc", return_value=NOW),
             patch.object(worker, "orphan_candidates", return_value={str(orphan): old}),
         ):
-            with patch.object(Path, "unlink", interrupt_after_audio_unlink), self.assertLogs("trash_retention", "ERROR"):
+            with (
+                patch.object(Path, "unlink", interrupt_after_audio_unlink),
+                patch.object(worker, "remove_orphan_index_entry", side_effect=sqlite3.OperationalError("busy")),
+                self.assertLogs("trash_retention", "ERROR"),
+            ):
                 self.assertEqual(worker.purge_expired_archives(report, retention, **options), 2)
             self.assertFalse(archive.exists())
             self.assertFalse(archived_orphan.exists())
             for folder in (archive.parent, archived_orphan.parent):
                 self.assertTrue((folder / "archive.json").is_file())
                 self.assertTrue((folder / worker.DELETION_RECEIPT).is_file())
+            with closing(sqlite3.connect(self.beets_db)) as db:
+                self.assertEqual(db.execute("SELECT id FROM items").fetchall(), [(1,)])
             self.assertEqual(worker.purge_expired_archives({"tracks": []}, {}, **options), 0)
 
+        with closing(sqlite3.connect(self.beets_db)) as db:
+            self.assertEqual(db.execute("SELECT id FROM items").fetchall(), [])
         self.assertFalse(archive.parent.exists())
         self.assertFalse(archived_orphan.parent.exists())
         self.assertTrue(self.audio.is_file())
