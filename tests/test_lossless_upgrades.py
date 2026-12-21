@@ -213,9 +213,10 @@ class LosslessUpgradeTests(unittest.TestCase):
             conn.execute("CREATE TABLE items(path BLOB, album TEXT, albumartist TEXT, artist TEXT)")
             conn.execute("CREATE TABLE albums(album TEXT, albumartist TEXT, artpath BLOB, mb_albumid TEXT)")
 
-        for albums, expected_release, embedded, expected in (
+        for albums, expected_release, embedded_type, expected in (
             ([good], None, None, "front"),
-            ([good], release, FRONT_COVER, "front"),
+            ([good], release, ImageType.front, "front"),
+            ([good], release, ImageType.back, "front"),
             ([good, other], release, None, "front"),
             ([good, other], None, None, "none"),
             ([other], release, None, "none"),
@@ -223,15 +224,15 @@ class LosslessUpgradeTests(unittest.TestCase):
             ([(os.fsencode(linked), release)], release, None, "none"),
             ([(os.fsencode(corrupt), release)], release, None, "none"),
         ):
-            with self.subTest(albums=albums, expected_release=expected_release, embedded=bool(embedded)):
+            with self.subTest(albums=albums, expected_release=expected_release, embedded_type=embedded_type):
                 with closing(sqlite3.connect(database)) as conn, conn:
                     conn.execute("DELETE FROM albums")
                     conn.executemany("INSERT INTO albums VALUES ('Album', 'Artist', ?, ?)", albums)
                 candidate.write_bytes(SILENCE_OPUS)
                 audio = MediaFile(candidate)
                 audio.album, audio.albumartist, audio.mb_albumid = "Album", "Artist", expected_release
-                if embedded:
-                    audio.images = [Image(embedded, type=ImageType.front)]
+                if embedded_type is not None:
+                    audio.images = [Image(FRONT_COVER, type=embedded_type)]
                 audio.save()
 
                 with (
@@ -245,9 +246,13 @@ class LosslessUpgradeTests(unittest.TestCase):
                 self.assertEqual(artwork.embedded_artwork(candidate), expected)
                 if expected == "front":
                     imported = MediaFile(candidate)
-                    self.assertEqual(imported.images[0].data, embedded or cover.read_bytes())
-                    if not embedded:
+                    if embedded_type == ImageType.front:
+                        self.assertEqual(imported.images[0].data, FRONT_COVER)
+                    else:
+                        self.assertEqual(imported.images[0].data, cover.read_bytes())
                         self.assertEqual(imported.mgfile[artwork.ARTWORK_SOURCE], ["beets-album"])
+                    if embedded_type == ImageType.back:
+                        self.assertEqual((imported.images[1].type, imported.images[1].data), (ImageType.back, FRONT_COVER))
 
     def test_same_album_upgrade_carries_front_cover_into_review(self):
         other = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")

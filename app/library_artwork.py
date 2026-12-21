@@ -140,15 +140,24 @@ def registered_album_cover(
         return None
 
 
-def write_staged_cover(path: Path, cover: Image, source: str) -> None:
+def is_primary_artwork(image: Image) -> bool:
+    # Containers such as MP4 can store album art without a picture type.
+    return image.type in (None, ImageType.front, ImageType.other)
+
+
+def write_staged_cover(path: Path, cover: Image, source: str) -> bool:
     with TemporaryDirectory(prefix=".artwork-", dir=path.parent) as work:
         staged = Path(work) / path.name
         shutil.copy2(path, staged)
         staged_audio = MediaFile(staged)
-        staged_audio.images = [cover]
+        images = [image for image in staged_audio.images or () if image.data]
+        if any(is_primary_artwork(image) for image in images) and not has_ytptube_artwork(staged_audio):
+            return False
+        staged_audio.images = [cover, *(image for image in images if not is_primary_artwork(image))]
         set_artwork_source(staged_audio, source)
         staged_audio.save()
         staged.replace(path)
+        return True
 
 
 def read_separate_cover(path: Path) -> Image | None:
@@ -170,8 +179,7 @@ def embed_provider_cover(path: Path, sidecar: Path) -> bool:
         cover = read_separate_cover(sidecar)
         if cover is None:
             return False
-        write_staged_cover(path, cover, "provider-file")
-        return True
+        return write_staged_cover(path, cover, "provider-file")
     except (OSError, ValueError, SyntaxError, UnreadableFileError, PillowImage.DecompressionBombError):
         LOG.debug("Could not embed the provider's separate cover file.", exc_info=True)
         return False
@@ -184,7 +192,7 @@ def reuse_library_cover(path: Path) -> None:
         if path.is_symlink() or not database.is_file():
             return
         audio = MediaFile(path)
-        if any(image.data for image in audio.images or ()) and not has_ytptube_artwork(audio):
+        if any(image.data and is_primary_artwork(image) for image in audio.images or ()) and not has_ytptube_artwork(audio):
             return
         result = library_cover(database, audio)
         if result is not None:

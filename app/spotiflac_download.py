@@ -138,7 +138,7 @@ def download_track(
                 raise
             review_duration_mismatch(audio, error)
 
-        if artwork == "none" and embed_provider_cover(audio, sidecar_cover) and len(reported_downloads) == 1:
+        if artwork in {"none", "other"} and embed_provider_cover(audio, sidecar_cover) and len(reported_downloads) == 1:
             reported_downloads[0]["cover_file_embedded"] = True
 
         verified = attempt / ".verified"

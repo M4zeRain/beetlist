@@ -36,13 +36,13 @@ audio = staging / "track.flac"
 audio.write_bytes({audio_bytes!r})
 audio.with_suffix(".lrc").write_text("lyrics", encoding="utf-8")
 (staging / "extra.flac").write_bytes({audio_bytes!r})
-if scenario in ("separate-cover", "embedded-and-separate"):
+if scenario in ("separate-cover", "embedded-and-separate", "back-and-separate", "untyped-and-separate"):
     (staging / "Cover.PNG").write_bytes({cover_bytes!r})
-    if scenario == "embedded-and-separate":
+    if scenario != "separate-cover":
         from mutagen.flac import FLAC, Picture
         tagged = FLAC(audio)
         picture = Picture()
-        picture.type = 3
+        picture.type = {{"embedded-and-separate": 3, "back-and-separate": 4, "untyped-and-separate": 0}}[scenario]
         picture.mime = "image/png"
         picture.data = {cover_bytes!r}
         tagged.add_picture(picture)
@@ -184,6 +184,21 @@ class MornyeDownloadTests(unittest.TestCase):
             [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50, provider_outcomes=outcomes)
         self.assertEqual(self.downloader.embedded_artwork(audio), "front")
         self.assertEqual(outcomes, [{"provider": "ext:qobuz-web", "outcome": "downloaded", "embedded_artwork": "front"}])
+
+    def test_separate_front_cover_preserves_back_cover_and_leaves_untyped_artwork_alone(self):
+        from mediafile import ImageType, MediaFile
+
+        for scenario, expected, cover_added in (
+            ("back-and-separate", [ImageType.front, ImageType.back], True),
+            ("untyped-and-separate", [ImageType.other], False),
+        ):
+            with self.subTest(scenario=scenario), patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": scenario}):
+                outcomes = []
+                [audio] = self.downloader.download_track(TRACK_ID, duration_ms=50, provider_outcomes=outcomes)
+                images = MediaFile(audio).images
+                self.assertEqual([(image.type, image.data) for image in images], [(kind, COVER) for kind in expected])
+                self.assertEqual(outcomes[0]["embedded_artwork"], "other")
+                self.assertEqual(outcomes[0].get("cover_file_embedded", False), cover_added)
 
     def test_unusable_separate_covers_do_not_block_audio(self):
         for scenario in ("ambiguous-cover", "corrupt-cover", "symlink-cover"):
