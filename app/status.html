@@ -422,6 +422,7 @@
       background: color-mix(in srgb, var(--surface) 90%, var(--status-color));
       font-size: .8125rem;
       line-height: 1.25;
+      white-space: nowrap;
     }
     .track-status::before {
       content: "";
@@ -458,7 +459,7 @@
     .track-file-paths li { margin-block: .35rem; overflow-wrap: anywhere; }
     .track-file-paths button { margin-inline-start: .4rem; }
     .track-path-fallback { display: block; inline-size: 100%; margin-block-start: .3rem; }
-    @media (max-width: 34rem) {
+    @media (max-width: 40rem) {
       .track-row { grid-template-columns: minmax(0, 1fr); }
       .track-row-controls { justify-content: flex-start; }
       .track-row-controls button { min-block-size: 2rem; }
