@@ -335,6 +335,11 @@
       max-height: min(85dvh, calc(100% - 2rem));
     }
     .scrolling-dialog[open] { display: flex; flex-direction: column; }
+    #tracks-dialog {
+      inset-block: 1rem auto;
+      margin-block: 0;
+      max-height: calc(100dvh - 2rem);
+    }
     .scrolling-dialog > :not(.scrolling-tracks) { flex-shrink: 0; }
     .scrolling-tracks { min-height: 3rem; overflow-y: auto; overscroll-behavior: contain; }
     .scrolling-tracks:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
