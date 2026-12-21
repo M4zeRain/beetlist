@@ -546,7 +546,9 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
         def import_opus(files):
             active = self.state.load_run_status("playlist-id")["download"]
-            self.assertEqual(active, {"phase": "importing", "count": 1})
+            self.assertEqual(active, {
+                "phase": "importing", "count": 1, "title": "Title", "artists": ["Artist"],
+            })
             phases.append(active["phase"])
             [audio] = files
             tags = OggOpus(audio)

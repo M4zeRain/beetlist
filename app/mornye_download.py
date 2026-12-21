@@ -167,7 +167,10 @@ def run_mornye(
         if elapsed >= 0.1 and downloaded >= previous_bytes:
             speed = int((downloaded - previous_bytes) / elapsed)
         last_sample = (now, downloaded)
-        progress = {"bytes_downloaded": downloaded, "total_bytes": total_bytes, "bytes_per_second": speed}
+        progress = {
+            "bytes_downloaded": downloaded, "total_bytes": total_bytes,
+            "bytes_per_second": speed, "sampled_at": time.time(),
+        }
         try:
             pending_file = progress_file.with_suffix(".tmp")
             pending_file.write_text(json.dumps(progress), encoding="utf-8")

@@ -29,7 +29,7 @@ from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
 from state_store import (
-    _read_json, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
+    _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
     load_spotify_request_usage, load_track_file_report,
 )
@@ -67,7 +67,7 @@ def public_run(status: dict | None) -> dict | None:
             track["provider"] = provider.strip()
         progress = download.get("progress")
         track["progress"] = {key: progress.get(key) for key in (
-            "bytes_downloaded", "total_bytes", "bytes_per_second",
+            "bytes_downloaded", "total_bytes", "bytes_per_second", "sampled_at",
         )} if progress else None
         run["download"] = track
     return run
@@ -393,6 +393,9 @@ def status_response(config_file: Path) -> tuple[int, dict]:
     try:
         backoff = public_spotify_backoff()
         payload = playlist_status(config_file, backoff)
+        active = load_active_audio()
+        if isinstance(active, dict):
+            payload["active_audio"] = {key: active.get(key) for key in ("kind", "title", "artists")}
         if backoff:
             payload["spotify_backoff"] = backoff
         usage = optional_spotify_request_usage()

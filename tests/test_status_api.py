@@ -523,6 +523,16 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(run["download"]["provider"], "Fixture connector")
         self.assertIsNone(run["download"]["progress"])
 
+    def test_active_audio_reports_the_current_action_without_internal_details(self):
+        track = {"title": "Fixture track", "artists": ["Fixture artist"], "spotify_track_id": "fixture"}
+        with self.state.reconciliation_lock(), self.state.active_audio("upgrade", track):
+            code, result = self.api.status_response(self.config)
+            self.assertEqual(code, 200)
+            self.assertEqual(result["active_audio"], {
+                "kind": "upgrade", "title": "Fixture track", "artists": ["Fixture artist"],
+            })
+        self.assertNotIn("active_audio", self.api.status_response(self.config)[1])
+
     def test_uses_the_saved_spotify_title_without_changing_the_alias(self):
         self.state.save_playlist_state(PLAYLIST_ID, {"name": "Small BEETS Test"})
         playlist = self.get_playlist()

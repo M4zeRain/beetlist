@@ -50,12 +50,11 @@
     .brand { color: var(--accent); font-weight: 650; }
     .heading {
       display: grid;
-      grid-template-areas: "title transfer controls";
-      grid-template-columns: minmax(0, 1fr) minmax(12rem, 1fr) auto;
+      grid-template-areas: "title controls";
+      grid-template-columns: minmax(0, 1fr) auto;
       align-items: end;
       gap: 1.25rem;
     }
-    .heading:has(.live-transfer[hidden]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title controls"; }
     .heading-title { grid-area: title; min-width: 0; }
     .muted, .timestamp { color: var(--muted); font-size: .875rem; }
     .controls { grid-area: controls; display: grid; justify-items: end; gap: .6rem; }
@@ -70,7 +69,7 @@
     .spotify-cooldown, .replacement-duration-warning { color: var(--warning); }
     .theme-picker { display: flex; align-items: center; gap: .5rem; }
     .theme-picker[hidden] { display: none; }
-    .header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
+    .header-actions { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
     .logout { margin: 0; }
     .header-actions button, .track-toolbar button, .track-pagination button {
       font: inherit;
@@ -481,23 +480,27 @@
         var(--missing-fill) var(--matched-share) 100%);
     }
     .live-transfer {
-      grid-area: transfer;
+      position: absolute;
+      inset: calc(100% + .4rem) 0 auto auto;
+      z-index: 2;
+      inline-size: min(21rem, calc(100vw - 2rem));
       display: grid;
-      align-self: end;
-      min-width: 0;
-      gap: .3rem;
+      gap: .35rem;
       padding: .8rem 1rem;
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: .75rem;
     }
     .live-transfer[hidden] { display: none; }
+    #audio-activity { display: inline-flex; align-items: center; gap: .35rem; }
+    #audio-activity::before {
+      content: ""; inline-size: .45rem; block-size: .45rem; border-radius: 50%;
+      border: 1px solid var(--muted);
+    }
+    #audio-activity[data-active="true"]::before { background: var(--accent); border-color: var(--accent); }
     .transfer-track, .transfer-detail { overflow-wrap: anywhere; }
     .transfer-progress { inline-size: 100%; block-size: .45rem; margin: .15rem 0; accent-color: var(--accent); }
 
-    @media (max-width: 46rem) {
-      .heading { grid-template-areas: "title controls" "transfer transfer"; grid-template-columns: minmax(0, 1fr) auto; }
-    }
     @media (max-width: 58rem) {
       .row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
       .playlist-identity { grid-column: span 3; }
@@ -527,20 +530,22 @@
         <p class="brand">BeetList</p>
         <h1 id="dashboard-heading" tabindex="-1">Playlist status</h1>
       </div>
-      <section class="live-transfer" id="live-transfer" aria-labelledby="transfer-heading" hidden>
-        <h2 id="transfer-heading" role="status">Active download</h2>
-        <p class="transfer-track" id="transfer-track"></p>
-        <p class="muted transfer-detail" id="transfer-playlist"></p>
-        <progress class="transfer-progress" id="transfer-progress" aria-label="Download progress"></progress>
-        <p class="muted transfer-detail" id="transfer-detail"></p>
-      </section>
       <div class="controls">
         <div class="header-actions">
+          <button type="button" id="audio-activity" aria-label="Track work"
+                  aria-expanded="false" aria-controls="live-transfer">Track work</button>
           <button type="button" id="open-help" aria-haspopup="dialog"><span aria-hidden="true">ⓘ</span> Help</button>
           <button type="button" id="open-review-queue" aria-label="Track reviews" aria-haspopup="dialog" hidden>
             <span aria-hidden="true">🔔︎</span><span id="review-count" aria-hidden="true" hidden></span>
           </button>
           <!-- account controls -->
+          <section class="live-transfer" id="live-transfer" aria-labelledby="transfer-heading" hidden>
+            <h2 id="transfer-heading" role="status">No track work in progress</h2>
+            <p class="transfer-track" id="transfer-track" hidden></p>
+            <p class="muted transfer-detail" id="transfer-playlist" hidden></p>
+            <progress class="transfer-progress" id="transfer-progress" aria-label="Download progress" hidden></progress>
+            <p class="muted transfer-detail" id="transfer-detail" hidden></p>
+          </section>
         </div>
         <div class="header-status">
           <p class="timestamp" id="spotify-requests" hidden></p>
@@ -761,6 +766,7 @@
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
+          <p>The <strong>Track work</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports. Select it to see the action and the track when available. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong> to see work by action type and playlist. <strong>Sort tracks</strong> sorts each playlist by next eligible attempt or title. In the earliest-first order, ready tracks appear first, followed by dated retries. Tracks awaiting review or another action appear after them. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The <strong>In progress</strong> section shows current work, and the upgrade section shows when eligibility was last checked.</p>
@@ -2783,13 +2789,10 @@
       const sections = [];
       if (payload.active) {
         const { active } = payload;
-        const operation = { missing: "Downloading", replacement: "Downloading replacement",
-                            upgrade: "Checking lossless upgrade", applying: "Applying replacement", applying_upgrade: "Applying lossless upgrade",
-                            applying_import: "Applying approved download" };
         const section = element("section", undefined, "trash-section queue-active");
         section.append(element("h3", "In progress"));
         for (const track of active.batch ?? [active]) {
-          section.append(element("p", operation[active.kind] + " · " + queueTrackName(track), "muted"));
+          section.append(element("p", (audioOperationLabels.get(active.kind) ?? "Processing audio") + " · " + queueTrackName(track), "muted"));
         }
         sections.push(section);
       }
@@ -3308,6 +3311,7 @@
     function signInAgain() {
       expandedPlaylists.clear();
       showActiveTransfer([]);
+      showAudioActivity(false);
       list.replaceChildren();
       activityRuns.replaceChildren();
       activityRuns.hidden = true;
@@ -4006,12 +4010,39 @@
       return number.format(bytes) + " B";
     }
 
+    const audioActivity = document.querySelector("#audio-activity");
     const transferPanel = document.querySelector("#live-transfer");
     const transferHeading = document.querySelector("#transfer-heading");
     const transferTrack = document.querySelector("#transfer-track");
     const transferPlaylist = document.querySelector("#transfer-playlist");
     const transferProgress = document.querySelector("#transfer-progress");
     const transferDetail = document.querySelector("#transfer-detail");
+
+    function showAudioActivity(open) {
+      transferPanel.hidden = !open;
+      audioActivity.setAttribute("aria-expanded", String(open));
+    }
+
+    audioActivity.addEventListener("click", () => showAudioActivity(transferPanel.hidden));
+    document.addEventListener("click", event => {
+      if (!transferPanel.hidden && !audioActivity.contains(event.target) && !transferPanel.contains(event.target)) {
+        showAudioActivity(false);
+      }
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !transferPanel.hidden) {
+        showAudioActivity(false);
+      }
+    });
+
+    const audioOperationLabels = new Map([
+      ["missing", "Downloading"],
+      ["replacement", "Downloading replacement"],
+      ["upgrade", "Checking lossless upgrade"],
+      ["applying", "Applying replacement"],
+      ["applying_upgrade", "Applying lossless upgrade"],
+      ["applying_import", "Applying approved download"],
+    ]);
 
     const transferPhases = new Map([
       ["waiting", ["Waiting for download", ""]],
@@ -4070,38 +4101,53 @@
       if (missingDownloadProgress.textContent !== detail) missingDownloadProgress.textContent = detail;
     }
 
-    function showActiveTransfer(playlists) {
-      const playlist = playlists.find(entry => entry.latest_run?.status === "running" && entry.latest_run.download);
-      transferPanel.hidden = !playlist;
-      if (!playlist) return;
+    const reconciliationWorkLabels = new Map([
+      ["missing_downloads", "Checking missing downloads"],
+      ["library_reconciliation", "Matching tracks in the library"],
+      ["spotify_reconciliation", "Reconciling playlist tracks"],
+      ["playlist_sync", "Syncing playlist tracks"],
+    ]);
 
-      const download = playlist.latest_run.download;
-      const artists = download.artists?.join(", ");
-      transferTrack.textContent = [download.title, artists].filter(Boolean).join(" · ");
+    function showActiveTransfer(playlists, active) {
+      const running = playlists.find(entry => entry.latest_run?.status === "running");
+      const playlist = running?.latest_run.download || !active ? running : null;
+      const run = playlist?.latest_run;
+      const download = run?.download;
+      const isActive = Boolean(run || active);
+      audioActivity.dataset.active = String(isActive);
+      audioActivity.setAttribute("aria-label", isActive ? "Track work in progress" : "Track work");
+
+      const track = download?.title ? download : active;
+      transferTrack.textContent = [track?.title, track?.artists?.join(", ")].filter(Boolean).join(" · ");
       transferTrack.hidden = !transferTrack.textContent;
-      const playlistName = playlist.display_name ?? playlist.name;
-      const position = download.index && download.count > 1 ? "Track " + download.index + " of " + download.count : "";
-      transferPlaylist.textContent = [playlistName, position, download.provider].filter(Boolean).join(" · ");
+      const position = download?.index && download.count > 1 ? `Track ${download.index} of ${download.count}` : "";
+      transferPlaylist.textContent = [playlist?.display_name ?? playlist?.name, position, download?.provider]
+        .filter(Boolean).join(" · ");
+      transferPlaylist.hidden = !transferPlaylist.textContent;
 
-      const { bytes_downloaded, total_bytes, bytes_per_second } = download.progress ?? {};
-      const percent = measuredTransferPercent(download);
-      const measured = percent !== null;
-      const [heading, detail] = transferPhases.get(download.phase) ??
-        [measured ? "Downloading" : "Preparing download", "Waiting for progress data"];
+      const percent = download ? measuredTransferPercent(download) : null;
+      const [heading, detail] = transferPhases.get(download?.phase) ?? [
+        audioOperationLabels.get(active?.kind) ?? (download ? "Downloading" :
+          run ? reconciliationWorkLabels.get(run.operation) ?? "Reconciling playlist tracks" : "No track work in progress"),
+        "",
+      ];
       if (transferHeading.textContent !== heading) transferHeading.textContent = heading;
-      transferDetail.hidden = !measured && !detail && download.phase !== "importing";
-      if (measured) {
+      transferProgress.hidden = percent === null;
+      if (percent !== null) {
+        const { bytes_downloaded, total_bytes, bytes_per_second, sampled_at } = download.progress;
         transferProgress.max = total_bytes;
         transferProgress.value = bytes_downloaded;
-        const speed = Number.isFinite(bytes_per_second) && bytes_per_second >= 0 ? byteSize(bytes_per_second) + "/s" : "";
+        const age = Date.now() / 1000 - sampled_at;
+        const speed = Number.isFinite(bytes_per_second) && bytes_per_second >= 0 &&
+          Number.isFinite(sampled_at) && age >= -2 && age <= 10 ? byteSize(bytes_per_second) + "/s" : "";
         transferDetail.textContent = [percent + "%", byteSize(bytes_downloaded) + " of " + byteSize(total_bytes), speed]
           .filter(Boolean).join(" · ");
       } else {
-        transferProgress.removeAttribute("value");
-        transferDetail.textContent = download.phase === "importing"
+        transferDetail.textContent = download?.phase === "importing" && download.count
           ? download.count + (download.count === 1 ? " file" : " files")
           : detail;
       }
+      transferDetail.hidden = !transferDetail.textContent;
     }
 
     function spotifyCheckLabel(check) {
@@ -4404,7 +4450,7 @@
         }
         playlistEmpty.hidden = playlists.length > 0;
         refreshTrackViews(playlists, lossyTracks);
-        showActiveTransfer(playlists);
+        showActiveTransfer(playlists, payload.active_audio);
         if (missingDialog.open) {
           showMissingDownloadStatus(playlists.find(playlist => playlist.playlist_id === missingPlaylistId));
         }
@@ -4424,7 +4470,10 @@
         updated.textContent = "Updated " + clockTime.format(new Date());
         showNotice("");
       } catch {
-        if (!transferPanel.hidden) {
+        if (audioActivity.dataset.active === "true") {
+          audioActivity.dataset.active = "false";
+          audioActivity.setAttribute("aria-label", "Track work status unavailable");
+          transferProgress.hidden = true;
           transferHeading.textContent = "Live progress unavailable";
           transferDetail.hidden = false;
           transferDetail.textContent = "Showing the last transfer update";

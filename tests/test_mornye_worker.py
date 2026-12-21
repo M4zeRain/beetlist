@@ -105,6 +105,7 @@ class MornyeWorkerTests(unittest.TestCase):
             self.assertEqual(progress["bytes_downloaded"], 1_000_000)
             self.assertEqual(progress["total_bytes"], 4_000_000)
             self.assertGreater(progress["bytes_per_second"], 0)
+            self.assertLess(abs(time.time() - progress["sampled_at"]), 10)
             (self.staging / active["attempt"] / ".fixture-release").touch()
             [audio] = pending.result(timeout=3)
             self.assertEqual(audio.read_bytes(), SILENCE_FLAC)

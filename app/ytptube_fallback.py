@@ -243,6 +243,7 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
                         on_status("receiving", {
                             "bytes_downloaded": downloaded,
                             "total_bytes": total,
+                            "sampled_at": time.time(),
                             "bytes_per_second": int(downloaded / elapsed) if elapsed >= 0.5 else None,
                         })
                         last_sample = now

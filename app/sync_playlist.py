@@ -548,7 +548,11 @@ def _reconcile_playlist(
     )
 
     if ready_for_import:
-        set_run_download(run_status, {"phase": "importing", "count": len(ready_for_import)})
+        import_status = {"phase": "importing", "count": len(ready_for_import)}
+        if len(imported_attempts) == 1:
+            track, _ = next(iter(imported_attempts.values()))
+            import_status.update(title=track["title"], artists=track["artists"])
+        set_run_download(run_status, import_status)
         reviewed_batch = [track for track, _ in imported_attempts.values() if track["spotify_track_id"] in prepared_reviews]
         if reviewed_batch:
             audio_activity.enter_context(state_store.active_audio("applying_import", reviewed_batch[0], batch=reviewed_batch))
