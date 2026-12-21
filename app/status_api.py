@@ -13,6 +13,7 @@ from wsgiref.simple_server import make_server
 
 from yaml import YAMLError
 
+from audio_quality import LOSSY_FORMATS
 from download_history import download_history_response
 from failure_backoff import now_utc, parse_iso
 from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
@@ -601,6 +602,11 @@ def saved_track_rows(state: dict, reports: dict[str, set[str]], file_report: dic
                     lyrics = details.get("lyrics")
                     if isinstance(lyrics, list):
                         file = {"format": details["format"], "lyrics": [ext for ext in ("lrc", "txt") if ext in lyrics]}
+                        metadata = details.get("metadata")
+                        codec = metadata.get("codec") if isinstance(metadata, dict) else None
+                        audio_format = codec if isinstance(codec, str) and codec else details["format"]
+                        if audio_format.strip().casefold() in LOSSY_FORMATS:
+                            file["lossy"] = True
                         library_path = details.get("library_path")
                         if isinstance(library_path, str) and library_path and "\0" not in library_path:
                             relative = Path(library_path)

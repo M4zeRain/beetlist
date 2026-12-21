@@ -411,6 +411,28 @@
     .track-row-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .45rem; }
     .track-row-controls:empty { display: none; }
     #track-results .track-row-controls .muted { margin: 0; }
+    .track-status {
+      --status-color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+      padding: .18rem .48rem;
+      border-radius: 999px;
+      color: var(--status-color);
+      background: color-mix(in srgb, var(--surface) 90%, var(--status-color));
+      font-size: .8125rem;
+      line-height: 1.25;
+    }
+    .track-status::before {
+      content: "";
+      flex: 0 0 .4rem;
+      block-size: .4rem;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .track-status[data-outcome="resolved"] { --status-color: var(--success); }
+    .track-status[data-outcome="lossy"] { --status-color: var(--warning); }
+    .track-status:is([data-outcome="missing"], [data-outcome="incorrect"]) { --status-color: var(--danger); }
     .track-row-controls button {
       min-block-size: 1.75rem;
       padding: .2rem .48rem;
@@ -815,6 +837,7 @@
         <section>
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
           <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
+          <p>The track status shows whether BeetList resolved the track, found a lossy copy, or still needs a download or correction.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
           <p>Select <strong>File details</strong> beside the track status for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. BeetList refreshes the details when the library file changes.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
@@ -2169,7 +2192,7 @@
     let replacementChanged = false;
     const trackOutcome = {
       resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect",
-      unknown: "No saved match result", mixed: "Results vary by playlist",
+      lossy: "Resolved · lossy", unknown: "No saved match result", mixed: "Results vary by playlist",
     };
     let tracksPlaylist;
     let tracksTrigger;
@@ -2335,8 +2358,9 @@
           const title = track.position ? `${number.format(track.position)}. ${track.title}` : track.title;
           const titleLine = element("div", undefined, "track-title-line");
           titleLine.append(element("strong", title));
+          const files = track.files ?? [];
           const formats = new Set();
-          for (const file of track.files ?? []) {
+          for (const file of files) {
             const key = JSON.stringify([file.format, file.lyrics]);
             if (formats.has(key)) continue;
             formats.add(key);
@@ -2360,8 +2384,13 @@
               .map(playlist => playlist.name);
             details.append(element("p", "Reported in: " + reportedNames.join(", "), "muted"));
           }
-          statusActions.append(element("span", trackOutcome[track.status], incorrect ? "track-incorrect" : "muted"));
-          const paths = [...new Set((track.files ?? []).map(file => file.library_path).filter(Boolean))];
+          const lossy = track.status === "resolved" && files.some(file => file.lossy);
+          const outcome = lossy ? "lossy" : track.status;
+          const label = lossy && files.some(file => !file.lossy) ? "Resolved · lossy copy" : trackOutcome[outcome];
+          const badge = element("span", label, "track-status");
+          badge.dataset.outcome = outcome;
+          statusActions.append(badge);
+          const paths = [...new Set(files.map(file => file.library_path).filter(Boolean))];
           if (csrfInput && paths.length) {
             const fileDetails = element("button", "File details");
             fileDetails.type = "button";

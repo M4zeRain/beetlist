@@ -216,7 +216,7 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["lrc", "txt"], "library_path": flac.name}])
         self.assertEqual(second["files"], [])
         [merged] = self.api.tracks_response(self.config, query="shared")[1]["tracks"]
-        self.assertEqual(merged["files"], [*first["files"], {"format": "MP3", "lyrics": [], "library_path": "Other copy.mp3"}])
+        self.assertEqual(merged["files"], [*first["files"], {"format": "MP3", "lyrics": [], "library_path": "Other copy.mp3", "lossy": True}])
         self.assertNotIn(str(root), json.dumps(merged))
 
         lrc.unlink()
@@ -259,7 +259,7 @@ class StatusApiTests(unittest.TestCase):
         self.state.save_playlist_state("other", {"tracks": [song], "resolved": [mp3]})
         self.state.save_track_file_report({
             flac["path"]: {"format": "FLAC", "lyrics": [], "library_path": "song.flac"},
-            mp3["path"]: {"format": "MP3", "lyrics": [], "library_path": "song.mp3"},
+            mp3["path"]: {"format": "MP3", "lyrics": [], "library_path": "song.mp3", "lossy": True},
         })
 
         code, result = self.api.tracks_response(
@@ -268,7 +268,7 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         [row] = result["tracks"]
         self.assertEqual((row["playlists"], row["files"]), (
-            [{"id": "other", "name": "Other"}], [{"format": "MP3", "lyrics": [], "library_path": "song.mp3"}],
+            [{"id": "other", "name": "Other"}], [{"format": "MP3", "lyrics": [], "library_path": "song.mp3", "lossy": True}],
         ))
         self.assertEqual(self.api.tracks_response(self.config, playlist="other", file_format="flac")[1]["total"], 0)
         self.assertEqual(self.api.tracks_response(self.config, artist="deluxe")[1]["total"], 0)
@@ -277,6 +277,23 @@ class StatusApiTests(unittest.TestCase):
         _, page = self.api.tracks_response(self.config, PLAYLIST_ID, offset="1", limit="10", file_format="flac")
         self.assertEqual((page["total"], page["page_size"], [row["position"] for row in page["tracks"]]), (2, 10, [3]))
         self.assertEqual(self.api.tracks_response(self.config, playlist="../other")[0], 400)
+
+    def test_track_rows_use_saved_codec_to_distinguish_m4a_audio_quality(self):
+        tracks = [
+            {"spotify_track_id": format.lower(), "title": format, "path": format + ".m4a"}
+            for format in ("AAC", "ALAC", "Unknown")
+        ]
+        self.state.save_playlist_state(PLAYLIST_ID, {"tracks": tracks, "resolved": tracks})
+        self.state.save_track_file_report({
+            track["path"]: {
+                "format": "M4A", "lyrics": [], "library_path": track["path"],
+                **({"metadata": {"codec": track["title"]}} if track["title"] != "Unknown" else {}),
+            }
+            for track in tracks
+        })
+        _, result = self.api.tracks_response(self.config, PLAYLIST_ID)
+        self.assertEqual([row["status"] for row in result["tracks"]], ["resolved"] * 3)
+        self.assertEqual([row["files"][0].get("lossy") for row in result["tracks"]], [True, None, None])
 
     def test_file_details_cache_audio_metadata_and_follow_retagging(self):
         from mediafile import MediaFile
