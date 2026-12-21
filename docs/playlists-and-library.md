@@ -50,6 +50,8 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. **Browse tracks** and **Search tracks** show the file format and any sidecars found beside that copy.
 
+**Browse tracks** and **Search tracks** update saved results as you type. Press Enter or select **Search** to search immediately. A new search starts on the first page.
+
 Use **Copy file path** in either track view to copy the path relative to the music library’s root. Expand **File paths** when there are multiple copies. Paths become available when the monitor next refreshes the track file report.
 
 ## Orphans and retention

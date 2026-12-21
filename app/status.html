@@ -726,7 +726,7 @@
 
         <section>
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
-          <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists.</p>
+          <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Results update as you type. Press Enter or select <strong>Search</strong> to search immediately.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
@@ -1940,6 +1940,7 @@
     const missingTracks = document.querySelector("#missing-tracks");
     const tracksDialog = document.querySelector("#tracks-dialog");
     const tracksForm = document.querySelector("#tracks-form");
+    const tracksQueryInput = tracksForm.elements.query;
     const tracksSummary = document.querySelector("#tracks-summary");
     const trackResults = document.querySelector("#track-results");
     const trackPageSizeSelect = document.querySelector("#track-page-size");
@@ -1985,6 +1986,7 @@
     let tracksTrigger;
     let trackRequest;
     let trackQuery;
+    let trackSearchTimer;
     let trackFilter;
     let trackOffset;
     let trackPageSize;
@@ -1997,30 +1999,57 @@
       event => openTracks(null, event.currentTarget, "missing", true));
     trackIssueStatus.addEventListener("change", () => {
       trackFilter = trackIssueStatus.value;
-      loadTracks(0);
+      searchTracks();
     });
     browsePlaylistTracks.addEventListener("click", event => openTracks(settingsPlaylist, event.currentTarget));
     tracksForm.addEventListener("submit", event => {
       event.preventDefault();
-      trackQuery = tracksForm.elements.query.value.trim();
-      loadTracks(0);
+      searchTracks();
     });
+    tracksQueryInput.addEventListener("input", event => {
+      if (!event.isComposing) queueTrackSearch();
+    });
+    tracksQueryInput.addEventListener("compositionend", queueTrackSearch);
     tracksPrevious.addEventListener("click", () => loadTracks(Math.max(0, trackOffset - trackPageSize), true));
     tracksNext.addEventListener("click", () => loadTracks(trackOffset + trackPageSize, true));
     tracksDialog.addEventListener("close", () => {
       if (tracksDialog.open) return;
+      cancelTrackSearch();
       trackRequest?.abort();
       const trigger = tracksTrigger?.isConnected ? tracksTrigger :
         findPlaylistControl(tracksPlaylist?.playlist_id, "incorrect");
       trigger?.focus({ preventScroll: true });
     });
 
+    function cancelTrackSearch() {
+      window.clearTimeout(trackSearchTimer);
+      trackSearchTimer = undefined;
+    }
+
+    function searchTracks() {
+      cancelTrackSearch();
+      trackQuery = tracksQueryInput.value.trim();
+      loadTracks(0);
+    }
+
+    function queueTrackSearch() {
+      if (trackSearchTimer === undefined && trackQuery === tracksQueryInput.value.trim()) return;
+      cancelTrackSearch();
+      trackRequest?.abort();
+      trackPagination.hidden = true;
+      trackResultsScroll.hidden = true;
+      tracksSummary.hidden = true;
+      document.querySelector("#track-copy-status").textContent = "";
+      trackSearchTimer = window.setTimeout(searchTracks, 250);
+    }
+
     function openTracks(playlist, trigger, filter = "", showIssues = false) {
+      cancelTrackSearch();
       tracksPlaylist = playlist;
       tracksTrigger = trigger;
       trackQuery = "";
       trackFilter = filter;
-      tracksForm.elements.query.value = "";
+      tracksQueryInput.value = "";
       trackIssueFilter.hidden = !showIssues;
       trackIssueStatus.value = filter || "missing";
       document.querySelector("#tracks-heading").textContent = showIssues ? "Missing and incorrect tracks" : filter === "incorrect" ? "Reported incorrect tracks" :
@@ -2031,6 +2060,8 @@
     }
 
     async function loadTracks(offset, focusResults = false) {
+      if (trackSearchTimer !== undefined || !tracksDialog.open) return;
+      trackOffset = offset;
       trackRequest?.abort();
       trackRequest = new AbortController();
       const { signal } = trackRequest;
@@ -2058,7 +2089,6 @@
           loadTracks(0, focusResults);
           return;
         }
-        trackOffset = offset;
         trackPageSize = report.page_size;
         if (!report.tracks.length) {
           tracksSummary.textContent = !report.available ? "No saved tracks yet." :
