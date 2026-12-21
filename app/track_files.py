@@ -1,19 +1,69 @@
+import fcntl
+from hashlib import sha256
+from io import BytesIO
 from math import isfinite
 from pathlib import Path
+import re
 from stat import S_ISREG
 
-from mediafile import MediaFile, UnreadableFileError
+from mediafile import ImageType, MediaFile, UnreadableFileError
+from PIL import Image
 from mutagen import MutagenError
 
+import state_store
 from audio_formats import lyrics_sidecar_paths
 from library_artwork import tagged_artwork_details
 from playlist_config import configured_playlist_id, load_playlists
+from playlist_cover_cache import read_jpeg
+from playlist_writer import write_cover_jpeg
+from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from runtime_paths import MEDIA_DIR
 from state_store import load_playlist_state, load_track_file_report, save_track_file_report
 
 
 TEXT_TAGS = ("title", "artist", "album", "albumartist", "genre", "isrc", "mb_trackid", "mb_albumid")
 NUMBER_TAGS = ("year", "track", "tracktotal", "disc", "disctotal")
+
+PREVIEW_NAME = re.compile(r"[a-f0-9]{64}\.jpg")
+PREVIEW_SIZE = (320, 320)
+MAX_ARTWORK_PIXELS = 4096 * 4096
+
+
+def track_artwork_preview(name: str) -> bytes | None:
+    directory = state_store.STATE_DIR / ".track-artwork"
+    if PREVIEW_NAME.fullmatch(name) and not directory.is_symlink():
+        return read_jpeg(directory / name)
+    return None
+
+
+def cache_artwork_preview(audio: MediaFile, artwork: str) -> str | None:
+    if artwork == "none":
+        return None
+    images = [image for image in audio.images or () if image.data]
+    cover = next((image.data for image in images if image.type == ImageType.front), None)
+    if cover is None and len(images) == 1 and images[0].type in (None, ImageType.other):
+        cover = images[0].data
+    if not cover or len(cover) > MAX_PROVIDER_COVER_BYTES:
+        return None
+    name = sha256(cover).hexdigest() + ".jpg"
+    path = state_store.STATE_DIR / ".track-artwork" / name
+    if path.parent.is_symlink() or path.is_symlink():
+        return None
+    if path.is_file():
+        return name
+
+    preview = BytesIO()
+    try:
+        with Image.open(BytesIO(cover), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > MAX_ARTWORK_PIXELS:
+                return None
+            image.thumbnail(PREVIEW_SIZE)
+            image.convert("RGB").save(preview, format="JPEG", quality=85)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_cover_jpeg(path, preview.getvalue())
+    return name
 
 
 def audio_metadata(path: Path) -> dict | None:
@@ -33,16 +83,30 @@ def audio_metadata(path: Path) -> dict | None:
             if type(value) is int and value > 0:
                 tags[field] = value
         artwork, _ = tagged_artwork_details(audio)
-        return {
+        metadata = {
             "codec": audio.format, "artwork": artwork, "tags": tags,
             **{name: value for name, value in fields.items()
                if type(value) in (int, float) and value > 0 and isfinite(value)},
         }
     except (OSError, ValueError, KeyError, TypeError, MutagenError, UnreadableFileError):
         return None
+    try:
+        metadata["artwork_preview"] = cache_artwork_preview(audio, artwork)
+    except (OSError, ValueError):
+        # Keep the audio metadata and retry a failed cache write next time.
+        pass
+    return metadata
 
 
 def publish_track_files(config_file: Path) -> None:
+    directory = state_store.STATE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".track-files.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _publish_track_files(config_file)
+
+
+def _publish_track_files(config_file: Path) -> None:
     paths = set()
     for playlist in load_playlists(config_file):
         state = load_playlist_state(configured_playlist_id(playlist)) or {}
@@ -57,6 +121,7 @@ def publish_track_files(config_file: Path) -> None:
     except (OSError, ValueError):
         previous = {}
     report = {}
+    previews = set()
     for saved_path in sorted(paths):
         path = root / saved_path if not Path(saved_path).is_absolute() else Path(saved_path)
         try:
@@ -72,14 +137,26 @@ def publish_track_files(config_file: Path) -> None:
         library_path = resolved.relative_to(root).as_posix()
         fingerprint = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
         cached = previous.get(saved_path)
-        if (isinstance(cached, dict) and cached.get("library_path") == library_path
-                and cached.get("fingerprint") == fingerprint and isinstance(cached.get("metadata"), dict)):
-            metadata = cached["metadata"]
-        else:
+        metadata = cached.get("metadata") if isinstance(cached, dict) else None
+        if (not isinstance(metadata, dict) or cached.get("library_path") != library_path
+                or cached.get("fingerprint") != fingerprint):
             metadata = audio_metadata(resolved)
+        elif metadata.get("artwork") in ("front", "thumbnail", "other"):
+            preview = metadata.get("artwork_preview")
+            if ("artwork_preview" not in metadata or (preview is not None and (
+                    not isinstance(preview, str) or not PREVIEW_NAME.fullmatch(preview)
+                    or not (state_store.STATE_DIR / ".track-artwork" / preview).is_file()))):
+                metadata = audio_metadata(resolved)
+        if metadata and metadata.get("artwork_preview"):
+            previews.add(metadata["artwork_preview"])
         report[saved_path] = {
             "format": path.suffix[1:].upper(), "lyrics": lyrics, "library_path": library_path,
             "size_bytes": stat.st_size,
             **({"fingerprint": fingerprint, "metadata": metadata} if metadata is not None else {}),
         }
     save_track_file_report(report)
+    directory = state_store.STATE_DIR / ".track-artwork"
+    if not directory.is_symlink():
+        for path in directory.glob("*.jpg"):
+            if PREVIEW_NAME.fullmatch(path.name) and path.name not in previews:
+                path.unlink(missing_ok=True)

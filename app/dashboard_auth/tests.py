@@ -220,6 +220,31 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
 
+    def test_track_artwork_requires_sign_in_and_serves_only_cached_jpeg(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        directory = root / ".track-artwork"
+        directory.mkdir()
+        filename = "a" * 64 + ".jpg"
+        artwork = BytesIO()
+        Image.new("RGB", (10, 10), "blue").save(artwork, format="JPEG")
+        (directory / filename).write_bytes(artwork.getvalue())
+        (directory / ("b" * 64 + ".jpg")).symlink_to(directory / filename)
+        endpoint = "/api/track-artwork/"
+        with patch("state_store.STATE_DIR", root):
+            self.assertEqual(self.client.get(endpoint + filename, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            response = self.client.get(endpoint + filename, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Content-Type"], "image/jpeg")
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(response.content, artwork.getvalue())
+            self.assertEqual(self.client.get(endpoint + "b" * 64 + ".jpg", secure=True).status_code, 404)
+            self.assertEqual(self.client.get(endpoint + "unknown.jpg", secure=True).status_code, 404)
+
     def test_orphan_grace_period_uses_sqlite_and_requires_csrf(self):
         from orphan_settings import load_orphan_grace_days
         from playlist_config import import_playlist_settings

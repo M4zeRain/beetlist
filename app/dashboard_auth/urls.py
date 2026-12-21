@@ -44,6 +44,7 @@ from status_api import (
 )
 
 
+from track_files import track_artwork_preview
 from track_replacements import (
     approve_replacement, queue_replacement, replacement_review, replacement_status, retry_playlist_replacements,
     save_replacement_source,
@@ -144,6 +145,20 @@ def tracks(request, playlist_id=None):
 @require_safe
 def track_file_details(request):
     return authenticated_json(request, track_file_details_response, request.GET.get("path", ""))
+
+
+@never_cache
+@require_safe
+def track_artwork(request, name):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        artwork = track_artwork_preview(name)
+    except OSError:
+        artwork = None
+    if artwork is None:
+        return HttpResponse(status=404)
+    return HttpResponse(artwork, content_type="image/jpeg")
 
 
 @never_cache
@@ -569,6 +584,7 @@ urlpatterns = [
     path("api/orphans", orphans, name="orphans"),
     path("api/tracks", tracks, name="track-search"),
     path("api/track-file", track_file_details, name="track-file-details"),
+    re_path(r"^api/track-artwork/(?P<name>[a-f0-9]{64}\.jpg)$", track_artwork, name="track-artwork"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",
             download_replacement_review, name="replacement-review"),

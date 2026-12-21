@@ -380,6 +380,10 @@
     #track-file-copy-label { display: grid; gap: .25rem; margin-block: .65rem; }
     #track-file-copy-label[hidden] { display: none; }
     #track-file-copy { max-inline-size: 100%; }
+    #track-file-artwork img {
+      display: block; max-inline-size: 100%; max-block-size: 10rem;
+      inline-size: auto; block-size: auto; margin-block: .5rem .85rem; border-radius: .4rem;
+    }
     .track-file-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .45rem .8rem; }
     .track-file-details dt { color: var(--muted); }
     .track-file-details dd { margin: 0; overflow-wrap: anywhere; }
@@ -749,7 +753,7 @@
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
           <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
-          <p>Select <strong>File details</strong> for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and whether it has artwork when those details are available. BeetList refreshes the details when the library file changes.</p>
+          <p>Select <strong>File details</strong> for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. BeetList refreshes the details when the library file changes.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View missing and incorrect tracks</strong> and choose Incorrect tracks to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
@@ -858,6 +862,7 @@
       </label>
       <p class="muted" id="track-file-summary" role="status" hidden></p>
       <div class="scrolling-tracks" id="track-file-content">
+        <div id="track-file-artwork"></div>
         <dl class="track-file-details" id="track-file-fields"></dl>
       </div>
     </dialog>
@@ -2285,6 +2290,7 @@
     const trackFileCopy = document.querySelector("#track-file-copy");
     const trackFileSummary = document.querySelector("#track-file-summary");
     const trackFileFields = document.querySelector("#track-file-fields");
+    const trackFileArtwork = document.querySelector("#track-file-artwork");
     let trackFileRequest;
     let trackFileTrigger;
 
@@ -2315,6 +2321,7 @@
       }
       const path = trackFileCopy.value;
       trackFileFields.replaceChildren();
+      trackFileArtwork.replaceChildren();
       field("Library path", path);
       trackFileSummary.hidden = false;
       trackFileSummary.textContent = "Loading file details…";
@@ -2350,6 +2357,14 @@
         if (metadata.bit_depth) field("Bit depth", `${number.format(metadata.bit_depth)} bit`);
         field("Channels", metadata.channels);
         field("Artwork", embeddedArtworkLabels.get(metadata.artwork));
+        if (metadata.artwork_preview) {
+          const image = element("img");
+          image.alt = embeddedArtworkLabels.get(metadata.artwork) ?? "Embedded artwork";
+          image.addEventListener("load", () => {
+            if (!signal.aborted && trackFileDialog.open) trackFileArtwork.append(image);
+          }, { once: true });
+          image.src = `/api/track-artwork/${encodeURIComponent(metadata.artwork_preview)}`;
+        }
 
         for (const [label, key] of [
           ["Title", "title"], ["Artist", "artist"], ["Album", "album"], ["Album artist", "albumartist"],

@@ -52,7 +52,7 @@ During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resol
 
 **Browse tracks** and **Search tracks** preview up to 10 saved matches as you type. Press Enter or select **Search** to page through all matches. Expand **Filters** to narrow results by artist, album, playlist, or file format. Selected filters combine with the search text. The playlist filter appears when browsing across all playlists, and the file-format filter shows matching saved copies.
 
-Select **File details** in either track view to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, and whether it has embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. The monitor publishes these details for the dashboard and refreshes them when the file changes.
+Select **File details** in either track view to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
 
 Use **Copy file path** in either track view to copy the path relative to the music library’s root. Expand **File paths** when there are multiple copies. Paths become available when the monitor next refreshes the track file report.
 

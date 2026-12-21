@@ -308,6 +308,43 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(self.api.track_file_details_response(str(path))[0], 400)
         self.assertEqual(self.api.track_file_details_response("../saved.flac")[0], 400)
 
+    def test_file_details_share_and_prune_bounded_artwork_previews(self):
+        from io import BytesIO
+
+        from mediafile import Image, ImageType, MediaFile
+        from PIL import Image as PillowImage
+        from stub_downloader import SILENCE_FLAC
+
+        track_files = importlib.import_module("track_files")
+        media = self.config.parent / "media"
+        media.mkdir()
+        front = BytesIO()
+        PillowImage.new("RGB", (800, 600), "blue").save(front, format="PNG")
+        paths = [media / "first.flac", media / "second.flac"]
+        for path in paths:
+            path.write_bytes(SILENCE_FLAC)
+            audio = MediaFile(path)
+            audio.images = [Image(front.getvalue(), type=ImageType.front)]
+            audio.save()
+
+        def save_paths(paths):
+            self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [{"path": str(path)} for path in paths]})
+            track_files.publish_track_files(self.config)
+
+        with patch.object(track_files, "MEDIA_DIR", media):
+            save_paths(paths)
+            preview = self.api.track_file_details_response(paths[0].name)[1]["metadata"]["artwork_preview"]
+            second = self.api.track_file_details_response(paths[1].name)[1]["metadata"]["artwork_preview"]
+            self.assertEqual(preview, second)
+            with PillowImage.open(BytesIO(track_files.track_artwork_preview(preview))) as image:
+                self.assertEqual((image.format, image.size), ("JPEG", (320, 240)))
+
+            save_paths(paths[1:])
+            self.assertIsNotNone(track_files.track_artwork_preview(preview))
+            save_paths([])
+            self.assertIsNone(track_files.track_artwork_preview(preview))
+        self.assertIsNone(track_files.track_artwork_preview("../unrelated.jpg"))
+
     def test_track_paths_keep_distinct_copies_and_skip_outside_files(self):
         track_files = importlib.import_module("track_files")
         root = self.config.parent / "media"
