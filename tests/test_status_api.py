@@ -457,13 +457,25 @@ class StatusApiTests(unittest.TestCase):
 
         quality = importlib.import_module("audio_quality")
         database = self.config.with_name("library.db")
+        media = self.config.parent / "media"
+        media.mkdir()
+        self.enterContext(patch.object(self.api, "MEDIA_DIR", media))
+        self.enterContext(patch.object(quality, "MEDIA_DIR", media))
+        mp3 = media / "private-song.mp3"
+        mp3.touch()
+        audio = media / "recording.opus"
+        audio.touch()
+        (media / "recording.flac").touch()
+        (media / "recording.m4a").touch()
         with sqlite3.connect(database) as db:
             db.execute("CREATE TABLE items (id INTEGER, path BLOB, title TEXT, artist TEXT, format TEXT, bitdepth INTEGER, samplerate INTEGER)")
             db.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?)", [
-                (1, b"/private/song.mp3", "MP3 track", "Artist", "MP3", 0, 48000),
+                (1, str(mp3), "MP3 track", "Artist", "MP3", 0, 48000),
                 (2, b"recording.opus", "Opus track", "Artist", "Opus", None, 48000),
                 (3, b"recording.flac", "FLAC track", "Artist", "FLAC", 16, 44100),
                 (4, b"recording.m4a", "ALAC track", "Artist", "ALAC", 24, 48000),
+                (5, b"unavailable.mp3", "Unavailable track", "Artist", "MP3", 0, 48000),
+                (6, None, "Track without a path", "Artist", "MP3", 0, 48000),
             ])
         original = database.read_bytes()
         report = quality.publish_audio_quality(database)
@@ -474,7 +486,18 @@ class StatusApiTests(unittest.TestCase):
         code, result = self.api.status_response(self.config)
         self.assertEqual(code, 200)
         self.assertEqual(result["lossy_tracks"], 2)
-        self.assertNotIn("/private/song.mp3", str(result))
+        self.assertNotIn(str(mp3), str(result))
+        _, library = self.api.lossy_tracks_response(self.config)
+        self.assertEqual([track["title"] for track in library["tracks"]], ["MP3 track", "Opus track"])
+
+        archived = media.parent / "archived.opus"
+        audio.rename(archived)
+        quality.publish_audio_quality(database)
+        self.assertEqual(self.api.status_response(self.config)[1]["lossy_tracks"], 1)
+        archived.rename(audio)
+        quality.publish_audio_quality(database)
+        self.assertEqual(self.api.status_response(self.config)[1]["lossy_tracks"], 2)
+        self.assertEqual(database.read_bytes(), original)
 
     def test_lossy_lists_join_saved_paths_and_keep_unmatched_tracks_library_only(self):
         media = self.api.MEDIA_DIR

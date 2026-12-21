@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from runtime_paths import MEDIA_DIR
 from state_store import save_audio_quality_report
 
 
@@ -25,7 +26,7 @@ def read_lossy_tracks(database: Path | None = None) -> list[dict]:
         connection.row_factory = sqlite3.Row
         rows = connection.execute("SELECT id, path, title, artist, format, bitdepth, samplerate FROM items ORDER BY id")
         for row in rows:
-            if (row["format"] or "").strip().casefold() in LOSSY_FORMATS:
+            if row["path"] and (row["format"] or "").strip().casefold() in LOSSY_FORMATS:
                 tracks.append({
                     "id": row["id"], "path": os.fsdecode(row["path"]), "title": row["title"],
                     "artist": row["artist"], "format": row["format"],
@@ -35,7 +36,11 @@ def read_lossy_tracks(database: Path | None = None) -> list[dict]:
 
 
 def publish_audio_quality(database: Path | None = None) -> dict:
-    report = {"generated_at": datetime.now(timezone.utc).isoformat(), "tracks": read_lossy_tracks(database)}
+    tracks = [
+        track for track in read_lossy_tracks(database)
+        if (MEDIA_DIR / track["path"]).is_file()
+    ]
+    report = {"generated_at": datetime.now(timezone.utc).isoformat(), "tracks": tracks}
     save_audio_quality_report(report)
     return report
 

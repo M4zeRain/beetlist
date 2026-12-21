@@ -104,7 +104,7 @@ When a supplied recording has a different duration, BeetList stages it with a wa
 
 BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
 
-The lossy inventory uses format, bit depth, and sample rate reported by beets. To publish it manually, run `python app/audio_quality.py --library /path/to/library.db` in the monitor environment.
+The lossy inventory uses format, bit depth, and sample rate reported by beets for audio files present when the monitor publishes the report. To publish it manually, run `python app/audio_quality.py --library /path/to/library.db` in the monitor environment.
 
 ## Scheduling, retries, and history
 
