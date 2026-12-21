@@ -33,17 +33,29 @@ def has_ytptube_artwork(audio: MediaFile) -> bool:
     return False
 
 
-def embedded_artwork(path: Path) -> str | None:
+def artwork_details(path: Path) -> tuple[str | None, str | None]:
     try:
         audio = MediaFile(path)
         images = [image for image in audio.images or () if image.data]
         if not images:
-            return "none"
+            return "none", None
         if has_ytptube_artwork(audio):
-            return "thumbnail"
-        return "front" if any(image.type == ImageType.front for image in images) else "other"
+            return "thumbnail", None
+        if not any(image.type == ImageType.front for image in images):
+            return "other", None
+        if isinstance(audio.mgfile, (FLAC, OggOpus)):
+            source = audio.mgfile.get(ARTWORK_SOURCE)
+            if source and len(source) == 1 and source[0] in {
+                "provider-file", "library-flac", "beets-album", "library", "verified",
+            }:
+                return "front", source[0]
+        return "front", None
     except (OSError, ValueError, UnreadableFileError):
-        return None
+        return None, None
+
+
+def embedded_artwork(path: Path) -> str | None:
+    return artwork_details(path)[0]
 
 
 def set_artwork_source(audio: MediaFile, source: str) -> None:

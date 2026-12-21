@@ -84,6 +84,14 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         row = history.success_entry("missing", "fixture", {}, "2026-01-01T10:00:00+00:00",
                                     outcomes, library_path=download)
         self.assertEqual(row["embedded_artwork"], "front")
+        self.assertNotIn("artwork_source", row)
+        for saved_source, expected in (("beets-album", "beets-album"), ("unsupported-source", None)):
+            imported.mgfile["BEETLIST_ARTWORK_SOURCE"] = [saved_source]
+            imported.save()
+            row = history.success_entry("missing", "fixture", {}, "2026-01-01T10:00:00+00:00",
+                                        outcomes, library_path=download)
+            self.assertEqual(row["embedded_artwork"], "front")
+            self.assertEqual(row.get("artwork_source"), expected)
         self.assertEqual(outcomes[0]["embedded_artwork"], "none")
 
     def test_batch_cleanup_removes_only_marked_staging_directories(self):

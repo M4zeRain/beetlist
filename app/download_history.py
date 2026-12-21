@@ -10,7 +10,7 @@ from yaml import YAMLError
 
 import state_store
 from audio_settings import AudioSettings, load_audio_settings
-from library_artwork import embedded_artwork
+from library_artwork import artwork_details
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists
 from provider_outcomes import validated_outcomes
 from runtime_paths import MEDIA_DIR
@@ -87,7 +87,7 @@ def trim_success_history(limit: int) -> None:
 def success_entry(kind: str, event_id: str, track: dict, completed_at: str, providers=(),
                   *, playlist_ids: list[str] | None = None, reviewed: bool = False,
                   library_path: str | Path | None = None) -> dict:
-    artwork = embedded_artwork(MEDIA_DIR / library_path) if library_path else None
+    artwork, artwork_source = artwork_details(MEDIA_DIR / library_path) if library_path else (None, None)
     return {
         "id": event_id,
         "kind": kind,
@@ -97,6 +97,7 @@ def success_entry(kind: str, event_id: str, track: dict, completed_at: str, prov
         **({"playlist_ids": playlist_ids} if playlist_ids is not None else {}),
         **({"reviewed": True} if reviewed else {}),
         **({"embedded_artwork": artwork} if artwork is not None else {}),
+        **({"artwork_source": artwork_source} if artwork_source is not None else {}),
         "providers": [row["provider"] for row in validated_outcomes(list(providers)) if row["outcome"] == "downloaded"],
     }
 
