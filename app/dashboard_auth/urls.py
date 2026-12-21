@@ -135,6 +135,8 @@ def tracks(request, playlist_id=None):
     return authenticated_json(
         request, tracks_response, CONFIG_FILE, playlist_id,
         request.GET.get("q", ""), request.GET.get("offset", "0"), request.GET.get("limit", "50"), request.GET.get("status", ""),
+        artist=request.GET.get("artist", ""), album=request.GET.get("album", ""),
+        playlist=request.GET.get("playlist", ""), file_format=request.GET.get("format", ""),
     )
 
 

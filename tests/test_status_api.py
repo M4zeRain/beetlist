@@ -224,6 +224,40 @@ class StatusApiTests(unittest.TestCase):
         first, _ = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
         self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["txt"], "library_path": flac.name}])
 
+    def test_track_filters_combine_before_paging_and_keep_playlist_copies_separate(self):
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
+                               "{name: Other, playlist_id: other, enabled: false}]")
+        song = {"spotify_track_id": "shared", "title": "First song",
+                "artists": ["Björk", "Other Artist"], "album": "Début Deluxe"}
+        unrelated = {"spotify_track_id": "unrelated", "title": "Another song",
+                     "artists": ["Début"], "album": "Björk"}
+        flac = {**song, "path": "/media/song.flac"}
+        mp3 = {**song, "path": "/media/song.mp3"}
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "tracks": [unrelated, song, song], "resolved": [flac],
+        })
+        self.state.save_playlist_state("other", {"tracks": [song], "resolved": [mp3]})
+        self.state.save_track_file_report({
+            flac["path"]: {"format": "FLAC", "lyrics": [], "library_path": "song.flac"},
+            mp3["path"]: {"format": "MP3", "lyrics": [], "library_path": "song.mp3"},
+        })
+
+        code, result = self.api.tracks_response(
+            self.config, query="first", artist="BJORK", album="debut deluxe", playlist="other", file_format=".mp3",
+        )
+        self.assertEqual(code, 200)
+        [row] = result["tracks"]
+        self.assertEqual((row["playlists"], row["files"]), (
+            [{"id": "other", "name": "Other"}], [{"format": "MP3", "lyrics": [], "library_path": "song.mp3"}],
+        ))
+        self.assertEqual(self.api.tracks_response(self.config, playlist="other", file_format="flac")[1]["total"], 0)
+        self.assertEqual(self.api.tracks_response(self.config, artist="deluxe")[1]["total"], 0)
+        self.assertEqual(self.api.tracks_response(self.config, album="first")[1]["total"], 0)
+        self.assertEqual(self.api.tracks_response(self.config, artist="bjork other")[1]["total"], 0)
+        _, page = self.api.tracks_response(self.config, PLAYLIST_ID, offset="1", limit="10", file_format="flac")
+        self.assertEqual((page["total"], page["page_size"], [row["position"] for row in page["tracks"]]), (2, 10, [3]))
+        self.assertEqual(self.api.tracks_response(self.config, playlist="../other")[0], 400)
+
     def test_track_paths_keep_distinct_copies_and_skip_outside_files(self):
         track_files = importlib.import_module("track_files")
         root = self.config.parent / "media"

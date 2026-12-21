@@ -359,7 +359,7 @@
       margin-block-start: .75rem;
     }
     .track-toolbar label { display: grid; flex: 1 1 12rem; min-inline-size: 0; gap: .2rem; }
-    .track-toolbar input {
+    .track-toolbar input, .track-toolbar select {
       inline-size: 100%;
       padding: .3rem .45rem;
       border: 1px solid var(--muted);
@@ -368,6 +368,10 @@
       background: var(--background);
       font: inherit;
     }
+    .track-search-filters { flex: 1 0 100%; }
+    .track-search-filters summary { cursor: pointer; }
+    .track-filter-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-block-start: .45rem; }
+    .track-filter-fields label[hidden] { display: none; }
     .track-pagination[hidden] { display: none; }
     .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .35rem .85rem; }
     .track-title-line {
@@ -726,7 +730,7 @@
 
         <section>
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
-          <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Results update as you type. Press Enter or select <strong>Search</strong> to search immediately.</p>
+          <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
@@ -787,6 +791,24 @@
           <input type="search" name="query" maxlength="160" autofocus>
         </label>
         <button type="submit">Search</button>
+        <details class="track-search-filters" id="track-search-filters">
+          <summary>Filters</summary>
+          <div class="track-filter-fields">
+            <label class="muted">Artist <input type="search" name="artist" maxlength="160"></label>
+            <label class="muted">Album <input type="search" name="album" maxlength="160"></label>
+            <label class="muted" id="track-playlist-filter">Playlist
+              <select name="playlist"><option value="">All playlists</option></select>
+            </label>
+            <label class="muted">File format
+              <input type="text" name="format" list="track-format-options" maxlength="17">
+              <datalist id="track-format-options">
+                <option value="FLAC"></option><option value="MP3"></option><option value="OPUS"></option>
+                <option value="M4A"></option><option value="AAC"></option><option value="OGG"></option><option value="WAV"></option>
+              </datalist>
+            </label>
+            <button type="button" id="clear-track-filters">Clear filters</button>
+          </div>
+        </details>
       </form>
       <p class="muted" id="tracks-summary" role="status" hidden></p>
       <p class="muted" id="track-copy-status" role="status"></p>
@@ -1940,7 +1962,10 @@
     const missingTracks = document.querySelector("#missing-tracks");
     const tracksDialog = document.querySelector("#tracks-dialog");
     const tracksForm = document.querySelector("#tracks-form");
-    const tracksQueryInput = tracksForm.elements.query;
+    const trackSearchFilters = document.querySelector("#track-search-filters");
+    const trackPlaylistFilter = document.querySelector("#track-playlist-filter");
+    const clearTrackFilters = document.querySelector("#clear-track-filters");
+    const trackFilterNames = ["artist", "album", "playlist", "format"];
     const tracksSummary = document.querySelector("#tracks-summary");
     const trackResults = document.querySelector("#track-results");
     const trackPageSizeSelect = document.querySelector("#track-page-size");
@@ -1985,7 +2010,9 @@
     let tracksPlaylist;
     let tracksTrigger;
     let trackRequest;
-    let trackQuery;
+    let trackSearchParams = new URLSearchParams();
+    let trackPreview = false;
+    let trackSearchPlaylists = [];
     let trackSearchTimer;
     let trackFilter;
     let trackOffset;
@@ -2006,10 +2033,16 @@
       event.preventDefault();
       searchTracks();
     });
-    tracksQueryInput.addEventListener("input", event => {
+    tracksForm.addEventListener("input", event => {
       if (!event.isComposing) queueTrackSearch();
     });
-    tracksQueryInput.addEventListener("compositionend", queueTrackSearch);
+    tracksForm.addEventListener("compositionend", queueTrackSearch);
+    tracksForm.elements.playlist.addEventListener("change", () => searchTracks(true));
+    clearTrackFilters.addEventListener("click", () => {
+      for (const name of trackFilterNames) tracksForm.elements[name].value = "";
+      tracksForm.elements.artist.focus();
+      searchTracks(true);
+    });
     tracksPrevious.addEventListener("click", () => loadTracks(Math.max(0, trackOffset - trackPageSize), true));
     tracksNext.addEventListener("click", () => loadTracks(trackOffset + trackPageSize, true));
     tracksDialog.addEventListener("close", () => {
@@ -2026,37 +2059,64 @@
       trackSearchTimer = undefined;
     }
 
-    function searchTracks() {
+    function readTrackSearch() {
+      const params = new URLSearchParams();
+      const query = tracksForm.elements.query.value.trim();
+      if (query) params.set("q", query);
+      let filterCount = 0;
+      if (!trackSearchFilters.hidden) {
+        for (const name of trackFilterNames) {
+          const field = tracksForm.elements[name];
+          const value = field.value.trim();
+          if (!field.disabled && value) {
+            params.set(name, value);
+            filterCount++;
+          }
+        }
+      }
+      trackSearchFilters.querySelector("summary").textContent = filterCount ? `Filters (${filterCount})` : "Filters";
+      clearTrackFilters.disabled = filterCount === 0;
+      return params;
+    }
+
+    function searchTracks(preview = false) {
       cancelTrackSearch();
-      trackQuery = tracksQueryInput.value.trim();
+      trackSearchParams = readTrackSearch();
+      trackPreview = preview && trackSearchParams.size > 0;
       loadTracks(0);
     }
 
     function queueTrackSearch() {
-      if (trackSearchTimer === undefined && trackQuery === tracksQueryInput.value.trim()) return;
+      if (trackSearchTimer === undefined && trackSearchParams.toString() === readTrackSearch().toString()) return;
       cancelTrackSearch();
       trackRequest?.abort();
       trackPagination.hidden = true;
       trackResultsScroll.hidden = true;
       tracksSummary.hidden = true;
       document.querySelector("#track-copy-status").textContent = "";
-      trackSearchTimer = window.setTimeout(searchTracks, 250);
+      trackSearchTimer = window.setTimeout(() => searchTracks(true), 250);
     }
 
     function openTracks(playlist, trigger, filter = "", showIssues = false) {
       cancelTrackSearch();
       tracksPlaylist = playlist;
       tracksTrigger = trigger;
-      trackQuery = "";
       trackFilter = filter;
-      tracksQueryInput.value = "";
+      tracksForm.reset();
+      trackSearchFilters.open = false;
+      trackSearchFilters.hidden = Boolean(filter || showIssues);
+      trackPlaylistFilter.hidden = Boolean(playlist);
+      const playlistSelect = tracksForm.elements.playlist;
+      playlistSelect.disabled = Boolean(playlist);
+      playlistSelect.replaceChildren(new Option("All playlists", ""), ...trackSearchPlaylists.map(row =>
+        new Option(row.display_name ?? row.name, row.playlist_id)));
       trackIssueFilter.hidden = !showIssues;
       trackIssueStatus.value = filter || "missing";
       document.querySelector("#tracks-heading").textContent = showIssues ? "Missing and incorrect tracks" : filter === "incorrect" ? "Reported incorrect tracks" :
         playlist ? "Playlist tracks" : "Search tracks";
       document.querySelector("#tracks-scope").textContent = playlist ? playlist.display_name ?? playlist.name : "";
       tracksDialog.showModal();
-      loadTracks(0);
+      searchTracks();
     }
 
     async function loadTracks(offset, focusResults = false) {
@@ -2066,7 +2126,9 @@
       trackRequest = new AbortController();
       const { signal } = trackRequest;
       const path = tracksPlaylist ? `/api/playlists/${encodeURIComponent(tracksPlaylist.playlist_id)}/tracks` : "/api/tracks";
-      const params = new URLSearchParams({ q: trackQuery, offset, limit: trackPageSizeSelect.value });
+      const params = new URLSearchParams(trackSearchParams);
+      params.set("offset", offset);
+      params.set("limit", trackPreview ? "10" : trackPageSizeSelect.value);
       if (trackFilter) params.set("status", trackFilter);
       trackPagination.hidden = true;
       trackResults.hidden = true;
@@ -2092,7 +2154,7 @@
         trackPageSize = report.page_size;
         if (!report.tracks.length) {
           tracksSummary.textContent = !report.available ? "No saved tracks yet." :
-            trackQuery ? "No tracks match this search." :
+            trackSearchParams.size ? "No tracks match this search." :
             trackFilter === "incorrect" ? "No tracks reported incorrect." :
             trackFilter === "missing" ? "No missing tracks in the saved playlists." :
             tracksPlaylist ? "No tracks in this saved playlist." : "No saved playlists contain tracks.";
@@ -2162,13 +2224,15 @@
         }
 
         const end = offset + report.tracks.length;
-        tracksSummary.textContent = `${number.format(offset + 1)}–${number.format(end)} of ${number.format(report.total)} tracks`;
+        tracksSummary.textContent = trackPreview && end < report.total
+          ? `${number.format(end)} of ${number.format(report.total)} tracks · Select Search to see all matches.`
+          : `${number.format(offset + 1)}–${number.format(end)} of ${number.format(report.total)} tracks`;
         trackResults.hidden = false;
         trackResultsScroll.hidden = false;
         trackResultsScroll.scrollTop = 0;
         tracksPrevious.disabled = offset === 0;
         tracksNext.disabled = end >= report.total;
-        trackPagination.hidden = tracksPrevious.disabled && tracksNext.disabled;
+        trackPagination.hidden = trackPreview || (tracksPrevious.disabled && tracksNext.disabled);
         if (focusResults) trackResults.focus({ preventScroll: true });
       } catch {
         if (!signal.aborted && tracksDialog.open) tracksSummary.textContent = "Could not load saved tracks. Try again.";
@@ -4205,6 +4269,7 @@
         const {
           playlists, lossy_tracks: lossyTracks, spotify_backoff: spotifyBackoff, spotify_request_usage: spotifyUsage,
         } = payload;
+        trackSearchPlaylists = playlists;
         scheduleEditable = Boolean(csrfInput) && payload.spotify_schedule_editable === true;
         intervalForm.hidden = !scheduleEditable;
         addPlaylistButton.hidden = !scheduleEditable;

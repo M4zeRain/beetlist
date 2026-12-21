@@ -179,7 +179,10 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.get("/api/playlists/unknown/cover", secure=True).status_code, 404)
 
     def test_saved_track_routes_require_authentication(self):
-        paths = ("/api/tracks?q=album", "/api/playlists/fixture/tracks?offset=20&limit=20&status=incorrect")
+        paths = (
+            "/api/tracks?q=album&artist=Bjork&album=Debut&playlist=other&format=FLAC",
+            "/api/playlists/fixture/tracks?offset=20&limit=20&status=incorrect",
+        )
         with patch("dashboard_auth.urls.tracks_response", return_value=(200, {"tracks": []})) as reader:
             for path in paths:
                 self.assertEqual(self.client.get(path, secure=True).status_code, 401)
@@ -191,6 +194,8 @@ class DashboardAuthTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(reader.call_args_list[0].args[1:], (None, "album", "0", "50", ""))
+            self.assertEqual(reader.call_args_list[0].kwargs,
+                             {"artist": "Bjork", "album": "Debut", "playlist": "other", "file_format": "FLAC"})
             self.assertEqual(reader.call_args_list[1].args[1:], ("fixture", "", "20", "20", "incorrect"))
             token = csrf_token(self.client.get("/", secure=True))
             self.assertEqual(self.client.post(paths[0], secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)

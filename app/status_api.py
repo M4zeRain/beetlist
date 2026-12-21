@@ -633,13 +633,18 @@ def search_text(text: str) -> str:
 
 def tracks_response(
     config_file: Path, playlist_id: str | None = None, query: str = "", offset: str = "0", limit: str = "50",
-    status: str = "",
+    status: str = "", *, artist: str = "", album: str = "", playlist: str = "", file_format: str = "",
 ) -> tuple[int, dict]:
-    if (len(query) > 160 or not re.fullmatch(r"[0-9]{1,9}", offset)
-            or limit not in TRACK_PAGE_SIZES or status not in ("", "incorrect", "missing")):
+    file_format = file_format.strip().removeprefix(".").casefold()
+    if (any(len(value) > 160 for value in (query, artist, album)) or not re.fullmatch(r"[0-9]{1,9}", offset)
+            or limit not in TRACK_PAGE_SIZES or status not in ("", "incorrect", "missing")
+            or (playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist))
+            or len(file_format) > 16 or (file_format and not file_format.isprintable())):
         return 400, {"error": "Invalid track search"}
     start, page_size = int(offset), int(limit)
     terms = search_text(query).split()
+    artist_terms = search_text(artist).split()
+    album_terms = search_text(album).split()
     try:
         configured = load_playlists(config_file)
         playlists = [(configured_playlist_id(playlist), playlist["name"]) for playlist in configured]
@@ -649,6 +654,8 @@ def tracks_response(
         playlists = [(identifier, name) for identifier, name in playlists if identifier == playlist_id]
         if not playlists:
             return 404, {"error": "Playlist not found"}
+    if playlist:
+        playlists = [(identifier, name) for identifier, name in playlists if identifier == playlist]
 
     results = []
     by_id = {}
@@ -677,6 +684,19 @@ def tracks_response(
         for position, row in enumerate(tracks, 1):
             if status == "missing" and row["status"] != "missing":
                 continue
+            if artist_terms and not any(
+                all(term in label for term in artist_terms) for label in map(search_text, row["artists"])
+            ):
+                continue
+            if album_terms:
+                album_label = search_text(row["album"])
+                if not all(term in album_label for term in album_terms):
+                    continue
+            if file_format:
+                matching_files = [file for file in row["files"] if file["format"].casefold() == file_format]
+                if not matching_files:
+                    continue
+                row = {**row, "files": matching_files}
             searchable = search_text(" ".join((row["title"], *row["artists"], row["album"])))
             matched = all(term in searchable for term in terms)
             if playlist_id is not None:
@@ -765,6 +785,8 @@ def create_app(config_file: Path):
             code, data = tracks_response(
                 config_file, playlist_id, args.get("q", [""])[0], args.get("offset", ["0"])[0], args.get("limit", ["50"])[0],
                 args.get("status", [""])[0],
+                artist=args.get("artist", [""])[0], album=args.get("album", [""])[0],
+                playlist=args.get("playlist", [""])[0], file_format=args.get("format", [""])[0],
             )
             status = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 503: "503 Service Unavailable"}[code]
         elif playlist_route and playlist_route[2] == "cover":
