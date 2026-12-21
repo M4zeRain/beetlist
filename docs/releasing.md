@@ -158,7 +158,7 @@ python3 scripts/verify-release-registry.py \
   > release-registry-verification.json
 ```
 
-The check verifies that both tags serve the exact rehearsed platform manifests and image configurations. It prints each tag’s immutable multi-platform reference. Keep the report with the release inventory and source bundle. If the registry reports different platform digests, verify the release images and refresh the source and notice records before publishing the links.
+For public GHCR packages, add `--public-ghcr` to verify anonymous access without Docker or registry credentials. This mode uses only `ghcr.io`. The check verifies that both tags serve the exact rehearsed platform manifests and image configurations. It prints each tag’s immutable multi-platform reference. Keep the report with the release inventory and source bundle. If the registry reports different platform digests, verify the release images and refresh the source and notice records before publishing the links.
 
 The registry check also imports a synthetic track with beets 2.9.0 in a separate disposable library. It backs up that database, then runs the pulled starter without re-importing the track. The check verifies the migration to relative paths, the preserved item ID, and the exported playlist. It checks that the original audio and backup database stay byte-identical. [beets portable path migration](https://beets.readthedocs.io/en/v2.14.1/changelog.html)
 

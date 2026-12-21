@@ -1,14 +1,29 @@
 """Registry manifest verification and candidate tag checks."""
 
+from functools import lru_cache
 import hashlib
+from http.client import HTTPSConnection
 import json
 import re
 import subprocess
+from urllib.parse import urlencode
 
 from release_images import PLATFORMS
 
 
 ATTESTATION = "attestation-manifest"
+GHCR_HOST = "ghcr.io"
+REGISTRY_RESPONSE_LIMIT = 4 * 1024 * 1024
+MANIFEST_TYPES = ", ".join((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+GHCR_REFERENCE = re.compile(
+    r"ghcr\.io/(?P<repository>[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)+)"
+    r"(?::(?P<tag>[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})|@(?P<digest>sha256:[a-f0-9]{64}))"
+)
 
 
 def fetch_manifest(reference):
@@ -17,6 +32,47 @@ def fetch_manifest(reference):
     )
     digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
     return digest, json.loads(raw)
+
+
+def read_ghcr(path, headers):
+    connection = HTTPSConnection(GHCR_HOST, timeout=30)
+    try:
+        connection.request("GET", path, headers={"User-Agent": "BeetList release verification", **headers})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f"GHCR returned HTTP {response.status} for {path}")
+        content = response.read(REGISTRY_RESPONSE_LIMIT + 1)
+        if len(content) > REGISTRY_RESPONSE_LIMIT:
+            raise ValueError(f"GHCR response is too large for {path}")
+        return content
+    finally:
+        connection.close()
+
+
+@lru_cache(maxsize=2)
+def ghcr_pull_token(repository):
+    params = urlencode({"service": GHCR_HOST, "scope": f"repository:{repository}:pull"})
+    payload = json.loads(read_ghcr(f"/token?{params}", {"Accept": "application/json"}))
+    token = payload.get("token") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not re.fullmatch(r"[a-zA-Z0-9._~+/-]+=*", token):
+        raise ValueError(f"GHCR did not issue an anonymous pull token for {repository}")
+    return token
+
+
+def fetch_public_ghcr_manifest(reference):
+    parts = GHCR_REFERENCE.fullmatch(reference)
+    if parts is None:
+        raise ValueError("Anonymous verification requires a tagged or digest-pinned ghcr.io image reference")
+    repository = parts["repository"]
+    selector = parts["tag"] or parts["digest"]
+    raw = read_ghcr(f"/v2/{repository}/manifests/{selector}", {
+        "Accept": MANIFEST_TYPES,
+        "Authorization": f"Bearer {ghcr_pull_token(repository)}",
+    })
+    manifest = json.loads(raw)
+    if not isinstance(manifest, dict):
+        raise ValueError(f"GHCR did not return a manifest object for {reference}")
+    return f"sha256:{hashlib.sha256(raw).hexdigest()}", manifest
 
 
 def platform_manifests(index, reference):
