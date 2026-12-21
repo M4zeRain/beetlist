@@ -203,6 +203,17 @@ Clean up the commit history after the release candidate is stable and before pub
 3. Publish versioned images from the verified commit. Keep the downloader optional. Link the image packages to their source repository in the registry metadata. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images)
 4. Attach the source and notices bundle for the published images and its SHA-256 checksum. List the versioned image references near the top of the release notes. Direct users to GitHub’s source archives for the Compose files, link the deployment instructions, and document persistent mounts, upgrades, and rollback.
 
+### Package source and notices
+
+Collect the audited dependency sources and supplemental notices in a prepared directory. Put the source manifest and the exact `git archive` tarball under `sources/`. Name the tarball `beetlist-<first-12-commit-characters>.tar.gz` and generate it from the commit rather than a worktree. Put the two image inventories for each architecture under `inventories/amd64/` and `inventories/arm64/`, and put the corresponding `runtime-notices.tar.gz` and `dashboard-notices.tar.gz` files under `notices/images/<architecture>/`.
+
+After verifying the promoted tags, run the packager with the final registry report. It checks the source revision, image configurations, and platform records before writing the ZIP and `SHA256SUMS` to a new directory. Attach both files to the release. GitHub provides the Compose files through its automatic source archives.
+
+```bash
+python3 scripts/bundle-release-sources.py --version v1.2.3 \
+  /path/to/prepared-sources release-registry-verification.json /path/to/new-release-assets
+```
+
 ### Verify the public GitHub release
 
 After publishing the GitHub release, use the local `SHA256SUMS` from the prepared assets and the full rehearsed commit. The verifier checks the public Git tag, compares GitHub’s reported SHA-256 digests with the local checksum list, and downloads the small public `SHA256SUMS` file for a byte-for-byte comparison. GitHub’s automatic source archives are tied to the verified tag. The check uses anonymous access and leaves the release unchanged. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets)
