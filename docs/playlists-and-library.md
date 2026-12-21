@@ -2,7 +2,7 @@
 
 ## Add a playlist and choose a mode
 
-With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. New playlists start in **Library only** and use the default metadata interval. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings.
+With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. New playlists start in **Library only** and use the default metadata interval. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings. If the title has no usable characters, the generator suggests `playlist`. When an alias is already in use, BeetList offers the first available numbered suffix starting at `-2`. Select the suggestion to fill the alias field, then save.
 
 | Mode | Checks and audio jobs |
 | --- | --- |

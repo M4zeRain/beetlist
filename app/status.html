@@ -438,6 +438,7 @@
     .trash-section h3 { margin: 0; font-size: .95rem; }
     .trash-section .missing-tracks { margin-top: .35rem; }
     #audio-queue-retry-result:empty, #missing-retry-result:empty { margin: 0; }
+    .alias-suggestion { max-inline-size: 100%; overflow-wrap: anywhere; }
     .queue-sort { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .25rem; margin-block: .75rem .25rem; }
     .queue-sort select { max-inline-size: 100%; }
     .queue-playlist { margin-block-start: .7rem; }
@@ -705,7 +706,7 @@
 
         <section>
           <h3 id="help-modes" tabindex="-1">Playlist modes</h3>
-          <p>On Playlists, select <strong>Add playlist</strong> and paste a Spotify playlist link or ID. The playlist starts in <strong>Library only</strong> with the default metadata refresh interval. Its original title appears after the first successful check. The export name and CLI alias default to the playlist ID. You can enter your own alias, generate one from the export name when adding the playlist, or use <strong>Generate from playlist name</strong> in playlist settings once its title is available.</p>
+          <p>On Playlists, select <strong>Add playlist</strong> and paste a Spotify playlist link or ID. The playlist starts in <strong>Library only</strong> with the default metadata refresh interval. Its original title appears after the first successful check. The export name and CLI alias default to the playlist ID. You can enter your own alias, generate one from the export name when adding the playlist, or use <strong>Generate from playlist name</strong> in playlist settings once its title is available. If an alias is already in use, BeetList offers the next available suffix. Select the suggested alias to fill the field, then confirm the change.</p>
           <p>Open the pencil menu on a playlist to change its mode. <strong>Save changes</strong> applies edits and keeps settings open. <strong>Cancel</strong> restores the saved settings and also keeps the dialog open. If you close the dialog with unsaved edits, BeetList asks whether to discard them or continue editing.</p>
           <ul>
             <li><strong>Sync enabled</strong> checks for playlist changes, matches tracks in your beets library, and retries eligible missing downloads.</li>
@@ -934,6 +935,7 @@
         <p class="muted">New playlists use Library only and the default metadata refresh interval.</p>
         <div class="playlist-actions"><button type="submit">Add playlist</button></div>
         <p class="muted" id="add-playlist-result" role="status" hidden></p>
+        <button type="button" id="add-playlist-alias-suggestion" class="alias-suggestion" hidden>Use suggested alias</button>
       </form>
     </dialog>
     <dialog id="playlist-settings" aria-labelledby="playlist-settings-heading">
@@ -984,6 +986,7 @@
           <button type="button" id="playlist-interval-cancel">Cancel</button>
         </div>
         <p class="muted" id="playlist-interval-result" role="status" hidden></p>
+        <button type="button" id="playlist-alias-suggestion" class="alias-suggestion" hidden>Use suggested alias</button>
       </form>
       <div class="playlist-action-groups" id="playlist-actions">
         <div class="playlist-actions" role="group" aria-label="Playlist metadata">
@@ -1227,9 +1230,12 @@
       );
     }
 
+    const playlistAliasSuggestion = bindAliasSuggestion("#playlist-alias-suggestion", playlistAliasInput, playlistIntervalResult);
+
     function resetPlaylistDraft() {
       const override = settingsPlaylist.poll_interval_seconds;
       playlistIntervalResult.hidden = true;
+      showAliasSuggestion(playlistAliasSuggestion);
       playlistAliasInput.value = settingsPlaylist.name;
       playlistSyncMode.value = syncMode(settingsPlaylist);
       playlistScheduleSelect.value = override === 0 ? "manual" : override > 0 ? "custom" : "default";
@@ -1246,7 +1252,7 @@
       playlistAliasFromId.disabled = playlistIntervalSaving ||
         playlistAliasInput.value === settingsPlaylist?.playlist_id;
       const suggestedAlias = aliasFromName(settingsPlaylist?.display_name);
-      playlistAliasFromTitle.disabled = playlistIntervalSaving || !suggestedAlias ||
+      playlistAliasFromTitle.disabled = playlistIntervalSaving || !settingsPlaylist?.display_name ||
         settingsPlaylist?.display_name === settingsPlaylist?.playlist_id || suggestedAlias === playlistAliasInput.value;
       playlistScheduleSelect.disabled = playlistIntervalSaving;
       playlistSyncMode.disabled = playlistIntervalSaving;
@@ -1265,8 +1271,9 @@
       });
       if (response.status === 401) signInAgain();
       if (!response.ok) {
-        const message = response.status === 409 ? (await response.json()).error : "Could not save changes. Try again.";
-        throw new Error(message);
+        const outcome = response.status === 409 ? await response.json() : {};
+        throw Object.assign(new Error(outcome.error || "Could not save changes. Try again."),
+          { suggestedAlias: outcome.suggested_alias });
       }
     }
 
@@ -1274,7 +1281,27 @@
       return Array.from(name.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "")
         .replace(/\s+/gu, "-").replace(/[^\p{L}\p{N}-]/gu, "")
         .replace(/-+/g, "-").replace(/^-|-$/g, ""))
-        .slice(0, 128).join("").replace(/-$/, "");
+        .slice(0, 128).join("").replace(/-$/, "") || "playlist";
+    }
+
+    function showAliasSuggestion(button, alias) {
+      button.hidden = !alias;
+      button.dataset.alias = alias || "";
+      if (alias) button.textContent = `Use ${alias}`;
+    }
+
+    function bindAliasSuggestion(selector, input, result) {
+      const button = document.querySelector(selector);
+      input.addEventListener("input", () => {
+        if (!button.hidden) result.hidden = true;
+        showAliasSuggestion(button);
+      });
+      button.addEventListener("click", () => {
+        input.value = button.dataset.alias;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+      return button;
     }
 
     const addPlaylistButton = document.querySelector("#open-add-playlist");
@@ -1285,6 +1312,7 @@
     const addPlaylistResult = document.querySelector("#add-playlist-result");
     const addPlaylistFeedback = document.querySelector("#add-playlist-feedback");
     const newAliasFromName = document.querySelector("#new-alias-from-name");
+    const addPlaylistAliasSuggestion = bindAliasSuggestion("#add-playlist-alias-suggestion", addPlaylistForm.elements.alias, addPlaylistResult);
     const newExportName = addPlaylistForm.elements.export_name;
     let addingPlaylist = false;
 
@@ -1296,11 +1324,12 @@
       addPlaylistSave.disabled = addingPlaylist;
       addPlaylistClose.disabled = addingPlaylist;
       for (const input of addPlaylistForm.querySelectorAll("input")) input.readOnly = addingPlaylist;
-      newAliasFromName.disabled = addingPlaylist || !newPlaylistAlias();
+      newAliasFromName.disabled = addingPlaylist || !newExportName.value.trim();
     }
 
     addPlaylistButton.addEventListener("click", () => {
       addPlaylistForm.reset();
+      showAliasSuggestion(addPlaylistAliasSuggestion);
       addPlaylistResult.hidden = true;
       addPlaylistFeedback.textContent = "";
       updateAddPlaylistFields();
@@ -1312,8 +1341,10 @@
     });
     newExportName.addEventListener("input", updateAddPlaylistFields);
     newAliasFromName.addEventListener("click", () => {
-      addPlaylistForm.elements.alias.value = newPlaylistAlias();
-      addPlaylistForm.elements.alias.focus();
+      const alias = addPlaylistForm.elements.alias;
+      alias.value = newPlaylistAlias();
+      alias.dispatchEvent(new Event("input", { bubbles: true }));
+      alias.focus();
     });
     addPlaylistForm.addEventListener("submit", async event => {
       event.preventDefault();
@@ -1321,6 +1352,7 @@
       addingPlaylist = true;
       updateAddPlaylistFields();
       addPlaylistResult.hidden = false;
+      showAliasSuggestion(addPlaylistAliasSuggestion);
       addPlaylistResult.textContent = "Adding playlist…";
       try {
         const response = await fetch("/api/playlists", {
@@ -1335,6 +1367,7 @@
         }
         if (!response.ok) {
           const outcome = await response.json();
+          showAliasSuggestion(addPlaylistAliasSuggestion, outcome.suggested_alias);
           throw new Error(outcome.error);
         }
         addPlaylistDialog.close();
@@ -1351,12 +1384,12 @@
     playlistIntervalForm.addEventListener("input", updatePlaylistIntervalFields);
     playlistAliasFromId.addEventListener("click", () => {
       playlistAliasInput.value = settingsPlaylist.playlist_id;
-      updatePlaylistIntervalFields();
+      playlistAliasInput.dispatchEvent(new Event("input", { bubbles: true }));
       playlistAliasInput.focus();
     });
     playlistAliasFromTitle.addEventListener("click", () => {
       playlistAliasInput.value = aliasFromName(settingsPlaylist.display_name);
-      updatePlaylistIntervalFields();
+      playlistAliasInput.dispatchEvent(new Event("input", { bubbles: true }));
       playlistAliasInput.focus();
     });
     function requestPlaylistSettingsClose() {
@@ -1402,6 +1435,7 @@
       }
       playlistIntervalSaving = true;
       updatePlaylistIntervalFields();
+      showAliasSuggestion(playlistAliasSuggestion);
       playlistIntervalResult.textContent = "Saving…";
       try {
         const changes = {};
@@ -1423,7 +1457,10 @@
           playlistIntervalResult.textContent = "Changes saved.";
         }
       } catch (error) {
-        if (settingsPlaylist === playlist) playlistIntervalResult.textContent = error.message;
+        if (settingsPlaylist === playlist) {
+          playlistIntervalResult.textContent = error.message;
+          showAliasSuggestion(playlistAliasSuggestion, error.suggestedAlias);
+        }
       } finally {
         playlistIntervalSaving = false;
         updatePlaylistIntervalFields();

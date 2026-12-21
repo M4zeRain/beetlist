@@ -488,7 +488,9 @@ def add_playlist(request):
         return JsonResponse({"error": "Adding playlists requires SQLite settings."}, status=503)
     try:
         playlist_id = register_playlist(CONFIG_FILE, json.loads(request.body), PLAYLIST_DIR)
-    except (PlaylistAliasConflict, PlaylistRegistrationConflict) as error:
+    except PlaylistAliasConflict as error:
+        return JsonResponse({"error": str(error), "suggested_alias": error.suggested_alias}, status=409)
+    except PlaylistRegistrationConflict as error:
         return JsonResponse({"error": str(error)}, status=409)
     except ValueError as error:
         message = "Enter valid playlist details." if isinstance(error, json.JSONDecodeError) else str(error)
@@ -512,7 +514,7 @@ def update_playlist_settings(request, playlist_id):
         if not save_playlist_settings(CONFIG_FILE, playlist_id, changes):
             return JsonResponse({"error": "Playlist is unavailable"}, status=404)
     except PlaylistAliasConflict as error:
-        return JsonResponse({"error": str(error)}, status=409)
+        return JsonResponse({"error": str(error), "suggested_alias": error.suggested_alias}, status=409)
     except (ValueError, RecursionError):
         return JsonResponse({"error": "Enter a valid playlist alias, sync mode, or schedule"}, status=400)
     except OSError:

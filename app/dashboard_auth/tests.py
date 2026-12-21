@@ -86,7 +86,10 @@ class DashboardAuthTests(TestCase):
             due, _ = scheduled_playlists(config, 1800, {}, 10.0, None)
             self.assertEqual(due, [row])
             self.assertEqual(add(token, source=f"spotify:playlist:{playlist_id}").status_code, 409)
-            self.assertEqual(add(token, source=second_id, alias=playlist_id).status_code, 409)
+            conflict = add(token, source=second_id, alias=playlist_id)
+            self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(conflict.json()["suggested_alias"], f"{playlist_id}-2")
+            self.assertEqual(len(load_playlists(config)), 1)
             self.assertEqual(add(token, source=second_id, export_name=playlist_id.lower()).status_code, 409)
             self.assertEqual(add(token, source=second_id, export_name="../music").status_code, 400)
             self.assertEqual(add(token, source=f"https://example.test/playlist/{second_id}").status_code, 400)
@@ -914,7 +917,8 @@ class DashboardAuthTests(TestCase):
         source.write_text(
             "playlists: [{name: Fixture, spotify_url: 'https://open.spotify.com/playlist/fixture', "
             "m3u_name: fixture.m3u8, poll_interval_seconds: 86400, library_only: true}, "
-            "{name: Reserved, playlist_id: reserved, enabled: false}]"
+            "{name: Reserved, playlist_id: reserved, enabled: false}, "
+            "{name: Reserved-2, playlist_id: reserved2, enabled: false}]"
         )
         import_playlist_settings(source, database)
         endpoint = "/api/playlists/fixture/settings"
@@ -930,14 +934,16 @@ class DashboardAuthTests(TestCase):
 
             token = csrf_token(self.client.get("/", secure=True))
             header = {"HTTP_X_CSRFTOKEN": token}
-            self.assertEqual(save({"alias": "Reserved", "interval_seconds": 0}, **header).status_code, 409)
+            conflict = save({"alias": "Reserved", "interval_seconds": 0}, **header)
+            self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(conflict.json()["suggested_alias"], "Reserved-3")
             before = load_playlists(database)[0]
             self.assertEqual(before["poll_interval_seconds"], 86400)
             self.assertEqual(save({"alias": "   "}, **header).status_code, 400)
             self.assertEqual(save({"alias": "Example", "interval_seconds": False}, **header).status_code, 400)
-            self.assertEqual(save({"alias": " Example "}, **header).status_code, 200)
+            self.assertEqual(save({"alias": " Reserved-3 "}, **header).status_code, 200)
             renamed = load_playlists(database)[0]
-            self.assertEqual(renamed, dict(before, name="Example"))
+            self.assertEqual(renamed, dict(before, name="Reserved-3"))
             self.assertEqual(configured_playlist_id(renamed), "fixture")
 
             for invalid in ("false", 0, None):

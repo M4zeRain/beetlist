@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing, contextmanager
+from itertools import count
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from urllib.parse import urlparse
@@ -133,6 +134,15 @@ def save_default_interval(path: Path, seconds: int) -> None:
 class PlaylistAliasConflict(ValueError):
     """The requested CLI alias is already in use."""
 
+    def __init__(self, message: str, alias: str, used: set[str]):
+        super().__init__(message)
+        for number in count(2):
+            suffix = f"-{number}"
+            suggestion = alias[:128 - len(suffix)].rstrip() + suffix
+            if suggestion not in used:
+                self.suggested_alias = suggestion
+                break
+
 
 class PlaylistRegistrationConflict(ValueError):
     """The source or export is already in use."""
@@ -180,15 +190,17 @@ def register_playlist(path: Path, settings: dict, export_dir: Path) -> str:
                 "display_name": export_name, "library_only": True}
     with open_settings(path, mode="rw") as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
+        used_aliases = set()
         for existing_id, raw in connection.execute("SELECT spotify_id, config FROM playlists"):
             if existing_id == playlist_id:
                 raise PlaylistRegistrationConflict("This playlist is already configured.")
             row = json.loads(raw)
-            if row["name"] == alias:
-                raise PlaylistAliasConflict("This CLI alias is already in use.")
+            used_aliases.add(row["name"])
             existing_name = row.get("m3u_name")
             if isinstance(existing_name, str) and existing_name.casefold() == m3u_name.casefold():
                 raise PlaylistRegistrationConflict("This export filename is already in use.")
+        if alias in used_aliases:
+            raise PlaylistAliasConflict("This CLI alias is already in use.", alias, used_aliases)
         if export_dir.is_dir() and any(
             file.name.casefold() in {m3u_name.casefold(), (export_name + ".jpg").casefold()}
             for file in export_dir.iterdir()
@@ -225,13 +237,12 @@ def save_playlist_settings(path: Path, playlist_id: str, changes: dict) -> bool:
             return False
         config = json.loads(row[0])
         if alias is not None and alias != config["name"]:
-            duplicate = connection.execute(
-                """SELECT 1 FROM playlists
-                   WHERE spotify_id != ? AND json_extract(config, '$.name') = ?""",
-                (playlist_id, alias),
-            ).fetchone()
-            if duplicate:
-                raise PlaylistAliasConflict("This playlist alias is already in use.")
+            used_aliases = {name for (name,) in connection.execute(
+                "SELECT json_extract(config, '$.name') FROM playlists WHERE spotify_id != ?",
+                (playlist_id,),
+            )}
+            if alias in used_aliases:
+                raise PlaylistAliasConflict("This playlist alias is already in use.", alias, used_aliases)
             config["name"] = alias
         if changes.get("enabled") is True:
             export_name = config.get("m3u_name")
