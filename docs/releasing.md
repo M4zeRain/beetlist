@@ -202,3 +202,13 @@ Clean up the commit history after the release candidate is stable and before pub
 2. Prepare and verify the public commit history. Record the final source commit, dependency versions, provider bundle digests, and platform smoke results.
 3. Publish versioned images from the verified commit. Keep the downloader optional. Link the image packages to their source repository in the registry metadata. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images)
 4. Attach the source and notices bundle for the published images and its SHA-256 checksum. List the versioned image references near the top of the release notes. Direct users to GitHub’s source archives for the Compose files, link the deployment instructions, and document persistent mounts, upgrades, and rollback.
+
+### Verify the public GitHub release
+
+After publishing the GitHub release, use the local `SHA256SUMS` from the prepared assets and the full rehearsed commit. The verifier checks the public Git tag, compares GitHub’s reported SHA-256 digests with the local checksum list, and downloads the small public `SHA256SUMS` file for a byte-for-byte comparison. GitHub’s automatic source archives are tied to the verified tag. The check uses anonymous access and leaves the release unchanged. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets)
+
+```bash
+python3 scripts/verify-github-release.py \
+  --repo OWNER/REPO --tag v1.2.3 --revision FULL_REHEARSED_COMMIT \
+  --checksums /path/to/SHA256SUMS
+```
