@@ -18,6 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from audio_queue import audio_queue_response
+from dashboard_auth.service_events import dashboard_log_directory
 from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, queue_decision, queue_missing_source, review_candidate
 from fallback_settings import load_fallback_settings, save_fallback_settings
@@ -34,6 +35,7 @@ from playlist_config import (
 from playlist_activity import recent_playlist_changes
 from playlist_cover_cache import cover_details, local_cover_status
 from playlist_writer import PLAYLIST_DIR
+from service_logs import service_logs_response
 from snapshot_requests import (
     audio_request_file, cover_delete_request_file, full_refresh_request_file, request_pending, request_snapshot,
     snapshot_request_file, upgrade_retry_file,
@@ -93,6 +95,12 @@ def playlist_cover(request, playlist_id):
     if code == 200:
         return HttpResponse(data, content_type="image/jpeg")
     return JsonResponse(data, status=code)
+
+
+@never_cache
+@require_safe
+def service_logs(request):
+    return authenticated_json(request, service_logs_response, dashboard_log_directory())
 
 
 @never_cache
@@ -554,6 +562,7 @@ urlpatterns = [
     path("", dashboard, name="dashboard"),
     path("favicon.svg", favicon, name="favicon"),
     path("api/status", status, name="status"),
+    path("api/service-logs", service_logs, name="service-logs"),
     path("api/playlists", add_playlist, name="add-playlist"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/delete-cover$",
             queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),

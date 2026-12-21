@@ -245,6 +245,46 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.get(endpoint + "b" * 64 + ".jpg", secure=True).status_code, 404)
             self.assertEqual(self.client.get(endpoint + "unknown.jpg", secure=True).status_code, 404)
 
+    def test_service_logs_are_bounded_authenticated_and_include_dashboard_failures(self):
+        from service_logs import LOG_NAME, record_service_event
+        from state_store import _read_json, _write_json
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        monitor = root / "state"
+        accounts = root / "accounts"
+        endpoint = "/api/service-logs"
+        with (
+            patch("state_store.STATE_DIR", monitor),
+            patch.dict("os.environ", {"BEETLIST_DASHBOARD_AUTH_DB": str(accounts / "auth.sqlite3")}),
+            patch("service_logs.LOG_LIMIT", 3),
+            patch("dashboard_auth.urls.status_response", return_value=(503, {"error": "fixture"})),
+        ):
+            for event in ("monitor_started", "metadata_refresh", "downloader_failed", "metadata_rate_limited"):
+                record_service_event(event)
+            record_service_event("https://example.invalid/?token=private")
+            self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            self.assertEqual(self.client.get("/api/status", secure=True).status_code, 503)
+
+            response = self.client.get(endpoint, secure=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            rows = response.json()["entries"]
+            self.assertEqual([row["component"] for row in rows], ["dashboard", "monitor", "downloader", "monitor"])
+            self.assertEqual([row["level"] for row in rows], ["error", "warning", "error", "info"])
+            self.assertFalse(response.json()["unavailable"])
+            self.assertEqual(len(_read_json(monitor / LOG_NAME)["entries"]), 3)
+            self.assertNotIn("private", response.content.decode())
+
+            retained = _read_json(monitor / LOG_NAME)
+            retained["entries"][0]["message"] = "Private path"
+            _write_json(monitor / LOG_NAME, retained)
+            self.assertNotIn("Private path", self.client.get(endpoint, secure=True).content.decode())
+            (monitor / LOG_NAME).write_text("invalid json")
+            payload = self.client.get(endpoint, secure=True).json()
+            self.assertTrue(payload["unavailable"])
+            self.assertEqual([row["component"] for row in payload["entries"]], ["dashboard"])
+
     def test_orphan_grace_period_uses_sqlite_and_requires_csrf(self):
         from orphan_settings import load_orphan_grace_days
         from playlist_config import import_playlist_settings

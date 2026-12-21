@@ -26,6 +26,7 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, configured_playlist_id, load_default_interval, load_enabled_playlists, next_playlist_check,
     is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
 )
+from service_logs import record_service_event
 from snapshot_requests import (
     claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
 )
@@ -78,6 +79,7 @@ def poll_once(
             playlists = load_enabled_playlists(config_file)
         except (OSError, ValueError, YAMLError):
             LOG.exception("Could not load playlists from %s", config_file)
+            record_service_event("playlists_unavailable")
             return False
 
     # Load Spotify settings only when there are playlists to check.
@@ -108,6 +110,7 @@ def poll_once(
                 if checked is not None:
                     checked(playlist_id)
                 LOG.info("Refreshing Spotify metadata and items for %s", name)
+                record_service_event("metadata_refresh")
                 sync_playlist(
                     playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
                     library_only=True, configured_library_only=configured_library_only,
@@ -142,6 +145,7 @@ def poll_once(
                     outcome = "succeeded"
                     continue
             LOG.info("Reconciling playlist %s", name)
+            record_service_event("reconciliation_started")
             sync_playlist(
                 playlist_id, playlist["m3u_name"], library_only=library_only,
                 configured_library_only=configured_library_only,
@@ -157,6 +161,7 @@ def poll_once(
             if is_rate_limited(error):
                 raise
             LOG.exception("Playlist %s failed", name)
+            record_service_event("reconciliation_failed")
             succeeded = False
             outcome = "failed"
         finally:
@@ -198,6 +203,7 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
             LOG.info("Orphan report deferred while another reconciliation is running")
         except Exception:
             LOG.exception("Could not publish the orphan report")
+            record_service_event("orphan_report_failed")
     if audio_quality:
         try:
             publish_audio_quality()
@@ -207,6 +213,7 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
         publish_track_files(config_file)
     except (OSError, ValueError, KeyError, TypeError, YAMLError):
         LOG.exception("Could not publish track file details")
+        record_service_event("track_report_failed")
 
 
 def scheduled_playlists(
@@ -218,6 +225,7 @@ def scheduled_playlists(
         playlists = load_enabled_playlists(config_file)
     except (OSError, ValueError, YAMLError):
         LOG.exception("Could not load playlists from %s", config_file)
+        record_service_event("playlists_unavailable")
         return [], now + interval
 
     due = []
@@ -306,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Polling intervals must be positive")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    record_service_event("monitor_started")
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
@@ -416,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
                         run_audio_jobs(args.config, automatic=automatic_audio, stage_upgrades=stage_upgrades)
                     except (OSError, KeyError, ValueError, YAMLError):
                         LOG.exception("Could not check for audio work")
+                        record_service_event("audio_jobs_failed")
                     if automatic_audio:
                         last_audio = now
                         next_audio = last_audio + audio_interval
@@ -510,6 +520,7 @@ def main(argv: list[str] | None = None) -> int:
                 except ValueError:
                     delay = args.interval
                 reason = spotify_rate_limit_reason(error.response)
+                record_service_event("metadata_rate_limited")
                 LOG.warning(
                     "Spotify rate limited this check (reason=%s). Wait at least %s seconds before retrying.",
                     reason,

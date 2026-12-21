@@ -13,6 +13,7 @@ from download_staging import STAGING_MARKER, clear_managed_staging
 from library_artwork import embed_provider_cover, embedded_artwork
 from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
+from service_logs import record_service_event
 
 
 CONTAINER_DOWNLOAD_DIR = "/downloads/run"
@@ -104,7 +105,11 @@ def download_track(
         env = {**os.environ, "BEETLIST_DOWNLOAD_ERROR_FILE": str(error_file.resolve())}
         try:
             subprocess.run(download_command(url, attempt), check=True, env=env)
+        except OSError:
+            record_service_event("downloader_failed")
+            raise
         except subprocess.CalledProcessError as error:
+            record_service_event("downloader_failed")
             if error_file.is_file() and not error_file.is_symlink():
                 with error_file.open("r", encoding="utf-8", errors="replace") as report:
                     message = " ".join(report.read(512).split())
@@ -121,8 +126,10 @@ def download_track(
             if path.suffix.lower() in AUDIO_EXTS and path.stat().st_size > 0
         ]
         if not audio_files:
+            record_service_event("downloader_output_missing")
             raise RuntimeError("SpotiFLAC exited successfully but produced no new non-empty audio files")
         if len(audio_files) != 1:
+            record_service_event("downloader_output_ambiguous")
             raise RuntimeError(f"Expected one downloaded audio file, found {len(audio_files)}")
 
         audio = audio_files[0]
@@ -135,8 +142,12 @@ def download_track(
             validate_audio(audio, duration_ms)
         except DurationMismatch as error:
             if review_duration_mismatch is None:
+                record_service_event("downloader_duration_mismatch")
                 raise
             review_duration_mismatch(audio, error)
+        except RuntimeError:
+            record_service_event("downloader_invalid_audio")
+            raise
 
         if artwork in {"none", "other"} and embed_provider_cover(audio, sidecar_cover) and len(reported_downloads) == 1:
             reported_downloads[0]["cover_file_embedded"] = True

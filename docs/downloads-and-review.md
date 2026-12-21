@@ -129,3 +129,9 @@ BeetList can reuse an unambiguous embedded FLAC cover from the same album when d
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
 
 The bell beside **Help** opens the list of tracks waiting for review. Archive retention is independent of request and attempt history.
+
+## Service logs
+
+Open **Activity → View service logs** for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and choose **Refresh** to fetch new entries. Use **View download attempt history** for provider outcomes on individual tracks.
+
+The monitor retains its most recent 200 diagnostic events, including downloader failures, in the playlist state directory. The dashboard retains its most recent 200 authenticated API failures beside its authentication database. The web view uses fixed diagnostic messages. Use the container logs when you need full process output.

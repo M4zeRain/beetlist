@@ -178,6 +178,11 @@
       gap: .45rem .8rem;
     }
     .download-history-details ul { padding-inline-start: 1.2rem; margin-block: .2rem 0; }
+    #service-log-message { margin-block-start: .65rem; }
+    #service-log-list { padding-inline-end: .75rem; scrollbar-gutter: stable; }
+    .service-log-meta { display: flex; flex-wrap: wrap; column-gap: .65rem; }
+    .service-log-meta[data-level="warning"] strong { color: var(--warning); }
+    .service-log-meta[data-level="error"] strong { color: var(--danger); }
     .activity-empty { margin-top: .65rem; }
     .activity-run-list { list-style: none; padding: 0; margin: .65rem 0 0; }
     .activity-run {
@@ -612,6 +617,7 @@
         <button id="open-activity-reviews" type="button" aria-haspopup="dialog" hidden>Review tracks</button>
         <button id="open-download-history" type="button" aria-haspopup="dialog">View download attempt history</button>
         <button id="open-successful-audio" type="button" aria-haspopup="dialog">View successful downloads</button>
+        <button id="open-service-logs" type="button" aria-haspopup="dialog" hidden>View service logs</button>
       </div>
       <section class="activity-runs" aria-labelledby="activity-runs-heading">
         <h2 id="activity-runs-heading">Latest playlist runs</h2>
@@ -759,6 +765,7 @@
             <li><a href="#help-tracks">Browse and search tracks</a></li>
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
             <li><a href="#help-trash">Orphans and trash</a></li>
+            <li><a href="#help-service-logs">Service logs</a></li>
           </ul>
         </nav>
 
@@ -819,6 +826,10 @@
           <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
           <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. When a confirmed orphan expires, BeetList also removes its unambiguous standalone entry from the beets index. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. Find originals whose replacements were applied under <strong>Archived incorrect copies</strong>.</p>
           <p>Open <strong>Superseded lossy copies</strong> in the trash view to see recoverable originals from lossless upgrades. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
+        </section>
+        <section>
+          <h3 id="help-service-logs" tabindex="-1">Service logs</h3>
+          <p>Open <strong>Activity → View service logs</strong> for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and select <strong>Refresh</strong> to fetch new entries. To see the outcome from each provider for a particular track, open <strong>View download attempt history</strong>. BeetList keeps up to 200 diagnostic events each for the monitor and dashboard. Full process output remains available in the service’s container logs.</p>
         </section>
       </article>
     </dialog>
@@ -925,6 +936,33 @@
       <div class="scrolling-tracks">
         <ol class="missing-tracks" id="download-history-list" aria-label="Recent download attempts"></ol>
       </div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="service-logs-dialog" aria-labelledby="service-logs-heading">
+      <header class="dialog-heading">
+        <h2 id="service-logs-heading">Service logs</h2>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <div class="track-toolbar">
+        <label class="muted">Component
+          <select id="service-log-component">
+            <option value="">All components</option>
+            <option value="monitor">Monitor</option>
+            <option value="downloader">Downloader</option>
+            <option value="dashboard">Dashboard</option>
+          </select>
+        </label>
+        <label class="muted">Severity
+          <select id="service-log-level">
+            <option value="">All severities</option>
+            <option value="info">Info</option>
+            <option value="warning">Warning</option>
+            <option value="error">Error</option>
+          </select>
+        </label>
+        <button type="button" id="refresh-service-logs">Refresh</button>
+      </div>
+      <p class="muted" id="service-log-message" role="status" hidden></p>
+      <ol class="missing-tracks scrolling-tracks" id="service-log-list" aria-label="Recent service events" tabindex="0" hidden></ol>
     </dialog>
     <dialog class="scrolling-dialog" id="replacement-dialog" aria-labelledby="replacement-heading">
       <header class="dialog-heading">
@@ -3189,6 +3227,86 @@
       window.setInterval(refreshPendingReviews, 8000);
     }
 
+    const serviceLogsButton = document.querySelector("#open-service-logs");
+    const serviceLogsDialog = document.querySelector("#service-logs-dialog");
+    const serviceLogComponent = document.querySelector("#service-log-component");
+    const serviceLogLevel = document.querySelector("#service-log-level");
+    const serviceLogList = document.querySelector("#service-log-list");
+    const serviceLogMessage = document.querySelector("#service-log-message");
+    const serviceLogNames = { monitor: "Monitor", downloader: "Downloader", dashboard: "Dashboard" };
+    const serviceLogLevels = { info: "Info", warning: "Warning", error: "Error" };
+    let serviceLogRequest;
+    let serviceEvents = [];
+    let serviceLogsUnavailable = false;
+
+    serviceLogsButton.hidden = !csrfInput;
+    serviceLogsButton.addEventListener("click", () => {
+      serviceLogComponent.value = "";
+      serviceLogLevel.value = "";
+      serviceEvents = [];
+      serviceLogList.replaceChildren();
+      serviceLogList.hidden = true;
+      serviceLogsDialog.showModal();
+      loadServiceLogs();
+    });
+    serviceLogsDialog.addEventListener("close", () => {
+      if (serviceLogsDialog.open) return;
+      serviceLogRequest?.abort();
+      serviceLogsButton.focus({ preventScroll: true });
+    });
+    document.querySelector("#refresh-service-logs").addEventListener("click", loadServiceLogs);
+    serviceLogComponent.addEventListener("change", renderServiceLogs);
+    serviceLogLevel.addEventListener("change", renderServiceLogs);
+
+    function showServiceLogMessage(message) {
+      serviceLogMessage.textContent = message;
+      serviceLogMessage.hidden = !message;
+    }
+
+    function renderServiceLogs() {
+      const component = serviceLogComponent.value;
+      const level = serviceLogLevel.value;
+      const entries = serviceEvents.filter(event => (!component || event.component === component) &&
+        (!level || event.level === level));
+      const items = entries.map(event => {
+        const row = element("li");
+        const meta = element("div", undefined, "muted service-log-meta");
+        meta.dataset.level = event.level;
+        const time = element("time", shortTime.format(new Date(event.at)));
+        time.dateTime = event.at;
+        meta.append(time, element("span", serviceLogNames[event.component]), element("strong", serviceLogLevels[event.level]));
+        row.append(meta, element("p", event.message));
+        return row;
+      });
+      serviceLogList.replaceChildren(...items);
+      serviceLogList.hidden = entries.length === 0;
+      serviceLogList.scrollTop = 0;
+      showServiceLogMessage(serviceLogsUnavailable ? "Some service logs are unavailable." :
+        entries.length ? "" : serviceEvents.length ? "No entries match these filters." : "No service events recorded yet.");
+    }
+
+    async function loadServiceLogs() {
+      serviceLogRequest?.abort();
+      serviceLogRequest = new AbortController();
+      const { signal } = serviceLogRequest;
+      showServiceLogMessage("Loading service logs…");
+      try {
+        const response = await fetch("/api/service-logs", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted || !serviceLogsDialog.open) return;
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (signal.aborted || !serviceLogsDialog.open) return;
+        serviceEvents = result.entries;
+        serviceLogsUnavailable = result.unavailable;
+        renderServiceLogs();
+      } catch {
+        if (!signal.aborted && serviceLogsDialog.open) {
+          showServiceLogMessage("Could not load service logs. Select Refresh to try again.");
+        }
+      }
+    }
+
     const downloadHistoryDialog = document.querySelector("#download-history-dialog");
     const downloadHistoryList = document.querySelector("#download-history-list");
     const downloadHistoryMessage = document.querySelector("#download-history-message");
@@ -3417,6 +3535,7 @@
       if (audioQueueDialog.open) audioQueueDialog.close();
       if (tracksDialog.open) tracksDialog.close();
       if (discardPlaylistDialog.open) discardPlaylistDialog.close();
+      if (serviceLogsDialog.open) serviceLogsDialog.close();
       if (earlierChangesDialog.open) earlierChangesDialog.close();
       if (settingsDialog.open) settingsDialog.close();
       showNotice("Your session expired. Sign in again to view playlist status.");
