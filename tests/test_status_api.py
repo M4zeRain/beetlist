@@ -225,6 +225,25 @@ class StatusApiTests(unittest.TestCase):
         first, _ = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]
         self.assertEqual(first["files"], [{"format": "FLAC", "lyrics": ["txt"], "library_path": flac.name}])
 
+    def test_missing_track_search_reads_fallback_status_only_for_the_requested_page(self):
+        tracks = [{"spotify_track_id": f"{number:022}", "title": f"Track {number:02}"} for number in range(15)]
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, library_only: true}, "
+                               "{name: Other, playlist_id: other}]")
+        for identifier in (PLAYLIST_ID, "other"):
+            self.state.save_playlist_state(identifier, {"tracks": tracks, "missing": tracks})
+        with (
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.config.parent)}),
+            patch.object(self.api, "missing_fallback_status", return_value={"status": "queued"}) as fallback,
+        ):
+            code, result = self.api.tracks_response(self.config, offset="10", limit="10", status="missing")
+        self.assertEqual((code, result["total"]), (200, 15))
+        self.assertEqual([call.args[0] for call in fallback.call_args_list],
+                         [track["spotify_track_id"] for track in tracks[10:]])
+        for row in result["tracks"]:
+            self.assertEqual(row["fallback_source"], {"status": "queued"})
+            self.assertEqual(row["fallback_playlist_id"], "other")
+            self.assertEqual([entry["id"] for entry in row["playlists"]], [PLAYLIST_ID, "other"])
+
     def test_track_filters_combine_before_paging_and_keep_playlist_copies_separate(self):
         self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
                                "{name: Other, playlist_id: other, enabled: false}]")

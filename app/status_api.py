@@ -630,6 +630,8 @@ def saved_track_rows(state: dict, reports: dict[str, set[str]], file_report: dic
 
 
 def search_text(text: str) -> str:
+    if text.isascii():
+        return text.casefold()
     return "".join(char for char in unicodedata.normalize("NFKD", text.casefold())
                    if not unicodedata.combining(char))
 
@@ -700,8 +702,10 @@ def tracks_response(
                 if not matching_files:
                     continue
                 row = {**row, "files": matching_files}
-            searchable = search_text(" ".join((row["title"], *row["artists"], row["album"])))
-            matched = all(term in searchable for term in terms)
+            matched = True
+            if terms:
+                searchable = search_text(" ".join((row["title"], *row["artists"], row["album"])))
+                matched = all(term in searchable for term in terms)
             if playlist_id is not None:
                 if matched and (not status or row["status"] == status):
                     results.append({**row, "position": position})
@@ -723,22 +727,28 @@ def tracks_response(
                 reported_in = match.setdefault("reported_in", [])
                 if identifier not in reported_in:
                     reported_in.append(identifier)
-            if (status == "missing" and identifier in fallback_playlists and "fallback_source" not in match
-                    and TRACK_ID.fullmatch(row["track_id"] or "")):
-                try:
-                    match["fallback_source"] = missing_fallback_status(row["track_id"])
-                    match["fallback_playlist_id"] = identifier
-                except (OSError, ValueError):
-                    pass
             if not any(entry["id"] == identifier for entry in match["playlists"]):
                 match["playlists"].append({"id": identifier, "name": playlist_name})
 
     if playlist_id is None:
         results = [row for key, row in by_id.items() if key in matching_ids and (not status or row["status"] == status)]
         results.sort(key=lambda row: (search_text(row["title"]), search_text(" ".join(row["artists"]))))
+    page = results[start:start + page_size]
+    if playlist_id is None and fallback_playlists:
+        for row in page:
+            track_id = row["track_id"]
+            if not TRACK_ID.fullmatch(track_id or ""):
+                continue
+            eligible = next((entry["id"] for entry in row["playlists"] if entry["id"] in fallback_playlists), None)
+            if eligible is not None:
+                try:
+                    row["fallback_source"] = missing_fallback_status(track_id)
+                    row["fallback_playlist_id"] = eligible
+                except (OSError, ValueError):
+                    pass
     return 200, {
         "available": available,
-        "tracks": results[start:start + page_size],
+        "tracks": page,
         "total": len(results),
         "page_size": page_size,
     }
