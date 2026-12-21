@@ -388,7 +388,13 @@
     .track-file-details dt { color: var(--muted); }
     .track-file-details dd { margin: 0; overflow-wrap: anywhere; }
     .track-pagination[hidden] { display: none; }
-    .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .35rem .85rem; }
+    #track-results-scroll, #track-file-content {
+      padding-inline: .25rem .8rem;
+      padding-block-end: .25rem;
+      scrollbar-gutter: stable;
+    }
+    .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .4rem 1rem; }
+    #track-results > .track-row { padding-block: .55rem; }
     .track-title-line {
       display: flex;
       flex-wrap: wrap;
@@ -396,15 +402,39 @@
       gap: .15rem .65rem;
       overflow-wrap: anywhere;
     }
-    .track-row-actions { display: grid; align-content: start; justify-items: end; gap: .25rem; text-align: end; }
-    .track-row-actions .view-tracks { justify-self: end; text-align: end; }
+    .track-row-actions { display: grid; align-content: start; gap: .35rem; }
+    .track-row-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .45rem; }
+    .track-row-controls:empty { display: none; }
+    #track-results .track-row-controls .muted { margin: 0; }
+    .track-row-controls button {
+      min-block-size: 1.75rem;
+      padding: .2rem .48rem;
+      border: 1px solid var(--line);
+      border-radius: .4rem;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: .8125rem;
+      line-height: 1.2;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .track-row-controls button:hover { border-color: var(--muted); }
+    .track-row-controls .report-incorrect {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--line) 75%, var(--danger));
+      background: color-mix(in srgb, var(--surface) 94%, var(--danger));
+    }
+    .track-row-controls .report-incorrect:hover { border-color: var(--danger); }
     .track-file-paths { margin-block-start: .35rem; }
     .track-file-paths summary { cursor: pointer; }
     .track-file-paths li { margin-block: .35rem; overflow-wrap: anywhere; }
     .track-file-paths button { margin-inline-start: .4rem; }
     .track-path-fallback { display: block; inline-size: 100%; margin-block-start: .3rem; }
     @media (max-width: 34rem) {
-      .track-row { grid-template-columns: minmax(0, 1fr) minmax(0, 7rem); }
+      .track-row { grid-template-columns: minmax(0, 1fr); }
+      .track-row-controls { justify-content: flex-start; }
+      .track-row-controls button { min-block-size: 2rem; }
     }
     .replacement-option { display: flex; align-items: start; gap: .55rem; }
     .replacement-copy { min-width: 0; overflow-wrap: anywhere; }
@@ -753,7 +783,7 @@
           <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
           <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
-          <p>Select <strong>File details</strong> for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. BeetList refreshes the details when the library file changes.</p>
+          <p>Select <strong>File details</strong> beside the track status for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. BeetList refreshes the details when the library file changes.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View missing and incorrect tracks</strong> and choose Incorrect tracks to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
@@ -2205,6 +2235,9 @@
           const item = element("li", undefined, "track-row");
           const details = element("div");
           const actions = element("div", undefined, "track-row-actions");
+          const statusActions = element("div", undefined, "track-row-controls");
+          const secondaryActions = element("div", undefined, "track-row-controls");
+          actions.append(statusActions, secondaryActions);
           const title = track.position ? `${number.format(track.position)}. ${track.title}` : track.title;
           const titleLine = element("div", undefined, "track-title-line");
           titleLine.append(element("strong", title));
@@ -2233,16 +2266,16 @@
               .map(playlist => playlist.name);
             details.append(element("p", "Reported in: " + reportedNames.join(", "), "muted"));
           }
-          actions.append(element("span", trackOutcome[track.status], incorrect ? "track-incorrect" : "muted"));
+          statusActions.append(element("span", trackOutcome[track.status], incorrect ? "track-incorrect" : "muted"));
           const paths = [...new Set((track.files ?? []).map(file => file.library_path).filter(Boolean))];
           if (csrfInput && paths.length) {
-            const fileDetails = element("button", "File details", "view-tracks");
+            const fileDetails = element("button", "File details");
             fileDetails.type = "button";
             fileDetails.setAttribute("aria-label", `File details for ${track.title}`);
             fileDetails.addEventListener("click", () => openTrackFileDetails(track.title, paths, fileDetails));
-            actions.append(fileDetails);
+            statusActions.append(fileDetails);
           }
-          if (paths.length === 1) actions.append(copyTrackPathButton(paths[0], details, track.title));
+          if (paths.length === 1) secondaryActions.append(copyTrackPathButton(paths[0], details, track.title));
           if (paths.length > 1) {
             const copies = element("details", undefined, "track-file-paths");
             const list = element("ul");
@@ -2257,14 +2290,14 @@
           if (actionsEnabled && tracksPlaylist?.enabled !== false && /^[A-Za-z0-9]{22}$/.test(track.track_id ?? "") &&
               (incorrect || track.status === "resolved" || track.status === "mixed")) {
             const action = incorrect ? "View report" : "Report incorrect track";
-            const report = element("button", action, "view-tracks");
+            const report = element("button", action, incorrect ? undefined : "report-incorrect");
             report.type = "button";
             report.setAttribute("aria-label", `${action}: ${track.title}`);
             report.addEventListener("click", () => openReplacement(track));
-            actions.append(report);
+            secondaryActions.append(report);
           }
           if (actionsEnabled && csrfInput && track.fallback_source) {
-            addMissingSourceControl(track, actions, track.fallback_playlist_id);
+            addMissingSourceControl(track, secondaryActions, track.fallback_playlist_id);
           }
           item.append(details, actions);
           trackResults.append(item);
