@@ -348,6 +348,36 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(len(changes), 10)
             self.assertEqual(changes[-1]["completed_at"], "2026-12-10T02:00:00+00:00")
 
+    def test_earlier_playlist_changes_are_limited_to_40_events_in_the_last_30_days(self):
+        from datetime import datetime, timedelta, timezone
+
+        from playlist_activity import recent_playlist_changes
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Fixture, playlist_id: fixture}]")
+        now = datetime(2026, 12, 21, tzinfo=timezone.utc)
+        entries = [
+            {"id": str(index), "kind": "missing", "title": f"Track {index}", "artists": [],
+             "playlist_ids": ["fixture"], "completed_at": (now - timedelta(hours=index)).isoformat()}
+            for index in range(55)
+        ]
+        cutoff = {**entries[-1], "completed_at": (now - timedelta(days=30)).isoformat()}
+        old = {**cutoff, "id": "older", "completed_at": (now - timedelta(days=30, seconds=1)).isoformat()}
+        with (
+            patch("state_store.STATE_DIR", root / "state"),
+            patch("playlist_activity.now_utc", return_value=now),
+            patch("playlist_activity.successful_audio_response", return_value=(200, {"entries": entries})) as history,
+        ):
+            status, result = recent_playlist_changes(config, "fixture")
+            self.assertEqual(status, 200)
+            self.assertEqual([row["title"] for row in result["changes"]], [f"Track {i}" for i in range(10)])
+            self.assertEqual([row["title"] for row in result["earlier_changes"]], [f"Track {i}" for i in range(10, 50)])
+            history.return_value = (200, {"entries": [*entries[:10], old, cutoff]})
+            status, result = recent_playlist_changes(config, "fixture")
+            self.assertEqual(status, 200)
+            self.assertEqual([row["completed_at"] for row in result["earlier_changes"]], [cutoff["completed_at"]])
+
     def test_fallback_review_and_settings_require_sign_in_and_csrf(self):
         from fallback_reviews import pending_approvals, rejected_sources, review_candidate, stage_review
         from playlist_config import import_playlist_settings

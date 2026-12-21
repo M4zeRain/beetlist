@@ -477,6 +477,9 @@
     .track-review-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
     #playlist-recent-changes { margin-top: .9rem; }
     #playlist-recent-changes summary { cursor: pointer; }
+    #playlist-recent-changes .playlist-browse-action:has(#open-earlier-changes[hidden]) { display: none; }
+    #earlier-changes-dialog { width: min(38rem, calc(100% - 2rem)); }
+    #earlier-changes-list { padding-inline-end: .75rem; scrollbar-gutter: stable; }
     #playlist-recent-notice { margin-top: .45rem; }
     #playlist-recent-list { margin-top: .4rem; }
     .missing-policy { margin-top: .85rem; }
@@ -768,7 +771,7 @@
             <li><strong>Library only</strong> checks for playlist changes and matches existing audio. Missing downloads and reported replacements wait for <strong>Sync enabled</strong>. Lossless upgrade checks can still run.</li>
             <li><strong>Disabled</strong> pauses checks, matching, downloads, and upgrades for this playlist. Its saved results and export remain available. Work already running can finish.</li>
           </ul>
-          <p>Expand <strong>Recent changes</strong> in playlist settings to see up to 10 downloads, upgrades, replacements, or orphan events connected to that playlist. The list uses saved successful audio history and the current orphan report.</p>
+          <p>Expand <strong>Recent changes</strong> in playlist settings to see the last ten downloads, upgrades, replacements, or orphan events connected to that playlist. When more events from the past 30 days are available, <strong>View earlier changes</strong> shows up to 40 more. Both lists use saved successful audio history and the current orphan report.</p>
         </section>
 
         <section>
@@ -1102,7 +1105,20 @@
         <summary>Recent changes</summary>
         <p class="muted" id="playlist-recent-notice" role="status" hidden></p>
         <ul class="missing-tracks" id="playlist-recent-list" aria-label="Recent playlist changes" hidden></ul>
+        <div class="playlist-browse-action">
+          <button type="button" id="open-earlier-changes" aria-haspopup="dialog" hidden>View earlier changes</button>
+        </div>
       </details>
+    </dialog>
+    <dialog class="scrolling-dialog" id="earlier-changes-dialog" aria-labelledby="earlier-changes-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="earlier-changes-heading">Earlier changes</h2>
+          <p class="muted" id="earlier-changes-playlist"></p>
+        </div>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <ul class="missing-tracks scrolling-tracks" id="earlier-changes-list" aria-label="Earlier playlist changes" tabindex="0"></ul>
     </dialog>
     <dialog id="discard-playlist-dialog" aria-labelledby="discard-playlist-heading" aria-describedby="discard-playlist-message">
       <header class="dialog-heading">
@@ -1852,7 +1868,36 @@
     const recentChanges = document.querySelector("#playlist-recent-changes");
     const recentNotice = document.querySelector("#playlist-recent-notice");
     const recentList = document.querySelector("#playlist-recent-list");
+    const earlierChangesButton = document.querySelector("#open-earlier-changes");
+    const earlierChangesDialog = document.querySelector("#earlier-changes-dialog");
+    const earlierChangesList = document.querySelector("#earlier-changes-list");
+    let earlierChanges = [];
     let recentRequest;
+
+    function playlistChangeRow(change) {
+      const labels = {missing: "Downloaded", upgrade: "Upgraded to FLAC", replacement: "Replaced", orphaned: "Orphaned"};
+      const item = element("li");
+      item.append(element("strong", [change.title, change.artists?.join(", ")].filter(Boolean).join(" · ")));
+      const date = element("time", shortTime.format(new Date(change.completed_at)));
+      date.dateTime = change.completed_at;
+      const detail = element("p", (labels[change.kind] ?? "Changed") + " · ", "muted");
+      detail.append(date);
+      item.append(detail);
+      return item;
+    }
+
+    earlierChangesButton.addEventListener("click", () => {
+      document.querySelector("#earlier-changes-playlist").textContent = settingsPlaylist.display_name ?? settingsPlaylist.name;
+      earlierChangesList.replaceChildren(...earlierChanges.map(playlistChangeRow));
+      earlierChangesDialog.showModal();
+      earlierChangesList.scrollTop = 0;
+    });
+
+    earlierChangesDialog.addEventListener("close", () => {
+      if (!earlierChangesDialog.open && settingsDialog.open && !earlierChangesButton.hidden) {
+        earlierChangesButton.focus({ preventScroll: true });
+      }
+    });
 
     recentChanges.addEventListener("toggle", async () => {
       recentRequest?.abort();
@@ -1862,6 +1907,8 @@
       const playlistId = encodeURIComponent(settingsPlaylist.playlist_id);
       recentList.replaceChildren();
       recentList.hidden = true;
+      earlierChangesButton.hidden = true;
+      earlierChanges = [];
       recentNotice.hidden = false;
       recentNotice.textContent = "Loading recent changes…";
       try {
@@ -1874,19 +1921,11 @@
           return;
         }
         if (!response.ok) throw new Error("Recent playlist changes are unavailable");
-        const { changes } = await response.json();
+        const { changes, earlier_changes = [] } = await response.json();
         if (signal.aborted) return;
-        const labels = {missing: "Downloaded", upgrade: "Upgraded to FLAC", replacement: "Replaced", orphaned: "Orphaned"};
-        for (const change of changes) {
-          const item = element("li");
-          item.append(element("strong", [change.title, change.artists?.join(", ")].filter(Boolean).join(" · ")));
-          const date = element("time", shortTime.format(new Date(change.completed_at)));
-          date.dateTime = change.completed_at;
-          const detail = element("p", (labels[change.kind] ?? "Changed") + " · ", "muted");
-          detail.append(date);
-          item.append(detail);
-          recentList.append(item);
-        }
+        recentList.replaceChildren(...changes.map(playlistChangeRow));
+        earlierChanges = earlier_changes;
+        earlierChangesButton.hidden = earlierChanges.length === 0;
         recentList.hidden = changes.length === 0;
         recentNotice.hidden = changes.length > 0;
         recentNotice.textContent = "No recent changes recorded for this playlist.";
@@ -3378,6 +3417,7 @@
       if (audioQueueDialog.open) audioQueueDialog.close();
       if (tracksDialog.open) tracksDialog.close();
       if (discardPlaylistDialog.open) discardPlaylistDialog.close();
+      if (earlierChangesDialog.open) earlierChangesDialog.close();
       if (settingsDialog.open) settingsDialog.close();
       showNotice("Your session expired. Sign in again to view playlist status.");
       window.location.replace("/login/");

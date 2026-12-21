@@ -1,12 +1,13 @@
 """Summarize recent playlist changes from saved library activity."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from yaml import YAMLError
 
 from download_history import successful_audio_response
+from failure_backoff import now_utc
 from playlist_config import configured_playlist_id, load_playlists
 from runtime_paths import MEDIA_DIR
 from state_store import load_orphan_report, load_playlist_state, playlist_track_ids
@@ -64,6 +65,10 @@ def recent_playlist_changes(config_file: Path, playlist_id: str) -> tuple[int, d
             if timestamp.utcoffset() is not None:
                 dated.append((timestamp, {key: event.get(key) for key in ("kind", "title", "artists", "completed_at")}))
         dated.sort(key=lambda item: item[0], reverse=True)
-        return 200, {"changes": [event for _, event in dated[:10]]}
+        cutoff = now_utc() - timedelta(days=30)
+        return 200, {
+            "changes": [event for _, event in dated[:10]],
+            "earlier_changes": [event for timestamp, event in dated[10:50] if timestamp >= cutoff],
+        }
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return 503, {"error": "Recent playlist changes are unavailable."}
