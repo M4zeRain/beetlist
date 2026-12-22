@@ -59,11 +59,12 @@ def playlist_updates(original: Path, target: Path, track_id: str) -> tuple[dict,
             continue
         saved = state_store._read_json(path) or {}
         matches = [row for row in saved.get("resolved", []) if row.get("path") in (str(original), str(target))]
-        if not matches:
+        local_matches = [row for row in saved.get("local_tracks", []) if row.get("path") in (str(original), str(target))]
+        if not matches and not local_matches:
             continue
         if any(row.get("spotify_track_id") != track_id for row in matches):
             raise ValueError("A different source track also uses this library path.")
-        referenced = True
+        referenced = referenced or bool(matches)
         if original == target:
             continue
         if path.is_symlink():
@@ -85,13 +86,16 @@ def playlist_updates(original: Path, target: Path, track_id: str) -> tuple[dict,
             elif entry in (new_line, str(target)):
                 references += 1
             changed.append(line)
-        if references != len(matches):
+        if references != len(matches) + len(local_matches):
             raise ValueError("A playlist export differs from its saved tracks.")
         updated = "".join(changed)
         if updated != "".join(lines):
             exports[export] = updated.encode()
-        for row in matches:
+        for row in [*matches, *local_matches]:
             row["path"] = str(target)
+        for entry_id, known_path in saved.get("local_last_seen", {}).items():
+            if known_path == str(original):
+                saved["local_last_seen"][entry_id] = str(target)
         history = saved.get("resolved_history", {})
         if str(original) in history:
             previous = history.pop(str(original))

@@ -8,6 +8,7 @@ import re
 import shutil
 
 from audio_formats import AUDIO_EXTS, LYRIC_EXTS, lyrics_sidecar_paths
+from local_playlist_tracks import local_library_paths
 from orphan_settings import load_orphan_grace_days
 from playlist_config import configured_playlist_id, load_playlists
 from state_store import playlist_track_ids, reconciliation_lock
@@ -46,13 +47,16 @@ def playlist_states(config_file: Path | None = None) -> list[tuple[bool, dict]] 
         if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
             raise ValueError("Invalid configured playlist ID")
         state = load_json(STATE_DIR / f"{playlist_id}.json")
+        local_entries = playlist.get("local_entries", [])
         if not enabled and not state:
+            if local_entries:
+                states.append((False, {"tracks": [], "configured_local_entries": local_entries}))
             continue
         if not isinstance(state, dict) or not isinstance(state.get("tracks"), list):
             return None
         if "orphan_membership" in state and not isinstance(state["orphan_membership"], list):
             return None
-        states.append((enabled, state))
+        states.append((enabled, {**state, "configured_local_entries": local_entries}))
     return states
 
 
@@ -66,7 +70,11 @@ def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
     for _, state in states:
         membership = state.get("orphan_membership")
         active_ids.update(membership if membership is not None else playlist_track_ids(state["tracks"]))
-        active_paths.update(track["path"] for track in state.get("resolved", []) if track.get("path"))
+        for key in ("resolved", "local_tracks"):
+            active_paths.update(track["path"] for track in state.get(key, []) if track.get("path"))
+        active_paths.update(state.get("local_last_seen", {}).values())
+    entries = [entry for _, state in states for entry in state.get("configured_local_entries", [])]
+    active_paths.update(map(str, local_library_paths(entries).values()))
 
     candidates: dict[str, datetime] = {}
     protected = set(active_paths)
@@ -86,6 +94,16 @@ def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
                         candidates[path] = max(candidates.get(path, removed_at), removed_at)
                 except (TypeError, ValueError):
                     continue
+    for _, state in states:
+        for path, value in state.get("local_release_history", {}).items():
+            if path not in candidates:
+                continue
+            try:
+                released_at = parse_iso(value)
+            except (TypeError, ValueError):
+                continue
+            if released_at.utcoffset() is not None:
+                candidates[path] = max(candidates[path], released_at)
     return {path: date for path, date in candidates.items() if path not in protected}
 
 

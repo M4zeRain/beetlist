@@ -30,7 +30,7 @@ def playlist_history() -> dict:
         if not isinstance(name, str) or not name:
             continue
         entries = dict(state.get("resolved_history", {}))
-        for track in state.get("resolved", []):
+        for track in [*state.get("resolved", []), *state.get("local_tracks", [])]:
             if track.get("path"):
                 entries[track["path"]] = track
         for path, track in entries.items():

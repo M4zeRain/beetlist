@@ -16,9 +16,10 @@ from fallback_reviews import (
     TRACK_ID, approved_for_import, approved_import, decision_for, defer_approval, rejected_sources, remove_review,
     review_candidate, review_folder, review_record, stage_review,
 )
+from local_playlist_tracks import configured_local_entries, export_tracks, local_export_state
 from lyrics_sidecar import process_resolved_tracks as process_lyrics_for_tracks
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
-from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists, playlist_library_only
+from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
 from playlist_cover_cache import refresh_spotify_cover
 from playlist_writer import write_m3u8
 import state_store
@@ -396,8 +397,10 @@ def _reconcile_playlist(
         previous_ids = state_store.playlist_track_ids(cached_tracks or [])
         queued_ids.update(missing_ids - previous_ids)
 
+    local_entries = configured_local_entries(config_file).get(playlist_id, []) if is_settings_database(config_file) else []
     if library_only or snapshot_only or dry_run or not missing:
-        playlist_path = write_m3u8(m3u_name, resolved, source_id=playlist_id, source_url=source_url)
+        export, local_tracks = export_tracks(playlist_tracks, resolved, local_entries)
+        playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
         if refresh_cover:
             refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
         if not dry_run and not missing:
@@ -410,6 +413,7 @@ def _reconcile_playlist(
             "library_only": configured_library_only,
             "tracks": playlist_tracks,
             "resolved": resolved,
+            **local_export_state(old_state, local_entries, local_tracks),
             "missing": missing,
             "m3u_path": str(playlist_path),
             **({"new_missing_downloads": sorted(queued_ids)} if queued_ids else {}),
@@ -604,7 +608,8 @@ def _reconcile_playlist(
     )
     print(f"Lyrics stats: {lyric_stats}")
 
-    playlist_path = write_m3u8(m3u_name, resolved, source_id=playlist_id, source_url=source_url)
+    export, local_tracks = export_tracks(playlist_tracks, resolved, local_entries)
+    playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
     if refresh_cover:
         refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
     print(f"\nPlaylist written to: {playlist_path}")
@@ -626,6 +631,7 @@ def _reconcile_playlist(
         "library_only": configured_library_only,
         "tracks": playlist_tracks,
         "resolved": resolved,
+        **local_export_state(old_state, local_entries, local_tracks),
         "missing": missing,
         "m3u_path": str(playlist_path),
         **({"new_missing_downloads": sorted(queued_ids & missing_ids)} if queued_ids & missing_ids else {}),

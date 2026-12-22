@@ -74,3 +74,19 @@ python app/orphan_status.py --publish
 ```
 
 The first command prints a preview. The second saves the read-only dashboard report. The report overlay also refreshes it during normal polling and while Spotify is paused. The separate `orphan_maintenance.py trash-expired` command can move eligible orphans and supports a one-time `--grace-days` override.
+
+## Add existing beets tracks to an export
+
+Add a recording that is already indexed by beets with the local playlist command. Run it in the BeetList runtime with writable playlist settings, state, and exports. The configured beets database and media files can be read-only.
+
+```bash
+python app/local_playlist_tracks.py add my-playlist 123 --after-position 7
+python app/local_playlist_tracks.py list my-playlist
+python app/local_playlist_tracks.py remove my-playlist ENTRY_ID
+```
+
+Use the beets item ID in place of `123`. `--after-position` counts entries in the saved source playlist, including missing tracks. Use 0 for the beginning or omit it to append. BeetList keeps the chosen source track as the anchor across refreshes and appends the local entry if that occurrence disappears.
+
+Local entries appear in the M3U8 export. Spotify’s playlist, snapshot, and track counts stay as they were. Local references protect the indexed file while the entry is configured. Removing a local entry leaves its audio in the library. If the track previously lost a streaming playlist reference, the orphan grace period can begin once the last local reference is removed.
+
+Run `python app/local_playlist_tracks.py export my-playlist` to rebuild from the saved source matches and local entries after a failed export. The command does not contact the streaming provider.

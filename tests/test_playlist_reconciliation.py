@@ -89,6 +89,102 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.library["items"].append(self.library_track)
         self.library["by_spotify_track_id"]["track-id"] = [self.library_track]
 
+    def test_local_beets_entry_survives_refresh_and_protects_the_last_reference(self):
+        import sqlite3
+        from contextlib import closing
+
+        from local_playlist_tracks import edit_playlist
+        from orphan_maintenance import orphan_candidates
+        from playlist_config import import_playlist_settings
+
+        media = self.playlist_dir.parent / "media"
+        media.mkdir()
+        original = media / "Local song.flac"
+        original.touch()
+        streamed = Path(self.library_track["path"])
+        streamed.touch()
+        self.add_library_track()
+        yaml_path = media.parent / "playlists.yaml"
+        config = media.parent / "settings.sqlite3"
+        database = media.parent / "library.db"
+        yaml_path.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+        import_playlist_settings(yaml_path, config)
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB)")
+            db.execute("INSERT INTO items VALUES (1, ?)", (os.fsencode(original.name),))
+        with (
+            patch.dict("os.environ", {"BEETLIST_BEETS_DB": str(database)}),
+            patch("local_playlist_tracks.MEDIA_DIR", media),
+            patch("orphan_maintenance.STATE_DIR", self.state.STATE_DIR),
+            redirect_stdout(StringIO()),
+        ):
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", library_only=True, config_file=config)
+            baseline = self.state.load_playlist_state("playlist-id")
+            baseline["resolved_history"][str(original)] = {"memberships": {"old": "2026-01-01T00:00:00+00:00"}}
+            self.state.save_playlist_state("playlist-id", baseline)
+            entry_id = edit_playlist(config, "Playlist", beets_id=1, after_position=1, remove=None)
+            export = self.playlist_dir / "playlist.m3u8"
+
+            def exported():
+                return [line for line in export.read_text().splitlines() if not line.startswith("#")]
+
+            saved = self.state.load_playlist_state("playlist-id")
+            self.assertEqual(saved["tracks"], baseline["tracks"])
+            self.assertEqual(saved["resolved"], baseline["resolved"])
+            self.assertEqual(exported(), ["../media/track.flac", "../media/Local song.flac"])
+            self.assertNotIn(str(original), orphan_candidates(config))
+            moved = media / "Moved song.flac"
+            original.rename(moved)
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute("UPDATE items SET path=? WHERE id=1", (os.fsencode(moved.name),))
+            self.fetch.return_value = []
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", library_only=True, refresh=True, config_file=config)
+            self.assertEqual(exported(), ["../media/Moved song.flac"])
+            saved = self.state.load_playlist_state("playlist-id")
+            self.assertEqual(saved["tracks"], [])
+            self.assertEqual(saved["local_tracks"][0]["id"], entry_id)
+
+            saved["resolved_history"][str(moved)] = {"memberships": {"old": "2026-01-01T00:00:00+00:00"}}
+            self.state.save_playlist_state("playlist-id", saved)
+            self.assertNotIn(str(moved), orphan_candidates(config))
+            offline = media / "temporarily unavailable.flac"
+            moved.rename(offline)
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", library_only=True, refresh=True, config_file=config)
+            self.assertEqual(exported(), [])
+            self.assertNotIn(str(moved), orphan_candidates(config))
+            edit_playlist(config, "Playlist", beets_id=None, after_position=None, remove=entry_id)
+            self.assertEqual(exported(), [])
+            self.assertTrue(offline.is_file())
+            offline.rename(moved)
+            orphaned = orphan_candidates(config)[str(moved)]
+            self.assertGreater(orphaned.year, 2025)
+            self.assertEqual(self.state.load_playlist_state("playlist-id")["local_tracks"], [])
+
+    def test_replacement_updates_local_and_streamed_occurrences_of_the_same_copy(self):
+        from replacement_apply import playlist_updates
+
+        media = self.playlist_dir.parent / "media"
+        old, new = media / "Track.opus", media / "Track.flac"
+        self.playlist_dir.mkdir()
+        source_export = self.playlist_dir / "source.m3u8"
+        local_export = self.playlist_dir / "local.m3u8"
+        source_export.write_text("#EXTM3U\n../media/Track.opus\n../media/Track.opus\n")
+        local_export.write_text("#EXTM3U\n../media/Track.opus\n")
+        local = {"id": "local-item", "path": str(old), "beets_id": 1}
+        self.state.save_playlist_state("source", {
+            "resolved": [{"spotify_track_id": "track-id", "path": str(old)}],
+            "local_tracks": [local], "local_last_seen": {"local-item": str(old)}, "m3u_path": str(source_export),
+        })
+        self.state.save_playlist_state("local", {
+            "resolved": [], "local_tracks": [local], "m3u_path": str(local_export),
+        })
+        with patch("replacement_apply.PLAYLIST_DIR", self.playlist_dir):
+            states, exports = playlist_updates(old, new, "track-id")
+        self.assertEqual(exports[source_export].count(b"../media/Track.flac"), 2)
+        self.assertEqual(exports[local_export].count(b"../media/Track.flac"), 1)
+        self.assertEqual(states[self.state.STATE_DIR / "source.json"]["local_last_seen"], {"local-item": str(new)})
+        self.assertEqual(states[self.state.STATE_DIR / "local.json"]["local_tracks"][0]["path"], str(new))
+
     def test_slow_matches_require_a_full_title_and_matching_primary_credit(self):
         query = importlib.import_module("beets_query")
         alternate_mix = {**self.library_track, "artist": "Artist", "title": "Title (Live)", "album": "Album"}
