@@ -119,15 +119,27 @@ The lossy inventory uses format, bit depth, and sample rate reported by beets fo
 
 ## Scheduling, retries, and history
 
-Set the default audio interval and history limits under **Settings → Automation → Audio jobs**. The default interval is 30 minutes, or set `--audio-interval SECONDS` when running the monitor without an interval in SQLite. A newly added missing track in an enabled sync playlist is queued after its metadata check.
+Set the default audio interval, the longest wait between retries, and history limits under **Settings → Automation → Audio jobs**. The default interval is 30 minutes, or set `--audio-interval SECONDS` when running the monitor without an interval in SQLite. A newly added missing track in an enabled sync playlist is queued after its metadata check.
 
-Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** in the missing-track list for a sync-enabled playlist. These actions skip the local wait for eligible work. Manual missing-download and upgrade requests survive a monitor restart until the monitor finishes handling them. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two track-specific failures and wait seven days from the third onward. Track-specific upgrade failures wait seven days. When the lossless providers report only temporary failures and no alternate audio is staged or imported, BeetList starts with a 30-minute wait. Repeat temporary failures double that wait up to seven days. BeetList also honors longer waits reported by the provider. The same 30-minute wait applies when a provider times out, even if the others answered. Temporary failures do not count toward a missing track’s seven-day delay. A manual upgrade check tries one eligible track, starting with the least recently tried. To retry a specific copy, select **Retry lossless upgrade** in **Lossy tracks**. The requested copy must be used by at least one enabled playlist, including **Library only**. Successful downloads still wait for review.
+Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** in the missing-track list for a sync-enabled playlist. These actions skip the local wait for eligible work. Manual missing-download and upgrade requests survive a monitor restart until the monitor finishes handling them. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two track-specific failures and wait from the third onward. Track-specific upgrade failures wait too. **Longest wait between retries** under **Settings → Automation → Audio jobs** sets this wait, from 1 to 90 days, with a default of 7. A shorter limit also applies to tracks that are already waiting. A longer one applies from the next failure. When the lossless providers report only temporary failures and no alternate audio is staged or imported, BeetList starts with a 30-minute wait. Repeat temporary failures double that wait up to the same limit. BeetList also honors longer waits reported by the provider. The same 30-minute wait applies when a provider times out, even if the others answered. Temporary failures do not count toward a missing track’s three failures. A manual upgrade check tries one eligible track, starting with the least recently tried. To retry a specific copy, select **Retry lossless upgrade** in **Lossy tracks**. The requested copy must be used by at least one enabled playlist, including **Library only**. Successful downloads still wait for review.
+
+### Paused providers
+
+When a lossless provider asks BeetList to wait, BeetList leaves it out of later downloads until the pause ends and tries the others. The dashboard header shows when each paused provider returns.
+
+While every lossless provider is paused:
+
+- A missing track goes straight to the YTPTube search if the search is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
+- A missing track without a match waits for the first provider to return. This does not count as a failed attempt.
+- Upgrades and replacements wait. A replacement with a link you added starts right away.
+
+BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass, even when automatic upgrades are off, and still wait for your approval.
 
 When BeetList finds the same track resolved in another enabled playlist, it checks the local library and updates the missing entry and export if it finds a match. This also applies to playlists in **Library only** mode and tracks waiting out a download cooldown.
 
 In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. An open list shows queued and active downloads for that playlist, then refreshes to show how the download check ended and how many tracks are still missing. If the refresh fails, the dialog keeps the last loaded result and retries while it stays open.
 
-The transfer display shows the current phase and includes measured transfer data when the worker provides it. In Activity:
+Select **Track work** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList can search with YTPTube. Measured transfer data appears when the worker provides it. In Activity:
 
 | View | What it shows |
 | --- | --- |
