@@ -102,12 +102,18 @@
     .review-row > div { min-inline-size: 0; overflow-wrap: anywhere; }
     .review-player { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
     .review-player audio { flex: 1 1 18rem; min-inline-size: 0; block-size: 2.5rem; }
-    .review-copies { display: flex; }
-    .review-copies button { border-radius: 0; }
-    .review-copies button:first-of-type { border-start-start-radius: .45rem; border-end-start-radius: .45rem; }
-    .review-copies button:last-of-type { border-start-end-radius: .45rem; border-end-end-radius: .45rem; }
-    .review-copies button + button { border-inline-start: 0; }
-    .review-copies button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--background); }
+    .review-player #review-copy {
+      display: inline-flex; align-items: center; gap: .5rem; border: 0; padding: .3rem 0; background: none; color: var(--muted);
+    }
+    #review-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    #review-copy[aria-checked="false"] > :first-child, #review-copy[aria-checked="true"] > :last-child { color: var(--text); }
+    .switch-track { position: relative; inline-size: 2.4rem; block-size: 1.35rem; border: 1px solid var(--muted); border-radius: 999px; }
+    .switch-track::after {
+      content: ""; position: absolute; inset-block: .15rem; inset-inline-start: .15rem; aspect-ratio: 1;
+      border-radius: 50%; background: var(--accent); transition: inset-inline-start .12s;
+    }
+    #review-copy[aria-checked="true"] .switch-track::after { inset-inline-start: calc(100% - 1.05rem - 2px + .15rem); }
+    @media (prefers-reduced-motion: reduce) { .switch-track::after { transition: none; } }
     .review-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; padding-block-start: .75rem; border-top: 1px solid var(--line); }
     .review-footer > div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .7rem; }
     .review-player button, .review-footer button {
@@ -121,7 +127,6 @@
     @media (max-width: 40rem) {
       #review-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
     }
-    #review-queue-list { padding-inline-end: .8rem; scrollbar-gutter: stable; }
     .review-comparison { inline-size: 100%; margin-block: .6rem; border-collapse: collapse; table-layout: fixed; font-size: .875rem; }
     .review-comparison :is(th, td) { padding: .3rem .6rem .3rem 0; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
     .review-comparison th { color: var(--muted); font-weight: 400; }
@@ -221,7 +226,6 @@
     }
     .download-history-details ul { padding-inline-start: 1.2rem; margin-block: .2rem 0; }
     #service-log-message { margin-block-start: .65rem; }
-    #service-log-list { padding-inline-end: .75rem; scrollbar-gutter: stable; }
     .service-log-meta { display: flex; flex-wrap: wrap; column-gap: .65rem; }
     .service-log-meta[data-level="warning"] strong { color: var(--warning); }
     .service-log-meta[data-level="error"] strong { color: var(--danger); }
@@ -408,7 +412,11 @@
       max-height: calc(100dvh - 2rem);
     }
     .scrolling-dialog > :not(.scrolling-tracks) { flex-shrink: 0; }
-    .scrolling-tracks { min-height: 3rem; overflow-y: auto; overscroll-behavior: contain; }
+    .scrolling-tracks {
+      min-height: 3rem; overflow-y: auto; overscroll-behavior: contain;
+      scrollbar-gutter: stable;
+    }
+    .scrolling-tracks, .missing-tracks.scrolling-tracks { padding-inline-end: .8rem; }
     .scrolling-tracks:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     dialog::backdrop { background: rgb(0 0 0 / 65%); }
     .dialog-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
@@ -570,7 +578,6 @@
     #playlist-recent-changes summary { cursor: pointer; }
     #playlist-recent-changes .playlist-browse-action:has(#open-earlier-changes[hidden]) { display: none; }
     #earlier-changes-dialog { width: min(38rem, calc(100% - 2rem)); }
-    #earlier-changes-list { padding-inline-end: .75rem; scrollbar-gutter: stable; }
     #playlist-recent-notice { margin-top: .45rem; }
     #playlist-recent-list { margin-top: .4rem; }
     .missing-policy { margin-top: .85rem; }
@@ -887,10 +894,7 @@
         <form method="dialog"><button>Close</button></form>
       </header>
       <div class="review-player">
-        <div class="review-copies" id="review-copies" role="group" aria-label="Copy to play">
-          <button type="button" data-copy="current">Current</button>
-          <button type="button" data-copy="candidate">New</button>
-        </div>
+        <button type="button" id="review-copy" role="switch" aria-checked="true" aria-label="Play the new file"><span>Current</span><span class="switch-track"></span><span>New</span></button>
         <audio id="review-audio" controls preload="metadata" aria-label="Review player"></audio>
       </div>
       <div class="scrolling-tracks" id="review-content" tabindex="0" role="region" aria-label="Review details">
@@ -977,7 +981,7 @@
           <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. Files there come from other people, so check the warnings and listen before you approve one.</p>
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
-          <p>Each review compares the new file with your current copy. Select <strong>Current</strong> or <strong>New</strong> beside the player to switch between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
+          <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
@@ -3372,7 +3376,7 @@
     const reviewDialog = document.querySelector("#review-dialog");
     const reviewTitle = document.querySelector("#review-title");
     const reviewSubtitle = document.querySelector("#review-subtitle");
-    const reviewCopies = [...document.querySelectorAll("#review-copies button")];
+    const reviewCopy = document.querySelector("#review-copy");
     const reviewContent = document.querySelector("#review-content");
     const reviewDetails = document.querySelector("#review-details");
     const reviewSpectrumToggle = document.querySelector("#review-spectrum-toggle");
@@ -3449,7 +3453,7 @@
 
     const playbackUnavailable = "Playback is unavailable. Use Download to listen.";
     function selectReviewCopy(track, copy) {
-      for (const button of reviewCopies) button.setAttribute("aria-pressed", String(button.dataset.copy === copy));
+      reviewCopy.setAttribute("aria-checked", String(copy === "candidate"));
       const url = track.comparison[copy].audio_url;
       if (reviewAudio.dataset.source === url && !reviewAudio.error) return;
       if (reviewNotice.textContent === playbackUnavailable) reviewNotice.textContent = "";
@@ -3565,7 +3569,8 @@
           (expected && Math.abs(details.seconds - expected) >= 1 ? ` (expected ${trackLength(expected)})` : "")],
         ["Size", details => details.size_bytes && byteSize(details.size_bytes)],
         ["Source", (_, copy) => copy === "candidate" && source],
-        ...(track.original_file ? [["Original file", (_, copy) => copy === "candidate" && track.original_file]] : []),
+        ...(track.file || track.original_file
+          ? [["File", (_, copy) => copy === "candidate" ? track.original_file : track.file]] : []),
         ["Content up to", details => details.content_up_to_hz && khz(details.content_up_to_hz)],
         ["Checks", checks],
       ];
@@ -3662,18 +3667,20 @@
       reviewTitle.textContent = [track.title || "Unknown track", ...track.artists].join(" · ");
       reviewSubtitle.textContent = reviewSubject(track);
       const details = [];
-      if (track.file) details.push(element("p", track.file, "muted orphan-file"));
+      // The comparison lists the library path when it has a column for the current copy.
+      if (track.file && !track.comparison.current) details.push(element("p", "Current file: " + track.file, "muted orphan-file"));
       if (track.duration_warning) details.push(durationWarningNotice(track.duration_warning));
       if (track.comparison.state === "ready") details.push(reviewComparison(track));
       else {
         details.push(element("p", track.comparison.state === "checking" ? "Checking audio…" : "Checks unavailable", "muted"));
-        if (track.original_file) details.push(element("p", "Original file: " + track.original_file, "muted orphan-file"));
+        if (track.original_file) details.push(element("p", "New file: " + track.original_file, "muted orphan-file"));
       }
       reviewDetails.replaceChildren(...details);
       showSpectra(track);
-      for (const button of reviewCopies) button.disabled = !track.comparison[button.dataset.copy]?.audio_url;
-      const selected = reviewCopies.find(button => !button.disabled && button.getAttribute("aria-pressed") === "true");
-      selectReviewCopy(track, reviewAudio.dataset.source && selected ? selected.dataset.copy : "candidate");
+      const currentPlayable = Boolean(track.comparison.current?.audio_url);
+      reviewCopy.disabled = !currentPlayable;
+      const keepCurrent = currentPlayable && reviewAudio.dataset.source && reviewCopy.getAttribute("aria-checked") === "false";
+      selectReviewCopy(track, keepCurrent ? "current" : "candidate");
       reviewDownload.href = track.download_url;
       const linked = track.kind === "fallback" && /^https?:\/\//i.test(track.source ?? "");
       reviewSource.hidden = !linked;
@@ -3693,7 +3700,9 @@
       if (track) savePendingReview(track, decision, track[decision + "_url"], durationWarningText(track.duration_warning));
     }
 
-    for (const button of reviewCopies) button.addEventListener("click", () => selectReviewCopy(currentReview(), button.dataset.copy));
+    reviewCopy.addEventListener("click", () => {
+      selectReviewCopy(currentReview(), reviewCopy.getAttribute("aria-checked") === "true" ? "current" : "candidate");
+    });
     reviewPrevious.addEventListener("click", () => moveReview(-1));
     reviewNext.addEventListener("click", () => moveReview(1));
     reviewApprove.addEventListener("click", () => decideReview("approve"));

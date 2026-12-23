@@ -380,6 +380,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "id": f"upgrade:{track_id}", "track_id": track_id, "kind": "upgrade",
                 "title": playable.get("title") or original.stem,
                 "artists": [playable["artist"]] if playable.get("artist") else [],
+                "file": original.relative_to(MEDIA_DIR).as_posix() if original.is_relative_to(MEDIA_DIR) else None,
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
                 "provider": delivering_provider(saved.get("providers")),

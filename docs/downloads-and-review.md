@@ -171,8 +171,8 @@ After approving a review, open **View queued track actions** to follow it while 
 
 The bell beside **Help** opens the list of tracks waiting for review. Select **Review** to open one track.
 
-- **Player.** **Current** and **New** switch between the library copy and the new file at the same position.
-- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. For Soulseek files, **Original file** shows the last folder and file name as the other user named them, which often tells you the edition.
+- **Player.** The **Current/New** switch moves between the library copy and the new file at the same position.
+- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. **File** shows the library path of your current copy. For a new file from Soulseek, it shows the last folder and file name as the other user named them, which often tells you the edition.
 - **Previous and Next** move between tracks. After you approve or reject a file, the next review opens.
 
 ### Audio checks
