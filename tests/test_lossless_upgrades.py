@@ -325,10 +325,13 @@ class LosslessUpgradeTests(unittest.TestCase):
         [attempt] = importlib.import_module("download_history").download_history_response()[1]["attempts"]
         self.assertEqual(attempt["status"], "staged")
         self.assertEqual(attempt["duration_warning"], warning)
-        code, response = importlib.import_module("status_api").review_queue_response(self.config)
+        status = importlib.import_module("status_api")
+        with patch.object(status, "MEDIA_DIR", self.original.parent):
+            code, response = status.review_queue_response(self.config)
         self.assertEqual(code, 200)
         [review] = response["tracks"]
         self.assertEqual(review["duration_warning"], warning)
+        self.assertEqual(review["file"], "track.opus")
         self.assertEqual(list(self.downloads.iterdir()), [])
 
     def test_upgrade_reports_validation_failure_after_provider_download(self):
