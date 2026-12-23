@@ -352,6 +352,27 @@
       background: var(--surface);
     }
     #playlist-settings, #add-playlist-dialog { width: min(38rem, calc(100% - 2rem)); }
+    .toast-corner { position: sticky; z-index: 1; bottom: 0; height: 0; }
+    .toast {
+      position: absolute;
+      right: -.75rem;
+      bottom: -.75rem;
+      width: max-content;
+      max-width: min(26rem, calc(100% + 1.5rem));
+      padding: .4rem .7rem;
+      font-size: .875rem;
+      border: 1px solid var(--line);
+      border-radius: .5rem;
+      color: var(--text);
+      background: var(--code-surface);
+      box-shadow: 0 .25rem 1rem rgb(0 0 0 / 50%);
+      pointer-events: none;
+      transition: opacity .4s;
+    }
+    .toast:empty { display: none; }
+    .toast[data-error] { color: var(--danger); }
+    .toast[data-faded] { opacity: 0; }
+    @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
     #add-playlist-form { display: grid; gap: .75rem; margin-top: .75rem; }
     #add-playlist-form input { width: 100%; }
     .scrolling-dialog {
@@ -1217,6 +1238,7 @@
           <button type="button" id="open-earlier-changes" aria-haspopup="dialog" hidden>View earlier changes</button>
         </div>
       </details>
+      <div class="toast-corner"><p class="toast" id="settings-toast" role="status"></p></div>
     </dialog>
     <dialog class="scrolling-dialog" id="earlier-changes-dialog" aria-labelledby="earlier-changes-heading">
       <header class="dialog-heading">
@@ -2159,13 +2181,27 @@
       }
     }
 
+    const settingsToast = document.querySelector("#settings-toast");
+    let settingsToastTimer;
+
+    function showSettingsToast(message, { error = false, stays = error } = {}) {
+      clearTimeout(settingsToastTimer);
+      settingsToast.toggleAttribute("data-faded", false);
+      settingsToast.toggleAttribute("data-error", error);
+      settingsToast.textContent = message;
+      if (stays || !message) return;
+      settingsToastTimer = setTimeout(() => {
+        settingsToast.toggleAttribute("data-faded", true);
+        settingsToastTimer = setTimeout(() => showSettingsToast(""), 500);
+      }, 8000);
+    }
+
     settingsActions.addEventListener("click", async (event) => {
       const button = event.target.closest("button[data-action]");
       if (!button || !settingsPlaylist || playlistActionDisabled(settingsPlaylist, button.dataset.action)) return;
       const playlist = settingsPlaylist;
       button.disabled = true;
-      settingsResult.hidden = false;
-      settingsResult.textContent = "Queuing…";
+      showSettingsToast("Queuing…", { stays: true });
       try {
         const response = await requestPlaylistAction(playlist.playlist_id, button.dataset.action);
         if (response.status === 401) {
@@ -2175,14 +2211,14 @@
         if (!response.ok) throw new Error("Could not queue the action");
         if (button.dataset.action === "retry-replacements") {
           const { queued } = await response.json();
-          if (settingsPlaylist === playlist) {
-            settingsResult.textContent = queued
+          if (settingsPlaylist === playlist && settingsDialog.open) {
+            showSettingsToast(queued
               ? `${number.format(queued)} replacement ${queued === 1 ? "retry" : "retries"} queued.`
-              : "No replacement requests need a retry.";
+              : "No replacement requests need a retry.");
           }
           return;
         }
-        if (settingsPlaylist === playlist) {
+        if (settingsPlaylist === playlist && settingsDialog.open) {
           const messages = {
             "check-spotify": "Track change check queued.",
             "refresh-spotify": "Full metadata refresh queued.",
@@ -2190,15 +2226,15 @@
           const queued = messages[button.dataset.action];
           if (queued) {
             const wait = await queuedCheckWait(playlist.playlist_id);
-            if (settingsPlaylist === playlist) settingsResult.textContent = queued + " " + wait;
+            if (settingsPlaylist === playlist && settingsDialog.open) showSettingsToast(queued + " " + wait);
             return;
           }
           const wait = button.dataset.action === "upgrade" ? providerWait() : "";
-          settingsResult.textContent = wait ? "Queued. " + wait :
-            "Queued using the last saved playlist. This check skips track retry waits.";
+          showSettingsToast(wait ? "Queued. " + wait :
+            "Queued using the last saved playlist. This check skips track retry waits.");
         }
       } catch {
-        if (settingsPlaylist === playlist) settingsResult.textContent = "Could not queue the action. Try again.";
+        if (settingsPlaylist === playlist && settingsDialog.open) showSettingsToast("Could not queue the action. Try again.", { error: true });
       } finally {
         button.disabled = playlistActionDisabled(settingsPlaylist, button.dataset.action);
       }
@@ -2206,6 +2242,7 @@
 
     settingsDialog.addEventListener("close", () => {
       recentRequest?.abort();
+      showSettingsToast("");
       if (settingsPlaylist) findPlaylistControl(settingsPlaylist.playlist_id, "settings")?.focus({ preventScroll: true });
     });
 
