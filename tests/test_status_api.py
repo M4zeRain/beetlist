@@ -129,6 +129,44 @@ class StatusApiTests(unittest.TestCase):
                         self.assertEqual(row["apply_error"], "library_import")
                         self.assertEqual(row["retry_at"], retry)
 
+    def soulseek_rows(self, **saved):
+        queue = importlib.import_module("audio_queue")
+        soulseek = importlib.import_module("soulseek_queue")
+        state = Path(self.enterContext(TemporaryDirectory()))
+        rows = [{"track_id": digit * 22, "copy_id": digit * 64, "title": digit, "artists": [], "kind": "upgrade", "playlists": ["P"],
+                 "playlist_refs": [{"id": "p", "name": "P"}], "status": status, "retry_at": None}
+                for digit, status in (("1", "retry_wait"), ("2", "next_pass"), ("3", "staged"))]
+        config = state / "playlists.yaml"
+        config.write_text("playlists: []")
+        with patch.object(queue.state_store, "STATE_DIR", state), patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}):
+            (state / ".audio-upgrade-queue.json").write_text(json.dumps({"tracks": rows}))
+            soulseek.save({**soulseek.load(), **saved})
+            code, response = queue.audio_queue_response(config)
+        self.assertEqual(code, 200)
+        return {row["track_id"][0]: row.get("soulseek") for row in response["tracks"]}, json.dumps(response)
+
+    def test_upgrades_show_their_soulseek_progress(self):
+        def target(digit):
+            return {"track_id": digit * 22, "copy_id": digit * 64}
+
+        job = {**target("1"), "phase": "downloading", "bytes": 50, "pick": {"size": 100}}
+        for changes, shown in (
+            ({}, {"phase": "downloading", "percent": 50}), ({"bytes": 0}, {"phase": "downloading", "percent": None}),
+            ({"phase": "arrived", "bytes": 100}, {"phase": "downloading", "percent": 100}),
+            ({"phase": "searching", "bytes": None, "pick": None}, {"phase": "searching", "percent": None}),
+            ({"phase": "reporting"}, None), ({"copy_id": "f" * 64}, None),
+        ):
+            with self.subTest(changes=changes):
+                rows, _ = self.soulseek_rows(job={**job, **changes}, queue=[target("2"), target("3")])
+                self.assertEqual(rows, {"1": shown, "2": {"phase": "queued", "percent": None}, "3": None})
+
+    def test_soulseek_state_does_not_expose_peers(self):
+        job = {"track_id": "1" * 22, "copy_id": "1" * 64, "phase": "downloading", "bytes": 1, "folder": "attempt-secret",
+               "pick": {"size": 2, "username": "peer-name", "filename": "Music/file.flac"}, "picks": [{"username": "peer-two"}]}
+        rows, text = self.soulseek_rows(job=job)
+        self.assertEqual(rows["1"], {"phase": "downloading", "percent": 50})
+        self.assertNotRegex(text, "peer-|file.flac|attempt-")
+
     def test_audio_queue_reads_approval_retry_from_a_legacy_upgrade_report(self):
         queue = importlib.import_module("audio_queue")
         track_id = "A" * 22

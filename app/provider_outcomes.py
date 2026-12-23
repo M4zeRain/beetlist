@@ -12,7 +12,7 @@ PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
 ARTWORK_STATES = {"front", "other", "thumbnail", "none"}
 OUTCOMES = {
     "downloaded", "not_found", "unavailable", "verification_failed", "verification_paused", "http_error", "failed", "skipped",
-    "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "timed_out", "duration_mismatch", "rejected_result",
+    "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "hires_only", "timed_out", "duration_mismatch", "rejected_result",
 }
 
 

@@ -22,12 +22,13 @@ from audio_queue import describe_work, pending_retry
 from beets_query import normalize
 from failure_backoff import now_utc, retry_time, temporary_provider_retry
 from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
-from library_artwork import has_ytptube_artwork, reuse_library_cover, set_artwork_source
+from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
 from rejected_audio import is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
+import soulseek_queue
 import state_store
 from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 from tag_writer import write_track_metadata
@@ -64,10 +65,19 @@ def tagged_fallback(path: Path, track_id: str) -> bool:
     )
 
 
-def indexed_lossy_paths() -> set[Path]:
+class LibraryUnavailable(RuntimeError):
+    """The library can't be read now, so a missing track means nothing."""
+
+
+def indexed_lossy_paths(*, strict: bool = False) -> set[Path]:
     try:
+        if strict and next(MEDIA_DIR.iterdir(), None) is None:
+            raise LibraryUnavailable("The media folder is empty.")
         return {Path(os.path.normpath(MEDIA_DIR / track["path"])) for track in read_lossy_tracks()}
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as error:
+        # A setup without a beets database still has tagged fallbacks.
+        if strict and getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_CANTOPEN:
+            raise LibraryUnavailable(f"The library can't be read ({type(error).__name__}).") from None
         LOG.debug("Could not read the beets lossy inventory. Checking explicitly tagged fallbacks.")
         return set()
 
@@ -261,7 +271,7 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
             record = _read_json(record_path) or {}
             if record.get("status") != "applied" or record.get("archive_reason") != "superseded_by_upgrade":
                 continue
-            extra = {"attempted_at", "next_attempt_at", "error", "current_path", "candidate", "providers", "original_signature"} & record.keys()
+            extra = {"attempted_at", "next_attempt_at", "error", "current_path", "candidate", "providers", "sources", "original_signature"} & record.keys()
             if not extra:
                 continue
             if not all(Path(record.get(key) or "/").is_file() for key in ("archived_path", "replacement_path")):
@@ -394,8 +404,8 @@ def apply_rejected_upgrades() -> bool:
                 if folder.resolve() != folder or candidate.is_symlink() or retry_path.is_symlink():
                     raise ValueError("The rejected upgrade is a symbolic link.")
                 if candidate.is_file() and audio_digest(candidate) == rejected.get("sha256"):
-                    remember_or_warn(track_id, candidate)
                     retry = _read_json(retry_path) or {}
+                    remember_or_warn(track_id, candidate, sources=set(retry.get("sources") or []))
                     retry.pop("candidate", None)
                     _write_json(retry_path, {**retry, "status": "rejected"})
                     candidate.unlink()
@@ -481,11 +491,11 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
 
 def upgrade_candidates(
     config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool,
-    target: tuple[str, str] | None = None,
+    target: tuple[str, str] | None = None, *, strict: bool = False,
 ) -> Iterator[tuple[dict, Path, dict]]:
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
-    lossy_paths = indexed_lossy_paths()
+    lossy_paths = indexed_lossy_paths(strict=strict)
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
         duration = track.get("duration_ms")
@@ -513,6 +523,30 @@ def upgrade_candidates(
             yield track, folder, retry
 
 
+def due_upgrades(
+    config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool = False,
+    target: tuple[str, str] | None = None, queued_only: bool = False,
+) -> list[tuple[dict, Path, dict]]:
+    """Return the upgrades to try, the next one first."""
+    matches = list(upgrade_candidates(config_file, playlist_id, now, bypass_retry, target))
+    if bypass_retry:
+        # Give untried and least recently tried tracks a turn on repeated manual checks.
+        return sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
+    queued = sorted((match for match in matches if match[2].get("status") == "queued"),
+                    key=lambda match: (match[2].get("attempted_at") or "", match[2].get("queued_at") or ""))
+    return queued or ([] if queued_only else matches)
+
+
+def queue_soulseek_upgrade(config_file: Path, *, queued_only: bool = False) -> bool:
+    """Send one due track to Soulseek while the lossless providers can't be asked."""
+    if not soulseek_queue.configured():
+        return False
+    limit = audio_settings_for_history(config_file).retry_limit
+    matches = due_upgrades(config_file, None, now_utc(), queued_only=queued_only)
+    return any(soulseek_queue.add(track["spotify_track_id"], library_copy_id(Path(track["path"])), limit)
+               for track, _, _ in matches)
+
+
 def stage_due_upgrade(
     config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
     bypass_retry: bool = False, target: tuple[str, str] | None = None, queued_only: bool = False,
@@ -522,17 +556,7 @@ def stage_due_upgrade(
     started = clock()
     limit = audio_settings_for_history(config_file).retry_limit
     with reconciliation_lock():
-        matches = upgrade_candidates(config_file, playlist_id, started, bypass_retry, target)
-        if bypass_retry:
-            # Give untried and least recently tried tracks a turn on repeated manual checks.
-            matches = sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
-        else:
-            waiting = list(matches)
-            matches = sorted((match for match in waiting if match[2].get("status") == "queued"),
-                             key=lambda match: (match[2].get("attempted_at") or "", match[2].get("queued_at") or ""))
-            if not matches and not queued_only:
-                matches = waiting
-        for track, folder, previous in matches:
+        for track, folder, previous in due_upgrades(config_file, playlist_id, started, bypass_retry, target, queued_only):
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
             original_path = Path(track["path"])
@@ -549,6 +573,11 @@ def stage_due_upgrade(
             _write_json(retry_file, {**attempt, **queued})
             outcomes = []
             duration_warning = {}
+
+            def ask_soulseek() -> None:
+                soulseek_queue.add(track_id, library_copy_id(original_path), limit,
+                                   requested_at=started if bypass_retry else None)
+
             try:
                 with download_attempt("upgrade", track, config_file=config_file) as history:
                     outcomes = history["providers"]
@@ -575,6 +604,7 @@ def stage_due_upgrade(
                     _write_json(retry_file, previous)
                 else:
                     retry_file.unlink(missing_ok=True)
+                ask_soulseek()
                 raise
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
@@ -586,6 +616,7 @@ def stage_due_upgrade(
                 kept = {"status": "queued", **queued} if queued and provider_retry is not None else {"status": "failed"}
                 _write_json(retry_file, {**attempt, **kept, "error": str(error)[:350]})
                 LOG.warning("Lossless upgrade attempt for %s failed: %s", track_id, error)
+                ask_soulseek()
                 return None
 
             _write_json(retry_file, {**attempt, "status": "staged", "candidate": candidate.name,
@@ -594,3 +625,32 @@ def stage_due_upgrade(
             LOG.info("Staged lossless candidate for %s at %s", track_id, candidate)
             return candidate
     return None
+
+
+def stage_arrived_upgrade(
+    config_file: Path, target: tuple[str, str], audio: Path, *, source: str, results: list[dict], started_at: str,
+) -> Path | None:
+    """Stage a checked download for review, unless the track no longer needs it."""
+    with reconciliation_lock():
+        now = now_utc()
+        match = next(upgrade_candidates(config_file, None, now, True, target, strict=True), None)
+        if match is None:
+            return None
+        track, folder, _ = match
+        original_path = Path(track["path"])
+        original = original_path.stat()
+        check_candidate(track, audio)
+        folder.mkdir(parents=True, exist_ok=True)
+        artwork = embedded_artwork(audio)
+        providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
+        candidate = publish_candidate(audio, folder, track, artwork_source=original_path)
+        _write_json(folder / "retry.json", {
+            "original_signature": [original.st_ino, original.st_size, original.st_mtime_ns],
+            "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),
+            "next_attempt_at": (now + audio_settings_for_history(config_file).retry_limit).isoformat(),
+            "status": "staged", "candidate": candidate.name, "providers": providers, "sources": [source],
+            "duration_warning": None,
+        })
+        with download_attempt("upgrade", track, config_file=config_file) as history:
+            history.update(status="staged", started_at=started_at, providers=providers)
+        return candidate

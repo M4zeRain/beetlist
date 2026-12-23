@@ -663,6 +663,52 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(attempts, [0, 120])
         self.lookup_snapshot.assert_not_called()
 
+    def run_with_soulseek(self, step, *arguments, until=100, requests=""):
+        """Run the monitor on a simulated clock during a Spotify wait. Return when Soulseek and audio work ran."""
+        self.state.save_spotify_backoff(self.now + timedelta(hours=12), "QUOTA_EXCEEDED")
+        elapsed, steps, passes = 0, [], []
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+            if elapsed >= until:
+                raise KeyboardInterrupt
+
+        def move(*_args, **_kwargs):
+            steps.append(elapsed)
+            return step(len(steps))
+
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": requests}),
+            patch.object(self.monitor, "run_audio_jobs", side_effect=lambda *_args, **_kwargs: passes.append(elapsed)),
+            patch.object(self.monitor, "step_soulseek", side_effect=move),
+            patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(self.monitor.time, "sleep", side_effect=sleep),
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config), *arguments]), 0)
+        return steps, passes
+
+    def test_soulseek_steps_every_15_seconds_only_while_there_is_work(self):
+        steps, passes = self.run_with_soulseek(lambda count: count < 4, until=4000)
+        self.assertEqual(passes, [0, 1800, 3600])
+        self.assertEqual(steps, [0, 15, 30, 45, 1800, 3600])
+
+    def test_a_soulseek_error_does_not_stop_the_monitor(self):
+        def fail(_count):
+            raise ValueError("fixture")
+
+        with self.assertLogs(self.monitor.LOG, "ERROR") as logs:
+            steps, passes = self.run_with_soulseek(fail, until=130)
+        self.assertEqual((steps, passes), ([0, 60, 120], [0]))
+        self.assertEqual(len(logs.output), 3)
+
+    def test_library_only_and_single_checks_never_use_soulseek(self):
+        self.assertEqual(self.run_with_soulseek(lambda _count: True, "--library-only")[0], [])
+        with patch.object(self.monitor, "step_soulseek") as step, patch.object(self.monitor, "poll_once", return_value=True), \
+                patch.object(self.monitor, "refresh_reports"):
+            self.monitor.main(["--once", "--config", str(self.config)])
+        step.assert_not_called()
+
     def test_audio_runs_when_the_pause_ends(self):
         cooldowns = importlib.import_module("provider_cooldowns")
         self.state.save_spotify_backoff(self.now + timedelta(hours=12), "QUOTA_EXCEEDED")

@@ -1,0 +1,409 @@
+"""Fetch one lossless upgrade at a time from Soulseek, without waiting for peers."""
+
+import logging
+import re
+import shutil
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from mutagen import MutagenError
+from mutagen.flac import FLAC
+
+import soulseek_queue as queue
+from download_history import audio_settings_for_history, download_attempt
+from failure_backoff import now_utc, saved_time
+from lossless_upgrades import LibraryUnavailable, UpgradeCandidateError, publish_upgrade_queue, stage_arrived_upgrade, upgrade_candidates
+from rejected_audio import rejected_sources, remember_values
+from slskd_client import (
+    PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
+    download_root, remove_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
+)
+from soulseek_match import choose, quality, search_text
+from spotiflac_download import DurationMismatch, validate_audio
+from state_store import ReconciliationBusy, reconciliation_lock
+
+
+LOG = logging.getLogger(__name__)
+PROVIDER = "slskd"
+SEARCH_LIMIT = timedelta(minutes=2)
+SEARCH_TRIES = 3
+# slskd itself waits up to three minutes for a peer to accept a request.
+REQUEST_LIMIT = timedelta(minutes=4)
+PEER_QUEUE_LIMIT = timedelta(minutes=30)
+STALL_LIMIT = timedelta(minutes=5)
+FILE_LIMIT = timedelta(minutes=1)
+CLEANUP_LIMIT = timedelta(days=1)
+DECODE_TIMEOUT = 120
+FOLDER = re.compile(r"attempt-[a-f0-9]{32}")
+_outage = False
+
+
+def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
+    """Move the current work along. Return whether any remains."""
+    global _outage
+    state = queue.load()
+    if not configured():
+        if state["queue"] or state["job"]:
+            # Nothing should look as if it still waits for Soulseek. The next setup finishes the cleanup.
+            if state["job"]:
+                discard(state)
+            queue.save({**state, "queue": [], "job": None})
+        return False
+    clean_up(state)
+    try:
+        if state["job"] is None:
+            remove_stray_folders(state)
+            start_next(config_file, state)
+        else:
+            continue_job(config_file, state, automatic_upgrades)
+        _outage = False
+    except (SlskdUnavailable, LibraryUnavailable) as error:
+        if not _outage:
+            LOG.warning("Soulseek upgrades wait: %s", error)
+        _outage = True
+    return bool(state["job"] or state["queue"] or state["cleanup"])
+
+
+def past(value: str, limit: timedelta) -> bool:
+    started = saved_time(value)
+    return started is None or now_utc() - started > limit
+
+
+def match_for(config_file: Path, target: dict) -> dict | None:
+    """Return the saved track while it still needs this upgrade."""
+    match = next(upgrade_candidates(config_file, None, now_utc(), True, (target["track_id"], target["copy_id"]), strict=True), None)
+    return match[0] if match else None
+
+
+def start_next(config_file: Path, state: dict) -> None:
+    if not state["queue"] or not queue.search_allowed(state, now_utc()):
+        return
+    while state["queue"]:
+        entry = state["queue"].pop(0)
+        track = match_for(config_file, entry)
+        if track is not None:
+            break
+        queue.save(state)
+    else:
+        return
+    now = now_utc().isoformat()
+    state["job"] = job = {
+        "track_id": entry["track_id"], "copy_id": entry["copy_id"], "title": track.get("title"),
+        "artists": track.get("artists") or [], "started_at": now, "phase": "searching", "since": now,
+        "search_id": str(uuid4()), "picks": [], "results": [],
+    }
+    if not search_text(track):
+        report(config_file, state, "no_search_match")
+        return
+    LOG.info("Searching Soulseek for %s", job["track_id"])
+    search(state, track)
+
+
+def search(state: dict, track: dict) -> None:
+    before = list(state["searches"])
+    now = now_utc()
+    queue.record_search_start(state, now)
+    state["job"].update(since=now.isoformat(), tries=state["job"].get("tries", 0) + 1)
+    queue.save(state)
+    try:
+        start_search(state["job"]["search_id"], search_text(track))
+    except SlskdUnavailable as error:
+        if isinstance(error, UnexpectedStatus) and error.status == 400:
+            # slskd refuses this text, so it saved a failed search that counts as a try.
+            return
+        # The search didn't reach Soulseek, so an outage doesn't use up the hourly limit.
+        state["searches"] = before
+        state["job"]["tries"] = max(0, state["job"].get("tries", 1) - 1)
+        queue.save(state)
+        raise
+
+
+def continue_job(config_file: Path, state: dict, automatic_upgrades: bool) -> None:
+    job = state["job"]
+    if job["phase"] == "reporting":
+        report(config_file, state)
+        return
+    track = match_for(config_file, job)
+    if track is None:
+        LOG.info("The Soulseek upgrade for %s is no longer needed", job["track_id"])
+        discard(state)
+        state["job"] = None
+        queue.save(state)
+    elif job["phase"] == "searching":
+        read_search(config_file, state, track)
+    elif job["phase"] == "downloading":
+        follow_transfer(config_file, state)
+    if state["job"] and job["phase"] == "arrived":
+        use_file(config_file, state, track, automatic_upgrades)
+
+
+def read_search(config_file: Path, state: dict, track: dict) -> None:
+    job = state["job"]
+    try:
+        results = search_results(job["search_id"])
+    except KeyError:
+        if queue.search_allowed(state, now_utc()):
+            search(state, track)
+        return
+    except SearchFailed:
+        discard(state)
+        if job.get("tries", 0) >= SEARCH_TRIES:
+            report(config_file, state, "failed")
+            return
+        job["search_id"] = str(uuid4())
+        queue.save(state)
+        if queue.search_allowed(state, now_utc()):
+            search(state, track)
+        return
+    if results is None and not past(job["since"], SEARCH_LIMIT):
+        return
+    picks, only_hires = choose(results or [], track, rejected_sources(job["track_id"]))
+    LOG.info("Soulseek has %d suitable files for %s", len(picks), job["track_id"])
+    discard(state)
+    job["picks"] = picks
+    if picks:
+        ask_next_peer(config_file, state)
+    else:
+        report(config_file, state, "timed_out" if results is None else "hires_only" if only_hires else "no_search_match")
+
+
+def ask_next_peer(config_file: Path, state: dict) -> None:
+    job = state["job"]
+    if not job["picks"]:
+        report(config_file, state)
+        return
+    now = now_utc().isoformat()
+    job.update(phase="downloading", since=now, moved_at=now, pick=job["picks"].pop(0), batch_id=str(uuid4()),
+               folder=f"attempt-{uuid4().hex}", bytes=0, requested=False)
+    # Save the IDs before asking, so a restart finds this request instead of repeating it.
+    queue.save(state)
+    ask_peer(config_file, state)
+
+
+def ask_peer(config_file: Path, state: dict) -> None:
+    job = state["job"]
+    try:
+        # slskd runs as another user. BeetList can only delete the file from a folder of its own.
+        (download_root() / job["folder"]).mkdir(exist_ok=True)
+    except OSError as error:
+        raise SlskdUnavailable(f"BeetList can't write to the Soulseek download folder ({type(error).__name__}).") from None
+    try:
+        request_download(job["batch_id"], job["pick"], job["folder"])
+    except PeerUnavailable:
+        next_peer(config_file, state, "unavailable", refused=True)
+        return
+    job.update(requested=True, since=now_utc().isoformat())
+    queue.save(state)
+
+
+def next_peer(config_file: Path, state: dict, outcome: str, *, refused: bool = False, **details) -> None:
+    job = state["job"]
+    job["results"].append({"provider": PROVIDER, "outcome": outcome, **details})
+    LOG.info("A Soulseek download for %s did not work out: %s", job["track_id"], outcome)
+    discard(state, refused=refused)
+    ask_next_peer(config_file, state)
+
+
+def follow_transfer(config_file: Path, state: dict) -> None:
+    job = state["job"]
+    current = transfer(job["batch_id"])
+    if current is None:
+        if not job["requested"]:
+            ask_peer(config_file, state)
+        elif past(job["since"], REQUEST_LIMIT) or cut_off_transfer(job["batch_id"]):
+            next_peer(config_file, state, "failed")
+        return
+    if "Completed" in current["state"]:
+        if "Succeeded" not in current["state"]:
+            next_peer(config_file, state, "failed")
+            return
+        job.update(phase="arrived", since=now_utc().isoformat(), bytes=job["pick"]["size"], checked=False)
+        queue.save(state)
+        return
+    if current["bytes"] != job["bytes"]:
+        job.update(bytes=current["bytes"], moved_at=now_utc().isoformat())
+        queue.save(state)
+    elif past(job["moved_at"], STALL_LIMIT) if job["bytes"] else past(job["since"], PEER_QUEUE_LIMIT):
+        next_peer(config_file, state, "timed_out")
+
+
+def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bool) -> None:
+    job = state["job"]
+    try:
+        audio = arrived_file(job)
+        if audio is not None:
+            if not job["checked"]:
+                check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                job["checked"] = True
+                queue.save(state)
+            candidate = stage_arrived_upgrade(
+                config_file, (job["track_id"], job["copy_id"]), audio, source=job["pick"]["key"],
+                results=[*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], started_at=job["started_at"])
+    except ReconciliationBusy:
+        return
+    except LibraryUnavailable:
+        raise
+    except DurationMismatch as error:
+        refuse(config_file, state, "duration_mismatch", expected_seconds=round(error.expected, 1),
+               received_seconds=round(error.received, 1))
+        return
+    except (UpgradeCandidateError, RuntimeError, ValueError, MutagenError, subprocess.SubprocessError) as error:
+        # The error can contain the peer's file name, so log only its type.
+        LOG.warning("The Soulseek file for %s is not usable (%s)", job["track_id"], type(error).__name__)
+        refuse(config_file, state, "rejected_result")
+        return
+    except OSError as error:
+        LOG.warning("Could not stage the Soulseek file for %s (%s)", job["track_id"], type(error).__name__)
+        next_peer(config_file, state, "failed")
+        return
+    if audio is None:
+        if past(job["since"], FILE_LIMIT):
+            next_peer(config_file, state, "failed")
+        return
+    discard(state)
+    state["job"] = None
+    queue.save(state)
+    if candidate is not None:
+        LOG.info("Staged a Soulseek upgrade for %s", job["track_id"])
+        try:
+            publish_upgrade_queue(config_file, automatic_upgrades)
+        except ReconciliationBusy:
+            LOG.info("Upgrade queue report deferred while another reconciliation is running")
+
+
+def refuse(config_file: Path, state: dict, outcome: str, **details) -> None:
+    """Remember a file that arrived but isn't usable, so it isn't downloaded again."""
+    remember_values(state["job"]["track_id"], "sources", [state["job"]["pick"]["key"]])
+    next_peer(config_file, state, outcome, **details)
+
+
+def arrived_file(job: dict) -> Path | None:
+    folder = download_root() / job["folder"]
+    if folder.is_symlink():
+        raise ValueError("The download folder is a symbolic link.")
+    try:
+        entries = list(folder.iterdir())
+    except FileNotFoundError:
+        return None
+    if not entries:
+        return None
+    regular = len(entries) == 1 and not entries[0].is_symlink() and entries[0].is_file()
+    size = entries[0].stat().st_size if regular else None
+    if regular and size < job["pick"]["size"] and not past(job["since"], FILE_LIMIT):
+        # slskd can still be copying the file from its folder for unfinished downloads.
+        return None
+    if size != job["pick"]["size"]:
+        raise ValueError("The download folder does not hold exactly the requested file.")
+    return entries[0]
+
+
+def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
+    """Confirm that a stranger's file is the FLAC they offered and is undamaged."""
+    info = FLAC(audio).info
+    if quality(info.sample_rate, info.bits_per_sample) not in ("cd", advertised):
+        raise ValueError("The file has another sample rate or bit depth than offered.")
+    validate_audio(audio, duration_ms)
+    samples = "pcm_s16le" if info.bits_per_sample == 16 else "pcm_s24le"
+    output = subprocess.run(
+        ["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
+         "-i", f"file:{audio}", "-map", "0:a:0", "-c:a", samples, "-f", "md5", "pipe:1"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=DECODE_TIMEOUT, text=True,
+    ).stdout.strip()
+    # A checksum of zero means that the encoder didn't save one.
+    if info.md5_signature and output != f"MD5={info.md5_signature:032x}":
+        raise ValueError("The audio is damaged.")
+
+
+def report(config_file: Path, state: dict, outcome: str | None = None) -> None:
+    """Save a failed attempt in the history, and wait before the next one."""
+    job = state["job"]
+    if outcome is not None:
+        job["results"].append({"provider": PROVIDER, "outcome": outcome})
+    job["phase"] = "reporting"
+    queue.save(state)
+    track = {"spotify_track_id": job["track_id"], "title": job["title"], "artists": job["artists"]}
+    try:
+        with reconciliation_lock(), download_attempt("upgrade", track, config_file=config_file) as history:
+            history.update(started_at=job["started_at"], providers=job["results"])
+    except ReconciliationBusy:
+        return
+    queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit)
+    state["job"] = None
+    queue.save(state)
+    LOG.info("Soulseek has no usable upgrade for %s", job["track_id"])
+
+
+def discard(state: dict, *, refused: bool = False) -> None:
+    """Hand the job's search or download to the cleanup. The caller saves the state."""
+    job, now = state["job"], now_utc().isoformat()
+    if "folder" not in job:
+        state["cleanup"].append({"search_id": job["search_id"], "since": now})
+    else:
+        state["cleanup"].append({"batch_id": job["batch_id"], "folder": job["folder"], "refused": refused, "since": now})
+
+
+def clean_up(state: dict) -> None:
+    """Remove BeetList's finished searches, transfers and folders. Anything left is tried again later."""
+    remaining = list(state["cleanup"])
+    for entry in state["cleanup"]:
+        try:
+            done = clean(entry)
+        except SlskdUnavailable:
+            # Give up only after a day. The other entries would run into the same outage.
+            if past(entry.get("since"), CLEANUP_LIMIT):
+                remaining.remove(entry)
+            break
+        except (KeyError, TypeError):
+            done = True
+        if done or past(entry.get("since"), CLEANUP_LIMIT):
+            remaining.remove(entry)
+    if remaining != state["cleanup"]:
+        state["cleanup"] = remaining
+        queue.save(state)
+
+
+def clean(entry: dict) -> bool:
+    if "search_id" in entry:
+        delete_search(entry["search_id"])
+        return True
+    current, cut_off = transfer(entry["batch_id"]), cut_off_transfer(entry["batch_id"])
+    if current is not None:
+        remove_transfer(current["username"], current["id"])
+    elif cut_off is None and not entry["refused"] and not entry.get("removed") and not past(entry["since"], REQUEST_LIMIT):
+        # slskd may still be asking the peer, and would add the transfer afterwards.
+        return False
+    if cut_off is not None:
+        resumed = resumed_transfer(cut_off)
+        if resumed is not None and "Completed" not in str(resumed.get("state")):
+            remove_transfer(resumed["username"], resumed["id"])
+        elif resumed is None and not past(entry["since"], REQUEST_LIMIT):
+            # slskd starts the download again after its next login.
+            return False
+    entry["removed"] = True
+    return remove_folder(entry["folder"])
+
+
+def remove_folder(name: str) -> bool:
+    folder = download_root() / name
+    if not FOLDER.fullmatch(name) or folder.is_symlink():
+        return True
+    try:
+        shutil.rmtree(folder)
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        LOG.warning("Could not remove a finished Soulseek download folder (%s)", type(error).__name__)
+        return False
+    return True
+
+
+def remove_stray_folders(state: dict) -> None:
+    known = {entry.get("folder") for entry in state["cleanup"]}
+    try:
+        names = [path.name for path in download_root().iterdir() if FOLDER.fullmatch(path.name) and path.name not in known]
+    except OSError:
+        return
+    for name in names:
+        remove_folder(name)

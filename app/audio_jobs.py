@@ -11,14 +11,18 @@ from download_history import audio_settings_for_history
 from failure_backoff import should_retry
 from fallback_reviews import pending_approvals, stage_requested_source
 from lossless_upgrades import (
-    apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, publish_upgrade_queue, stage_due_upgrade,
+    apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, publish_upgrade_queue, queue_soulseek_upgrade,
+    stage_due_upgrade,
 )
 from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
 )
 from provider_cooldowns import ProvidersPaused, all_paused_until
-from snapshot_requests import audio_request_file, claim_request_file, queued_upgrade_retries, request_pending
+from snapshot_requests import (
+    audio_request_file, claim_request_file, queued_upgrade_retries, request_pending, requested_at,
+)
+import soulseek_queue
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
@@ -157,7 +161,9 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     requested_upgrade = False
     for track_id, copy_id, marker in queued_upgrade_retries():
         if all_paused_until():
-            break
+            # The request keeps waiting for the providers, and Soulseek can already try.
+            soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker))
+            continue
         try:
             with claim_audio_request(marker) as manual:
                 if manual:
@@ -232,7 +238,12 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except (OSError, KeyError, TypeError, ValueError):
             LOG.exception("Could not clean completed upgrade attempts")
 
-    if automatic and not requested_upgrade and not all_paused_until():
+    if automatic and not requested_upgrade and all_paused_until():
+        try:
+            queue_soulseek_upgrade(config, queued_only=not stage_upgrades)
+        except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
+            LOG.exception("Could not queue an upgrade for Soulseek")
+    elif automatic and not requested_upgrade:
         try:
             stage_due_upgrade(config, queued_only=not stage_upgrades)
         except ReconciliationBusy:

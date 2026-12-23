@@ -85,6 +85,28 @@ Check the monitor logs after startup.
 docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beetlist
 ```
 
+### Connect slskd
+
+BeetList can look for [lossless upgrades on Soulseek](downloads-and-review.md#optional-soulseek-upgrades) through an slskd that you already run.
+
+1. In slskd, create an API key with the `readwrite` role. Limit its `cidr` to the Docker network that the monitor and slskd share. Save the key alone in a file that only the monitor’s user can read.
+2. Create a `beetlist` folder inside slskd’s download directory. The monitor’s user must own it, because BeetList deletes finished downloads there. BeetList creates a subfolder for each download that only its own user and root can write to, so run slskd as root or as the monitor’s user.
+3. Set these variables in your deployment environment file.
+
+| Variable | Value |
+| --- | --- |
+| `BEETLIST_SLSKD_URL` | slskd’s address on the shared network, such as `http://slskd:5030`. If slskd uses a VPN container’s network, use that container’s name. |
+| `BEETLIST_SLSKD_API_KEY_HOST_FILE` | Host path of the key file. |
+| `BEETLIST_SLSKD_DOWNLOAD_HOST_DIR` | Host path of the `beetlist` folder. |
+| `BEETLIST_SLSKD_NETWORK` | Name of the shared Docker network. |
+| `BEETLIST_SLSKD_DESTINATION` | The folder’s path inside slskd’s download directory. Defaults to `beetlist`. |
+
+4. Add [compose.soulseek.yaml](../compose.soulseek.yaml) after the base file. Keep any other overlays you use.
+
+```bash
+docker compose --env-file deploy.env -f compose.deploy.yaml -f compose.soulseek.yaml up -d
+```
+
 ## Run the authenticated dashboard
 
 [compose.dashboard.yaml](../compose.dashboard.yaml) runs the Django dashboard separately. It provides its own accounts and sessions. Create a dedicated Docker network for the dashboard and its HTTPS reverse proxy. Forward the dashboard hostname to `beetlist-dashboard:8766`, preserve the incoming host, and have the proxy overwrite `X-Forwarded-Proto`. The Compose file keeps the backend on the private network.
@@ -164,4 +186,5 @@ Include the relevant overlays after the base Compose file.
 | Listen to and download candidates for review | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, `fallback-reviews`, and `audio-checks` from the monitor’s state directory. Create them before applying the overlay. The user the monitor runs as must own them, or the audio checks can’t be saved. |
 | Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |
 | Apply reviewed lossless upgrades | Add [compose.lossless-approval.yaml](../compose.lossless-approval.yaml) after the report overlay. First create a writable `upgraded-lossy/` directory inside `BEETLIST_TRASH_HOST_DIR`. |
+| Look for lossless upgrades on Soulseek | [compose.soulseek.yaml](../compose.soulseek.yaml) connects the monitor to your slskd. See [Connect slskd](#connect-slskd). |
 | Enable automatic orphan moves and archive expiry | Add [compose.trash-maintenance.yaml](../compose.trash-maintenance.yaml) after the report overlay. First create a writable `orphaned/` directory inside `BEETLIST_TRASH_HOST_DIR`. See [retention rules](playlists-and-library.md#orphans-and-retention). |

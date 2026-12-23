@@ -519,6 +519,81 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertTrue((self.review / "candidate.flac").is_file())
             self.assertFalse(any(requests.request_pending(marker) for marker in markers))
 
+    def use_soulseek(self):
+        self.enterContext(patch.dict(os.environ, {
+            "BEETLIST_SLSKD_URL": "http://slskd:5030", "BEETLIST_SLSKD_API_KEY_FILE": "/key", "BEETLIST_SLSKD_DOWNLOAD_DIR": "/soulseek",
+        }))
+        queue = importlib.import_module("soulseek_queue")
+        return lambda: [entry["track_id"][0] for entry in queue.load()["queue"]]
+
+    def pause_every_provider(self):
+        cooldowns = importlib.import_module("provider_cooldowns")
+        now = datetime.now(timezone.utc)
+        cooldowns.record_outcomes([{"provider": "ext:tidal-web", "outcome": "verification_paused", "cooldown_seconds": 600}], {}, now)
+        return cooldowns.ProvidersPaused(now + timedelta(minutes=10))
+
+    def test_failed_providers_queue_soulseek(self):
+        queued = self.use_soulseek()
+        self.add_lossy_tracks("2")
+        with patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Not found")), \
+                self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.upgrades.stage_due_upgrade(self.config, now=self.started)
+        self.assertEqual(queued(), ["1"])
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            self.upgrades.stage_due_upgrade(self.config, now=self.started)
+        self.assertTrue((self.state_root / "lossless-upgrades" / ("2" * 22) / "candidate.flac").is_file())
+        self.assertEqual(queued(), ["1"])
+
+    def test_a_pause_during_an_attempt_queues_soulseek(self):
+        queued = self.use_soulseek()
+        paused = self.pause_every_provider()
+        with patch.object(self.upgrades, "download_track", side_effect=paused), self.assertRaises(type(paused)):
+            self.upgrades.stage_due_upgrade(self.config, now=self.started)
+        self.assertEqual(queued(), ["1"])
+        self.assertFalse((self.review / "retry.json").exists())
+
+    def test_paused_providers_queue_one_due_track_without_asking_them(self):
+        jobs = importlib.import_module("audio_jobs")
+        queued = self.use_soulseek()
+        self.add_lossy_tracks("2", "3")
+        self.review.mkdir(parents=True)
+        receipt = self.review / "retry.json"
+        receipt.write_text('{"status": "failed", "next_attempt_at": "2099-01-01T00:00:00+00:00"}')
+        self.pause_every_provider()
+        with patch.object(self.upgrades, "download_track") as download:
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
+            self.assertEqual(queued(), [])
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+            self.assertEqual(queued(), [])
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
+            self.assertEqual(queued(), ["2"])
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
+            self.assertEqual(queued(), ["2", "3"])
+            download.assert_not_called()
+        self.assertEqual(receipt.read_text(), '{"status": "failed", "next_attempt_at": "2099-01-01T00:00:00+00:00"}')
+
+    def test_a_manual_retry_during_a_pause_tries_soulseek_and_keeps_its_place(self):
+        jobs = importlib.import_module("audio_jobs")
+        soulseek = importlib.import_module("soulseek_queue")
+        requests = importlib.import_module("snapshot_requests")
+        replacements = importlib.import_module("track_replacements")
+        queued = self.use_soulseek()
+        self.pause_every_provider()
+        folder = self.state_root / "requests"
+        folder.mkdir(parents=True)
+        with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(folder)}), \
+                patch.object(self.upgrades, "download_track") as download:
+            marker = requests.upgrade_retry_file(TRACK_ID, replacements.library_copy_id(self.original))
+            marker.touch()
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
+            self.assertEqual(queued(), ["1"])
+            soulseek.save({**soulseek.load(), "queue": []})
+            soulseek.finish_attempt(TRACK_ID, timedelta(days=7))
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
+            self.assertEqual(queued(), [])
+            self.assertTrue(requests.request_pending(marker))
+            download.assert_not_called()
+
     def test_a_replacement_waits_unless_it_has_a_link_or_search(self):
         cooldowns = importlib.import_module("provider_cooldowns")
         replacements = importlib.import_module("track_replacements")
