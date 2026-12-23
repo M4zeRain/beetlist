@@ -57,9 +57,13 @@ def save_provider_outcomes(
                 row.update(outcome="http_error", http_status=int(http[1]))
             elif "verification paused" in detail:
                 row["outcome"] = "verification_paused"
-                wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
+                wait = re.search(r"\bnext try in ([0-9]{1,3}) h(?: ([0-9]{1,2}) min)?\b", detail)
                 if wait:
-                    row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
+                    row["cooldown_seconds"] = int(wait[1]) * 3600 + int(wait[2] or 0) * 60
+                else:
+                    wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
+                    if wait:
+                        row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
             elif "verification" in detail or "turnstile" in detail:
                 row["outcome"] = "verification_failed"
             elif "not found" in detail or "not_found" in detail:

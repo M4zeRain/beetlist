@@ -132,6 +132,21 @@ class MornyeDownloadTests(unittest.TestCase):
             {"provider": providers[1], "outcome": "verification_paused"},
         ])
 
+    def test_records_verification_waits_reported_in_hours(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            from mornye_download import save_provider_outcomes
+            from provider_outcomes import OUTCOMES_FILENAME
+
+        for wait, seconds in (("45 s", 45), ("15 min", 900), ("2 h 15 min", 8100), ("4 h 00 min", 14400), ("3 h", 10800)):
+            with self.subTest(wait=wait):
+                save_provider_outcomes([{
+                    "provider": "ext:amazon", "status": "failed",
+                    "error": f"verification paused after a failed attempt \u2014 next try in {wait}",
+                }], ["ext:amazon"], self.staging)
+                self.assertEqual(json.loads((self.staging / OUTCOMES_FILENAME).read_text()), [
+                    {"provider": "ext:amazon", "outcome": "verification_paused", "cooldown_seconds": seconds},
+                ])
+
     def setUp(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
             import spotiflac_download
