@@ -116,7 +116,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertEqual(row["playlists"], ["Something"])
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
             self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started))
-            download.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY, review_duration_mismatch=ANY)
+            download.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY, review_duration_mismatch=ANY, excluded_providers=set())
 
         self.assertEqual(candidate, self.review / "candidate.flac")
         self.assertEqual(FLAC(candidate)["spotify_track_id"], [TRACK_ID])
@@ -133,7 +133,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertEqual(retry["status"], "failed")
             self.assertEqual(retry["next_attempt_at"], (self.started + timedelta(days=7)).isoformat())
             self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=6)))
-            downloader.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY, review_duration_mismatch=ANY)
+            downloader.assert_called_once_with(TRACK_ID, duration_ms=60, provider_outcomes=ANY, review_duration_mismatch=ANY, excluded_providers=set())
             downloader.side_effect = self.fake_download
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=7))
             self.assertIsNone(self.upgrades.stage_due_upgrade(self.config, now=self.started + timedelta(days=30)))
@@ -771,6 +771,18 @@ class LosslessUpgradeTests(unittest.TestCase):
             connector.download_fallback(track, [], source_url=explicit, search_replacement=True)
             download.assert_called_once_with(track, explicit, on_status=None, allow_duration_mismatch=True)
             discovery.assert_not_called()
+
+    def test_replacement_search_skips_rejected_sources(self):
+        connector = importlib.import_module("ytptube_fallback")
+        rejected = importlib.import_module("rejected_audio")
+        with patch.object(rejected, "content_digest", return_value="packets:same"):
+            rejected.remember(TRACK_ID, self.original, sources={"abcdefghijk"})
+        with (
+            patch.dict(os.environ, {"BEETLIST_YTPTUBE_SOURCES_FILE": ""}),
+            patch.object(connector, "download_discovered_fallback", return_value=None) as discovery,
+        ):
+            connector.download_fallback({"spotify_track_id": TRACK_ID}, [], search_replacement=True, original=self.original)
+        self.assertEqual(discovery.call_args.kwargs["excluded"], {"abcdefghijk"})
 
     def test_replacement_stages_tagged_fallback_without_touching_original(self):
         source = self.downloads / "ytptube-fixture" / "track.opus"

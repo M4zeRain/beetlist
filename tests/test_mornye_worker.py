@@ -119,6 +119,15 @@ class MornyeWorkerTests(unittest.TestCase):
 
         self.assertEqual(list(self.staging.iterdir()), [])
 
+    def test_excluded_providers_are_left_out_of_the_request(self):
+        with patch.dict(os.environ, {"BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web"}):
+            self.start_worker("separate-cover")
+            outcomes = []
+            self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes, excluded_providers={"ext:tidal-web"})
+            self.assertEqual([row["provider"] for row in outcomes], ["ext:qobuz-web"])
+            with self.assertRaisesRegex(RuntimeError, "No other provider"):
+                self.downloader.download_track(TRACK_ID, excluded_providers={"ext:tidal-web", "ext:qobuz-web"})
+
     def test_reports_a_cooled_provider_even_when_mornye_skips_its_result_row(self):
         with patch.dict(os.environ, {
             "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",

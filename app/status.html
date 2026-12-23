@@ -2648,7 +2648,7 @@
           applied: "Replacement applied",
           failed: "Last attempt failed. You can queue another.",
           rejected: "Rejected · discarding the file",
-          occupied: "Another track already has a replacement for this copy.",
+          occupied: "Another track that uses this file has an open report. Finish that report first.",
         };
         const items = element("ul", undefined, "missing-tracks");
         for (const copy of copies) {
@@ -2664,6 +2664,8 @@
           label.htmlFor = radio.id;
           label.append(element("strong", copy.file));
           label.append(element("p", "Saved playlists using this copy: " + copy.playlists.join(", "), "muted"));
+          const shared = sharedFileNote(copy.other_tracks);
+          if (shared) label.append(element("p", shared, "muted"));
           if (!radio.disabled && copy.waits_for_sync) {
             label.append(element("p", "Download will wait for Sync enabled.", "muted"));
           }
@@ -2693,7 +2695,8 @@
             const approve = element("button", "Approve replacement");
             approve.type = "button";
             approve.addEventListener("click", async () => {
-              const confirmation = "Apply the reviewed recording to the library? BeetList will keep the original in its private backup.";
+              const confirmation = "Apply the reviewed recording to the library? " +
+                (shared || "BeetList will keep the original in its private backup.");
               if (!window.confirm(durationWarning ? durationWarning + "\n\n" + confirmation : confirmation)) return;
               approve.disabled = true;
               try {
@@ -2795,6 +2798,11 @@
       ["duration_mismatch", "Downloaded, but duration differs"], ["rejected_result", "Downloaded, but BeetList rejected the result"],
     ]);
 
+    function sharedFileNote(otherTracks) {
+      return otherTracks === 1 ? "Another track also uses this file. This track gets the new file, and the other track keeps the current one." :
+        otherTracks > 1 ? "More than one other track uses this file, so BeetList can't apply a replacement for it." : "";
+    }
+
     function applyFailureReason(code) {
       return {
         permission: "The monitor could not write a required file.",
@@ -2803,6 +2811,7 @@
         index_ambiguous: "Multiple beets items use the original or replacement path.",
         indexed_destination: "A beets item already uses the replacement path.",
         missing_file: "A file needed to apply this change is unavailable.",
+        shared_file: "More than one other track uses this file, so BeetList can't give this track its own copy.",
         validation: "The reviewed copy no longer matches the saved audio or library state.",
         library_import: "The beets import did not complete successfully.",
         unmatched: "The imported recording did not resolve to the saved track.",
@@ -2858,6 +2867,9 @@
         const item = element("li");
         const status = attempt.status === "staged" ? "Ready for review" : "Failed";
         item.append(downloadAttemptTime(attempt), document.createTextNode((attempt.started_at ? " · " : " · Finished · ") + status));
+        if (attempt.failure_reason === "rejected_audio") {
+          item.append(element("p", "A source returned audio you already rejected.", "muted"));
+        }
         item.append(downloadProviderResults(attempt.providers));
         list.append(item);
       }
@@ -3258,7 +3270,7 @@
 
     function reviewSpectrum(track, copy) {
       const { spectrum_url: url, content_up_to_hz: highest } = track.comparison[copy];
-      const reach = highest ? `Content reaches ${amount.format(highest / 1000)} kHz.` : "";
+      const reach = highest ? `No content above ${amount.format(highest / 1000)} kHz.` : "";
       const figure = element("figure", undefined, "review-spectrum");
       const image = element("img");
       image.alt = `Spectrogram of the ${reviewCopyNames[copy]}. ${reach}`.trim();
@@ -3444,7 +3456,7 @@
     async function savePendingReview(track, decision, endpoint, warning) {
       if (reviewSaving || !endpoint) return;
       const approving = decision === "approve";
-      const prompt = approving ? "Approve this candidate for the monitor to import or apply?" :
+      const prompt = approving ? ["Approve this candidate for the monitor to import or apply?", sharedFileNote(track.other_tracks)].filter(Boolean).join("\n\n") :
         track.kind === "fallback" ? "Discard this file? BeetList will skip its source in future searches." :
         "Discard this file? BeetList won't offer the same audio again. Your current copy stays.";
       if (!window.confirm(approving && warning ? warning + "\n\n" + prompt : prompt)) return;
@@ -3679,7 +3691,7 @@
             isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
             duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
             not_flac: "The provider did not return a FLAC file.",
-            rejected_audio: "The provider returned audio you already rejected.",
+            rejected_audio: "A source returned audio you already rejected.",
           }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
           details.append(element("p", reason, "replacement-duration-warning"));
         } else if (attempt.status === "staged" && warning) {

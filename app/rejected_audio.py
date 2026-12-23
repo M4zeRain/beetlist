@@ -43,10 +43,21 @@ def rejected_digests(track_id: str) -> list[str]:
     return (_read_json(record_path(track_id)) or {}).get("digests", [])
 
 
-def remember(track_id: str, path: Path) -> None:
-    digest = content_digest(path)
-    others = [known for known in rejected_digests(track_id) if known != digest]
-    _write_json(record_path(track_id), {"digests": [*others, digest][-HISTORY_LIMIT:]})
+def rejected_sources(track_id: str) -> set[str]:
+    return set((_read_json(record_path(track_id)) or {}).get("sources", []))
+
+
+def remember_values(track_id: str, key: str, values: list[str]) -> None:
+    record = _read_json(record_path(track_id)) or {}
+    others = [known for known in record.get(key, []) if known not in values]
+    _write_json(record_path(track_id), {**record, key: [*others, *values][-HISTORY_LIMIT:]})
+
+
+def remember(track_id: str, path: Path, *, sources: set[str] = frozenset()) -> None:
+    # Save the sources first, because they help even when the audio can't be identified.
+    if sources:
+        remember_values(track_id, "sources", sorted(sources))
+    remember_values(track_id, "digests", [content_digest(path)])
 
 
 def is_rejected(track_id: str, path: Path) -> bool:
@@ -54,9 +65,9 @@ def is_rejected(track_id: str, path: Path) -> bool:
     return bool(known) and content_digest(path) in known
 
 
-def remember_or_warn(track_id: str, path: Path) -> None:
+def remember_or_warn(track_id: str, path: Path, *, sources: set[str] = frozenset()) -> None:
     """Unreadable audio can't be recognized again, but the operator still wants it gone."""
     try:
-        remember(track_id, path)
+        remember(track_id, path, sources=sources)
     except (ValueError, FileNotFoundError, subprocess.SubprocessError, MutagenError):
         LOG.warning("Could not identify the rejected audio for %s. It might be offered again.", track_id)

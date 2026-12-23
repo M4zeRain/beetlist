@@ -89,6 +89,11 @@ class UpgradeCandidateError(RuntimeError):
         super().__init__(message)
 
 
+class RejectedAudioError(UpgradeCandidateError):
+    def __init__(self):
+        super().__init__("rejected_audio", "The provider returned audio that was already rejected.")
+
+
 def matching_review_tags(track: dict, tags: FLAC) -> bool:
     title = normalize(track.get("title"))
     artist = normalize(", ".join(track.get("artists") or []))
@@ -112,27 +117,50 @@ def stage_candidate(
             duration_warning.update(expected_seconds=round(error.expected, 1),
                                     received_seconds=round(error.received, 1))
 
-    [audio] = download_track(track["spotify_track_id"], duration_ms=duration, provider_outcomes=provider_outcomes,
-                             review_duration_mismatch=review_mismatch)
-    try:
-        if audio.suffix.casefold() != ".flac":
-            raise UpgradeCandidateError("not_flac", "The lossless downloader did not return FLAC audio.")
+    outcomes = [] if provider_outcomes is None else provider_outcomes
+    excluded = set()
+    refusal = None
+    while True:
+        reported = len(outcomes)
+        try:
+            [audio] = download_track(track["spotify_track_id"], duration_ms=duration, provider_outcomes=outcomes,
+                                     review_duration_mismatch=review_mismatch, excluded_providers=excluded)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            if refusal is None:
+                raise
+            raise refusal from error
+        try:
+            check_candidate(track, audio)
+            return publish_candidate(audio, folder, track, artwork_source=artwork_source)
+        except RejectedAudioError as error:
+            refusal = error
+        finally:
+            remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
 
-        before = FLAC(audio)
-        expected_isrc = (track.get("isrc") or "").upper()
-        reported_isrc = {value.upper() for value in before.get("isrc", []) if value}
-        if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
-            raise UpgradeCandidateError("isrc_mismatch", "The lossless candidate has a different ISRC.")
+        # Leave out every provider that already had its turn, then ask the rest.
+        answered = {row["provider"] for row in outcomes[reported:] if row["outcome"] != "skipped"}
+        if not answered - excluded:
+            raise refusal
+        excluded |= answered
+        if duration_warning:
+            duration_warning.clear()
 
-        refuse_rejected(track, audio)
-        return publish_candidate(audio, folder, track, artwork_source=artwork_source)
-    finally:
-        remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
+
+def check_candidate(track: dict, audio: Path) -> None:
+    if audio.suffix.casefold() != ".flac":
+        raise UpgradeCandidateError("not_flac", "The lossless downloader did not return FLAC audio.")
+
+    expected_isrc = (track.get("isrc") or "").upper()
+    reported_isrc = {value.upper() for value in FLAC(audio).get("isrc", []) if value}
+    if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
+        raise UpgradeCandidateError("isrc_mismatch", "The lossless candidate has a different ISRC.")
+
+    refuse_rejected(track, audio)
 
 
 def refuse_rejected(track: dict, audio: Path) -> None:
     if is_rejected(track["spotify_track_id"], audio):
-        raise UpgradeCandidateError("rejected_audio", "The provider returned audio that was already rejected.")
+        raise RejectedAudioError
 
 
 def keep_existing_front_cover(original: Path, staged: Path) -> None:
@@ -200,7 +228,10 @@ def stage_replacement_candidate(
             audio = download_fallback(track, provider_outcomes, source_url=source_url,
                                       search_replacement=search_replacement, original=original)
         except Exception as fallback_error:
-            raise RuntimeError(f"{lossless_error}; YTPTube fallback failed: {fallback_error}") from fallback_error
+            message = f"{lossless_error}; YTPTube fallback failed: {fallback_error}"
+            if isinstance(lossless_error, UpgradeCandidateError):
+                raise UpgradeCandidateError(lossless_error.reason, message) from fallback_error
+            raise RuntimeError(message) from fallback_error
         if audio is None:
             raise
     try:

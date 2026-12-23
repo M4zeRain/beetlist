@@ -11,7 +11,7 @@ import socketserver
 import subprocess
 from pathlib import Path
 
-from mornye_download import TRACK_URL, download, write_diagnostic
+from mornye_download import TRACK_URL, download, excluded_providers, write_diagnostic
 
 
 EXCHANGE = Path(os.environ.get("BEETLIST_DOWNLOAD_EXCHANGE_DIR", "/exchange"))
@@ -47,7 +47,10 @@ class DownloadHandler(socketserver.StreamRequestHandler):
             name = request.get("attempt")
             if not isinstance(url, str) or not TRACK_URL.fullmatch(url) or not isinstance(name, str):
                 raise ValueError("Expected a Spotify track URL and attempt name")
-            download(url, attempt_directory(name), progress=True)
+            excluded = request.get("excluded", [])
+            if not isinstance(excluded, list) or not all(isinstance(provider, str) for provider in excluded):
+                raise ValueError("Expected a list of excluded providers")
+            download(url, attempt_directory(name), progress=True, excluded=excluded)
             error = None
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             error = str(exc)[:512]
@@ -88,7 +91,7 @@ def request_download(url: str, attempt: Path) -> None:
     if not TRACK_URL.fullmatch(url):
         raise ValueError("Expected a Spotify track URL")
     name = attempt_directory(attempt.name).name
-    payload = json.dumps({"url": url, "attempt": name}).encode("utf-8") + b"\n"
+    payload = json.dumps({"url": url, "attempt": name, "excluded": excluded_providers()}).encode("utf-8") + b"\n"
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(510)
         connection.connect(str(SOCKET))

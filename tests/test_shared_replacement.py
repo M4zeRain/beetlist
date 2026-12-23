@@ -1,0 +1,241 @@
+import json
+import os
+import sqlite3
+import sys
+import unittest
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3, TXXX
+from mutagen.oggopus import OggOpus
+
+from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+import beets_query
+import replacement_apply
+import state_store
+import sync_playlist
+import track_replacements
+
+
+REPORTED, OTHER = "1" * 22, "2" * 22
+COLUMNS = ("id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, album TEXT, albumartist TEXT, format TEXT, "
+           "length REAL, bitrate INTEGER, bitdepth INTEGER, samplerate INTEGER, channels INTEGER, mtime REAL, added REAL")
+
+
+class SharedReplacementTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.state, self.media, self.exports, self.requests = (root / name for name in ("state", "media", "exports", "requests"))
+        for folder in (self.media, self.exports, self.requests):
+            folder.mkdir()
+        self.original = self.media / "track.flac"
+        self.write_flac(self.original, REPORTED, "Album")
+        self.config = root / "playlists.yaml"
+        self.config.write_text("playlists:\n  - {name: Example, playlist_id: example}\n")
+        self.database = root / "library.db"
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(f"CREATE TABLE items ({COLUMNS})")
+            db.execute("INSERT INTO items (id, path, title, artist, album, format) VALUES (7, ?, 'Track', 'Artist', 'Album', 'FLAC')",
+                       (os.fsencode(self.original.name),))
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.state / "playlists"))
+        self.enterContext(patch.multiple(replacement_apply, MEDIA_DIR=self.media, PLAYLIST_DIR=self.exports))
+        self.enterContext(patch.multiple(track_replacements, STATE_ROOT=self.state, MEDIA_DIR=self.media))
+        self.enterContext(patch.dict(os.environ, {
+            "BEETLIST_BEETS_DB": str(self.database), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests),
+        }))
+        track = {"title": "Track", "artists": ["Artist"], "duration_ms": 60}
+        self.reported = {**track, "spotify_track_id": REPORTED, "album": "Album", "isrc": "A"}
+        self.other = {**track, "spotify_track_id": OTHER, "album": "Definitive", "isrc": "B"}
+        self.save_playlist("example", [self.other, self.reported, self.other])
+        self.copy_id = track_replacements.library_copy_id(self.original)
+        self.request = self.requests / f"replacement-{self.copy_id}.json"
+        self.new = self.media / f"track [{REPORTED}].flac"
+
+    def write_flac(self, path, track_id, album, title="Track"):
+        path.write_bytes(SILENCE_FLAC)
+        tags = FLAC(path)
+        tags.update({"title": [title], "artist": ["Artist"], "album": [album], "albumartist": ["Artist"],
+                     "spotify_track_id": [track_id]})
+        tags.save()
+
+    def save_playlist(self, name, tracks, path=None):
+        path = path or self.original
+        export = self.exports / f"{name}.m3u8"
+        export.write_text("#EXTM3U\n" + f"../media/{path.name}\n" * len(tracks))
+        state_store.save_playlist_state(name, {
+            "tracks": tracks, "resolved": [{**track, "path": str(path)} for track in tracks], "m3u_path": str(export),
+        })
+
+    def stage(self, track_id=REPORTED, album="Album"):
+        candidate = self.state / "track-replacements" / self.copy_id / track_id / "candidate.flac"
+        candidate.parent.mkdir(parents=True)
+        self.write_flac(candidate, track_id, album)
+        tags = FLAC(candidate)
+        tags["comment"] = ["new audio"]
+        tags.save()
+        self.request.write_text(json.dumps({
+            "track_id": track_id, "status": "staged", "review_file": candidate.relative_to(self.state).as_posix(),
+        }))
+        return candidate.read_bytes()
+
+    def approve_and_apply(self, track_id=REPORTED):
+        self.assertEqual(track_replacements.approve_replacement(self.config, track_id, self.copy_id, None), "approved")
+        track_replacements.apply_queued_replacement(self.config)
+        return self.job()
+
+    def job(self):
+        return json.loads(self.request.read_text())
+
+    def retry(self):
+        self.request.write_text(json.dumps({**self.job(), "apply_retry_at": datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()}))
+        track_replacements.apply_queued_replacement(self.config)
+
+    def paths(self, name="example"):
+        return [Path(row["path"]).name for row in state_store.load_playlist_state(name)["resolved"]]
+
+    def items(self):
+        with closing(sqlite3.connect(self.database)) as db:
+            return db.execute("SELECT id, path, title, artist, album, format FROM items ORDER BY id").fetchall()
+
+    def assert_split(self, reviewed):
+        self.assertEqual(self.job()["status"], "applied")
+        self.assertEqual(self.job()["replacement_path"], str(self.new))
+        self.assertEqual(self.new.read_bytes(), reviewed)
+        self.assertEqual(FLAC(self.original)["spotify_track_id"], [OTHER])
+        self.assertEqual(FLAC(self.original).info.md5_signature, FLAC(self.new).info.md5_signature)
+        self.assertEqual(self.paths(), ["track.flac", self.new.name, "track.flac"])
+        self.assertEqual((self.exports / "example.m3u8").read_text(),
+                         f"#EXTM3U\n../media/track.flac\n../media/{self.new.name}\n../media/track.flac\n")
+        self.assertEqual(self.items(), [
+            (7, b"track.flac", "Track", "Artist", "Album", "FLAC"),
+            (8, os.fsencode(self.new.name), "Track", "Artist", "Album", "FLAC"),
+        ])
+
+    def test_only_the_reported_track_gets_the_new_file(self):
+        reviewed = self.stage()
+        self.save_playlist("elsewhere", [self.reported])
+        self.approve_and_apply()
+        self.assert_split(reviewed)
+        self.assertEqual(self.paths("elsewhere"), [self.new.name])
+        self.assertEqual(list((self.state / "replacement-originals").rglob("*.flac")), [])
+
+    def test_both_tracks_keep_their_own_file_on_the_next_sync(self):
+        self.stage()
+        self.approve_and_apply()
+        items = [{"artist": "Artist", "albumartist": "Artist", "title": "Track", "album": "Album", "path": str(path),
+                  **beets_query.read_extra_ids_from_file(path)} for path in (self.original, self.new)]
+        with patch.object(beets_query, "load_library_items", return_value=items):
+            index = beets_query.build_library_index()
+        resolved, missing, *_ = sync_playlist.resolve_and_missing([self.other, self.reported], index)
+        self.assertEqual(missing, [])
+        self.assertEqual([row["path"] for row in resolved], [str(self.original), str(self.new)])
+
+    def test_other_track_can_be_replaced_afterwards(self):
+        self.stage()
+        self.approve_and_apply()
+        self.assertEqual(track_replacements.queue_replacement(self.config, OTHER, self.copy_id, None), "queued")
+        reviewed = self.stage(OTHER, "Definitive")
+        self.assertEqual(self.approve_and_apply(OTHER)["status"], "applied")
+        self.assertEqual(self.original.read_bytes(), reviewed)
+        self.assertEqual(self.paths(), ["track.flac", self.new.name, "track.flac"])
+        self.assertEqual(len(self.items()), 2)
+        self.assertEqual(len(list((self.state / "replacement-originals").rglob("track.flac"))), 1)
+
+    def test_interrupted_split_finishes_on_retry(self):
+        actual_write, actual_save = replacement_apply.write_file, state_store._write_json
+
+        def fail_file(name):
+            def write(path, *args, **kwargs):
+                if path.name == name:
+                    raise OSError("interrupted")
+                return actual_write(path, *args, **kwargs)
+            return patch.object(replacement_apply, "write_file", side_effect=write)
+
+        def fail_state(path, data):
+            if path.name == "example.json":
+                raise OSError("interrupted")
+            actual_save(path, data)
+
+        for name, failure in (
+            ("new file", lambda: fail_file(self.new.name)),
+            ("old file tag", lambda: fail_file("track.flac")),
+            ("export", lambda: fail_file("example.m3u8")),
+            ("playlist state", lambda: patch.object(state_store, "_write_json", side_effect=fail_state)),
+            ("history", lambda: patch.object(track_replacements, "record_audio_successes", side_effect=OSError("interrupted"))),
+        ):
+            with self.subTest(name):
+                self.new.unlink(missing_ok=True)
+                self.write_flac(self.original, REPORTED, "Album")
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute("DELETE FROM items WHERE id != 7")
+                self.save_playlist("example", [self.other, self.reported, self.other])
+                candidate = self.state / "track-replacements" / self.copy_id / REPORTED / "candidate.flac"
+                candidate.unlink(missing_ok=True)
+                if candidate.parent.exists():
+                    candidate.parent.rmdir()
+                reviewed = self.stage()
+                info = self.original.stat()
+                self.request.write_text(json.dumps({
+                    **self.job(), "original_signature": [info.st_ino, info.st_size, info.st_mtime_ns]}))
+                with failure(), self.assertLogs(track_replacements.LOG, "ERROR"):
+                    self.assertEqual(self.approve_and_apply()["status"], "approved")
+                self.retry()
+                self.assert_split(reviewed)
+
+    def test_file_used_by_more_than_two_tracks_is_left_alone(self):
+        self.stage()
+        self.save_playlist("third", [{**self.other, "spotify_track_id": "3" * 22}])
+        before = self.original.read_bytes()
+        with self.assertLogs(track_replacements.LOG, "ERROR"):
+            job = self.approve_and_apply()
+        self.assertEqual((job["status"], job["apply_error"]), ("approved", "shared_file"))
+        self.assertEqual(self.original.read_bytes(), before)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(len(self.items()), 1)
+
+    def test_unrelated_file_at_the_new_path_is_not_overwritten(self):
+        self.stage()
+        self.new.write_bytes(b"unrelated")
+        with self.assertLogs(track_replacements.LOG, "ERROR"):
+            self.assertEqual(self.approve_and_apply()["status"], "approved")
+        self.assertEqual(self.new.read_bytes(), b"unrelated")
+        self.assertEqual(FLAC(self.original)["spotify_track_id"], [REPORTED])
+
+    def test_long_names_stay_within_the_filesystem_limit(self):
+        original = self.media / ("ж" * 120 + ".flac")
+        self.assertEqual(replacement_apply.shared_copy_path(original, REPORTED, ".flac").name, f"{REPORTED}.flac")
+
+    def test_old_file_tag_is_moved_in_every_supported_format(self):
+        opus = self.media / "a.opus"
+        opus.write_bytes(SILENCE_OPUS)
+        tags = OggOpus(opus)
+        tags["spotify_track_id"] = [REPORTED]
+        tags.save()
+        mp3 = self.media / "a.mp3"
+        mp3.write_bytes((b"\xff\xfb\x90\x00" + bytes(413)) * 20)
+        id3 = ID3()
+        id3.add(TXXX(encoding=3, desc="SPOTIFY_TRACK_ID", text=[REPORTED]))
+        id3.save(mp3)
+        for path in (opus, mp3):
+            with self.subTest(path.suffix):
+                replacement_apply.assign_track(path, OTHER)
+                self.assertEqual(beets_query.read_extra_ids_from_file(path)["spotify_track_id"], OTHER)
+
+    def test_report_says_how_many_other_tracks_share_the_file(self):
+        [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
+        self.assertEqual(copy["other_tracks"], 1)
+        self.save_playlist("example", [self.reported])
+        [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
+        self.assertEqual(copy["other_tracks"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

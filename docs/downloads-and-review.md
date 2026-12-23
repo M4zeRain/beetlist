@@ -102,7 +102,18 @@ When a supplied recording has a different duration, BeetList stages it with a wa
 - **Incorrect tracks.** Open a report from the track browser or Activity. Choose the file, submit a replacement request, then listen to or download the staged candidate before selecting **Approve replacement**. A replacement needs at least one synced playlist using that exact copy for the track. If the original was already archived before an interruption, BeetList can finish applying the change after sync is paused.
 - **Lossless upgrades.** Open **View lossy tracks** from Activity or a playlist. Review the staged FLAC and select **Approve upgrade**. For automatic attempts, set `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor. Upgrade checks use lossless providers and can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. A conflicting ISRC still rejects the file. The review shows both durations so you can listen before approving.
 
-BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
+### Replace a file that two tracks share
+
+Two Spotify tracks can match the same library file, for example two editions of one song. When you approve a replacement for one of them:
+
+- The reported track gets the new file, saved beside the current one with the Spotify track ID in its name.
+- The other track keeps the current file. BeetList changes the Spotify track ID in that file’s tags to the other track, so both still match on the next sync.
+
+If the current file is wrong for both tracks, report the other track after the first replacement is applied. BeetList can’t apply a replacement when more than two tracks share the file.
+
+### What happens to the original
+
+Unless another track still uses the file, BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
 
 The lossy inventory uses format, bit depth, and sample rate reported by beets for audio files present when the monitor publishes the report. To publish it manually, run `python app/audio_quality.py --library /path/to/library.db` in the monitor environment.
 
@@ -142,13 +153,13 @@ The monitor checks staged files in the background with FFmpeg and saves the resu
 | **Possible vinyl** | The file's tags mention vinyl. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
 | **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
 
-A warning is a reason to listen closely. It doesn't prove where a file came from. BeetList skips the frequency and rumble measurements for tracks under 10 seconds.
+A warning is a reason to listen closely. It doesn't prove where a file came from. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
 
 ### Reject a file
 
 **Reject** discards the new file and keeps the current copy.
 
-- **Upgrades and replacements:** BeetList remembers the audio itself, so it recognizes the same file with new tags or artwork. If a provider returns it again, the attempt fails.
+- **Upgrades and replacements:** BeetList remembers the audio itself, so it recognizes the same file with new tags or artwork. If a provider returns it again, BeetList asks the remaining providers in the same attempt. BeetList also skips the source link of a rejected fallback replacement in later searches.
 - **Rejected upgrades** follow the normal retry schedule.
 - **Rejected replacements** leave the report open until you retry it or add another link. The reported copy isn't eligible for lossless upgrades in the meantime.
 - **Fallback downloads:** BeetList skips the rejected source in future searches.

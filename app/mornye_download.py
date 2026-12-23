@@ -9,6 +9,7 @@ import selectors
 import subprocess
 import sys
 import time
+from collections.abc import Collection
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
@@ -212,12 +213,18 @@ def run_mornye(
         return subprocess.CompletedProcess(command, code, stdout.read().decode("utf-8"))
 
 
-def download(url: str, output_dir: Path, *, progress: bool = False) -> None:
+def excluded_providers() -> list[str]:
+    return os.environ.get("BEETLIST_EXCLUDED_PROVIDERS", "").split()
+
+
+def download(url: str, output_dir: Path, *, progress: bool = False, excluded: Collection[str] = ()) -> None:
     match = TRACK_URL.fullmatch(url)
     if not match:
         raise RuntimeError("Expected a single Spotify track URL")
     output_dir = output_dir.resolve()
-    providers = configured_providers()
+    providers = [provider for provider in configured_providers() if provider not in excluded]
+    if not providers:
+        raise RuntimeError("No other provider is configured")
 
     with TemporaryDirectory(prefix="mornye-", dir=output_dir) as directory:
         staging = Path(directory)
@@ -262,7 +269,7 @@ def main() -> None:
     parser.add_argument("output_dir", type=Path)
     args = parser.parse_args()
     try:
-        download(args.url, args.output_dir)
+        download(args.url, args.output_dir, excluded=excluded_providers())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         message = f"Mornye download failed: {error}"
         write_diagnostic(message)

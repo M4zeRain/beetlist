@@ -354,7 +354,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 add(review_candidate_path(job, track_id, copy_id), {
                     "id": f"replacement:{track_id}:{copy_id}", "track_id": track_id, "kind": "replacement",
                     "title": job.get("title") or Path(copy["file"]).stem, "artists": job.get("artists") or [],
-                    "playlists": copy["playlists"], "file": copy["file"], "duration_warning": copy["duration_warning"],
+                    "playlists": copy["playlists"], "file": copy["file"], "other_tracks": copy["other_tracks"],
+                    "duration_warning": copy["duration_warning"],
                     "download_url": f"{url}/{copy_id}/review", "approve_url": url,
                     "approval": {"action": "approve", "copy_id": copy_id},
                     "provider": next((delivering_provider(attempt["providers"]) for attempt in copy["attempts"]

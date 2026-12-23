@@ -20,6 +20,7 @@ from mutagen.oggopus import OggOpus
 from download_staging import STAGING_MARKER, new_staging_directory
 from runtime_paths import DOWNLOAD_DIR
 from library_artwork import embedded_artwork
+from rejected_audio import rejected_sources
 from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from tag_writer import write_track_metadata
 
@@ -602,9 +603,8 @@ def download_fallback(
     source_url: str | None = None, search_replacement: bool = False, original: Path | None = None,
 ) -> Path | None:
     if search_replacement and source_url is None and mapped_fallback_source(track["spotify_track_id"]) is None:
-        found = download_discovered_fallback(
-            track, provider_outcomes, excluded=original_fallback_sources(original), on_status=on_status,
-        )
+        excluded = original_fallback_sources(original) | rejected_sources(track["spotify_track_id"])
+        found = download_discovered_fallback(track, provider_outcomes, excluded=excluded, on_status=on_status)
         return found[0] if found is not None else None
 
     def download(result):

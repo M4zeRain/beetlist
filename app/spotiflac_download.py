@@ -2,7 +2,7 @@ import math
 import os
 import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -90,6 +90,7 @@ def download_track(
     spotify_track_id: str, *, duration_ms: int | None = None, on_attempt: Callable[[Path], None] | None = None,
     provider_outcomes: list[dict] | None = None,
     review_duration_mismatch: Callable[[Path, DurationMismatch], None] | None = None,
+    excluded_providers: Collection[str] = (),
 ) -> list[Path]:
     HOST_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     url = f"https://open.spotify.com/track/{spotify_track_id}"
@@ -102,7 +103,8 @@ def download_track(
             on_attempt(attempt)
         outcomes = []
         error_file = attempt / ".downloader-error"
-        env = {**os.environ, "BEETLIST_DOWNLOAD_ERROR_FILE": str(error_file.resolve())}
+        env = {**os.environ, "BEETLIST_DOWNLOAD_ERROR_FILE": str(error_file.resolve()),
+               "BEETLIST_EXCLUDED_PROVIDERS": " ".join(sorted(excluded_providers))}
         try:
             subprocess.run(download_command(url, attempt), check=True, env=env)
         except OSError:

@@ -204,6 +204,92 @@ class RejectedAudioTests(unittest.TestCase):
         self.assertEqual(self.job()["status"], "failed")
         self.assertFalse(source.exists())
 
+    def test_report_through_another_track_keeps_the_rejected_mark(self):
+        other = "2" * 22
+        saved = state_store.load_playlist_state("example")
+        saved["resolved"].append({**saved["resolved"][0], "spotify_track_id": other})
+        state_store.save_playlist_state("example", saved)
+        request = self.requests / f"replacement-{self.copy_id}.json"
+        request.write_text(json.dumps({"track_id": TRACK_ID, "status": "failed", "rejected": True, "source_url": "old"}))
+        self.assertEqual(track_replacements.queue_replacement(self.config, other, self.copy_id, None), "queued")
+        self.assertEqual((self.job()["track_id"], self.job().get("rejected")), (other, True))
+        self.assertNotIn("source_url", self.job())
+
+    def provider_downloads(self, *providers, audio=None):
+        """Return each provider's audio in turn, as Mornye does when earlier ones are left out."""
+        def download(_track_id, *, provider_outcomes, excluded_providers=(), **_kwargs):
+            self.excluded.append(set(excluded_providers))
+            provider = next((name for name in providers if name not in excluded_providers), None)
+            if provider is None:
+                raise RuntimeError("No other provider is configured")
+            provider_outcomes.append({"provider": provider, "outcome": "downloaded"})
+            [path] = self.fake_download()
+            if audio and provider in audio:
+                checksum = FLAC(path).info.md5_signature.to_bytes(16, "big")
+                path.write_bytes(path.read_bytes().replace(checksum, audio[provider].to_bytes(16, "big")))
+            return [path]
+        self.excluded = []
+        self.download.side_effect = download
+
+    def test_rejected_audio_moves_on_to_the_next_provider(self):
+        rejected = self.base / "rejected.flac"
+        rejected.write_bytes(SILENCE_FLAC)
+        rejected_audio.remember(TRACK_ID, rejected)
+        self.provider_downloads("ext:tidal-web", "ext:qobuz-web", audio={"ext:qobuz-web": 12345})
+        self.assertIsNotNone(lossless_upgrades.stage_due_upgrade(self.config, now=self.now))
+        self.assertEqual(self.excluded, [set(), {"ext:tidal-web"}])
+        self.assertEqual([row["provider"] for row in self.record()["providers"]], ["ext:tidal-web", "ext:qobuz-web"])
+
+    def test_rejected_audio_from_every_provider_ends_the_attempt(self):
+        rejected = self.base / "rejected.flac"
+        rejected.write_bytes(SILENCE_FLAC)
+        rejected_audio.remember(TRACK_ID, rejected)
+        self.provider_downloads("ext:tidal-web", "ext:qobuz-web")
+        with self.assertLogs(lossless_upgrades.LOG, "WARNING"):
+            self.assertIsNone(lossless_upgrades.stage_due_upgrade(self.config, now=self.now))
+        self.assertEqual(self.excluded, [set(), {"ext:tidal-web"}, {"ext:tidal-web", "ext:qobuz-web"}])
+        history = json.loads((state_store.STATE_DIR / ".download-history.json").read_text())
+        self.assertEqual(history["attempts"][0]["failure_reason"], "rejected_audio")
+
+    def test_downloader_that_ignores_exclusions_is_asked_only_twice(self):
+        rejected = self.base / "rejected.flac"
+        rejected.write_bytes(SILENCE_FLAC)
+        rejected_audio.remember(TRACK_ID, rejected)
+        calls = []
+
+        def download(_track_id, *, provider_outcomes, excluded_providers=(), **_kwargs):
+            calls.append(set(excluded_providers))
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "downloaded"})
+            return self.fake_download()
+
+        self.download.side_effect = download
+        with self.assertLogs(lossless_upgrades.LOG, "WARNING"):
+            self.assertIsNone(lossless_upgrades.stage_due_upgrade(self.config, now=self.now))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(list(self.downloads.iterdir()), [])
+
+    def test_rejected_replacement_source_is_skipped_and_the_failure_is_explained(self):
+        source = self.downloads / "ytptube-fixture" / "track.opus"
+
+        def fallback(*_args, **_kwargs):
+            source.parent.mkdir()
+            source.write_bytes(self.original_bytes)
+            tags = OggOpus(source)
+            tags["BEETLIST_SOURCE_URL"] = ["https://www.youtube.com/watch?v=abcdefghijk"]
+            tags.save()
+            return source
+
+        self.download.side_effect = RuntimeError("Unavailable")
+        self.fallback.side_effect = fallback
+        with patch.object(rejected_audio, "content_digest", return_value="packets:same"):
+            self.queue_and_stage_replacement()
+            self.assertEqual(track_replacements.reject_replacement(self.config, TRACK_ID, self.copy_id), "rejected")
+            self.run_jobs()
+            self.assertEqual(rejected_audio.rejected_sources(TRACK_ID), {"abcdefghijk"})
+            with self.assertLogs(track_replacements.LOG, "ERROR"):
+                self.queue_and_stage_replacement()
+        self.assertEqual(self.job()["attempts"][0]["failure_reason"], "rejected_audio")
+
 
 if __name__ == "__main__":
     unittest.main()
