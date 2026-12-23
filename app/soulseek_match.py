@@ -101,9 +101,10 @@ def original_name(filename: str, username: str = "") -> str:
     path = "".join(char for char in filename.replace("\\", "/") if char.isprintable())
     *folders, name = (part.strip() for part in path.split("/"))
     folder = folders[-1] if folders else ""
-    if folder.startswith("@@") or username and username.casefold() in folder.casefold():
+    if folder.startswith("@@"):
         folder = ""
-    return " / ".join(filter(None, (folder, name)))[:300]
+    peer = username.casefold()
+    return " / ".join(part for part in (folder, name) if part and not (peer and peer in part.casefold()))[:300]
 
 
 def judge(file: dict, track: dict) -> str:

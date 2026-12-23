@@ -977,7 +977,7 @@
           <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. Files there come from other people, so check the warnings and listen before you approve one.</p>
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
-          <p>Each review compares the new file with your current copy. Select <strong>Listen</strong> under either copy to switch between them at the same position, or <strong>Spectrum</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
+          <p>Each review compares the new file with your current copy. Select <strong>Current</strong> or <strong>New</strong> beside the player to switch between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
@@ -3447,10 +3447,12 @@
       return pendingReviews?.tracks.find(track => track.id === openReviewId);
     }
 
+    const playbackUnavailable = "Playback is unavailable. Use Download to listen.";
     function selectReviewCopy(track, copy) {
       for (const button of reviewCopies) button.setAttribute("aria-pressed", String(button.dataset.copy === copy));
       const url = track.comparison[copy].audio_url;
-      if (reviewAudio.dataset.source === url) return;
+      if (reviewAudio.dataset.source === url && !reviewAudio.error) return;
+      if (reviewNotice.textContent === playbackUnavailable) reviewNotice.textContent = "";
       const playing = !reviewAudio.paused && !reviewAudio.ended;
       // Rapid switching can happen before the last copy has loaded, so keep the position it was going to use.
       if (reviewAudio.dataset.source) reviewPosition ??= reviewAudio.ended ? 0 : reviewAudio.currentTime;
@@ -3461,7 +3463,7 @@
     }
 
     reviewAudio.addEventListener("error", () => {
-      if (reviewAudio.dataset.source) reviewNotice.textContent = "Playback is unavailable. Use Download to listen.";
+      if (reviewAudio.dataset.source) reviewNotice.textContent = playbackUnavailable;
     });
     reviewAudio.addEventListener("loadedmetadata", () => {
       if (reviewPosition === undefined) return;
@@ -3616,14 +3618,14 @@
         item.append(text, actions);
         return item;
       }));
-      if (focused && !reviewDialog.open) focusReviewRow(focused);
+      if (focused && !reviewDialog.open) focusReviewRow(focused, false);
       reviewQueueNotice.textContent = message || (!reviewApprovalActions.hidden ? "Approved · waiting to apply" :
         tracks.length ? "" : "No tracks waiting for review.");
     }
 
-    function focusReviewRow(id) {
+    function focusReviewRow(id, scroll) {
       const row = [...reviewQueueList.querySelectorAll("[data-review-id]")].find(node => node.dataset.reviewId === id);
-      (row ?? reviewQueueDialog.querySelector("[autofocus]")).focus({ preventScroll: Boolean(!row) });
+      (row ?? reviewQueueDialog.querySelector("[autofocus]")).focus({ preventScroll: !row || !scroll });
     }
 
     function openReview(id, message = "") {
@@ -3735,7 +3737,8 @@
         reviewSaving = false;
         if (reviewQueueDialog.open) renderPendingReviews(message);
         // The popout can be closed, or show another track, by the time the answer arrives.
-        if (reviewDialog.open && openReviewId === track.id) {
+        if (reviewDialog.open && openReviewId !== track.id) renderReview();
+        else if (reviewDialog.open) {
           if (saved && following) openReview(following.id, message.replace(/\.$/, "") + " · " + (track.title || "Unknown track"));
           else if (saved) reviewDialog.close();
           else {
@@ -3789,7 +3792,7 @@
         const id = openReviewId;
         clearReviewPlayer();
         openReviewId = undefined;
-        if (reviewQueueDialog.open) focusReviewRow(id);
+        if (reviewQueueDialog.open) focusReviewRow(id, true);
       });
       refreshPendingReviews();
       window.setInterval(refreshPendingReviews, 8000);
@@ -5345,6 +5348,10 @@
           transferHeading.textContent = "Live progress unavailable";
           transferDetail.hidden = false;
           transferDetail.textContent = "Showing the last transfer update";
+          soulseekProgress.hidden = true;
+          soulseekHeading.textContent = "Soulseek progress unavailable";
+          soulseekDetail.hidden = false;
+          soulseekDetail.textContent = "Showing the last transfer update";
         }
         if (missingDialog.open && ["queued", "running"].includes(missingDownloadPhase.dataset.state)) {
           missingDownloadProgress.hidden = false;
