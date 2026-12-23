@@ -10,6 +10,7 @@ from download_history import audio_settings_for_history, successful_audio_respon
 from failure_backoff import failure_retry_time, now_utc
 from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requested_source, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
+from provider_cooldowns import all_paused_until
 from snapshot_requests import audio_request_file, queued_upgrade_retries, request_pending
 from track_replacements import library_copy_id, replacement_queue
 from upgrade_review import upgrade_approval_path
@@ -51,6 +52,8 @@ def describe_work(
 def audio_queue_response(config: Path) -> tuple[int, dict]:
     try:
         now = now_utc()
+        all_paused = all_paused_until(now)
+        providers_paused = all_paused.isoformat() if all_paused else None
         retry_limit = audio_settings_for_history(config).retry_limit
         tracks = []
         copies = defaultdict(list)
@@ -106,6 +109,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 tracks.append({**describe_work(track, "missing", {identifier: name}, status,
                                                retry if status in ("retry_wait", "apply_wait") else None),
                                **({"provider_outage": True} if status == "retry_wait" and failure.get("provider_failures") else {}),
+                               **({"waits_for_providers": True}
+                                  if status == "retry_wait" and failure.get("waiting_for_provider") else {}),
                                **approval_state})
             for track in saved.get("resolved", []):
                 path = track.get("path")
@@ -142,6 +147,11 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "apply_wait"
                 elif status == "stale":
                     status = "failed"
+                if status == "queued" and not job.get("source_url") and (
+                    provider_retry := pending_retry(job.get("provider_retry_at"), now)
+                ):
+                    retry = provider_retry
+                    approval_state["waits_for_providers"] = True
                 playlists = {identifier: name for _, identifier, name, _ in matches}
                 tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 
@@ -173,16 +183,21 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                         status = "apply_wait" if retry else "approved"
                         if approval.get("apply_retry_at"):
                             approval_state.update(apply_failure(approval.get("apply_error")))
+            if status in ("queued", "next_pass") and providers_paused:
+                retry = providers_paused
+                approval_state["waits_for_providers"] = True
             tracks.append({**row, "status": status, "retry_at": retry, **approval_state})
         for key in sorted(pending_upgrades):
             matches = copies.get(key)
             if matches:
                 playlists = {identifier: name for _, identifier, name, _ in matches}
-                tracks.append(describe_work(matches[0][0], "upgrade", playlists, "queued"))
+                tracks.append({**describe_work(matches[0][0], "upgrade", playlists, "queued", providers_paused),
+                               **({"waits_for_providers": True} if providers_paused else {})})
         active = state_store.load_active_audio()
         code, history = successful_audio_response(config)
         applied = None if code != 200 else [entry for entry in history["entries"]
                                             if entry["kind"] in ("replacement", "upgrade") or entry.get("reviewed")][:10]
-        return 200, {"tracks": tracks, "active": active, "applied": applied, "upgrades_checked_at": report.get("generated_at")}
+        return 200, {"tracks": tracks, "active": active, "applied": applied, "providers_paused_until": providers_paused,
+                     "upgrades_checked_at": report.get("generated_at")}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return 503, {"error": "Queued audio work is unavailable."}

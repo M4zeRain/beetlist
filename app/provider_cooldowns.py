@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import state_store
+from provider_outcomes import PROVIDER_ID
 
 
 LOG = logging.getLogger(__name__)
@@ -50,6 +51,15 @@ def load_cooldowns(now: datetime | None = None) -> dict[str, datetime]:
 
 def all_paused_until(now: datetime | None = None) -> datetime | None:
     return _load(now or datetime.now(timezone.utc))[1]
+
+
+def public_pauses(now: datetime | None = None) -> dict | None:
+    pauses, all_paused = _load(now or datetime.now(timezone.utc))
+    rows = [{"provider": provider, "until": until.isoformat()}
+            for provider, until in sorted(pauses.items(), key=lambda item: item[1]) if PROVIDER_ID.fullmatch(provider)]
+    if not rows:
+        return None
+    return {"providers": rows, "all_paused_until": all_paused.isoformat() if all_paused else None}
 
 
 def record_outcomes(

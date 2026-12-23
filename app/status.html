@@ -636,6 +636,7 @@
         <div class="header-status">
           <p class="timestamp" id="spotify-requests" hidden></p>
           <p class="timestamp spotify-cooldown" id="spotify-backoff" role="status" hidden></p>
+          <p class="timestamp spotify-cooldown" id="provider-pauses" role="status" hidden></p>
           <p class="timestamp" id="updated"></p>
         </div>
       </div>
@@ -1323,6 +1324,8 @@
     let bulkRefreshPlaylists = [];
     let bulkRefreshPending = false;
     let activeSpotifyCooldown;
+    const providerPauses = document.querySelector("#provider-pauses");
+    let providersPausedUntil = null;
     bulkRefreshButton.hidden = !actionsEnabled;
 
     bulkRefreshButton.addEventListener("click", () => {
@@ -1953,6 +1956,27 @@
       spotifyCooldown.title = backoff.reason === "unspecified" ? "" : backoff.reason;
     }
 
+    function returnTime(value) {
+      const time = new Date(value);
+      const today = time.toDateString() === new Date().toDateString();
+      return (today ? pauseTime : shortTime).format(time);
+    }
+
+    function showProviderPauses(pauses) {
+      providersPausedUntil = pauses?.all_paused_until ?? null;
+      const text = providersPausedUntil
+        ? `All lossless providers are paused. The first returns at ${returnTime(providersPausedUntil)}.`
+        : (pauses?.providers ?? []).map(({ provider, until }, index) =>
+          `${downloadProviderNames.get(provider) ?? provider} ${index ? "until" : "paused until"} ${returnTime(until)}`).join(" · ");
+      providerPauses.hidden = !text;
+      if (providerPauses.textContent !== text) providerPauses.textContent = text;
+    }
+
+    function providerWait() {
+      return providersPausedUntil && Date.parse(providersPausedUntil) > Date.now()
+        ? `It starts at about ${returnTime(providersPausedUntil)}, when the first provider returns.` : "";
+    }
+
     function syncMode(playlist) {
       if (playlist?.enabled === false) return "disabled";
       return playlist?.library_only ? "library" : "sync";
@@ -2165,7 +2189,8 @@
             if (settingsPlaylist === playlist) settingsResult.textContent = queued + " " + wait;
             return;
           }
-          settingsResult.textContent =
+          const wait = button.dataset.action === "upgrade" ? providerWait() : "";
+          settingsResult.textContent = wait ? "Queued. " + wait :
             "Queued using the last saved playlist. This check skips track retry waits.";
         }
       } catch {
@@ -2971,6 +2996,11 @@
       return ["next_pass", "queued", "approved"].includes(track.status) ? 0 : null;
     }
 
+    function upgradeQueuedText() {
+      const wait = providerWait();
+      return wait ? "Queued. " + wait : "Upgrade queued";
+    }
+
     function compareQueueTracks(first, second) {
       const [field, direction] = audioQueueSort.value.split("_");
       const order = direction === "desc" ? -1 : 1;
@@ -3090,6 +3120,9 @@
           const action = track.status === "approved" ? "Apply approved copy" : kind;
           row.append(element("strong", queueTrackName(track)),
             element("p", [action, ...track.playlists].filter(Boolean).join(" · "), "muted"));
+          if (track.waits_for_providers) {
+            row.append(element("p", "Waiting for providers until " + returnTime(track.retry_at), "muted"));
+          }
           list.append(row);
         }
         section.append(element("h3", "Queued now"), list);
@@ -3116,16 +3149,17 @@
             const row = element("li");
             const label = track.waits_for_sync ? "Approved · waiting for Sync enabled" :
               track.apply_error ? (track.retry_at ? "Apply failed · short cooldown" : "Apply failed · ready for retry") :
+              track.waits_for_providers ? "Waiting for providers until " + returnTime(track.retry_at) :
               track.status === "retry_wait" && track.provider_outage ? "Waiting after a provider failure" :
               audioQueueStatuses.get(track.status) ?? "Status unavailable";
             const status = element("p", label, "muted queue-status");
-            status.dataset.status = track.apply_error ? "apply_wait" : track.status;
+            status.dataset.status = track.apply_error ? "apply_wait" : track.waits_for_providers ? "retry_wait" : track.status;
             row.append(element("strong", queueTrackName(track)), status);
             if (track.apply_error) {
               const reason = applyFailureReason(track.apply_error);
               row.append(element("p", track.waits_for_sync ? "Last apply failed · " + reason : reason, "muted"));
             }
-            if (!track.waits_for_sync && track.retry_at && Number.isFinite(Date.parse(track.retry_at))) {
+            if (!track.waits_for_sync && !track.waits_for_providers && track.retry_at && Number.isFinite(Date.parse(track.retry_at))) {
               const time = element("time", shortTime.format(new Date(track.retry_at)));
               time.dateTime = track.retry_at;
               const retry = element("p", "Eligible again ", "muted");
@@ -3776,6 +3810,7 @@
 
     const number = new Intl.NumberFormat();
     const shortTime = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
+    const pauseTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
     const clockTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
     const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
     const runOperations = new Map([
@@ -4215,7 +4250,7 @@
             retry.type = "button";
             retry.setAttribute("aria-label", `Retry lossless upgrade for ${track.title}`);
             retry.disabled = track.upgrade_retry_queued;
-            const status = element("span", retry.disabled ? "Upgrade queued" : "", "muted");
+            const status = element("span", retry.disabled ? upgradeQueuedText() : "", "muted");
             status.setAttribute("role", "status");
             if (retry.disabled) refreshAfterRetry();
             retry.addEventListener("click", async () => {
@@ -4230,7 +4265,7 @@
                 if (signal.aborted) return;
                 if (response.status === 401) return signInAgain();
                 if (!response.ok) throw new Error((await response.json()).error);
-                status.textContent = "Upgrade queued";
+                status.textContent = upgradeQueuedText();
                 refreshAfterRetry();
               } catch (error) {
                 if (signal.aborted) return;
@@ -4995,6 +5030,7 @@
         showDefaultInterval(payload.spotify_default_interval_seconds);
         showSpotifyUsage(spotifyRequests, spotifyUsage);
         showSpotifyCooldown(spotifyBackoff);
+        showProviderPauses(payload.provider_cooldowns);
         bulkRefreshPlaylists = playlists.filter(playlist => playlist.enabled !== false);
         bulkRefreshButton.disabled = bulkRefreshPending || bulkRefreshPlaylists.length === 0;
         libraryQualityCount.hidden = !Number.isSafeInteger(lossyTracks) || lossyTracks < 0;

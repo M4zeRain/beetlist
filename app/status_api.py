@@ -30,6 +30,7 @@ from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
+from provider_cooldowns import public_pauses
 from state_store import (
     _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
@@ -463,6 +464,8 @@ def status_response(config_file: Path) -> tuple[int, dict]:
             payload["active_audio"] = {key: active.get(key) for key in ("kind", "title", "artists")}
         if backoff:
             payload["spotify_backoff"] = backoff
+        if pauses := public_pauses():
+            payload["provider_cooldowns"] = pauses
         usage = optional_spotify_request_usage()
         if usage is not None:
             started_at = epoch_timestamp(usage["started_at"])

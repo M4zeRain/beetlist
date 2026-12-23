@@ -765,6 +765,65 @@ class StatusApiTests(unittest.TestCase):
         self.assertIsNone(row["spotify_check"]["next_at"])
         self.assertFalse(row["spotify_check"]["queued"])
 
+    def test_provider_pauses_are_public_while_they_last(self):
+        queue = importlib.import_module("audio_queue")
+        file = self.state.STATE_DIR / ".provider-cooldowns.json"
+        now = datetime.now(timezone.utc)
+        first, later, past = (now + timedelta(minutes=20)).isoformat(), (now + timedelta(hours=1)).isoformat(), now.isoformat()
+        tidal, qobuz = {"ext:tidal-web": {"until": first}}, {"ext:qobuz-web": {"until": later}}
+        shown = {"ext:tidal-web": {"provider": "ext:tidal-web", "until": first},
+                 "ext:qobuz-web": {"provider": "ext:qobuz-web", "until": later}}
+        self.state.save_playlist_state(PLAYLIST_ID, {"missing": []})
+        for name, saved, expected in (
+            ("none", None, None),
+            ("ended", {"providers": {"ext:tidal-web": {"until": past}}, "all_paused_until": past}, None),
+            ("damaged", [], None),
+            ("private name", {"providers": {"https://private.example": {"until": first}}, "all_paused_until": None}, None),
+            ("one", {"providers": tidal, "all_paused_until": None},
+             {"providers": [shown["ext:tidal-web"]], "all_paused_until": None}),
+            ("all", {"providers": {**qobuz, **tidal}, "all_paused_until": first},
+             {"providers": [shown["ext:tidal-web"], shown["ext:qobuz-web"]], "all_paused_until": first}),
+        ):
+            with self.subTest(name):
+                if saved is not None:
+                    self.state._write_json(file, saved)
+                code, status = self.api.status_response(self.config)
+                self.assertEqual((code, status.get("provider_cooldowns")), (200, expected))
+                code, audio = queue.audio_queue_response(self.config)
+                self.assertEqual((code, audio.get("providers_paused_until")),
+                                 (200, expected and expected["all_paused_until"]))
+        file.write_text("{")
+        self.assertEqual(self.api.status_response(self.config)[0], 200)
+        self.assertEqual(queue.audio_queue_response(self.config)[0], 200)
+
+    def test_the_queue_shows_which_tracks_wait_for_providers(self):
+        queue = importlib.import_module("audio_queue")
+        copy_id = importlib.import_module("track_replacements").library_copy_id
+        until = (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat()
+        tracks = {name: {"spotify_track_id": name[0].upper() * 22, "title": name, "path": f"/private/{name}.opus"}
+                  for name in ("replacement", "linked", "upgrade", "manual", "staged")}
+        missing = {"spotify_track_id": "missing", "title": "missing"}
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "resolved": list(tracks.values()), "missing": [missing],
+            "failures": {"missing": {"next_retry_after": until, "waiting_for_provider": True}},
+        })
+        self.state._write_json(self.state.STATE_DIR / ".audio-upgrade-queue.json", {"tracks": [
+            {**queue.describe_work(tracks[name], "upgrade", {PLAYLIST_ID: "Fixture"}, status),
+             "copy_id": copy_id(Path(tracks[name]["path"]))}
+            for name, status in (("upgrade", "next_pass"), ("manual", "manual_only"), ("staged", "staged"))
+        ]})
+        requests = self.config.parent
+        for name, extra in (("replacement", {}), ("linked", {"source_url": "https://artist.bandcamp.com/track/x"})):
+            (requests / f"replacement-{copy_id(Path(tracks[name]['path']))}.json").write_text(json.dumps({
+                "track_id": tracks[name]["spotify_track_id"], "status": "queued", "provider_retry_at": until, **extra}))
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}):
+            for paused in (True, False):
+                self.state._write_json(self.state.STATE_DIR / ".provider-cooldowns.json", {
+                    "providers": {"ext:tidal-web": {"until": until}}, "all_paused_until": until if paused else None})
+                rows = queue.audio_queue_response(self.config)[1]["tracks"]
+                waiting = {row["title"]: row["retry_at"] for row in rows if row.get("waits_for_providers")}
+                self.assertEqual(waiting, {"missing": until, "replacement": until, **({"upgrade": until} if paused else {})})
+
     def test_a_shorter_retry_limit_moves_the_shown_times(self):
         audio_settings = importlib.import_module("audio_settings")
         database = self.config.with_suffix(".sqlite3")
