@@ -130,10 +130,10 @@ When a lossless provider asks BeetList to wait, BeetList leaves it out of later 
 While every lossless provider is paused:
 
 - A missing track goes straight to the YTPTube search if the search is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
-- A missing track without a match waits for the first provider to return. This does not count as a failed attempt.
-- Upgrades and replacements wait. A replacement with a link you added starts right away.
+- A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
+- Upgrades and replacements wait. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
 
-BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass, even when automatic upgrades are off, and still wait for your approval.
+BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass, even when automatic upgrades are off, and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
 
 When BeetList finds the same track resolved in another enabled playlist, it checks the local library and updates the missing entry and export if it finds a match. This also applies to playlists in **Library only** mode and tracks waiting out a download cooldown.
 

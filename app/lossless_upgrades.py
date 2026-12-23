@@ -218,16 +218,23 @@ def remove_candidate_download(audio: Path, directory_pattern: str) -> None:
 
 def stage_replacement_candidate(
     track: dict, folder: Path, provider_outcomes: list[dict], *, source_url: str | None = None,
-    search_replacement: bool = False, original: Path | None = None,
+    search_replacement: bool = False, search_while_paused: bool = True, original: Path | None = None,
 ) -> Path:
     try:
         return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes,
                                artwork_source=original)
     except (RuntimeError, subprocess.SubprocessError, MutagenError) as lossless_error:
+        waits_for_provider = isinstance(lossless_error, ProvidersPaused) and not source_url
+        if waits_for_provider and not search_while_paused:
+            raise
         try:
             audio = download_fallback(track, provider_outcomes, source_url=source_url,
                                       search_replacement=search_replacement, original=original)
         except Exception as fallback_error:
+            if waits_for_provider:
+                LOG.warning("YTPTube fallback for %s failed during a provider pause: %s",
+                            track["spotify_track_id"], fallback_error)
+                raise lossless_error
             message = f"{lossless_error}; YTPTube fallback failed: {fallback_error}"
             if isinstance(lossless_error, UpgradeCandidateError):
                 raise UpgradeCandidateError(lossless_error.reason, message) from fallback_error
@@ -414,6 +421,14 @@ def queue_upgrade(track_id: str) -> None:
         LOG.warning("Could not queue a lossless upgrade for %s", track_id, exc_info=True)
 
 
+def upgrade_record(folder: Path) -> dict:
+    record = _read_json(folder / "retry.json") or {}
+    if record.get("status") == "attempted" and record.get("queued_at"):
+        # The monitor stopped during a queued attempt, so the track is still waiting for its turn.
+        return {**record, "status": "queued", "next_attempt_at": record["queued_at"]}
+    return record
+
+
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     now = now_utc()
     limit = audio_settings_for_history(config).retry_limit
@@ -441,7 +456,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 folder = root / track_id
                 if folder.is_symlink() or not is_lossy_copy(Path(path), track_id, lossy_paths):
                     continue
-                retry = _read_json(folder / "retry.json") or {}
+                retry = upgrade_record(folder)
                 if retry.get("status") == "applied":
                     continue
                 candidate = folder / "candidate.flac"
@@ -452,8 +467,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
-                    else "next_pass" if retry.get("status") == "queued"
-                    else "manual_only" if not automatic_enabled
+                    else "manual_only" if not automatic_enabled and retry.get("status") != "queued"
                     else "retry_wait" if retry_at else "next_pass"
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
@@ -483,7 +497,7 @@ def upgrade_candidates(
         candidate = folder / "candidate.flac"
         if folder.is_symlink() or candidate.exists() or candidate.is_symlink():
             continue
-        retry = _read_json(folder / "retry.json") or {}
+        retry = upgrade_record(folder)
         if retry.get("status") == "applied":
             continue
         eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
@@ -515,7 +529,7 @@ def stage_due_upgrade(
         else:
             waiting = list(matches)
             matches = sorted((match for match in waiting if match[2].get("status") == "queued"),
-                             key=lambda match: match[2].get("queued_at") or "")
+                             key=lambda match: (match[2].get("attempted_at") or "", match[2].get("queued_at") or ""))
             if not matches and not queued_only:
                 matches = waiting
         for track, folder, previous in matches:
@@ -531,7 +545,8 @@ def stage_due_upgrade(
                 "next_attempt_at": (started + limit).isoformat(),
                 "status": "attempted",
             }
-            _write_json(retry_file, attempt)
+            queued = {"queued_at": previous["queued_at"]} if previous.get("status") == "queued" and previous.get("queued_at") else {}
+            _write_json(retry_file, {**attempt, **queued})
             outcomes = []
             duration_warning = {}
             try:
@@ -567,7 +582,9 @@ def stage_due_upgrade(
                 if provider_retry is not None:
                     attempt["provider_failures"], delay = provider_retry
                     attempt["next_attempt_at"] = (clock() + delay).isoformat()
-                _write_json(retry_file, {**attempt, "status": "failed", "error": str(error)[:350]})
+                # A queued track keeps its place until the providers answer.
+                kept = {"status": "queued", **queued} if queued and provider_retry is not None else {"status": "failed"}
+                _write_json(retry_file, {**attempt, **kept, "error": str(error)[:350]})
                 LOG.warning("Lossless upgrade attempt for %s failed: %s", track_id, error)
                 return None
 

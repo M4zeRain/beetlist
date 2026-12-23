@@ -563,6 +563,155 @@ class LosslessUpgradeTests(unittest.TestCase):
                         replacements.stage_queued_replacement(self.config)
                     self.assertEqual(download.call_count, 2)
 
+    def paused_replacement(self, *, until, search=True):
+        """Every provider stays paused. Returns the module, the request file and the fallback stand-in."""
+        cooldowns = importlib.import_module("provider_cooldowns")
+        replacements = importlib.import_module("track_replacements")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        self.config.write_text("playlists: [{name: Example, playlist_id: example, m3u_name: Example.m3u8}]")
+        folder = self.state_root / "requests"
+        folder.mkdir(parents=True)
+
+        def paused(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 600})
+            raise cooldowns.ProvidersPaused(until)
+
+        self.enterContext(patch.multiple(replacements, STATE_ROOT=self.state_root, MEDIA_DIR=self.original.parent))
+        self.enterContext(patch.object(replacements, "load_fallback_settings",
+                                       return_value=settings(replacement_search_enabled=search)))
+        self.enterContext(patch.object(self.upgrades, "download_track", side_effect=paused))
+        fallback = self.enterContext(patch.object(self.upgrades, "download_fallback", return_value=None))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(folder)}))
+        copy_id = replacements.library_copy_id(self.original)
+        return replacements, folder / f"replacement-{copy_id}.json", copy_id, fallback
+
+    def test_a_replacement_keeps_waiting_when_the_search_fails_during_a_pause(self):
+        until = datetime.now(timezone.utc) + timedelta(minutes=10)
+        replacements, request, copy_id, fallback = self.paused_replacement(until=until)
+        fallback.side_effect = RuntimeError("YTPTube is unreachable")
+        replacements.queue_replacement(self.config, TRACK_ID, copy_id, None)
+        with self.assertLogs(self.upgrades.LOG, "WARNING") as logged:
+            replacements.stage_queued_replacement(self.config)
+        self.assertIn("YTPTube is unreachable", logged.output[0])
+        job = json.loads(request.read_text())
+        self.assertEqual((job["status"], job["provider_retry_at"]), ("queued", until.isoformat()))
+
+    def test_replacement_searches_back_off_while_providers_stay_paused(self):
+        start = datetime.now(timezone.utc)
+        backoff = importlib.import_module("failure_backoff")
+        replacements, request, copy_id, fallback = self.paused_replacement(until=start)
+        replacements.queue_replacement(self.config, TRACK_ID, copy_id, None)
+        for minutes, searches in ((0, 1), (20, 1), (31, 2), (80, 2), (92, 3)):
+            now = start + timedelta(minutes=minutes)
+            with patch.object(backoff, "now_utc", return_value=now), patch.object(replacements, "now_utc", return_value=now):
+                replacements.stage_queued_replacement(self.config)
+            self.assertEqual(fallback.call_count, searches, minutes)
+            self.assertEqual(json.loads(request.read_text())["status"], "queued")
+
+    def test_a_waiting_replacement_accepts_a_link(self):
+        until = datetime.now(timezone.utc) + timedelta(minutes=10)
+        link = "https://artist.bandcamp.com/track/title"
+        replacements, request, copy_id, _ = self.paused_replacement(until=until)
+        save = replacements.save_replacement_source
+        replacements.queue_replacement(self.config, TRACK_ID, copy_id, None)
+        self.assertEqual(save(self.config, TRACK_ID, copy_id, None, link), "occupied")
+        [copy] = replacements.replacement_status(self.config, TRACK_ID, None)
+        self.assertEqual((copy["source_editable"], copy["provider_retry_at"]), (False, None))
+
+        replacements.stage_queued_replacement(self.config)
+        [copy] = replacements.replacement_status(self.config, TRACK_ID, None)
+        self.assertEqual((copy["source_editable"], copy["provider_retry_at"]), (True, until.isoformat()))
+        self.assertEqual(save(self.config, TRACK_ID, copy_id, None, link), "saved")
+        [copy] = replacements.replacement_status(self.config, TRACK_ID, None)
+        self.assertEqual((copy["source_url"], copy["provider_retry_at"]), (link, None))
+        self.assertEqual(save(self.config, TRACK_ID, copy_id, None, ""), "saved")
+        self.assertEqual(replacements.queue_replacement(self.config, TRACK_ID, copy_id, None, source_url=link), "queued")
+        self.assertEqual(json.loads(request.read_text())["source_url"], link)
+
+    def test_a_link_saved_during_a_replacement_attempt_is_kept(self):
+        until = datetime.now(timezone.utc)
+        first, second = ("https://artist.bandcamp.com/track/" + name for name in ("first", "second"))
+        replacements, request, copy_id, fallback = self.paused_replacement(until=until)
+        staged = self.downloads / "ytptube-fixture" / "track.opus"
+
+        def save_during(result):
+            def attempt(*_args, **_kwargs):
+                self.assertEqual(
+                    replacements.save_replacement_source(self.config, TRACK_ID, copy_id, None, second), "saved")
+                if isinstance(result, Exception):
+                    raise result
+                return result
+            return attempt
+
+        for name, source, result, status in (("paused", None, None, "queued"),
+                                             ("failed", first, RuntimeError("Unavailable"), "queued"),
+                                             ("staged", first, staged, "staged")):
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_bytes(self.original_bytes)
+            request.unlink(missing_ok=True)
+            with self.subTest(name):
+                replacements.queue_replacement(self.config, TRACK_ID, copy_id, None, source_url=source)
+                request.write_text(json.dumps({**json.loads(request.read_text()), "provider_retry_at": until.isoformat()}))
+                fallback.side_effect = save_during(result)
+                if status == "queued" and source:
+                    with self.assertLogs(replacements.LOG, "ERROR"):
+                        replacements.stage_queued_replacement(self.config)
+                else:
+                    replacements.stage_queued_replacement(self.config)
+                job = json.loads(request.read_text())
+                self.assertEqual((job["status"], job["source_url"]), (status, second))
+
+    def test_a_queued_upgrade_keeps_its_place_without_an_answer(self):
+        jobs = importlib.import_module("audio_jobs")
+        queue = importlib.import_module("audio_queue")
+        self.add_lossy_tracks("2")
+        receipt = self.review.with_name("2" * 22) / "retry.json"
+
+        def no_answer(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "timed_out"})
+            raise RuntimeError("Timed out")
+
+        self.upgrades.queue_upgrade("2" * 22)
+        queued_at = json.loads(receipt.read_text())["queued_at"]
+        with (
+            patch.object(self.upgrades, "download_track", side_effect=no_answer) as download,
+            self.assertLogs(self.upgrades.LOG, "WARNING"),
+        ):
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+            saved = json.loads(receipt.read_text())
+            self.assertEqual((saved["status"], saved["queued_at"], saved["provider_failures"]), ("queued", queued_at, 1))
+            self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
+            rows = {row["track_id"][0]: row for row in queue.audio_queue_response(self.config)[1]["tracks"]}
+            self.assertEqual((rows["2"]["status"], rows["2"]["retry_at"]), ("retry_wait", saved["next_attempt_at"]))
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+            self.assertEqual(download.call_count, 1)
+
+            later = datetime.now(timezone.utc) + timedelta(minutes=31)
+            with patch.object(self.upgrades, "now_utc", return_value=later):
+                jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+                self.assertEqual(json.loads(receipt.read_text())["provider_failures"], 2)
+            download.side_effect = RuntimeError("Not found")
+            with patch.object(self.upgrades, "now_utc", return_value=later + timedelta(hours=2)):
+                jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+        saved = json.loads(receipt.read_text())
+        self.assertEqual(saved["status"], "failed")
+        self.assertNotIn("queued_at", saved)
+
+    def test_a_queued_upgrade_survives_a_stopped_monitor(self):
+        jobs = importlib.import_module("audio_jobs")
+        queue = importlib.import_module("audio_queue")
+        self.upgrades.queue_upgrade(TRACK_ID)
+        with patch.object(self.upgrades, "download_track", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.upgrades.stage_due_upgrade(self.config, queued_only=True)
+        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
+        [row] = queue.audio_queue_response(self.config)[1]["tracks"]
+        self.assertEqual(row["status"], "next_pass")
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+        saved = json.loads((self.review / "retry.json").read_text())
+        self.assertEqual(saved["status"], "staged")
+        self.assertNotIn("queued_at", saved)
+
     def test_targeted_retry_resumes_and_stages_only_the_requested_copy(self):
         jobs = importlib.import_module("audio_jobs")
         state = importlib.import_module("state_store")

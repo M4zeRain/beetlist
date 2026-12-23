@@ -742,6 +742,29 @@ class PlaylistReconciliationTests(unittest.TestCase):
                 self.assertEqual(failed["next_retry_after"], until.isoformat())
                 self.assertEqual(history.download_history_response()[1]["attempts"], [])
 
+    def test_missing_track_searches_back_off_while_providers_stay_paused(self):
+        backoff = importlib.import_module("failure_backoff")
+        start = datetime.now(timezone.utc)
+        self.run_sync("--library-only")
+        self.download.side_effect = self.all_paused(start)
+        for name, result in (("no match", {"return_value": None}), ("error", {"side_effect": RuntimeError("Unreachable")})):
+            with (
+                self.subTest(name),
+                patch.object(self.sync, "download_discovered_fallback", **result) as search,
+            ):
+                state = self.state.load_playlist_state("playlist-id")
+                self.state.save_playlist_state("playlist-id", {**state, "failures": {}})
+                for minutes, manual, searches in ((0, False, 1), (20, False, 1), (31, False, 2), (80, False, 2),
+                                                  (92, False, 3), (93, True, 4)):
+                    with (
+                        patch.object(backoff, "now_utc", return_value=start + timedelta(minutes=minutes)),
+                        redirect_stdout(StringIO()),
+                    ):
+                        self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, bypass_retry=manual)
+                    failed = self.state.load_playlist_state("playlist-id")["failures"]["track-id"]
+                    self.assertEqual(search.call_count, searches, minutes)
+                    self.assertEqual(failed["next_retry_after"], start.isoformat())
+
     def test_missing_tracks_use_ytptube_while_every_provider_is_paused(self):
         reviews = importlib.import_module("fallback_reviews")
         upgrades = importlib.import_module("lossless_upgrades")

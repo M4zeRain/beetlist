@@ -101,6 +101,20 @@ def wait_for_provider(track: dict, failures: dict, until: datetime) -> None:
     }
 
 
+def search_due(record: dict, limit: timedelta) -> bool:
+    eligible = retry_time(record.get("last_search_at"), record.get("next_search_after"), limit)
+    return eligible is None or now_utc() >= eligible
+
+
+def record_search(record: dict, limit: timedelta) -> None:
+    """Wait longer after each lossy search that found nothing, so short provider pauses don't repeat it."""
+    saved_count = record.get("search_count", 0)
+    count = min(max(saved_count, 0) + 1, MAX_PROVIDER_FAILURES) if type(saved_count) is int else 1
+    now = now_utc()
+    record.update(search_count=count, last_search_at=iso(now),
+                  next_search_after=iso(now + min(PROVIDER_RETRY_START * 2 ** (count - 1), limit)))
+
+
 def clear_failure(track: dict, failures: dict) -> None:
     key = track_key(track)
     failures.pop(key, None)

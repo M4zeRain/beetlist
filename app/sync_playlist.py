@@ -10,7 +10,7 @@ from requests import HTTPError
 from beets_import import import_downloads
 from beets_query import build_library_index
 from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
-from failure_backoff import should_retry, register_failure, now_utc, wait_for_provider
+from failure_backoff import should_retry, record_search, register_failure, now_utc, search_due, wait_for_provider
 from fallback_settings import load_fallback_settings
 from fallback_reviews import (
     TRACK_ID, approved_for_import, approved_import, decision_for, defer_approval, rejected_sources, remove_review,
@@ -478,6 +478,7 @@ def _reconcile_playlist(
 
     for index, track in enumerate(download_candidates, 1):
         track_id = track["spotify_track_id"]
+        requested = bypass_retry or track_id in queued_ids
         queued_ids.discard(track_id)
         if track_id in approved_reviews:
             try:
@@ -519,6 +520,8 @@ def _reconcile_playlist(
                         paused_until = lossless_error.until
                     if track_id in awaiting_review or not fallback_settings.search_enabled:
                         raise
+                    if paused_until is not None and not requested and not search_due(failures.get(track_id) or {}, retry_limit):
+                        raise
                     try:
                         fallback = download_discovered_fallback(
                             track, attempt["providers"], excluded=rejected_sources(track_id),
@@ -527,8 +530,10 @@ def _reconcile_playlist(
                             ),
                         )
                     except Exception as fallback_error:
+                        record_search(failures.setdefault(track_id, {}), retry_limit)
                         raise RuntimeError(f"{lossless_error}; YTPTube fallback failed: {fallback_error}") from fallback_error
                     if fallback is None:
+                        record_search(failures.setdefault(track_id, {}), retry_limit)
                         raise
                     audio, source = fallback
                     if not fallback_settings.auto_import:

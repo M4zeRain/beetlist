@@ -15,7 +15,7 @@ from mutagen import MutagenError
 from download_history import (
     audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
-from failure_backoff import now_utc
+from failure_backoff import now_utc, record_search, saved_time, search_due
 from fallback_settings import load_fallback_settings
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import ProvidersPaused, every_provider_paused
@@ -121,6 +121,21 @@ def replacement_attempts(job: dict) -> list[dict]:
     return []
 
 
+def waits_for_provider(job: dict) -> bool:
+    return job.get("status") == "queued" and bool(job.get("provider_retry_at"))
+
+
+def source_editable(job: dict) -> bool:
+    return job.get("status") in ("failed", "stale", "staged") or waits_for_provider(job)
+
+
+def provider_wait(job: dict) -> str | None:
+    """When a waiting replacement tries again. A saved link is used without waiting."""
+    until = saved_time(job.get("provider_retry_at"))
+    waiting = waits_for_provider(job) and not job.get("source_url") and until is not None and now_utc() < until
+    return job["provider_retry_at"] if waiting else None
+
+
 def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> list[dict] | None:
     from replacement_apply import other_tracks
 
@@ -149,6 +164,8 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
             "review_file": job.get("review_file") if status == "staged" else None,
             "review_available": status == "staged" and review_candidate_path(job, track_id, copy_id) is not None,
             "source_url": job.get("source_url"),
+            "source_editable": source_editable(job),
+            "provider_retry_at": provider_wait(job),
             "duration_warning": job.get("duration_warning") if status in ("staged", "approved") else None,
             "apply_retry_at": job.get("apply_retry_at") if status == "approved" else None,
             "apply_failed": bool(job.get("apply_retry_at")) if status == "approved" else False,
@@ -219,6 +236,8 @@ def queue_replacement(
             return "stale"
         existing = _read_json(request) or {}
         if existing.get("status") in ("queued", "staged", "approved", "rejected"):
+            if source_url and existing.get("track_id") == track_id and waits_for_provider(existing):
+                _write_json(request, {**existing, "source_url": source_url})
             return existing["status"] if existing.get("track_id") == track_id else "occupied"
 
         # The file stays a known wrong copy, even when it's reported through another track that uses it.
@@ -256,7 +275,7 @@ def save_replacement_source(
         job = _read_json(request) or {}
         if job.get("track_id") != track_id or copy_id not in replacement_copies(config, track_id, playlist_id):
             return "stale"
-        if job.get("status") not in ("failed", "stale", "staged"):
+        if not source_editable(job):
             return "occupied"
         if source_url:
             job["source_url"] = source_url
@@ -529,11 +548,23 @@ def stage_queued_replacement(config: Path) -> None:
             if job.get("status") != "queued":
                 continue
             # A link is used right away, even while every lossless provider is paused.
-            if job.get("provider_retry_at") and not job.get("source_url"):
-                if now_utc() < datetime.fromisoformat(job["provider_retry_at"]):
-                    continue
+            if provider_wait(job):
+                continue
             if finish_replacement(config, request, job):
                 return
+
+
+def save_attempt(request: Path, started: dict, job: dict) -> None:
+    """Save the result and keep a link that someone changed during the attempt."""
+    with (request.parent / ".replacement-queue.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        latest = _read_json(request) or {}
+        if (waits_for_provider(latest) and latest.get("track_id") == started["track_id"]
+                and latest.get("source_url") != started.get("source_url")):
+            job = {**job, "source_url": latest.get("source_url")}
+            if job["status"] == "failed":
+                job["status"] = "queued"
+        _write_json(request, job)
 
 
 def finish_replacement(config: Path, request: Path, job: dict) -> bool:
@@ -559,6 +590,9 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     candidates = [folder / "candidate.flac", folder / "candidate.opus"]
     attempt = None
     status = "failed"
+    started = dict(job)
+    settings = audio_settings_for_history(config)
+    search_now = search_due(job, settings.retry_limit)
     try:
         if folder.resolve() != folder or any(path.is_symlink() for path in candidates):
             raise ValueError("Replacement staging path is a symbolic link.")
@@ -570,6 +604,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     candidate = stage_replacement_candidate(
                         track, folder, attempt["providers"], source_url=job.get("source_url"), original=original,
                         search_replacement=load_fallback_settings(config).replacement_search_enabled,
+                        search_while_paused=search_now,
                     )
                 except UpgradeCandidateError as error:
                     attempt["failure_reason"] = error.reason
@@ -591,13 +626,15 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
         job["original_signature"] = [fingerprint.st_ino, fingerprint.st_size, fingerprint.st_mtime_ns]
         LOG.info("Staged replacement for track %s at %s", track_id, candidate)
     except ProvidersPaused as paused:
-        _write_json(request, {**job, "provider_retry_at": paused.until.isoformat()})
+        if search_now:
+            record_search(job, settings.retry_limit)
+        save_attempt(request, started, {**job, "provider_retry_at": paused.until.isoformat()})
         return True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError):
         LOG.exception("Could not stage replacement for track %s", track_id)
     finished_at = now_utc().isoformat()
     attempts = replacement_attempts(job)
     if attempt is not None:
-        attempts = [attempt, *attempts][:audio_settings_for_history(config).replacement_history_limit]
-    _write_json(request, {**job, "status": status, "finished_at": finished_at, "attempts": attempts})
+        attempts = [attempt, *attempts][:settings.replacement_history_limit]
+    save_attempt(request, started, {**job, "status": status, "finished_at": finished_at, "attempts": attempts})
     return True

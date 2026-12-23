@@ -887,7 +887,7 @@
             <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures wait for the <strong>Longest wait between retries</strong>. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Retry lossless upgrade</strong> in <strong>Lossy tracks</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt.</li>
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
-          <p>When a lossless provider asks BeetList to wait, BeetList skips it until the pause ends. The header shows when it returns. While every lossless provider is paused, missing tracks go straight to the YTPTube search if it is on, and BeetList queues a lossless upgrade for each lossy copy it imports. Upgrades and replacements without a source URL wait for the first provider to return. These waits do not count as failures.</p>
+          <p>When a lossless provider asks BeetList to wait, BeetList skips it until the pause ends. The header shows when it returns. While every lossless provider is paused, missing tracks go straight to the YTPTube search if it is on, and BeetList queues a lossless upgrade for each lossy copy it imports. A search that finds nothing is repeated after 30 minutes at first, and less often each time after that. Upgrades and replacements without a source URL wait for the first provider to return. To skip the wait for a replacement, open its report and select <strong>Add source URL</strong>. These waits do not count as failures.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
           <p>The <strong>Track work</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
@@ -2776,7 +2776,11 @@
             actions.append(element("span", "Review download is unavailable.", "muted"));
           }
           if (actions.childElementCount) details.append(actions);
-          if (copy.source_url) {
+          if (copy.provider_retry_at) {
+            details.append(element("p", "Waiting for providers until " + returnTime(copy.provider_retry_at) +
+              ". Add a source URL to try it without waiting.", "muted"));
+          }
+          if (copy.source_url || copy.provider_retry_at) {
             details.append(savedReplacementSource(copy));
             const fallbackFailed = copy.status === "failed" && copy.attempts?.[0]?.providers?.some(
               provider => provider.provider.startsWith("ytptube") && provider.outcome !== "downloaded");
@@ -2800,10 +2804,10 @@
     function savedReplacementSource(copy) {
       const row = element("div");
       const summary = element("div", undefined, "replacement-row-actions");
-      summary.append(element("span", "Fallback source · " + copy.source_url, "muted"));
+      if (copy.source_url) summary.append(element("span", "Fallback source · " + copy.source_url, "muted"));
       row.append(summary);
-      if (!["failed", "stale", "staged"].includes(copy.status)) return row;
-      const edit = element("button", "Edit");
+      if (!copy.source_editable) return row;
+      const edit = element("button", copy.source_url ? "Edit" : "Add source URL");
       edit.type = "button";
       summary.append(edit);
       edit.addEventListener("click", () => {
@@ -2813,7 +2817,7 @@
         input.type = "text";
         input.inputMode = "url";
         input.maxLength = 2048;
-        input.value = copy.source_url;
+        input.value = copy.source_url ?? "";
         label.append(input);
         const actions = element("div", undefined, "playlist-actions");
         const save = element("button", "Save URL");
