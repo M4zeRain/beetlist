@@ -22,8 +22,8 @@ Keep published version tags fixed and issue a new version for updated content. `
 
 | Image target | Dependencies and packaging |
 | --- | --- |
-| `runtime` | Python and beets 2.14.1, installed with pip. Retain the beets copyright and MIT license text. Inventory and check the bundled extras, dependencies, and base image separately. [beets 2.14.1 license](https://github.com/beetbox/beets/blob/v2.14.1/LICENSE) |
-| `dashboard` | The runtime base plus Django, Django Axes, and Gunicorn. Include these packages in its dependency inventory and verify the favicon, status page, and templates on a clean build. |
+| `runtime` | Python and beets 2.14.1, installed with pip. Retain the beets copyright and MIT license text. Inventory and check the bundled extras, dependencies, and base image separately. This image also installs Debian's FFmpeg and its libraries for audio checks. Retain their copyright files and include their exact source packages. [beets 2.14.1 license](https://github.com/beetbox/beets/blob/v2.14.1/LICENSE) |
+| `dashboard` | The same Python base without FFmpeg, plus Django, Django Axes, and Gunicorn. Include these packages in its dependency inventory and verify the favicon, status page, and templates on a clean build. |
 | `downloader` | A small BeetList worker on top of the pinned Mornye-Python image. The source license at the pinned revision is MIT. Check the notices and redistribution terms for components in the inherited image as well. [Mornye-Python source license](https://raw.githubusercontent.com/mornyeapp/Mornye-Python/ed1c858/LICENSE) |
 
 Keep the provider bundles as operator-supplied mounts for the initial release. The upstream registry declares LGPL-3.0-only terms and says third-party components keep their own notices. At the pinned hashes, the TIDAL, Qobuz, Deezer, and Amazon archives contain `LICENSE`, `COPYING`, and `NOTICE`. The pinned `utilities.sflx` contains none of those files and its manifest has no license field. Clarify the terms for that specific artifact before bundling or mirroring it. [Mornye extension registry and licensing](https://github.com/mornyeapp/Mornye-Extension#license)

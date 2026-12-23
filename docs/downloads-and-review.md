@@ -130,7 +130,30 @@ BeetList can reuse an unambiguous embedded FLAC cover from the same album when d
 
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
 
-The bell beside **Help** opens the list of tracks waiting for review. Archive retention is independent of request and attempt history.
+The bell beside **Help** opens the list of tracks waiting for review. Each review compares the new file with the current library copy.
+
+### Audio checks
+
+The monitor checks staged files in the background with FFmpeg and saves the results in `audio-checks` in its state directory. The checks don't change library files or delay playlist syncs. Until they finish, the review shows **Checking audio…**. You can approve a file without waiting.
+
+| Warning | Meaning | Limits |
+| --- | --- | --- |
+| **Possible transcode** | The level falls sharply at or below 20 kHz, as it does after lossy encoding. | Some genuine masters stop at 20 kHz. A high-bitrate source may leave no clear cutoff. |
+| **Possible vinyl** | The file's tags mention vinyl. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
+| **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
+
+A warning is a reason to listen closely. It doesn't prove where a file came from. BeetList skips the frequency and rumble measurements for tracks under 10 seconds.
+
+### Reject a file
+
+**Reject** discards the new file and keeps the current copy.
+
+- **Upgrades and replacements:** BeetList remembers the audio itself, so it recognizes the same file with new tags or artwork. If a provider returns it again, the attempt fails.
+- **Rejected upgrades** follow the normal retry schedule.
+- **Rejected replacements** leave the report open until you retry it or add another link. The reported copy isn't eligible for lossless upgrades in the meantime.
+- **Fallback downloads:** BeetList skips the rejected source in future searches.
+
+Archive retention is independent of request and attempt history.
 
 ## Service logs
 
