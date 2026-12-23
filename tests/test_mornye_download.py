@@ -2,6 +2,7 @@ from base64 import b64decode
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -280,6 +281,74 @@ class MornyeDownloadTests(unittest.TestCase):
                 mornye_download.download(f"https://open.spotify.com/track/{TRACK_ID}", self.staging)
         self.assertEqual(json.loads((self.staging / mornye_download.OUTCOMES_FILENAME).read_text()),
                          [{"provider": "ext:deezer", "outcome": "timed_out"}])
+
+    def stage_report(self, providers, **options):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_download
+
+        path = self.staging / mornye_download.PROGRESS_FILENAME
+        report = mornye_download.StageReport(path, providers, **options)
+        return report, lambda: json.loads(path.read_text())
+
+    def test_stage_follows_mornye_output(self):
+        started = time.time()
+        report, saved = self.stage_report(
+            ["ext:qobuz-web", "ext:deezer", "ext:amazon"], paused={"ext:tidal-web": 600},
+        )
+        skipped = {"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 600}
+        first = saved()
+        self.assertEqual((first["stage"], first["count"], first["results"]), ("starting", 3, [skipped]))
+        self.assertNotIn("provider", first)
+        self.assertAlmostEqual(first["limit_ends_at"], started + 480, delta=5)
+
+        report.read("INFO: [ext:qobuz-web] Trying: Artist \u2014 Track\n")
+        checking = saved()
+        self.assertEqual((checking["stage"], checking["provider"], checking["position"], checking["count"]),
+                         ("checking", "ext:qobuz-web", 1, 3))
+        report.read("INFO: [ext:qobuz-web] Download starting: 'Track' \u2014 Artist \u00b7 quality=LOSSLESS\n")
+        self.assertEqual(saved()["stage"], "downloading")
+        self.assertNotIn("bytes_downloaded", saved())
+        report.read("\u2b07  Track  \u00b7  25%  \u00b7  1.0 MB / 4.0 MB\r")
+        self.assertEqual((saved()["bytes_downloaded"], saved()["total_bytes"]), (1_000_000, 4_000_000))
+        report.read("  \u2717  [#1] ext:qobuz-web  \u00b7  HTTP 403 Forbidden\n")
+        refused = {"provider": "ext:qobuz-web", "outcome": "http_error", "http_status": 403}
+        self.assertEqual(saved()["results"], [skipped, refused])
+
+        # Mornye prints no result for a provider that it stopped for taking too long.
+        report.read("INFO: [ext:deezer] Trying: Artist \u2014 Track\n")
+        self.assertEqual((saved()["stage"], saved()["position"]), ("checking", 2))
+        self.assertNotIn("bytes_downloaded", saved())
+        report.read("INFO: [ext:amazon] Trying: Artist \u2014 Track\n")
+        self.assertEqual(saved()["results"], [skipped, refused, {"provider": "ext:deezer", "outcome": "timed_out"}])
+
+        before = saved()
+        report.read("INFO: [ext:other] Trying: Artist \u2014 Track\n")
+        report.read("  \u2717  [#1] ext:other  \u00b7  Not found\n")
+        self.assertEqual(saved(), before)
+
+    def test_a_provider_that_mornye_skips_is_listed_as_paused(self):
+        report, saved = self.stage_report(["ext:tidal-web", "ext:deezer"])
+        report.read("INFO [circuit] Skipping ext:tidal-web: failing, retried in 240 s\n")
+        report.read("INFO [circuit] Skipping ext:other: failing, retried in 240 s\n")
+        self.assertEqual(saved()["results"], [
+            {"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 240}])
+
+    def test_error_text_stays_out_of_progress(self):
+        report, saved = self.stage_report(["ext:deezer"])
+        report.read("INFO: [ext:deezer] Trying: Artist \u2014 Track\n")
+        report.read("  \u2717  [#1] ext:deezer  \u00b7  HTTP 503 for https://provider.example/download?secret=private\n")
+        self.assertEqual(saved()["results"], [{"provider": "ext:deezer", "outcome": "http_error", "http_status": 503}])
+        for text in ("provider.example", "private", "Artist"):
+            self.assertNotIn(text, json.dumps(saved()))
+
+    def test_download_continues_when_progress_cannot_be_written(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_download
+
+        (self.staging / mornye_download.PROGRESS_FILENAME).mkdir()
+        with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": "success"}):
+            mornye_download.download(f"https://open.spotify.com/track/{TRACK_ID}", self.staging, progress=True)
+        self.assertEqual((self.staging / "track.flac").read_bytes(), SILENCE_FLAC)
 
     def test_rejects_mixed_track_ids_and_multiple_successes(self):
         for scenario, diagnostic in (

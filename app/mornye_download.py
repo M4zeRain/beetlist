@@ -49,6 +49,33 @@ def reported_tracks(stdout: str, track_id: str) -> list[dict]:
     return tracks
 
 
+def failure_row(provider: str, error: str) -> dict:
+    """Name a provider's failure without keeping its text, which can hold private addresses."""
+    row = {"provider": provider, "outcome": "failed"}
+    detail = error.casefold()
+    http = re.search(r"\bhttp(?:\s+status)?\s+([45]\d{2})\b", detail)
+    if http:
+        row.update(outcome="http_error", http_status=int(http[1]))
+    elif "verification paused" in detail:
+        row["outcome"] = "verification_paused"
+        wait = re.search(r"\bnext try in ([0-9]{1,3}) h(?: ([0-9]{1,2}) min)?\b", detail)
+        if wait:
+            row["cooldown_seconds"] = int(wait[1]) * 3600 + int(wait[2] or 0) * 60
+        else:
+            wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
+            if wait:
+                row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
+    elif "verification" in detail or "turnstile" in detail:
+        row["outcome"] = "verification_failed"
+    elif "timed out" in detail:
+        row["outcome"] = "timed_out"
+    elif "not found" in detail or "not_found" in detail:
+        row["outcome"] = "not_found"
+    elif "not available" in detail or "unavailable" in detail:
+        row["outcome"] = "unavailable"
+    return row
+
+
 def save_provider_outcomes(
     tracks: list[dict], providers: list[str], output_dir: Path, *, cooldowns: dict[str, int] | None = None,
     timed_out: Collection[str] = (),
@@ -58,30 +85,10 @@ def save_provider_outcomes(
         provider, status = track.get("provider"), track.get("status")
         if provider not in providers or status not in ("failed", "downloaded", "skipped"):
             continue
-        row = {"provider": provider, "outcome": status}
         error = track.get("error")
+        row = {"provider": provider, "outcome": status}
         if status == "failed" and isinstance(error, str):
-            detail = error.casefold()
-            http = re.search(r"\bhttp(?:\s+status)?\s+([45]\d{2})\b", detail)
-            if http:
-                row.update(outcome="http_error", http_status=int(http[1]))
-            elif "verification paused" in detail:
-                row["outcome"] = "verification_paused"
-                wait = re.search(r"\bnext try in ([0-9]{1,3}) h(?: ([0-9]{1,2}) min)?\b", detail)
-                if wait:
-                    row["cooldown_seconds"] = int(wait[1]) * 3600 + int(wait[2] or 0) * 60
-                else:
-                    wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
-                    if wait:
-                        row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
-            elif "verification" in detail or "turnstile" in detail:
-                row["outcome"] = "verification_failed"
-            elif "timed out" in detail:
-                row["outcome"] = "timed_out"
-            elif "not found" in detail or "not_found" in detail:
-                row["outcome"] = "not_found"
-            elif "not available" in detail or "unavailable" in detail:
-                row["outcome"] = "unavailable"
+            row = failure_row(provider, error)
         rows.append(row)
     if cooldowns:
         reported = {row["provider"] for row in rows if row["outcome"] != "skipped"}
@@ -144,21 +151,93 @@ SIZE = r"(\d{1,9}(?:\.\d{1,4})?)\s*(B|KB|MB|GB|KiB|MiB|GiB)"
 TRANSFER = re.compile(r"⬇.*?·\s*\d+%\s*·\s*" + SIZE + r"\s*/\s*" + SIZE)
 COOLDOWN_SKIP = re.compile(r"\[circuit\] Skipping ([A-Za-z0-9:_-]{1,64}): failing, retried in ([0-9]{1,6}) s\s*$")
 TRYING = re.compile(r"\[([A-Za-z0-9:_-]{1,64})\] Trying: ")
+FAILED = re.compile(r"✗\s+\[#\d+\]\s+([A-Za-z0-9:_-]{1,64})\s+·\s+(.*)")
 DOWNLOAD_LIMIT = 480
 UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3,
          "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
 
 
+class StageReport:
+    """Keep a small file that says which provider is being tried and how far its transfer is."""
+
+    def __init__(self, path: Path, providers: list[str], *, paused: dict[str, int] | None = None):
+        self.path = path
+        self.providers = providers
+        self.results = {provider: {"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": seconds}
+                        for provider, seconds in (paused or {}).items()}
+        self.provider = None
+        self.transfer = {}
+        self.last_sample = (time.monotonic(), 0)
+        self.limit_ends_at = time.time() + DOWNLOAD_LIMIT
+        self.enter("starting")
+
+    def enter(self, stage: str) -> None:
+        self.stage = stage
+        self.stage_started_at = time.time()
+        self.transfer = {}
+        self.save()
+
+    def read(self, message: str) -> None:
+        if skipped := COOLDOWN_SKIP.search(message):
+            if skipped[1] in self.providers:
+                self.results[skipped[1]] = {"provider": skipped[1], "outcome": "provider_cooldown",
+                                            "cooldown_seconds": int(skipped[2])}
+                self.save()
+        elif attempt := TRYING.search(message):
+            if attempt[1] in self.providers:
+                if self.provider not in (None, attempt[1]):
+                    # Mornye moves on without a result when it stops a slow provider.
+                    self.results.setdefault(self.provider, {"provider": self.provider, "outcome": "timed_out"})
+                self.provider = attempt[1]
+                self.results.pop(attempt[1], None)
+                self.enter("checking")
+        elif failure := FAILED.search(message):
+            if failure[1] in self.providers:
+                self.results[failure[1]] = failure_row(failure[1], failure[2])
+                self.save()
+        elif "Download starting:" in message:
+            self.last_sample = (time.monotonic(), 0)
+            self.enter("downloading")
+        elif sample := TRANSFER.search(message):
+            self.measure(*sample.groups())
+
+    def measure(self, amount: str, unit: str, total: str, total_unit: str) -> None:
+        downloaded = int(float(amount) * UNITS[unit])
+        total_bytes = int(float(total) * UNITS[total_unit])
+        if not 0 <= downloaded <= total_bytes or total_bytes == 0:
+            return
+        now = time.monotonic()
+        previous_time, previous_bytes = self.last_sample
+        elapsed = now - previous_time
+        speed = None
+        if elapsed >= 0.1 and downloaded >= previous_bytes:
+            speed = int((downloaded - previous_bytes) / elapsed)
+        self.last_sample = (now, downloaded)
+        self.transfer = {"bytes_downloaded": downloaded, "total_bytes": total_bytes,
+                         "bytes_per_second": speed, "sampled_at": time.time()}
+        self.save()
+
+    def save(self) -> None:
+        progress = {"stage": self.stage, "count": len(self.providers), "stage_started_at": self.stage_started_at,
+                    "limit_ends_at": self.limit_ends_at, "results": list(self.results.values()), **self.transfer}
+        if self.provider:
+            progress.update(provider=self.provider, position=self.providers.index(self.provider) + 1)
+        try:
+            pending_file = self.path.with_suffix(".tmp")
+            pending_file.write_text(json.dumps(progress), encoding="utf-8")
+            pending_file.replace(self.path)
+        except OSError:
+            # Progress is optional. The download result is still validated.
+            pass
+
+
 def run_mornye(
-    command: list[str], progress_file: Path | None, cooldowns: dict[str, int], tried: list[str],
+    command: list[str], stages: StageReport | None, cooldowns: dict[str, int], tried: list[str],
 ) -> subprocess.CompletedProcess:
-    started = time.monotonic()
-    deadline = started + DOWNLOAD_LIMIT
-    last_sample = (started, 0)
+    deadline = time.monotonic() + DOWNLOAD_LIMIT
     pending = b""
 
     def report(line: bytes) -> None:
-        nonlocal last_sample
         message = line.decode("utf-8", errors="replace")
         sys.stderr.write(message)
         sys.stderr.flush()
@@ -166,38 +245,8 @@ def run_mornye(
             cooldowns[cooldown[1]] = int(cooldown[2])
         if attempt := TRYING.search(message):
             tried.append(attempt[1])
-        if progress_file is None:
-            return
-        sample = TRANSFER.search(message)
-        if "Download starting:" in message:
-            last_sample = (time.monotonic(), 0)
-        if not sample:
-            return
-
-        amount, unit, total, total_unit = sample.groups()
-        downloaded = int(float(amount) * UNITS[unit])
-        total_bytes = int(float(total) * UNITS[total_unit])
-        if not 0 <= downloaded <= total_bytes or total_bytes == 0:
-            return
-
-        now = time.monotonic()
-        previous_time, previous_bytes = last_sample
-        elapsed = now - previous_time
-        speed = None
-        if elapsed >= 0.1 and downloaded >= previous_bytes:
-            speed = int((downloaded - previous_bytes) / elapsed)
-        last_sample = (now, downloaded)
-        progress = {
-            "bytes_downloaded": downloaded, "total_bytes": total_bytes,
-            "bytes_per_second": speed, "sampled_at": time.time(),
-        }
-        try:
-            pending_file = progress_file.with_suffix(".tmp")
-            pending_file.write_text(json.dumps(progress), encoding="utf-8")
-            pending_file.replace(progress_file)
-        except OSError:
-            # Progress is optional. The download result is still validated.
-            pass
+        if stages is not None:
+            stages.read(message)
 
     with TemporaryFile() as stdout, subprocess.Popen(command, stdout=stdout, stderr=subprocess.PIPE) as process:
         assert process.stderr is not None
@@ -272,7 +321,8 @@ def download(
         timed_out = []
         try:
             try:
-                result = run_mornye(command, output_dir / PROGRESS_FILENAME if progress else None, cooldowns, tried)
+                stages = StageReport(output_dir / PROGRESS_FILENAME, active, paused=cooldowns) if progress else None
+                result = run_mornye(command, stages, cooldowns, tried)
             except subprocess.TimeoutExpired as error:
                 # Only the last provider was still running. The results of the others are lost with the report.
                 timed_out = tried[-1:]

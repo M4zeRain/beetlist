@@ -345,7 +345,7 @@ def _with_download_progress(status: dict[str, Any]) -> dict[str, Any]:
         progress = _read_json(DOWNLOAD_DIR / attempt / PROGRESS_FILENAME)
     except (OSError, ValueError):
         return status
-    if progress is None:
+    if not isinstance(progress, dict) or "bytes_downloaded" not in progress:
         return status
     return {**status, "download": {**download, "progress": progress}}
 
