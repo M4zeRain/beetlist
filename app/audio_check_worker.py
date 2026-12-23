@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
@@ -25,8 +26,11 @@ from upgrade_review import staged_lossless_reviews
 
 LOG = logging.getLogger(__name__)
 CHECK_INTERVAL = 15
+SAVE_RETRY = 600
 REVIEW_KEY = re.compile(r"[a-f0-9]{64}")
 PENDING_PREFIX = ".pending-"
+# When to try again after a result could not be saved, by review.
+postponed: dict[str, float] = {}
 
 
 @dataclass(frozen=True)
@@ -123,7 +127,7 @@ def prune(reviews: list[StagedReview]) -> None:
     for folder in root.iterdir() if root.is_dir() else ():
         abandoned = REVIEW_KEY.fullmatch(folder.name) and folder.name not in keys
         if (abandoned or folder.name.startswith(PENDING_PREFIX)) and folder.is_dir() and not folder.is_symlink():
-            shutil.rmtree(folder)
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def compare(review: StagedReview, folder: Path, *, has_current: bool) -> dict:
@@ -175,7 +179,13 @@ def check_next(config_file: Path) -> bool:
         result = read_result(review.id) or {}
         if signatures["candidate_signature"] is None or all(result.get(key) == value for key, value in signatures.items()):
             continue
-        check_review(review, signatures)
+        if postponed.get(review.id, 0) > time.monotonic():
+            continue
+        try:
+            check_review(review, signatures)
+        except OSError:
+            LOG.exception("Could not save the audio check for %s", review.id)
+            postponed[review.id] = time.monotonic() + SAVE_RETRY
         return True
     return False
 

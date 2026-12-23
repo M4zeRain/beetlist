@@ -4,6 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from mutagen.flac import FLAC
 
@@ -101,6 +102,21 @@ class MeasuredAudioTests(unittest.TestCase):
                 self.assertIsNone(measured["content_up_to_hz"])
                 self.assertIsNone(measured["rumble_db"])
                 self.assertEqual(audio_checks.warnings(measured, None), [])
+
+    def test_dull_audio_reports_no_content_above_twelve_khz(self):
+        path = self.generate("dull.flac", "sine=f=440:d=15:r=44100")
+        measured = audio_checks.measure(path)
+        self.assertEqual((measured["content_up_to_hz"], measured["cutoff_hz"]), (12000, None))
+        self.assertEqual(audio_checks.warnings(measured, None), [])
+
+    def test_long_files_are_measured_from_the_beginning(self):
+        # Treble starts only after the measured part.
+        path = self.generate("long.flac", "aevalsrc='0.3*sin(2*PI*440*t)+0.3*gt(t,20)*sin(2*PI*15250*t)':d=30:s=44100")
+        self.assertEqual(audio_checks.measure(path)["content_up_to_hz"], 15500)
+        with patch.object(audio_checks, "MEASURED_SECONDS", 15):
+            measured = audio_checks.measure(path)
+        self.assertEqual(measured["content_up_to_hz"], 12000)
+        self.assertAlmostEqual(measured["seconds"], 30, places=1)
 
     def test_vinyl_tag_ignores_title_artist_and_album(self):
         path = self.generate("tagged.flac", "sine=f=440:d=2:r=44100")

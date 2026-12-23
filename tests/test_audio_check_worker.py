@@ -65,6 +65,7 @@ class AudioCheckWorkerTests(unittest.TestCase):
             "track_id": REPLACEMENT, "status": "staged", "review_file": replacement.relative_to(self.state).as_posix(),
         }))
         self.root = self.state / "audio-checks"
+        self.enterContext(patch.dict(worker.postponed, clear=True))
 
     @staticmethod
     def fake_measure(_path, spectrum):
@@ -134,6 +135,24 @@ class AudioCheckWorkerTests(unittest.TestCase):
         self.assertEqual(self.check_all(), 2)
         failed = [worker.load_result(*item) for item in self.candidates.items()]
         self.assertEqual([result.get("error", False) for result in failed].count(True), 1)
+
+    def test_result_that_cannot_be_saved_waits_and_does_not_block_other_reviews(self):
+        blocked = next(iter(self.candidates))
+        self.candidates[blocked].write_bytes(SILENCE_FLAC + b"a different size")
+        save = worker._write_json
+
+        def full_disk(path, data):
+            if data["candidate_signature"] == worker.signature(self.candidates[blocked]):
+                raise OSError("No space left on device")
+            save(path, data)
+
+        with patch.object(worker, "_write_json", side_effect=full_disk), self.assertLogs(worker.LOG, "ERROR") as logs:
+            self.assertEqual(self.check_all(), 3)
+        self.assertEqual(len(logs.output), 1)
+        self.assertEqual([worker.load_result(*item) is not None for item in self.candidates.items()], [False, True, True])
+        with patch.object(worker.time, "monotonic", return_value=worker.time.monotonic() + worker.SAVE_RETRY + 1):
+            self.assertEqual(self.check_all(), 1)
+        self.assertIsNotNone(worker.load_result(blocked, self.candidates[blocked]))
 
     def test_results_are_removed_when_the_review_is_gone(self):
         self.check_all()

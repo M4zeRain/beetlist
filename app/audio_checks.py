@@ -12,12 +12,15 @@ from mutagen import File as MutagenFile
 
 
 FILE_TIMEOUT = 120
+# A spectrogram of an hour-long mix needs over 1 GB of memory.
+MEASURED_SECONDS = 600
 MIN_MEASURED_SECONDS = 10
 BAND_WIDTH = 500
 BANDS = range(12000, 22000, BAND_WIDTH)
 HIGHEST_CUTOFF = 20000
 CUTOFF_DROP_DB = 12
 CONTENT_FLOOR_DB = -95
+AUDIBLE_DB = -60
 SILENCE_DB = -150.0
 FINGERPRINT_SECONDS = 120
 MAX_FINGERPRINT_SHIFT = 60
@@ -41,25 +44,28 @@ def ffmpeg(path: Path, *options: str, deadline: Deadline) -> subprocess.Complete
     return subprocess.run(
         ["nice", "-n", "15", "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-threads", "2",
          "-filter_threads", "2", "-filter_complex_threads", "2",
-         "-protocol_whitelist", "file,pipe", "-i", f"file:{path}", *options],
+         "-protocol_whitelist", "file,pipe", "-t", str(MEASURED_SECONDS), "-i", f"file:{path}", *options],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=deadline.remaining(),
     )
 
 
-def band_levels(path: Path, deadline: Deadline) -> dict[int, float]:
-    """Return the average level in dB of each 500 Hz band."""
-    graph = [f"[0:a:0]aresample=44100,asplit={len(BANDS)}" + "".join(f"[in{low}]" for low in BANDS)]
+def band_levels(path: Path, deadline: Deadline) -> tuple[dict[int, float], float]:
+    """Return the average level in dB of each 500 Hz band and of the whole signal."""
+    graph = [f"[0:a:0]aresample=44100,asplit={len(BANDS) + 1}" + "".join(f"[in{low}]" for low in BANDS) + "[all]"]
     outputs = []
     for low in BANDS:
         graph.append(f"[in{low}]firequalizer=gain='if(between(f,{low},{low + BAND_WIDTH}),0,-200)':delay=0.02:accuracy=20,"
                      f"astats=measure_perchannel=none:measure_overall=RMS_level[out{low}]")
         outputs += ["-map", f"[out{low}]", "-f", "null", "-"]
+    graph.append("[all]astats=measure_perchannel=none:measure_overall=RMS_level[outall]")
+    outputs += ["-map", "[outall]", "-f", "null", "-"]
     log = ffmpeg(path, "-filter_complex", ";".join(graph), *outputs, deadline=deadline).stderr.decode(errors="replace")
     found = {int(number): level(value)
              for number, value in re.findall(r"Parsed_astats_(\d+) @ [^\]]+\] RMS level dB: (\S+)", log)}
-    if len(found) != len(BANDS):
+    if len(found) != len(BANDS) + 1:
         raise ValueError("FFmpeg did not report every frequency band.")
-    return {low: found[number] for low, number in zip(BANDS, sorted(found))}
+    *levels, overall = (found[number] for number in sorted(found))
+    return dict(zip(BANDS, levels)), overall
 
 
 def level(value: str) -> float:
@@ -118,9 +124,10 @@ def measure(path: Path, spectrum: Path | None = None) -> dict:
         "bands": None, "content_up_to_hz": None, "cutoff_hz": None, "rumble_db": None, "vinyl_tag": vinyl_tag(path),
     }
     if seconds and seconds >= MIN_MEASURED_SECONDS:
-        bands = band_levels(path, deadline)
+        bands, overall = band_levels(path, deadline)
         stops_at = cutoff(bands)
-        highest = max((low + BAND_WIDTH for low, value in bands.items() if value > CONTENT_FLOOR_DB), default=None)
+        highest = max((low + BAND_WIDTH for low, value in bands.items() if value > CONTENT_FLOOR_DB),
+                      default=min(BANDS) if overall > AUDIBLE_DB else None)
         # Only noise remains above an abrupt cutoff, even when it is louder than the floor.
         result.update(bands=bands, cutoff_hz=stops_at, content_up_to_hz=stops_at or highest,
                       rumble_db=side_rumble(path, deadline))
