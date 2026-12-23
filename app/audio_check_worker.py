@@ -15,6 +15,7 @@ from mediafile import UnreadableFileError
 from mutagen import MutagenError
 
 import state_store
+from audio_formats import AUDIO_EXTS
 from audio_checks import fingerprint, measure, similarity, warnings
 from fallback_reviews import TRACK_ID, missing_playlists, review_candidate, review_root
 from state_store import _read_json, _write_json
@@ -105,6 +106,15 @@ def read_result(review_id: str) -> dict | None:
 def load_result(review_id: str, candidate: Path) -> dict | None:
     result = read_result(review_id)
     return result if result and result.get("candidate_signature") == signature(candidate) else None
+
+
+def saved_check_file(key: str, copy: str, kind: str) -> Path | None:
+    """Return a saved spectrogram, or the playable copy of the current library file."""
+    folder = checks_root() / key
+    if not REVIEW_KEY.fullmatch(key) or copy not in ("candidate", "current") or folder.is_symlink():
+        return None
+    names = [f"{copy}.png"] if kind == "spectrum" else [f"current{suffix}" for suffix in AUDIO_EXTS] if copy == "current" else []
+    return next((path for name in names if (path := folder / name).is_file() and not path.is_symlink()), None)
 
 
 def prune(reviews: list[StagedReview]) -> None:

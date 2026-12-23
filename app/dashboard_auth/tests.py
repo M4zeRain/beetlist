@@ -1,6 +1,7 @@
 """Regression tests for the native dashboard authentication boundary."""
 
 import json
+import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -601,6 +602,7 @@ class DashboardAuthTests(TestCase):
         (candidates["upgrade"].parent / "retry.json").write_text(json.dumps({
             "status": "staged", "spotify_track_id": upgrade, "candidate": "candidate.flac",
             "current_path": str(originals[upgrade]),
+            "providers": [{"provider": "ext:tidal-web", "outcome": "not_found"}, {"provider": "ext:deezer", "outcome": "downloaded"}],
         }))
         (candidates["fallback"].parent / "record.json").write_text(json.dumps({
             "sha256": "0" * 64, "title": "Missing", "artists": [], "source": "https://www.youtube.com/watch?v=abcdefghijk",
@@ -609,6 +611,7 @@ class DashboardAuthTests(TestCase):
         (requests / f"replacement-{copy_id}.json").write_text(json.dumps({
             "track_id": replacement, "status": "staged",
             "review_file": candidates["replacement"].relative_to(state).as_posix(),
+            "attempts": [{"status": "staged", "providers": [{"provider": "ytptube", "outcome": "downloaded"}]}],
         }))
         return state, candidates, {
             "upgrade": (f"/api/tracks/{upgrade}/upgrade-rejection", {}),
@@ -644,6 +647,95 @@ class DashboardAuthTests(TestCase):
                 self.assertNotIn(kind, self.review_queue())
                 self.assertEqual(post(url, body, HTTP_X_CSRFTOKEN=token).status_code, 409)
                 self.assertTrue(candidates[kind].is_file())
+
+    def save_check(self, state, review_id, staged, **result):
+        from audio_check_worker import review_key
+
+        info = staged.stat()
+        folder = state / "audio-checks" / review_key(review_id)
+        folder.mkdir(parents=True)
+        (folder / "result.json").write_text(json.dumps({
+            "candidate_signature": [info.st_size, info.st_mtime_ns], "current_signature": None, **result,
+        }))
+        return folder
+
+    def test_review_queue_describes_audio_checks_without_exposing_paths(self):
+        state, candidates, _ = self.staged_reviews_fixture()
+        measured = {
+            "codec": "FLAC", "bit_depth": 16, "sample_rate_hz": 44100, "bitrate_bps": 821000, "size_bytes": 17248456,
+            "seconds": 168.8, "content_up_to_hz": 21000, "rumble_db": -79.5, "cutoff_hz": None, "vinyl_tag": None,
+            "bands": {"12000": -50.0},
+        }
+        warning = {"code": "different", "text": "Audio differs from your current copy (52% similar)."}
+        upgrade_id = "upgrade:" + "U" * 22
+        folder = self.save_check(state, upgrade_id, candidates["upgrade"], candidate=measured,
+                                 current={**measured, "codec": "MP3", "bit_depth": None}, similarity=0.52, warnings=[warning])
+        for name in ("candidate.png", "current.png"):
+            (folder / name).write_bytes(b"\x89PNG " + name.encode())
+        (folder / "current.mp3").write_bytes(b"current audio")
+        os.utime(candidates["fallback"], (0, 0))
+        self.post_login(self.password)
+        response = self.client.get("/api/review-queue", secure=True)
+        self.assertNotIn(str(state.parent), response.content.decode())
+        queue = self.review_queue()
+
+        self.assertEqual((queue["upgrade"]["provider"], queue["replacement"]["provider"]), ("ext:deezer", "ytptube"))
+        comparison = queue["upgrade"]["comparison"]
+        base = f"/api/reviews/{folder.name}"
+        shown = {key: value for key, value in measured.items() if key not in ("bands", "cutoff_hz", "vinyl_tag")}
+        self.assertEqual(comparison, {
+            "state": "ready", "expected_seconds": 168.8, "similarity": 0.52, "warnings": [warning],
+            "candidate": {**shown, "spectrum_url": f"{base}/candidate/spectrum",
+                          "audio_url": queue["upgrade"]["download_url"] + "?preview=1"},
+            "current": {**shown, "codec": "MP3", "bit_depth": None, "spectrum_url": f"{base}/current/spectrum",
+                        "audio_url": f"{base}/current/audio"},
+        })
+        self.assertEqual(queue["replacement"]["comparison"]["state"], "checking")
+        self.assertEqual(queue["fallback"]["comparison"]["state"], "unavailable")
+        self.assertEqual(queue["fallback"]["comparison"]["warnings"], [])
+        self.save_check(state, queue["replacement"]["id"], candidates["replacement"], error=True)
+        self.assertEqual(self.review_queue()["replacement"]["comparison"]["state"], "unavailable")
+
+        for url, body, content_type in (
+            (f"{base}/candidate/spectrum", b"\x89PNG candidate.png", "image/png"),
+            (f"{base}/current/audio", b"current audio", "audio/mpeg"),
+        ):
+            with self.subTest(url):
+                self.assertEqual(self.client_class().get(url, secure=True).status_code, 401)
+                served = self.client.get(url, secure=True)
+                self.assertEqual((served.status_code, served["Content-Type"]), (200, content_type))
+                self.assertEqual(b"".join(served.streaming_content), body)
+                self.assertIn("no-store", served["Cache-Control"])
+        self.assertEqual(self.client.get(f"{base}/candidate/audio", secure=True).status_code, 404)
+        self.assertEqual(self.client.get("/api/reviews/" + "0" * 64 + "/current/audio", secure=True).status_code, 404)
+        for name, url in (("candidate.png", "candidate/spectrum"), ("current.mp3", "current/audio")):
+            (folder / name).unlink()
+            (folder / name).symlink_to(candidates["upgrade"])
+            self.assertEqual(self.client.get(f"{base}/{url}", secure=True).status_code, 404)
+
+    def test_review_audio_supports_seeking(self):
+        _, candidates, _ = self.staged_reviews_fixture()
+        self.post_login(self.password)
+        for kind, track in self.review_queue().items():
+            url = track["comparison"]["candidate"]["audio_url"]
+            audio = candidates[kind].read_bytes()
+            size = len(audio)
+            for header, start, end in (("bytes=0-3", 0, 3), ("bytes=4-", 4, size - 1), ("bytes=-4", size - 4, size - 1),
+                                       ("bytes=2-9999", 2, size - 1)):
+                with self.subTest(kind=kind, header=header):
+                    response = self.client.get(url, secure=True, HTTP_RANGE=header)
+                    self.assertEqual(response.status_code, 206)
+                    self.assertEqual(response["Content-Range"], f"bytes {start}-{end}/{size}")
+                    self.assertEqual(response["Content-Length"], str(end - start + 1))
+                    self.assertEqual(b"".join(response.streaming_content), audio[start:end + 1])
+                    self.assertIn("no-store", response["Cache-Control"])
+            response = self.client.get(url, secure=True, HTTP_RANGE="bytes=999999-")
+            self.assertEqual((response.status_code, response["Content-Range"]), (416, f"bytes */{size}"))
+            for header in ("bytes=0-1,3-4", "bytes=5-2", "bytes=-", "items=0-1"):
+                response = self.client.get(url, secure=True, HTTP_RANGE=header)
+                self.assertEqual((response.status_code, response["Accept-Ranges"]), (200, "bytes"))
+                self.assertTrue(response["Content-Disposition"].startswith("inline"))
+                self.assertEqual(b"".join(response.streaming_content), audio)
 
     def test_incorrect_track_request_stages_review_copy_and_preserves_original(self):
         from audio_jobs import run_audio_jobs

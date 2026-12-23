@@ -11,13 +11,15 @@ from yaml import YAMLError
 
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
-from django.http import FileResponse, HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.urls import path, re_path, reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from audio_check_worker import saved_check_file
 from audio_queue import audio_queue_response
+from dashboard_auth.ranged_files import ranged_file
 from dashboard_auth.service_events import dashboard_log_directory
 from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, queue_decision, queue_missing_source, review_candidate
@@ -55,6 +57,10 @@ from upgrade_review import approve_lossless_upgrade, reject_lossless_upgrade, st
 from ytptube_fallback import manual_fallback_url, manual_source_help, manual_web_urls_enabled
 
 
+CHECK_FILE_TYPES = {
+    ".png": "image/png", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".opus": "audio/ogg", ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
+}
 DASHBOARD = (Path(__file__).resolve().parents[1] / "status.html").read_text(encoding="utf-8")
 
 
@@ -245,7 +251,8 @@ def download_replacement_review(request, track_id, copy_id):
             return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
         path, filename = candidate
         content_type = "audio/flac" if path.suffix == ".flac" else "audio/ogg"
-        return FileResponse(path.open("rb"), as_attachment=request.GET.get("preview") != "1", filename=filename, content_type=content_type)
+        return ranged_file(request, path, content_type=content_type, filename=filename,
+                           attachment=request.GET.get("preview") != "1")
     except FileNotFoundError:
         return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
@@ -261,8 +268,8 @@ def download_upgrade_review(request, track_id):
         review = next(staged_lossless_reviews(CONFIG_FILE, track_id=track_id), None)
         if review is not None:
             _, original, candidate = review
-            return FileResponse(candidate.open("rb"), as_attachment=request.GET.get("preview") != "1",
-                                filename=f"{original.stem} (upgrade review).flac", content_type="audio/flac")
+            return ranged_file(request, candidate, content_type="audio/flac", filename=f"{original.stem} (upgrade review).flac",
+                               attachment=request.GET.get("preview") != "1")
     except FileNotFoundError:
         pass
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
@@ -281,6 +288,23 @@ def approve_upgrade(request, track_id):
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return JsonResponse({"error": "Could not queue approval for the upgrade."}, status=503)
     return JsonResponse({"status": "approved"}, status=202)
+
+
+@never_cache
+@require_safe
+def review_check_file(request, key, copy, kind):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        path = saved_check_file(key, copy, kind)
+        if path is not None:
+            return ranged_file(request, path, content_type=CHECK_FILE_TYPES.get(path.suffix, "application/octet-stream"),
+                               filename=path.name, attachment=False)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return JsonResponse({"error": "The audio check is unavailable."}, status=503)
+    return JsonResponse({"error": "The audio check is unavailable."}, status=404)
 
 
 @never_cache
@@ -467,8 +491,8 @@ def fallback_review(request, track_id):
             candidate = review_candidate(track_id)
             if candidate is None:
                 return JsonResponse({"error": "No fallback copy is ready for review."}, status=404)
-            return FileResponse(candidate.open("rb"), as_attachment=request.GET.get("preview") != "1",
-                                filename=f"{track_id}.opus", content_type="audio/ogg")
+            return ranged_file(request, candidate, content_type="audio/ogg", filename=f"{track_id}.opus",
+                               attachment=request.GET.get("preview") != "1")
         try:
             values = json.loads(request.body)
             decision = values.get("decision") if isinstance(values, dict) else None
@@ -607,6 +631,8 @@ urlpatterns = [
             queue_playlist_action, name="queue-playlist-audio"),
     path("api/settings/fallback", fallback_settings, name="fallback-settings"),
     path("api/review-queue", review_queue, name="review-queue"),
+    re_path(r"^api/reviews/(?P<key>[a-f0-9]{64})/(?P<copy>candidate|current)/(?P<kind>spectrum|audio)$",
+            review_check_file, name="review-check-file"),
     path("api/fallback-reviews", fallback_reviews, name="fallback-reviews"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/fallback-review$", fallback_review, name="fallback-review"),
     path("api/download-history", download_history, name="download-history"),

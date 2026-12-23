@@ -19,3 +19,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ${BEETLIST_STATE_HOST_DIR:?Set the BeetList state directory}/audio-checks
+        target: /status/audio-checks
+        read_only: true
+        bind:
+          create_host_path: false
