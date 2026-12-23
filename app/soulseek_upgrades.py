@@ -20,7 +20,7 @@ from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, remove_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
-from soulseek_match import choose, quality, search_text
+from soulseek_match import choose, original_name, quality, search_text
 from spotiflac_download import DurationMismatch, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
 
@@ -240,6 +240,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                 queue.save(state)
             candidate = stage_arrived_upgrade(
                 config_file, (job["track_id"], job["copy_id"]), audio, source=job["pick"]["key"],
+                original_file=original_name(job["pick"]["filename"], job["pick"]["username"]),
                 results=[*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], started_at=job["started_at"])
     except ReconciliationBusy:
         return

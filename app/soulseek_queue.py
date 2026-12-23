@@ -96,6 +96,17 @@ def public_progress(state: dict) -> dict[tuple[str, str], dict]:
     return rows
 
 
+def public_job(state: dict) -> dict | None:
+    """Describe the current search or download, without anything about the peers."""
+    job = state["job"]
+    phase = {"searching": "searching", "downloading": "downloading", "arrived": "downloading"}.get(job and job.get("phase"))
+    if phase is None:
+        return None
+    size = (job.get("pick") or {}).get("size")
+    progress = {"bytes_downloaded": job.get("bytes") or 0, "total_bytes": size} if phase == "downloading" and size else None
+    return {"phase": phase, "title": job.get("title"), "artists": job.get("artists") or [], "progress": progress}
+
+
 def finish_attempt(track_id: str, limit: timedelta) -> None:
     path = attempt_path(track_id)
     try:

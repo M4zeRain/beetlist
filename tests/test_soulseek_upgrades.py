@@ -134,6 +134,12 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual((retry["status"], retry["candidate"], retry["current_path"]), ("staged", "candidate.flac", str(self.original)))
         self.assertEqual([(row["provider"], row["outcome"]) for row in retry["providers"]], [(SLSKD, "downloaded")])
         self.assertEqual(FLAC(self.review / "candidate.flac")["title"], ["Track"])
+        self.assertEqual(retry["original_file"], "one / Track.flac")
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_PLAYLIST_CONFIG": str(self.config)}))
+        status = importlib.import_module("status_api")
+        with patch.object(status, "staged_lossless_reviews", return_value=[(TRACK_ID, self.original, self.review / "candidate.flac")]):
+            code, payload = status.review_queue_response(self.config)
+        self.assertEqual((code, payload["tracks"][0]["original_file"]), (200, "one / Track.flac"))
         self.assertEqual(self.original.read_bytes(), self.library)
         [attempt] = self.attempts()
         self.assertEqual((attempt["status"], attempt["started_at"], attempt["kind"]), ("staged", started.isoformat(), "upgrade"))
@@ -546,6 +552,27 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual(len(self.folders()), 1)
         self.fake.status_for = {}
         self.settle()
+
+    def test_the_status_shows_the_current_search_and_download_without_the_peer(self):
+        status = importlib.import_module("status_api")
+
+        def shown():
+            code, payload = status.status_response(self.config)
+            self.assertEqual(code, 200)
+            self.assertNotRegex(json.dumps(payload), r"peer-|Music")
+            return payload.get("soulseek")
+
+        self.assertIsNone(shown())
+        self.step()
+        self.assertEqual(shown(), {"phase": "searching", "title": "Track", "artists": ["Artist"], "progress": None})
+        self.step()
+        self.fake.progress(20)
+        self.step()
+        self.assertEqual(shown(), {"phase": "downloading", "title": "Track", "artists": ["Artist"],
+                                   "progress": {"bytes_downloaded": 20, "total_bytes": len(SILENCE_FLAC)}})
+        with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
+            self.step()
+        self.assertIsNone(shown())
 
     def test_peer_names_are_not_logged(self):
         with self.assertLogs(level="DEBUG") as logs:

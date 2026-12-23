@@ -132,6 +132,16 @@ class SoulseekMatchTests(unittest.TestCase):
         self.assertEqual(self.names([peer("hires", flac(PATH, bitDepth=24, sampleRate=96000))]), ([], True))
         self.assertEqual(self.names([]), ([], False))
 
+    def test_the_original_name_is_the_last_folder_and_the_file(self):
+        for filename, shown in (("@@abc\\music\\Aquarium\\Радио Африка\\Track.flac", "Радио Африка / Track.flac"),
+                                ("@@abc\\Track.flac", "Track.flac"), ("Track.flac", "Track.flac"),
+                                ("Album/01\u202e\n Track.flac", "Album / 01 Track.flac")):
+            with self.subTest(filename=filename):
+                self.assertEqual(self.match.original_name(filename), shown)
+        self.assertEqual(self.match.original_name("Peer_One\\Track.flac", "peer_one"), "Track.flac")
+        self.assertEqual(self.match.original_name("Album\\Track [ripped by Peer_One].flac", "peer_one"), "Album")
+        self.assertEqual(len(self.match.original_name("a" * 900 + ".flac")), 300)
+
     def test_malformed_results_are_ignored(self):
         broken = [None, {}, {"username": "a", "files": None}, {"username": "b", "files": [None, {"filename": 3}]},
                   peer("c", flac(PATH, length="x")), peer("", flac(PATH))]

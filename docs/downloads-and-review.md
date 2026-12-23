@@ -155,7 +155,7 @@ When BeetList finds the same track resolved in another enabled playlist, it chec
 
 In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. **Provider verification failed** means the provider's check did not complete, with the pause that followed when it was reported. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. An open list shows queued and active downloads for that playlist, then refreshes to show how the download check ended and how many tracks are still missing. If the refresh fails, the dialog keeps the last loaded result and retries while it stays open.
 
-Select **Track work** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList can search with YTPTube. Measured transfer data appears when the worker provides it. In Activity:
+Select **Live activity** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList can search with YTPTube. Measured transfer data appears when the worker provides it. A Soulseek search or download has its own section, because it can run at the same time. In Activity:
 
 | View | What it shows |
 | --- | --- |
@@ -169,7 +169,11 @@ BeetList can reuse an unambiguous embedded FLAC cover from the same album when d
 
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
 
-The bell beside **Help** opens the list of tracks waiting for review. Each review compares the new file with the current library copy.
+The bell beside **Help** opens the list of tracks waiting for review. Select **Review** to open one track.
+
+- **Player.** **Current** and **New** switch between the library copy and the new file at the same position.
+- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. For Soulseek files, **Original file** shows the last folder and file name as the other user named them, which often tells you the edition.
+- **Previous and Next** move between tracks. After you approve or reject a file, the next review opens.
 
 ### Audio checks
 

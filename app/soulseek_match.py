@@ -96,6 +96,17 @@ def source_key(username: str, filename: str) -> str:
     return "slskd:" + hashlib.sha256(f"{username}\0{filename}".encode()).hexdigest()
 
 
+def original_name(filename: str, username: str = "") -> str:
+    """Return the last folder and the file name, which often show the edition, but nothing about the peer."""
+    path = "".join(char for char in filename.replace("\\", "/") if char.isprintable())
+    *folders, name = (part.strip() for part in path.split("/"))
+    folder = folders[-1] if folders else ""
+    if folder.startswith("@@"):
+        folder = ""
+    peer = username.casefold()
+    return " / ".join(part for part in (folder, name) if part and not (peer and peer in part.casefold()))[:300]
+
+
 def judge(file: dict, track: dict) -> str:
     """Return "cd", "high" or "hires" for a matching file, or why it is unsuitable."""
     path = file["filename"].replace("\\", "/")
