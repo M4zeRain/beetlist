@@ -97,10 +97,24 @@ For an incorrect-track report, paste an individual public track link from YouTub
 
 When a supplied recording has a different duration, BeetList stages it with a warning for listening review. You can also enable **Search with YTPTube for incorrect tracks without a saved source URL**. It is off by default. Incorrect-track replacements always require approval.
 
+## Optional Soulseek upgrades
+
+BeetList can look for lossless upgrades on Soulseek through your own [slskd](https://github.com/slskd/slskd). It was built against slskd 0.26.2 and is off until you [connect slskd](deployment.md#connect-slskd).
+
+When the lossless providers can’t deliver an upgrade, or all of them are paused, the track joins a Soulseek queue. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
+
+**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes first. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt.
+
+**What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, decodes the whole file, and compares an embedded ISRC if there is one. It remembers a file that fails and doesn’t download it again. A file that passes waits for your approval, marked **Soulseek**. The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
+
+**Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. **Retry lossless upgrade** skips that wait. BeetList removes only its own searches, downloads and folders from slskd.
+
+BeetList searches with the saved title and first artist only. It doesn’t try romanized or alternative names, and it doesn’t use Soulseek for missing tracks or incorrect-track replacements.
+
 ## Review a replacement or upgrade
 
 - **Incorrect tracks.** Open a report from the track browser or Activity. Choose the file, submit a replacement request, then listen to or download the staged candidate before selecting **Approve replacement**. A replacement needs at least one synced playlist using that exact copy for the track. If the original was already archived before an interruption, BeetList can finish applying the change after sync is paused.
-- **Lossless upgrades.** Open **View lossy tracks** from Activity or a playlist. Review the staged FLAC and select **Approve upgrade**. For automatic attempts, set `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor. Upgrade checks use lossless providers and can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. A conflicting ISRC still rejects the file. The review shows both durations so you can listen before approving.
+- **Lossless upgrades.** Open **View lossy tracks** from Activity or a playlist. Review the staged FLAC and select **Approve upgrade**. For automatic attempts, set `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor. Upgrade checks use the lossless providers, then [Soulseek](#optional-soulseek-upgrades) if you connected it, and can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. A conflicting ISRC still rejects the file. The review shows both durations so you can listen before approving.
 
 ### Replace a file that two tracks share
 
@@ -131,7 +145,7 @@ While every lossless provider is paused:
 
 - A missing track goes straight to the YTPTube search if the search is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
 - A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
-- Upgrades and replacements wait. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
+- Upgrades and replacements wait. If you connected slskd, each audio pass sends one due upgrade to Soulseek instead. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
 
 BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass, even when automatic upgrades are off, and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
 
