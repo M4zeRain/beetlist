@@ -165,9 +165,12 @@ class MornyeDownloadTests(unittest.TestCase):
     def setUp(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
             import spotiflac_download
+            import state_store
 
         self.downloader = spotiflac_download
         root = Path(self.enterContext(TemporaryDirectory()))
+        # A pause saved by one test must not reach the next.
+        self.enterContext(patch.object(state_store, "STATE_DIR", root / "state"))
         self.staging = root / "staging"
         self.staging.mkdir()
         self.existing = self.staging / "existing.flac"
