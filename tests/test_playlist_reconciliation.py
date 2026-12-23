@@ -733,6 +733,18 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertNotIn("provider_failures", failed)
         self.assertEqual(failed["next_retry_after"], (second + timedelta(days=7)).isoformat())
 
+    def test_a_provider_timeout_is_retried_soon_even_when_other_providers_answered(self):
+        with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
+            from failure_backoff import temporary_provider_retry
+
+        answered = [{"provider": "ext:tidal-web", "outcome": "not_found"},
+                    {"provider": "ext:qobuz-web", "outcome": "http_error", "http_status": 403}]
+        timed_out = {"provider": "ext:deezer", "outcome": "timed_out"}
+        self.assertIsNone(temporary_provider_retry(answered, {}))
+        self.assertEqual(temporary_provider_retry([*answered, timed_out], {}), (1, timedelta(minutes=30)))
+        self.assertEqual(temporary_provider_retry([*answered, timed_out], {"provider_failures": 2}),
+                         (3, timedelta(hours=2)))
+
     def test_new_snapshot_prioritizes_only_new_missing_tracks(self):
         old = self.run_sync("--library-only")
         retry_at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()

@@ -2105,6 +2105,23 @@
       });
     }
 
+    async function queuedCheckWait(playlistId) {
+      try {
+        const response = await fetch("/api/status", { signal: AbortSignal.timeout(6000) });
+        if (!response.ok) throw new Error("Status request failed");
+        const { playlists } = await response.json();
+        const nextAt = playlists.find(playlist => playlist.playlist_id === playlistId)?.spotify_check?.next_at;
+        const wait = nextAt ? new Date(nextAt).getTime() - Date.now() : 0;
+        if (wait <= 30000) return "It starts shortly.";
+        const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(nextAt));
+        const minutes = Math.ceil(wait / 60000);
+        const amount = minutes <= 15 ? ` (in ${minutes} min)` : "";
+        return `It starts at about ${time}${amount}, because BeetList spaces out its Spotify requests.`;
+      } catch {
+        return "BeetList spaces out its Spotify requests, so it may not start right away.";
+      }
+    }
+
     settingsActions.addEventListener("click", async (event) => {
       const button = event.target.closest("button[data-action]");
       if (!button || !settingsPlaylist || playlistActionDisabled(settingsPlaylist, button.dataset.action)) return;
@@ -2130,10 +2147,16 @@
         }
         if (settingsPlaylist === playlist) {
           const messages = {
-            "check-spotify": "Track change check queued. BeetList will honor any active cooldown.",
-            "refresh-spotify": "Full metadata refresh queued. BeetList will honor any active cooldown.",
+            "check-spotify": "Track change check queued.",
+            "refresh-spotify": "Full metadata refresh queued.",
           };
-          settingsResult.textContent = messages[button.dataset.action] ??
+          const queued = messages[button.dataset.action];
+          if (queued) {
+            const wait = await queuedCheckWait(playlist.playlist_id);
+            if (settingsPlaylist === playlist) settingsResult.textContent = queued + " " + wait;
+            return;
+          }
+          settingsResult.textContent =
             "Queued using the last saved playlist. This check skips track retry waits.";
         }
       } catch {

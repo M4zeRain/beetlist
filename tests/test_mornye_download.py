@@ -102,6 +102,17 @@ if scenario.startswith("fallback-"):
         tracks = tracks[1:]
         tracks.pop(1)
         track.update(status="failed", error="verification paused after a failed attempt — next try in 5 min")
+    elif scenario in ("fallback-timeout", "fallback-stopped"):
+        for provider in ("ext:tidal-web", "ext:qobuz-web", "ext:deezer", "ext:amazon"):
+            print(f"INFO: [{{provider}}] Trying: Artist — Track", file=sys.stderr, flush=True)
+            if scenario == "fallback-stopped" and provider == "ext:deezer":
+                time.sleep(30)
+        # Mornye puts this notice in front of its report, and leaves out a provider that it stopped itself.
+        print("\\n  ⏱  Timeout reached for 'Track' on ext:qobuz-web — trying next provider.")
+        tracks[0]["error"] = "Not found on tidal"
+        tracks[1]["error"] = "Download failed on qobuz-web: Provider timed out after 90s"
+        tracks[2]["error"] = "HTTP 403 Forbidden"
+        tracks.pop()
     elif scenario == "fallback-two-downloads":
         tracks[0].update(status="downloaded", file_path=str(staging / "extra.flac"))
 
@@ -110,7 +121,7 @@ if scenario == "cooldown-no-report":
 if scenario in ("invalid-json", "cooldown-no-report"):
     print("Download completed!")
 else:
-    print(json.dumps({{"schema_version": 1, "tracks": tracks}}))
+    print(json.dumps({{"schema_version": 1, "tracks": tracks}}, indent=2))
 
 sys.exit(1 if scenario in ("nonzero", "provider-failed", "fallback-all-failed", "fallback-cooldown") else 0)
 """
@@ -238,6 +249,34 @@ class MornyeDownloadTests(unittest.TestCase):
                 self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
         self.assertEqual(outcomes, [{"provider": "ext:qobuz-web", "outcome": "provider_cooldown", "cooldown_seconds": 65}])
         self.assertEqual(list(self.staging.iterdir()), [self.existing])
+
+    def test_keeps_every_result_when_a_provider_times_out(self):
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+            "MORNYE_FIXTURE_SCENARIO": "fallback-timeout",
+        }):
+            outcomes = []
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403 Forbidden"):
+                self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
+        self.assertEqual(outcomes, [
+            {"provider": "ext:tidal-web", "outcome": "not_found"},
+            {"provider": "ext:qobuz-web", "outcome": "timed_out"},
+            {"provider": "ext:deezer", "outcome": "http_error", "http_status": 403},
+            {"provider": "ext:amazon", "outcome": "timed_out"},
+        ])
+
+    def test_reports_the_provider_that_was_running_when_the_download_was_stopped(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_download
+
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+            "MORNYE_FIXTURE_SCENARIO": "fallback-stopped",
+        }), patch.object(mornye_download, "DOWNLOAD_LIMIT", 2):
+            with self.assertRaisesRegex(RuntimeError, "stopped after"):
+                mornye_download.download(f"https://open.spotify.com/track/{TRACK_ID}", self.staging)
+        self.assertEqual(json.loads((self.staging / mornye_download.OUTCOMES_FILENAME).read_text()),
+                         [{"provider": "ext:deezer", "outcome": "timed_out"}])
 
     def test_rejects_mixed_track_ids_and_multiple_successes(self):
         for scenario, diagnostic in (

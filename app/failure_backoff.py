@@ -40,7 +40,10 @@ def should_retry(track: dict, failures: dict) -> bool:
 
 def temporary_provider_retry(outcomes: object, previous: dict) -> tuple[int, timedelta] | None:
     rows = validated_outcomes(outcomes)
-    if not rows or any(row["outcome"] not in TEMPORARY_OUTCOMES and not (
+    names = {row["outcome"] for row in rows}
+    # A provider that ran out of time never answered, so ask again soon whatever the others said.
+    unanswered = "timed_out" in names and "downloaded" not in names
+    if not rows or not unanswered and any(row["outcome"] not in TEMPORARY_OUTCOMES and not (
         row["outcome"] == "http_error" and row.get("http_status") in TEMPORARY_HTTP_CODES
     ) for row in rows):
         return None
