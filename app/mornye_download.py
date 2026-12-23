@@ -49,6 +49,22 @@ def reported_tracks(stdout: str, track_id: str) -> list[dict]:
     return tracks
 
 
+def reported_wait(text: str) -> int | None:
+    """Read a wait such as "45 s", "5 min" or "1 h 05 min"."""
+    if wait := re.match(r"([0-9]{1,3}) h(?: ([0-9]{1,2}) min)?\b", text):
+        return int(wait[1]) * 3600 + int(wait[2] or 0) * 60
+    if wait := re.match(r"([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", text):
+        return int(wait[1]) * (60 if wait[2].startswith("min") else 1)
+    return None
+
+
+def with_verification(row: dict, seconds: int | None) -> dict:
+    """Name a failed verification when the provider gave no better answer, and keep the pause that follows it."""
+    if seconds is None or row["outcome"] not in ("timed_out", "failed", "verification_failed"):
+        return row
+    return {"provider": row["provider"], "outcome": "verification_failed", "cooldown_seconds": seconds}
+
+
 def failure_row(provider: str, error: str) -> dict:
     """Name a provider's failure without keeping its text, which can hold private addresses."""
     row = {"provider": provider, "outcome": "failed"}
@@ -58,13 +74,9 @@ def failure_row(provider: str, error: str) -> dict:
         row.update(outcome="http_error", http_status=int(http[1]))
     elif "verification paused" in detail:
         row["outcome"] = "verification_paused"
-        wait = re.search(r"\bnext try in ([0-9]{1,3}) h(?: ([0-9]{1,2}) min)?\b", detail)
-        if wait:
-            row["cooldown_seconds"] = int(wait[1]) * 3600 + int(wait[2] or 0) * 60
-        else:
-            wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
-            if wait:
-                row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
+        wait = reported_wait(detail.partition("next try in ")[2])
+        if wait is not None:
+            row["cooldown_seconds"] = wait
     elif "verification" in detail or "turnstile" in detail:
         row["outcome"] = "verification_failed"
     elif "timed out" in detail:
@@ -78,7 +90,7 @@ def failure_row(provider: str, error: str) -> dict:
 
 def save_provider_outcomes(
     tracks: list[dict], providers: list[str], output_dir: Path, *, cooldowns: dict[str, int] | None = None,
-    timed_out: Collection[str] = (),
+    timed_out: Collection[str] = (), verifications: dict[str, int] | None = None,
 ) -> None:
     rows = [{"provider": provider, "outcome": "timed_out"} for provider in timed_out if provider in providers]
     for track in tracks:
@@ -90,6 +102,7 @@ def save_provider_outcomes(
         if status == "failed" and isinstance(error, str):
             row = failure_row(provider, error)
         rows.append(row)
+    rows = [with_verification(row, (verifications or {}).get(row["provider"])) for row in rows]
     if cooldowns:
         reported = {row["provider"] for row in rows if row["outcome"] != "skipped"}
         cooling = {provider: seconds for provider, seconds in cooldowns.items()
@@ -151,6 +164,7 @@ SIZE = r"(\d{1,9}(?:\.\d{1,4})?)\s*(B|KB|MB|GB|KiB|MiB|GiB)"
 TRANSFER = re.compile(r"⬇.*?·\s*\d+%\s*·\s*" + SIZE + r"\s*/\s*" + SIZE)
 COOLDOWN_SKIP = re.compile(r"\[circuit\] Skipping ([A-Za-z0-9:_-]{1,64}): failing, retried in ([0-9]{1,6}) s\s*$")
 TRYING = re.compile(r"\[([A-Za-z0-9:_-]{1,64})\] Trying: ")
+VERIFICATION_FAILED = re.compile(r"\[signed_session:[^\]]{1,64}\].* no new verification for (.*)")
 FAILED = re.compile(r"✗\s+\[#\d+\]\s+([A-Za-z0-9:_-]{1,64})\s+·\s+(.*)")
 DOWNLOAD_LIMIT = 480
 UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3,
@@ -166,6 +180,7 @@ class StageReport:
         self.results = {provider: {"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": seconds}
                         for provider, seconds in (paused or {}).items()}
         self.provider = None
+        self.verifications = {}
         self.transfer = {}
         self.last_sample = (time.monotonic(), 0)
         self.limit_ends_at = time.time() + DOWNLOAD_LIMIT
@@ -191,9 +206,17 @@ class StageReport:
                 self.provider = attempt[1]
                 self.results.pop(attempt[1], None)
                 self.enter("checking")
+        elif verification := VERIFICATION_FAILED.search(message):
+            wait = reported_wait(verification[1])
+            if self.provider and wait is not None:
+                self.verifications[self.provider] = wait
+                self.results[self.provider] = {"provider": self.provider, "outcome": "verification_failed",
+                                               "cooldown_seconds": wait}
+                self.save()
         elif failure := FAILED.search(message):
             if failure[1] in self.providers:
-                self.results[failure[1]] = failure_row(failure[1], failure[2])
+                self.results[failure[1]] = with_verification(
+                    failure_row(failure[1], failure[2]), self.verifications.get(failure[1]))
                 self.save()
         elif "Download starting:" in message:
             self.last_sample = (time.monotonic(), 0)
@@ -233,6 +256,7 @@ class StageReport:
 
 def run_mornye(
     command: list[str], stages: StageReport | None, cooldowns: dict[str, int], tried: list[str],
+    verifications: dict[str, int],
 ) -> subprocess.CompletedProcess:
     deadline = time.monotonic() + DOWNLOAD_LIMIT
     pending = b""
@@ -245,6 +269,10 @@ def run_mornye(
             cooldowns[cooldown[1]] = int(cooldown[2])
         if attempt := TRYING.search(message):
             tried.append(attempt[1])
+        if tried and (verification := VERIFICATION_FAILED.search(message)):
+            wait = reported_wait(verification[1])
+            if wait is not None:
+                verifications[tried[-1]] = wait
         if stages is not None:
             stages.read(message)
 
@@ -319,10 +347,11 @@ def download(
         tracks = []
         tried = []
         timed_out = []
+        verifications = {}
         try:
             try:
                 stages = StageReport(output_dir / PROGRESS_FILENAME, active, paused=cooldowns) if progress else None
-                result = run_mornye(command, stages, cooldowns, tried)
+                result = run_mornye(command, stages, cooldowns, tried, verifications)
             except subprocess.TimeoutExpired as error:
                 # Only the last provider was still running. The results of the others are lost with the report.
                 timed_out = tried[-1:]
@@ -342,7 +371,8 @@ def download(
                     raise RuntimeError(f"Mornye exited with status {result.returncode}: {error}") from error
                 raise
         finally:
-            save_provider_outcomes(tracks, providers, output_dir, cooldowns=cooldowns, timed_out=timed_out)
+            save_provider_outcomes(tracks, providers, output_dir, cooldowns=cooldowns, timed_out=timed_out,
+                                   verifications=verifications)
         if result.returncode:
             raise RuntimeError(f"Mornye exited with status {result.returncode}")
 

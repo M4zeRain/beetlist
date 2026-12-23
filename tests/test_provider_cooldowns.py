@@ -36,6 +36,14 @@ class ProviderCooldownTests(unittest.TestCase):
         self.cooldowns.record_outcomes([paused(TIDAL, 60)], {}, NOW)
         self.assertEqual(self.cooldowns.load_cooldowns(NOW), {TIDAL: NOW + timedelta(minutes=40)})
 
+    def test_a_failed_verification_counts_as_a_pause_only_with_an_end(self):
+        failed = {"provider": TIDAL, "outcome": "verification_failed"}
+        for row, expected in ((failed, None), ({**failed, "cooldown_seconds": 300}, NOW + timedelta(minutes=5))):
+            with self.subTest(row):
+                self.assertEqual(self.cooldowns.every_provider_paused([row]), expected is not None)
+                self.cooldowns.record_outcomes([row], {}, NOW)
+                self.assertEqual(self.cooldowns.all_paused_until(NOW), expected)
+
     def test_an_answer_ends_a_pause(self):
         for outcome, ended in (("not_found", True), ("downloaded", True), ("skipped", False), ("timed_out", False)):
             with self.subTest(outcome):

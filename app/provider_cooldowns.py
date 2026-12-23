@@ -20,9 +20,14 @@ class ProvidersPaused(RuntimeError):
         super().__init__(f"Every lossless provider is paused until {until.isoformat(timespec='minutes')}")
 
 
+def is_pause(row: dict) -> bool:
+    # A failed verification pauses the provider when it says for how long.
+    return row["outcome"] in PAUSE_OUTCOMES or row["outcome"] == "verification_failed" and bool(row.get("cooldown_seconds"))
+
+
 def every_provider_paused(outcomes: list[dict]) -> bool:
     lossless = [row for row in outcomes if not row["provider"].startswith("ytptube")]
-    return bool(lossless) and all(row["outcome"] in PAUSE_OUTCOMES for row in lossless)
+    return bool(lossless) and all(is_pause(row) for row in lossless)
 
 
 def _future(value: object, now: datetime) -> datetime | None:
@@ -71,7 +76,7 @@ def record_outcomes(
     pauses, all_paused = dict(saved[0]), saved[1]
     for row in outcomes:
         provider, outcome = row["provider"], row["outcome"]
-        if outcome in PAUSE_OUTCOMES:
+        if is_pause(row):
             if row.get("cooldown_seconds") and not (outcome == "provider_cooldown" and provider in sent):
                 until = now + timedelta(seconds=row["cooldown_seconds"])
                 pauses[provider] = max(until, pauses.get(provider, until))

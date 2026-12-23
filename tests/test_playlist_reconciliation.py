@@ -715,7 +715,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
     def test_a_paused_provider_keeps_the_wait_short(self):
         backoff = importlib.import_module("failure_backoff")
-        for outcome in ("provider_cooldown", "verification_paused"):
+        for outcome in ("provider_cooldown", "verification_paused", "verification_failed"):
             rows = [{"provider": "ext:tidal-web", "outcome": outcome, "cooldown_seconds": 5400},
                     {"provider": "ext:deezer", "outcome": "not_found"}]
             self.assertEqual(backoff.temporary_provider_retry(rows, {}), (1, timedelta(minutes=90)))

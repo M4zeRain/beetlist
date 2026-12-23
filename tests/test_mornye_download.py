@@ -106,6 +106,17 @@ if scenario.startswith("fallback-"):
         tracks = tracks[1:]
         tracks.pop(1)
         track.update(status="failed", error="verification paused after a failed attempt — next try in 5 min")
+    elif scenario == "fallback-verification":
+        # One verification session serves every provider. The provider whose check fails gets no result.
+        paused = "verification paused after a failed attempt — next try in 5 min"
+        print("INFO: [ext:tidal-web] Trying: Artist — Track", file=sys.stderr)
+        print("WARNING: [signed_session:zarz-v2] Turnstile automatico fallito dopo 82.4s (TimeoutError: Turnstile token "
+              "not obtained after 3 attempts (10s each)) — no new verification for 5 min", file=sys.stderr)
+        for provider in ("ext:qobuz-web", "ext:deezer", "ext:amazon"):
+            print(f"INFO: [{{provider}}] Trying: Artist — Track", file=sys.stderr)
+        track.update(status="failed", error=paused)
+        tracks[1]["error"] = tracks[2]["error"] = paused
+        tracks.pop(0)
     elif scenario in ("fallback-timeout", "fallback-stopped"):
         for provider in ("ext:tidal-web", "ext:qobuz-web", "ext:deezer", "ext:amazon"):
             print(f"INFO: [{{provider}}] Trying: Artist — Track", file=sys.stderr, flush=True)
@@ -272,6 +283,24 @@ class MornyeDownloadTests(unittest.TestCase):
             {"provider": "ext:amazon", "outcome": "timed_out"},
         ])
 
+    def test_a_failed_verification_pauses_the_provider_that_ran_it(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import provider_cooldowns
+
+        providers = ["ext:tidal-web", "ext:qobuz-web", "ext:deezer", "ext:amazon"]
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": " ".join(providers), "MORNYE_FIXTURE_SCENARIO": "fallback-verification",
+        }):
+            outcomes = []
+            with self.assertRaisesRegex(RuntimeError, "verification paused"):
+                self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
+        self.assertEqual(outcomes, [{
+            "provider": provider, "outcome": "verification_paused" if index else "verification_failed", "cooldown_seconds": 300,
+        } for index, provider in enumerate(providers)])
+        self.assertTrue(provider_cooldowns.every_provider_paused(outcomes))
+        self.assertEqual(sorted(provider_cooldowns.load_cooldowns()), sorted(providers))
+        self.assertIsNotNone(provider_cooldowns.all_paused_until())
+
     def test_reports_the_provider_that_was_running_when_the_download_was_stopped(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
             import mornye_download
@@ -335,6 +364,24 @@ class MornyeDownloadTests(unittest.TestCase):
         report.read("INFO [circuit] Skipping ext:other: failing, retried in 240 s\n")
         self.assertEqual(saved()["results"], [
             {"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 240}])
+
+    def test_a_failed_verification_is_shown_with_its_pause(self):
+        report, saved = self.stage_report(["ext:tidal-web", "ext:qobuz-web", "ext:deezer"])
+        failed = "WARNING: [signed_session:zarz-v2] Turnstile automatico fallito dopo 80s (X: y) \u2014 no new verification for "
+        report.read("INFO: [ext:tidal-web] Trying: Artist \u2014 Track\n")
+        report.read(failed + "1 h 05 min\n")
+        tidal = {"provider": "ext:tidal-web", "outcome": "verification_failed", "cooldown_seconds": 3900}
+        self.assertEqual(saved()["results"], [tidal])
+        report.read("INFO: [ext:qobuz-web] Trying: Artist \u2014 Track\n")
+        report.read(failed + "15 min\n")
+        # The provider's own answer says more than the verification did.
+        report.read("  \u2717  [#1] ext:qobuz-web  \u00b7  Track not available: HTTP 403 for https://provider.example\n")
+        self.assertEqual(saved()["results"], [tidal, {"provider": "ext:qobuz-web", "outcome": "http_error", "http_status": 403}])
+        report.read("INFO: [ext:deezer] Trying: Artist \u2014 Track\n")
+        report.read(failed + "15 min\n")
+        report.read("  \u2717  [#1] ext:deezer  \u00b7  TimeoutError: Turnstile token not obtained\n")
+        self.assertEqual(saved()["results"][-1],
+                         {"provider": "ext:deezer", "outcome": "verification_failed", "cooldown_seconds": 900})
 
     def test_error_text_stays_out_of_progress(self):
         report, saved = self.stage_report(["ext:deezer"])

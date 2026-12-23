@@ -57,8 +57,8 @@ def temporary_provider_retry(
 ) -> tuple[int, timedelta] | None:
     rows = validated_outcomes(outcomes)
     names = {row["outcome"] for row in rows}
-    # A provider that ran out of time or was paused never answered, so ask again soon whatever the others said.
-    unanswered = names & {"timed_out", "provider_cooldown", "verification_paused"} and "downloaded" not in names
+    # A provider that ran out of time, was paused or failed its verification never answered, so ask again soon.
+    unanswered = names & {"timed_out", "provider_cooldown", "verification_paused", "verification_failed"} and "downloaded" not in names
     if not rows or not unanswered and any(row["outcome"] not in TEMPORARY_OUTCOMES and not (
         row["outcome"] == "http_error" and row.get("http_status") in TEMPORARY_HTTP_CODES
     ) for row in rows):
