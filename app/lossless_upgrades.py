@@ -28,6 +28,7 @@ from provider_cooldowns import ProvidersPaused
 from rejected_audio import is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
+import soulseek_queue
 import state_store
 from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 from tag_writer import write_track_metadata
@@ -513,6 +514,30 @@ def upgrade_candidates(
             yield track, folder, retry
 
 
+def due_upgrades(
+    config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool = False,
+    target: tuple[str, str] | None = None, queued_only: bool = False,
+) -> list[tuple[dict, Path, dict]]:
+    """Return the upgrades to try, the next one first."""
+    matches = list(upgrade_candidates(config_file, playlist_id, now, bypass_retry, target))
+    if bypass_retry:
+        # Give untried and least recently tried tracks a turn on repeated manual checks.
+        return sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
+    queued = sorted((match for match in matches if match[2].get("status") == "queued"),
+                    key=lambda match: (match[2].get("attempted_at") or "", match[2].get("queued_at") or ""))
+    return queued or ([] if queued_only else matches)
+
+
+def queue_soulseek_upgrade(config_file: Path, *, queued_only: bool = False) -> bool:
+    """Send one due track to Soulseek while the lossless providers can't be asked."""
+    if not soulseek_queue.configured():
+        return False
+    limit = audio_settings_for_history(config_file).retry_limit
+    matches = due_upgrades(config_file, None, now_utc(), queued_only=queued_only)
+    return any(soulseek_queue.add(track["spotify_track_id"], library_copy_id(Path(track["path"])), limit)
+               for track, _, _ in matches)
+
+
 def stage_due_upgrade(
     config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
     bypass_retry: bool = False, target: tuple[str, str] | None = None, queued_only: bool = False,
@@ -522,17 +547,7 @@ def stage_due_upgrade(
     started = clock()
     limit = audio_settings_for_history(config_file).retry_limit
     with reconciliation_lock():
-        matches = upgrade_candidates(config_file, playlist_id, started, bypass_retry, target)
-        if bypass_retry:
-            # Give untried and least recently tried tracks a turn on repeated manual checks.
-            matches = sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
-        else:
-            waiting = list(matches)
-            matches = sorted((match for match in waiting if match[2].get("status") == "queued"),
-                             key=lambda match: (match[2].get("attempted_at") or "", match[2].get("queued_at") or ""))
-            if not matches and not queued_only:
-                matches = waiting
-        for track, folder, previous in matches:
+        for track, folder, previous in due_upgrades(config_file, playlist_id, started, bypass_retry, target, queued_only):
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
             original_path = Path(track["path"])
@@ -549,6 +564,11 @@ def stage_due_upgrade(
             _write_json(retry_file, {**attempt, **queued})
             outcomes = []
             duration_warning = {}
+
+            def ask_soulseek() -> None:
+                soulseek_queue.add(track_id, library_copy_id(original_path), limit,
+                                   requested_at=started if bypass_retry else None)
+
             try:
                 with download_attempt("upgrade", track, config_file=config_file) as history:
                     outcomes = history["providers"]
@@ -575,6 +595,7 @@ def stage_due_upgrade(
                     _write_json(retry_file, previous)
                 else:
                     retry_file.unlink(missing_ok=True)
+                ask_soulseek()
                 raise
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
@@ -586,6 +607,7 @@ def stage_due_upgrade(
                 kept = {"status": "queued", **queued} if queued and provider_retry is not None else {"status": "failed"}
                 _write_json(retry_file, {**attempt, **kept, "error": str(error)[:350]})
                 LOG.warning("Lossless upgrade attempt for %s failed: %s", track_id, error)
+                ask_soulseek()
                 return None
 
             _write_json(retry_file, {**attempt, "status": "staged", "candidate": candidate.name,

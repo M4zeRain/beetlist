@@ -3,6 +3,7 @@
 import argparse
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -58,6 +59,15 @@ def claimed_request_file(marker: Path) -> Path:
 
 def request_pending(marker: Path | None) -> bool:
     return marker is not None and (marker.is_file() or claimed_request_file(marker).is_file())
+
+
+def requested_at(marker: Path) -> datetime | None:
+    for path in (marker, claimed_request_file(marker)):
+        try:
+            return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+        except FileNotFoundError:
+            continue
+    return None
 
 
 def claim_request_file(marker: Path) -> Path | None:
