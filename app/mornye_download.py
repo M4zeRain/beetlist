@@ -232,7 +232,15 @@ def excluded_providers() -> list[str]:
     return os.environ.get("BEETLIST_EXCLUDED_PROVIDERS", "").split()
 
 
-def download(url: str, output_dir: Path, *, progress: bool = False, excluded: Collection[str] = ()) -> None:
+def paused_providers() -> dict[str, int]:
+    pairs = (item.rpartition("=") for item in os.environ.get("BEETLIST_PAUSED_PROVIDERS", "").split())
+    return {provider: int(seconds) for provider, _, seconds in pairs if provider and seconds.isdecimal()}
+
+
+def download(
+    url: str, output_dir: Path, *, progress: bool = False, excluded: Collection[str] = (),
+    paused: dict[str, int] | None = None,
+) -> None:
     match = TRACK_URL.fullmatch(url)
     if not match:
         raise RuntimeError("Expected a single Spotify track URL")
@@ -240,6 +248,11 @@ def download(url: str, output_dir: Path, *, progress: bool = False, excluded: Co
     providers = [provider for provider in configured_providers() if provider not in excluded]
     if not providers:
         raise RuntimeError("No other provider is configured")
+    cooldowns = {provider: seconds for provider, seconds in (paused or {}).items() if provider in providers}
+    active = [provider for provider in providers if provider not in cooldowns]
+    if not active:
+        save_provider_outcomes([], providers, output_dir, cooldowns=cooldowns)
+        raise RuntimeError("Every provider is paused")
 
     with TemporaryDirectory(prefix="mornye-", dir=output_dir) as directory:
         staging = Path(directory)
@@ -247,15 +260,14 @@ def download(url: str, output_dir: Path, *, progress: bool = False, excluded: Co
             os.environ.get("BEETLIST_MORNYE_EXECUTABLE") or "mornye",
             url,
             str(staging),
-            "--service", *providers,
+            "--service", *active,
             "--quality", "LOSSLESS",
             "--no-fallback",
             "--json",
         ]
-        if len(providers) > 1:
+        if len(active) > 1:
             command.extend(("--timeout", "90"))
         tracks = []
-        cooldowns = {}
         tried = []
         timed_out = []
         try:
@@ -274,7 +286,7 @@ def download(url: str, output_dir: Path, *, progress: bool = False, excluded: Co
                 # Mornye leaves out a provider that it stopped for taking too long.
                 answered = {track.get("provider") for track in tracks}
                 timed_out = [provider for provider in dict.fromkeys(tried) if provider not in answered]
-                audio = reported_audio(tracks, staging, providers)
+                audio = reported_audio(tracks, staging, active)
             except RuntimeError as error:
                 if result.returncode:
                     raise RuntimeError(f"Mornye exited with status {result.returncode}: {error}") from error
@@ -298,7 +310,7 @@ def main() -> None:
     parser.add_argument("output_dir", type=Path)
     args = parser.parse_args()
     try:
-        download(args.url, args.output_dir, excluded=excluded_providers())
+        download(args.url, args.output_dir, excluded=excluded_providers(), paused=paused_providers())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         message = f"Mornye download failed: {error}"
         write_diagnostic(message)

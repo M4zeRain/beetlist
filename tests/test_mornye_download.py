@@ -24,7 +24,10 @@ from pathlib import Path
 
 url, destination, *flags = sys.argv[1:]
 scenario = os.environ["MORNYE_FIXTURE_SCENARIO"]
-if scenario.startswith("fallback-"):
+Path(os.environ.get("MORNYE_FIXTURE_LOG") or os.devnull).open("a").write(" ".join(flags) + "\\n")
+if scenario == "three-providers":
+    assert flags[:4] == ["--service", "ext:qobuz-web", "ext:deezer", "ext:amazon"]
+elif scenario.startswith("fallback-"):
     assert flags == [
         "--service", "ext:tidal-web", "ext:qobuz-web", "ext:deezer", "ext:amazon",
         "--quality", "LOSSLESS", "--no-fallback", "--json", "--timeout", "90",

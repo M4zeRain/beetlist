@@ -6,6 +6,7 @@ import sys
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -17,10 +18,14 @@ from test_mornye_download import COVER, MORNYE_FIXTURE, ROOT, TRACK_ID
 class MornyeWorkerTests(unittest.TestCase):
     def setUp(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import provider_cooldowns
             import spotiflac_download
+            import state_store
 
+        self.cooldowns = provider_cooldowns
         self.downloader = spotiflac_download
         self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.root / "state" / "playlists"))
         self.staging = self.root / "staging"
         self.staging.mkdir()
         self.socket = self.root / "download.sock"
@@ -127,6 +132,53 @@ class MornyeWorkerTests(unittest.TestCase):
             self.assertEqual([row["provider"] for row in outcomes], ["ext:qobuz-web"])
             with self.assertRaisesRegex(RuntimeError, "No other provider"):
                 self.downloader.download_track(TRACK_ID, excluded_providers={"ext:tidal-web", "ext:qobuz-web"})
+
+    def pause(self, **minutes):
+        now = datetime.now(timezone.utc)
+        self.cooldowns.record_outcomes([
+            {"provider": f"ext:{name.replace('_', '-')}", "outcome": "verification_paused", "cooldown_seconds": amount * 60}
+            for name, amount in minutes.items()
+        ], {}, now)
+        return now
+
+    def test_paused_providers_are_left_out_and_reported(self):
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+        }):
+            self.pause(tidal_web=20)
+            self.start_worker("three-providers")
+            outcomes = []
+            self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
+
+        self.assertEqual([(row["provider"], row["outcome"]) for row in outcomes],
+                         [("ext:tidal-web", "provider_cooldown"), ("ext:qobuz-web", "downloaded")])
+        self.assertAlmostEqual(outcomes[0]["cooldown_seconds"], 1200, delta=10)
+        self.assertEqual(list(self.cooldowns.load_cooldowns()), ["ext:tidal-web"])
+
+    def test_all_paused_does_not_start_mornye(self):
+        log = self.root / "mornye.log"
+        with patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web", "MORNYE_FIXTURE_LOG": str(log),
+        }):
+            now = self.pause(tidal_web=20, qobuz_web=5)
+            self.start_worker("three-providers")
+            outcomes = []
+            with self.assertRaises(self.cooldowns.ProvidersPaused) as raised:
+                self.downloader.download_track(TRACK_ID, provider_outcomes=outcomes)
+
+        self.assertEqual(raised.exception.until, now + timedelta(minutes=5))
+        self.assertEqual({row["outcome"] for row in outcomes}, {"provider_cooldown"})
+        self.assertEqual(self.cooldowns.all_paused_until(), now + timedelta(minutes=5))
+        self.assertFalse(log.exists())
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_an_excluded_provider_is_not_a_pause(self):
+        with patch.dict(os.environ, {"BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web"}):
+            self.pause(tidal_web=20)
+            self.start_worker("three-providers")
+            with self.assertRaises(RuntimeError) as raised:
+                self.downloader.download_track(TRACK_ID, excluded_providers={"ext:qobuz-web"})
+        self.assertNotIsInstance(raised.exception, self.cooldowns.ProvidersPaused)
 
     def test_reports_a_cooled_provider_even_when_mornye_skips_its_result_row(self):
         with patch.dict(os.environ, {

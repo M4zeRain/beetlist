@@ -3,6 +3,7 @@ import os
 import shlex
 import subprocess
 from collections.abc import Callable, Collection
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,6 +12,7 @@ from mutagen import File as MutagenFile, MutagenError
 from audio_formats import AUDIO_EXTS
 from download_staging import STAGING_MARKER, clear_managed_staging
 from library_artwork import embed_provider_cover, embedded_artwork
+from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
 from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 from service_logs import record_service_event
@@ -101,27 +103,40 @@ def download_track(
         (attempt / STAGING_MARKER).touch(exist_ok=False)
         if on_attempt is not None:
             on_attempt(attempt)
-        outcomes = []
+        now = datetime.now(timezone.utc)
+        paused = {provider: until for provider, until in load_cooldowns(now).items() if provider not in excluded_providers}
         error_file = attempt / ".downloader-error"
-        env = {**os.environ, "BEETLIST_DOWNLOAD_ERROR_FILE": str(error_file.resolve()),
-               "BEETLIST_EXCLUDED_PROVIDERS": " ".join(sorted(excluded_providers))}
+        env = {
+            **os.environ, "BEETLIST_DOWNLOAD_ERROR_FILE": str(error_file.resolve()),
+            "BEETLIST_EXCLUDED_PROVIDERS": " ".join(sorted(excluded_providers)),
+            "BEETLIST_PAUSED_PROVIDERS": " ".join(f"{provider}={math.ceil((until - now).total_seconds())}"
+                                                  for provider, until in paused.items()),
+        }
+        failure = None
         try:
             subprocess.run(download_command(url, attempt), check=True, env=env)
         except OSError:
             record_service_event("downloader_failed")
             raise
         except subprocess.CalledProcessError as error:
+            failure = error
+        outcomes = read_provider_outcomes(attempt)
+        if provider_outcomes is not None:
+            provider_outcomes.extend(outcomes)
+        record_outcomes(outcomes, paused, partial=bool(excluded_providers))
+
+        if failure is not None:
+            if outcomes and not excluded_providers and all(
+                row["outcome"] == "provider_cooldown" and row["provider"] in paused for row in outcomes
+            ):
+                raise ProvidersPaused(min(paused[row["provider"]] for row in outcomes)) from failure
             record_service_event("downloader_failed")
             if error_file.is_file() and not error_file.is_symlink():
                 with error_file.open("r", encoding="utf-8", errors="replace") as report:
                     message = " ".join(report.read(512).split())
                 if message:
-                    raise RuntimeError(message) from error
-            raise
-        finally:
-            if provider_outcomes is not None:
-                outcomes = read_provider_outcomes(attempt)
-                provider_outcomes.extend(outcomes)
+                    raise RuntimeError(message) from failure
+            raise failure
 
         audio_files = [
             path for path in list_run_files(attempt)
