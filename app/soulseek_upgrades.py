@@ -42,9 +42,14 @@ _outage = False
 def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
     """Move the current work along. Return whether any remains."""
     global _outage
-    if not configured():
-        return False
     state = queue.load()
+    if not configured():
+        if state["queue"] or state["job"]:
+            # Nothing should look as if it still waits for Soulseek. The next setup finishes the cleanup.
+            if state["job"]:
+                discard(state)
+            queue.save({**state, "queue": [], "job": None})
+        return False
     clean_up(state)
     try:
         if state["job"] is None:
@@ -311,7 +316,7 @@ def report(config_file: Path, state: dict, outcome: str | None = None) -> None:
 def discard(state: dict, *, refused: bool = False) -> None:
     """Hand the job's search or download to the cleanup. The caller saves the state."""
     job, now = state["job"], now_utc().isoformat()
-    if job["phase"] == "searching":
+    if "folder" not in job:
         state["cleanup"].append({"search_id": job["search_id"], "since": now})
     else:
         state["cleanup"].append({"batch_id": job["batch_id"], "folder": job["folder"], "refused": refused, "since": now})

@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+import soulseek_queue
 import state_store
 from download_history import audio_settings_for_history, successful_audio_response
 from failure_backoff import failure_retry_time, now_utc
@@ -155,6 +156,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 playlists = {identifier: name for _, identifier, name, _ in matches}
                 tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 
+        soulseek = soulseek_queue.public_progress(soulseek_queue.load())
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
         missing_copy_ids = defaultdict(set)
         for track_id, copy_id in copies:
@@ -186,6 +188,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             if status in ("queued", "next_pass") and providers_paused:
                 retry = providers_paused
                 approval_state["waits_for_providers"] = True
+            if key in soulseek and status in ("next_pass", "retry_wait", "manual_only", "queued"):
+                approval_state["soulseek"] = soulseek[key]
             tracks.append({**row, "status": status, "retry_at": retry, **approval_state})
         for key in sorted(pending_upgrades):
             matches = copies.get(key)

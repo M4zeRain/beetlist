@@ -476,6 +476,8 @@ class SoulseekUpgradeTests(unittest.TestCase):
         with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
             self.assertFalse(self.step())
         self.assertEqual(self.fake.requests, [])
+        # The page must not show tracks waiting for something that is turned off.
+        self.assertEqual(self.queue.load()["queue"], [])
 
 
 if __name__ == "__main__":

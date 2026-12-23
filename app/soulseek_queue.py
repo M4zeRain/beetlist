@@ -84,6 +84,18 @@ def add(track_id: str, copy_id: str, limit: timedelta, *, requested_at: datetime
         return False
 
 
+def public_progress(state: dict) -> dict[tuple[str, str], dict]:
+    """Describe the waiting and current upgrades, without anything about the peers."""
+    rows = {(entry["track_id"], entry["copy_id"]): {"phase": "queued", "percent": None} for entry in state["queue"]}
+    job = state["job"]
+    phase = {"searching": "searching", "downloading": "downloading", "arrived": "downloading"}.get(job and job.get("phase"))
+    if phase:
+        done, size = job.get("bytes"), (job.get("pick") or {}).get("size")
+        percent = min(100, round(100 * done / size)) if phase == "downloading" and done and size else None
+        rows[job["track_id"], job["copy_id"]] = {"phase": phase, "percent": percent}
+    return rows
+
+
 def finish_attempt(track_id: str, limit: timedelta) -> None:
     path = attempt_path(track_id)
     try:
