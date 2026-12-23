@@ -28,6 +28,16 @@ def rate_limit(seconds: str) -> HTTPError:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_audio_checks_run_beside_the_monitor_but_not_a_single_check(self):
+        with (
+            patch.object(self.monitor, "poll_once", side_effect=[True, KeyboardInterrupt]),
+            patch.object(self.monitor, "refresh_reports"),
+        ):
+            self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 0)
+            self.start_checks.assert_not_called()
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.start_checks.assert_called_once_with(self.config)
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -36,6 +46,7 @@ class MonitorTests(unittest.TestCase):
 
         self.monitor = importlib.import_module("monitor")
         self.state = importlib.import_module("state_store")
+        self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
         self.now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state"))
         self.clock = stack.enter_context(patch.object(self.monitor, "now_utc", return_value=self.now))

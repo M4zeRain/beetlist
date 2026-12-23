@@ -14,6 +14,7 @@ from typing import Callable
 from requests import HTTPError, Response
 from yaml import YAMLError
 
+from audio_check_worker import start as start_audio_checks
 from audio_jobs import run_audio_jobs
 from audio_quality import publish_audio_quality
 from audio_settings import AudioSettings, DEFAULT_AUDIO_INTERVAL, load_audio_settings
@@ -315,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     record_service_event("monitor_started")
+    if not args.once:
+        start_audio_checks(args.config)
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
