@@ -27,8 +27,8 @@ class SoulseekMatchTests(unittest.TestCase):
         return self.match.judge(flac(path, **changes), {**TRACK, "title": title})
 
     def names(self, responses, refused=frozenset()):
-        picks, only_hires = self.match.choose(responses, TRACK, set(refused))
-        return [pick["username"] for pick in picks], only_hires
+        picks, _ = self.match.choose(responses, TRACK, set(refused))
+        return [pick["username"] for pick in picks]
 
     def test_names_match_without_spaces_punctuation_or_latin_accents(self):
         for title, name in (("Omega Rhythm", "01 - Omegarhythm"), ("Omegarhythm", "Omega Rhythm"), ("Déjà Vu", "Deja Vu"),
@@ -103,7 +103,7 @@ class SoulseekMatchTests(unittest.TestCase):
         longer, exact = flac("UPLIFT SPICE\\Omega Rhythm Part Two.flac"), flac("UPLIFT SPICE\\03 Omega Rhythm.flac")
         high = flac("UPLIFT SPICE\\04 Omega Rhythm.flac", bitDepth=24)
         self.assertEqual(self.names([peer("longer", longer, free=True), peer("high", high), peer("exact", exact, queue=9)]),
-                         (["exact", "high", "longer"], False))
+                         ["exact", "high", "longer"])
 
     def test_a_name_without_letters_is_never_searched_or_matched(self):
         self.assertEqual(self.match.search_text({**TRACK, "title": "???"}), "")
@@ -117,20 +117,40 @@ class SoulseekMatchTests(unittest.TestCase):
     def test_picks_prefer_a_free_slot_then_a_short_queue_then_speed(self):
         responses = [peer("fast", flac(PATH), queue=5, speed=9000), peer("free", flac(PATH), flac("UPLIFT SPICE\\2\\Omega Rhythm.flac"), free=True),
                      peer("short", flac(PATH), queue=1), peer("long", flac(PATH), queue=9)]
-        self.assertEqual(self.names(responses), (["free", "short", "fast"], False))
+        self.assertEqual(self.names(responses), ["free", "short", "fast"])
 
     def test_cd_quality_comes_first_even_from_a_slower_peer(self):
         high = peer("high", flac(PATH, bitDepth=24, sampleRate=48000), free=True)
-        self.assertEqual(self.names([high, peer("cd", flac(PATH), queue=50)]), (["cd", "high"], False))
+        self.assertEqual(self.names([high, peer("cd", flac(PATH), queue=50)]), ["cd", "high"])
         [pick], _ = self.match.choose([high], TRACK, set())
         self.assertEqual((pick["username"], pick["quality"], pick["filename"], pick["size"]), ("high", "high", PATH, 30_000_000))
 
-    def test_refused_files_are_left_out_and_hires_only_is_reported(self):
+    def test_refused_files_are_left_out_and_reasons_are_counted(self):
         key = self.match.source_key("cd", PATH)
         self.assertRegex(key, r"^slskd:[a-f0-9]{64}$")
-        self.assertEqual(self.names([peer("cd", flac(PATH))], {key}), ([], False))
-        self.assertEqual(self.names([peer("hires", flac(PATH, bitDepth=24, sampleRate=96000))]), ([], True))
-        self.assertEqual(self.names([]), ([], False))
+        self.assertEqual(self.match.choose([peer("cd", flac(PATH))], TRACK, {key}), ([], {"refused before": 1}))
+        self.assertEqual(self.match.choose([], TRACK, set()), ([], {}))
+        responses = [peer("one", flac(PATH, length=250), flac(PATH, length=100), flac("UPLIFT SPICE\\Omega Rhythm.mp3")),
+                     peer("two", flac("UPLIFT SPICE [Vinyl]\\Omega Rhythm.flac"), flac(PATH, bitDepth=24, sampleRate=96000)),
+                     None, {"files": [flac(PATH)]}, peer("three", None, {"filename": 5})]
+        self.assertEqual(self.match.choose(responses, TRACK, set()),
+                         ([], {"different length": 2, "not FLAC": 1, "vinyl": 1, "hires": 1}))
+
+    def test_and_is_optional_inside_a_name(self):
+        for title, name in (("Wait & See", "01 Wait and See"), ("Wait and See", "Wait & See"), ("Wait & See", "Wait See"),
+                            ("Wait ＆ See", "Wait and See"), ("And One", "And One"), ("Sand & Sea", "UPLIFT SPICE - Sand and Sea")):
+            with self.subTest(title=title, name=name):
+                self.assertEqual(self.judge(f"UPLIFT SPICE\\{name}.flac", title), "cd")
+        self.assertEqual(self.judge("UPLIFT SPICE\\One.flac", "And One"), "different title")
+        self.assertEqual(self.judge("UPLIFT SPICE\\Wait and Then See.flac", "Wait & See"), "different title")
+        duo = {**TRACK, "artists": ["Simon & Garfunkel"]}
+        self.assertEqual(self.match.judge(flac("Simon and Garfunkel\\Omega Rhythm.flac"), duo), "cd")
+
+    def test_the_search_leaves_out_and(self):
+        for artist, title, text in (("Simon & Garfunkel", "Wait and See", "simon garfunkel wait see"), ("X", "Wait & See", "x wait see"),
+                                    ("And One", "And", "and one and")):
+            with self.subTest(title=title):
+                self.assertEqual(self.match.search_text({**TRACK, "artists": [artist], "title": title}), text)
 
     def test_the_original_name_is_the_last_folder_and_the_file(self):
         for filename, shown in (("@@abc\\music\\Aquarium\\Радио Африка\\Track.flac", "Радио Африка / Track.flac"),
@@ -145,7 +165,7 @@ class SoulseekMatchTests(unittest.TestCase):
     def test_malformed_results_are_ignored(self):
         broken = [None, {}, {"username": "a", "files": None}, {"username": "b", "files": [None, {"filename": 3}]},
                   peer("c", flac(PATH, length="x")), peer("", flac(PATH))]
-        self.assertEqual(self.names([*broken, peer("ok", flac(PATH))]), (["ok"], False))
+        self.assertEqual(self.names([*broken, peer("ok", flac(PATH))]), ["ok"])
 
 
 if __name__ == "__main__":

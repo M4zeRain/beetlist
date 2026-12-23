@@ -3,6 +3,7 @@
 import hashlib
 import re
 import unicodedata
+from collections import Counter
 
 from spotiflac_download import duration_matches
 
@@ -29,7 +30,7 @@ def words(value: str | None) -> str:
         elif "LATIN" in unicodedata.name(base or " ", ""):
             continue
         kept.append(char)
-    text = unicodedata.normalize("NFC", "".join(kept))
+    text = unicodedata.normalize("NFC", "".join(kept)).replace("&", " and ")
     return re.sub(r"[\W_]+", " ", re.sub(r"['’`]", "", text)).strip()
 
 
@@ -45,17 +46,25 @@ def names(track: dict) -> tuple[str, str]:
     return words(artists[0]), words(core_title(track.get("title") or ""))
 
 
+def without_and(name: str) -> str:
+    """Leave out "and" between other words, because some people write "&" and some leave it out."""
+    parts = name.split()
+    return " ".join([*parts[:1], *(part for part in parts[1:-1] if part != "and"), *parts[1:][-1:]])
+
+
 def search_text(track: dict) -> str:
     artist, title = names(track)
-    return f"{artist} {title}" if artist and title else ""
+    return f"{without_and(artist)} {without_and(title)}" if artist and title else ""
 
 
 def without(parts: list[str], name: str) -> list[str] | None:
-    """Take a name out once. It must be whole words, wherever the spaces are."""
-    wanted = name.replace(" ", "")
+    """Take a name out once. It must be whole words, wherever the spaces are and with or without "and" between them."""
+    wanted = without_and(name).replace(" ", "")
     for start in range(len(parts)):
         joined = ""
         for end, part in enumerate(parts[start:], start + 1):
+            if part == "and" and joined and not wanted.startswith(joined + part):
+                continue
             joined += part
             if joined == wanted:
                 return parts[:start] + parts[end:]
@@ -145,9 +154,9 @@ def quality(rate: int, depth: int) -> str:
     return "high" if rate in (44100, 48000) and depth in (16, 24) else "hires"
 
 
-def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[dict], bool]:
-    """Return the best file of up to three peers, and whether only higher sample rates matched."""
-    found, hires = [], False
+def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[dict], dict[str, int]]:
+    """Return the best file of up to three peers, and how many files were passed over for each reason."""
+    found, reasons = [], Counter()
     for response in responses:
         try:
             username = response["username"]
@@ -160,14 +169,16 @@ def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[
                 result = judge(file, track)
             except (AttributeError, KeyError, TypeError):
                 continue
-            hires = hires or result == "hires"
-            if result in ("cd", "high"):
+            if result not in ("cd", "high"):
+                reasons[result] += 1
+            elif source_key(username, file["filename"]) in refused:
+                reasons["refused before"] += 1
+            else:
                 pick = {"username": username, "filename": file["filename"], "size": file["size"], "quality": result,
                         "key": source_key(username, file["filename"])}
                 name = file["filename"].replace("\\", "/").rsplit("/", 1)[-1].rpartition(".")[0]
                 found.append(((is_exact(name, track), result == "cd", *rank), pick))
-    usable = [row for row in found if row[1]["key"] not in refused]
     picks = {}
-    for _, pick in sorted(usable, key=lambda row: row[0], reverse=True):
+    for _, pick in sorted(found, key=lambda row: row[0], reverse=True):
         picks.setdefault(pick["username"], pick)
-    return list(picks.values())[:MAX_PICKS], hires and not found
+    return list(picks.values())[:MAX_PICKS], dict(reasons)

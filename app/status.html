@@ -3006,6 +3006,21 @@
       return row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
     }
 
+    const fileReasonNames = new Map([
+      ["not FLAC", "not FLAC"], ["different title", "another title"], ["different artist", "another artist"],
+      ["different version", "another version"], ["vinyl", "vinyl"], ["different length", "another length"],
+      ["unknown quality", "unknown quality"], ["unusual size", "unusual size"], ["hires", "above 48 kHz"],
+      ["refused before", "refused before"],
+    ]);
+
+    function fileReasons(reasons) {
+      const known = Object.entries(reasons).filter(([name]) => fileReasonNames.has(name)).sort((a, b) => b[1] - a[1]);
+      if (!known.length) return "No files offered";
+      const total = known.reduce((sum, [, count]) => sum + count, 0);
+      return `${number.format(total)} ${total === 1 ? "file" : "files"}: ` +
+        known.map(([name, count]) => `${number.format(count)} ${fileReasonNames.get(name)}`).join(", ");
+    }
+
     function downloadProviderResults(results) {
       if (!results.length) return element("p", "No provider outcomes recorded.", "muted");
       const list = element("ul");
@@ -3022,7 +3037,7 @@
           outcome += row.outcome === "verification_failed" ? ` (paused for ${wait})` : ` (${wait} remaining at the time)`;
         }
         const artwork = row.cover_file_embedded ? "Separate cover file embedded" : embeddedArtworkLabels.get(row.embedded_artwork);
-        list.append(element("li", [name, outcome, artwork].filter(Boolean).join(" · ")));
+        list.append(element("li", [name, outcome, row.file_reasons && fileReasons(row.file_reasons), artwork].filter(Boolean).join(" · ")));
       }
       return list;
     }

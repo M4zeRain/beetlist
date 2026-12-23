@@ -15,6 +15,12 @@ OUTCOMES = {
     "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "hires_only", "timed_out", "duration_mismatch", "rejected_result",
 }
 
+# Why Soulseek files were passed over. Only these fixed names are saved, never anything about a peer.
+FILE_REASONS = {
+    "not FLAC", "different title", "different artist", "different version", "vinyl", "different length",
+    "unknown quality", "unusual size", "hires", "refused before",
+}
+
 
 def validated_outcomes(rows: object) -> list[dict]:
     if not isinstance(rows, list):
@@ -45,6 +51,10 @@ def validated_outcomes(rows: object) -> list[dict]:
                 seconds = row.get(key)
                 if type(seconds) in (int, float) and 0 < seconds < 86400:
                     result[key] = seconds
+        reasons = row.get("file_reasons")
+        if outcome in ("no_search_match", "hires_only") and isinstance(reasons, dict):
+            result["file_reasons"] = {name: count for name, count in reasons.items()
+                                      if name in FILE_REASONS and type(count) is int and 0 < count < 1_000_000}
         results.append(result)
     return results
 

@@ -159,14 +159,17 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         return
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
-    picks, only_hires = choose(results or [], track, rejected_sources(job["track_id"]))
+    picks, reasons = choose(results or [], track, rejected_sources(job["track_id"]))
     LOG.info("Soulseek has %d suitable files for %s", len(picks), job["track_id"])
     discard(state)
     job["picks"] = picks
     if picks:
         ask_next_peer(config_file, state)
+    elif results is None:
+        report(config_file, state, "timed_out")
     else:
-        report(config_file, state, "timed_out" if results is None else "hires_only" if only_hires else "no_search_match")
+        only_hires = "hires" in reasons and "refused before" not in reasons
+        report(config_file, state, "hires_only" if only_hires else "no_search_match", file_reasons=reasons)
 
 
 def ask_next_peer(config_file: Path, state: dict) -> None:
@@ -317,11 +320,11 @@ def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
         raise ValueError("The audio is damaged.")
 
 
-def report(config_file: Path, state: dict, outcome: str | None = None) -> None:
+def report(config_file: Path, state: dict, outcome: str | None = None, **details) -> None:
     """Save a failed attempt in the history, and wait before the next one."""
     job = state["job"]
     if outcome is not None:
-        job["results"].append({"provider": PROVIDER, "outcome": outcome})
+        job["results"].append({"provider": PROVIDER, "outcome": outcome, **details})
     job["phase"] = "reporting"
     queue.save(state)
     track = {"spotify_track_id": job["track_id"], "title": job["title"], "artists": job["artists"]}
