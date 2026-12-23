@@ -31,7 +31,7 @@ The [full Docker Compose example](compose.full-example.yaml) adds the Mornye dow
 
 ## Development
 
-BeetList was developed with extensive assistance from [OpenAI Codex](https://openai.com/codex/).
+BeetList was developed with extensive assistance from AI
 
 ## License
 
