@@ -20,8 +20,8 @@ from mutagen.oggopus import OggOpus
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
 from beets_query import normalize
-from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
-from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
+from failure_backoff import now_utc, retry_time, temporary_provider_retry
+from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
 from library_artwork import has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
@@ -38,7 +38,6 @@ from ytptube_fallback import download_fallback
 
 
 LOG = logging.getLogger(__name__)
-RETRY_INTERVAL = RETRY_LIMIT
 
 
 def resolved_tracks(config_file: Path, playlist_id: str | None = None) -> Iterator[dict]:
@@ -416,7 +415,8 @@ def queue_upgrade(track_id: str) -> None:
 
 
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
-    now = datetime.now(timezone.utc)
+    now = now_utc()
+    limit = audio_settings_for_history(config).retry_limit
     rows = {}
     root = STATE_ROOT / "lossless-upgrades"
     with reconciliation_lock():
@@ -447,7 +447,8 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 candidate = folder / "candidate.flac"
                 if candidate.is_symlink():
                     continue
-                retry_at = pending_retry(retry.get("next_attempt_at"), now)
+                retry_at = pending_retry(
+                    retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit), now)
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
@@ -469,6 +470,7 @@ def upgrade_candidates(
     target: tuple[str, str] | None = None,
 ) -> Iterator[tuple[dict, Path, dict]]:
     root = STATE_ROOT / "lossless-upgrades"
+    limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths = indexed_lossy_paths()
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
@@ -484,7 +486,8 @@ def upgrade_candidates(
         retry = _read_json(folder / "retry.json") or {}
         if retry.get("status") == "applied":
             continue
-        if retry and not bypass_retry and now < datetime.fromisoformat(retry["next_attempt_at"]):
+        eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
+        if eligible and not bypass_retry and now < eligible:
             continue
         saved_path = track.get("path")
         if not isinstance(saved_path, str) or not saved_path:
@@ -503,6 +506,7 @@ def stage_due_upgrade(
     """Make at most one lossless attempt and keep the current library copy."""
     clock = now_utc if now is None else lambda: now
     started = clock()
+    limit = audio_settings_for_history(config_file).retry_limit
     with reconciliation_lock():
         matches = upgrade_candidates(config_file, playlist_id, started, bypass_retry, target)
         if bypass_retry:
@@ -524,7 +528,7 @@ def stage_due_upgrade(
                 "spotify_track_id": track_id,
                 "current_path": track["path"],
                 "attempted_at": started.isoformat(),
-                "next_attempt_at": (started + RETRY_INTERVAL).isoformat(),
+                "next_attempt_at": (started + limit).isoformat(),
                 "status": "attempted",
             }
             _write_json(retry_file, attempt)
@@ -559,7 +563,7 @@ def stage_due_upgrade(
                 raise
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
-                provider_retry = temporary_provider_retry(outcomes, previous_copy)
+                provider_retry = temporary_provider_retry(outcomes, previous_copy, limit)
                 if provider_retry is not None:
                     attempt["provider_failures"], delay = provider_retry
                     attempt["next_attempt_at"] = (clock() + delay).isoformat()

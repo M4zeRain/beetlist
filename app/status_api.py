@@ -6,7 +6,7 @@ import math
 import os
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 from wsgiref.simple_server import make_server
@@ -15,8 +15,8 @@ from yaml import YAMLError
 
 from audio_check_worker import load_result, review_key, saved_check_file
 from audio_quality import LOSSY_FORMATS
-from download_history import download_history_response
-from failure_backoff import now_utc, parse_iso
+from download_history import audio_settings_for_history, download_history_response
+from failure_backoff import failure_retry_time, now_utc, parse_iso
 from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
 from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
@@ -524,18 +524,19 @@ def public_spotify_backoff() -> dict | None:
     return {"retry_until": deadline, "reason": reason}
 
 
-def public_retry(failure: object) -> dict | None:
+def public_retry(failure: object, limit: timedelta) -> dict | None:
     if not isinstance(failure, dict):
         return None
     attempts = failure.get("count")
     provider_outage = bool(failure.get("provider_failures"))
     if type(attempts) is not int or (attempts < 1 and not provider_outage):
         return None
+    eligible = failure_retry_time(failure, limit)
     return {
         "failed_attempts": attempts,
         **({"provider_outage": True} if provider_outage else {}),
         "last_attempt": public_timestamp(failure.get("last_attempt")),
-        "next_retry_after": public_timestamp(failure.get("next_retry_after")),
+        "next_retry_after": eligible.isoformat() if eligible else None,
     }
 
 
@@ -593,6 +594,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     })
     tracks = []
     manual_fallback = snapshot_request_file() is not None and not library_only and playlist.get("enabled", True)
+    retry_limit = audio_settings_for_history(config_file).retry_limit
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
             continue
@@ -604,7 +606,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
             "title": track["title"],
             "artists": [artist for artist in artists if isinstance(artist, str)] if isinstance(artists, list) else [],
             "album": album if isinstance(album, str) else None,
-            "retry": public_retry(failure),
+            "retry": public_retry(failure, retry_limit),
         }
         if isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", track_id):
             row["track_id"] = track_id

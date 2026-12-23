@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from audio_quality import publish_audio_quality
+from download_history import audio_settings_for_history
 from failure_backoff import should_retry
 from fallback_reviews import pending_approvals, stage_requested_source
 from lossless_upgrades import (
@@ -63,10 +64,11 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
             LOG.info("Skipping downloads for library-only playlist %s", playlist["name"])
         return False
     state = load_playlist_state(playlist_id)
+    retry_limit = audio_settings_for_history(config_file).retry_limit
     if not state or not any(
         (download_ids is None or track.get("spotify_track_id") in download_ids)
         and (manual or track.get("spotify_track_id") in state.get("new_missing_downloads", [])
-             or should_retry(track, state.get("failures", {})))
+             or should_retry(track, state.get("failures", {}), retry_limit))
         for track in state.get("missing", [])
     ):
         if manual:
@@ -190,8 +192,9 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                             download_ids = priority
                             if automatic:
                                 failures = saved.get("failures", {})
+                                retry_limit = audio_settings_for_history(config).retry_limit
                                 download_ids = priority | {
-                                    track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures)
+                                    track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures, retry_limit)
                                 }
                             downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
                         else:

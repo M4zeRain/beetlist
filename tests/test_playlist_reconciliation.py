@@ -840,6 +840,76 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertNotIn("provider_failures", failed)
         self.assertEqual(failed["next_retry_after"], (second + timedelta(days=7)).isoformat())
 
+    def test_a_shorter_limit_applies_to_waiting_tracks(self):
+        backoff = importlib.import_module("failure_backoff")
+        failed, saved = "2026-12-20T12:00:00+00:00", "2026-12-27T12:00:00+00:00"
+        limit = timedelta(days=2)
+        soon, late = datetime(2026, 12, 22, 12, tzinfo=timezone.utc), datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        self.assertEqual(backoff.retry_time(failed, saved, limit), soon)
+        self.assertEqual(backoff.retry_time(failed, saved, timedelta(days=30)), late)
+        self.assertEqual(backoff.retry_time(None, saved, limit), late)
+        self.assertIsNone(backoff.retry_time(failed, None, limit))
+        self.assertIsNone(backoff.retry_time(failed, "later", limit))
+
+        failures = {"track-id": {"count": 3, "last_attempt": failed, "next_retry_after": saved}}
+        track = {"spotify_track_id": "track-id"}
+        with patch.object(backoff, "now_utc", return_value=soon):
+            self.assertTrue(backoff.should_retry(track, failures, limit))
+            self.assertFalse(backoff.should_retry(track, failures))
+            # The limit is about failures. A pause runs from now, however old the last failure is.
+            backoff.wait_for_provider(track, failures, late)
+            self.assertFalse(backoff.should_retry(track, failures, limit))
+            backoff.register_failure(track, failures, "Not found", limit=limit)
+        with patch.object(backoff, "now_utc", return_value=soon + limit):
+            self.assertTrue(backoff.should_retry(track, failures, limit))
+
+    def test_doubling_stops_at_the_longest_wait(self):
+        backoff = importlib.import_module("failure_backoff")
+        rows = [{"provider": "ext:deezer", "outcome": "timed_out"}]
+        self.assertEqual(backoff.temporary_provider_retry(rows, {"provider_failures": 9}, timedelta(days=2)),
+                         (10, timedelta(days=2)))
+        # Repeated outages can reach the longest limit that can be chosen.
+        self.assertEqual(backoff.temporary_provider_retry(rows, {"provider_failures": 50}, timedelta(days=90))[1],
+                         timedelta(days=90))
+
+    def test_the_third_failure_waits_for_the_saved_limit(self):
+        config = self.use_retry_limit(3)
+        state = self.run_sync("--library-only")
+        state["failures"] = {"track-id": {"count": 2}}
+        self.state.save_playlist_state("playlist-id", state)
+        self.download.side_effect = RuntimeError("Not found")
+        backoff = importlib.import_module("failure_backoff")
+        with redirect_stdout(StringIO()):
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config)
+            failed = self.state.load_playlist_state("playlist-id")["failures"]["track-id"]
+            wait = backoff.parse_iso(failed["next_retry_after"]) - backoff.parse_iso(failed["last_attempt"])
+            self.assertEqual(wait, timedelta(days=3))
+            # Lowering the limit frees the track in the scheduled pass.
+            failed["last_attempt"] = (datetime.now(timezone.utc) - timedelta(days=1, minutes=1)).isoformat()
+            state = self.state.load_playlist_state("playlist-id")
+            state["failures"]["track-id"] = failed
+            self.state.save_playlist_state("playlist-id", state)
+            jobs = importlib.import_module("audio_jobs")
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+            self.download.assert_called_once()
+            self.use_retry_limit(1)
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+        self.assertEqual(self.download.call_count, 2)
+
+    def use_retry_limit(self, days):
+        audio_settings = importlib.import_module("audio_settings")
+        config_module = importlib.import_module("playlist_config")
+        source = self.playlist_dir.parent / "playlists.yaml"
+        database = source.with_suffix(".sqlite3")
+        if not database.exists():
+            source.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+            config_module.import_playlist_settings(source, database)
+        audio_settings.save_audio_settings(database, {
+            "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
+            "retry_limit_days": days,
+        })
+        return database
+
     def test_a_provider_timeout_is_retried_soon_even_when_other_providers_answered(self):
         with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
             from failure_backoff import temporary_provider_retry

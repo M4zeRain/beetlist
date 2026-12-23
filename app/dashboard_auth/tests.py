@@ -1173,6 +1173,7 @@ class DashboardAuthTests(TestCase):
         endpoint = "/api/settings/audio-automation"
         settings = {"interval_seconds": 7200, "download_history_limit": 2, "replacement_history_limit": 1,
                     "success_history_limit": 1}
+        saved = {**settings, "retry_limit_days": 14}
 
         with (
             patch("dashboard_auth.urls.CONFIG_FILE", database),
@@ -1184,7 +1185,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.post_login(self.password).status_code, 302)
             self.assertEqual(self.client.get(endpoint, secure=True).json(), {
                 "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
-                "success_history_limit": 100, "editable": True,
+                "success_history_limit": 100, "retry_limit_days": 7, "editable": True,
             })
             self.assertEqual(self.client.post(endpoint, settings, content_type="application/json", secure=True).status_code, 403)
             token = csrf_token(self.client.get("/", secure=True))
@@ -1194,8 +1195,17 @@ class DashboardAuthTests(TestCase):
 
             self.assertEqual(post({**settings, "interval_seconds": 0}).status_code, 400)
             self.assertEqual(post({**settings, "download_history_limit": 1001}).status_code, 400)
-            self.assertEqual(post(settings).json(), {**settings, "editable": True})
-            self.assertEqual(self.client.get(endpoint, secure=True).json(), {**settings, "editable": True})
+            for days in (0, 91, 2.5, True):
+                self.assertEqual(post({**settings, "retry_limit_days": days}).status_code, 400)
+            self.assertEqual(post(saved).json(), {**saved, "editable": True})
+            # A page opened before the update doesn't send the new field.
+            self.assertEqual(post(settings).json(), {**saved, "editable": True})
+            self.assertEqual(self.client.get(endpoint, secure=True).json(), {**saved, "editable": True})
+            with open_settings(database) as db:
+                # An older image passes every column of this table to its settings class.
+                self.assertEqual([row[1] for row in db.execute("PRAGMA table_info(audio_settings)")],
+                                 ["id", "interval_seconds", "download_history_limit", "replacement_history_limit",
+                                  "success_history_limit"])
             self.assertEqual(self.client.get("/api/download-history", secure=True).json(), {"attempts": attempts[:2]})
             trim_download_history(settings["download_history_limit"])
             trim_replacement_history(settings["replacement_history_limit"])

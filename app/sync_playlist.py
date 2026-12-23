@@ -9,7 +9,7 @@ from requests import HTTPError
 
 from beets_import import import_downloads
 from beets_query import build_library_index
-from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
+from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
 from failure_backoff import should_retry, register_failure, now_utc, wait_for_provider
 from fallback_settings import load_fallback_settings
 from fallback_reviews import (
@@ -399,6 +399,7 @@ def _reconcile_playlist(
         previous_ids = state_store.playlist_track_ids(cached_tracks or [])
         queued_ids.update(missing_ids - previous_ids)
 
+    retry_limit = audio_settings_for_history(config_file).retry_limit
     local_entries = configured_local_entries(config_file).get(playlist_id, []) if is_settings_database(config_file) else []
     if library_only or snapshot_only or dry_run or not missing:
         export, local_tracks = export_tracks(playlist_tracks, resolved, local_entries)
@@ -456,7 +457,7 @@ def _reconcile_playlist(
                 approved_reviews.add(track_id)
             else:
                 awaiting_review.add(track_id)
-        if track_id in approved_reviews or track_id in queued_ids or bypass_retry or should_retry(track, failures):
+        if track_id in approved_reviews or track_id in queued_ids or bypass_retry or should_retry(track, failures, retry_limit):
             download_candidates.append(track)
         else:
             skipped_due_to_backoff.append(track)
@@ -554,7 +555,7 @@ def _reconcile_playlist(
             if paused_until is not None:
                 wait_for_provider(track, failures, paused_until)
             else:
-                register_failure(track, failures, str(exc), provider_outcomes=primary_failures)
+                register_failure(track, failures, str(exc), provider_outcomes=primary_failures, limit=retry_limit)
             print(f"  DOWNLOAD FAILED: {', '.join(track['artists'])} - {track['title']}")
             print(f"    Error: {exc}")
 

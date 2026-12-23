@@ -765,6 +765,27 @@ class StatusApiTests(unittest.TestCase):
         self.assertIsNone(row["spotify_check"]["next_at"])
         self.assertFalse(row["spotify_check"]["queued"])
 
+    def test_a_shorter_retry_limit_moves_the_shown_times(self):
+        audio_settings = importlib.import_module("audio_settings")
+        database = self.config.with_suffix(".sqlite3")
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, m3u_name: fixture.m3u8}]")
+        importlib.import_module("playlist_config").import_playlist_settings(self.config, database)
+        audio_settings.save_audio_settings(database, {
+            "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
+            "retry_limit_days": 2,
+        })
+        failed = datetime.now(timezone.utc)
+        eligible = (failed + timedelta(days=2)).isoformat()
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "missing": [{"title": "Failed track", "spotify_track_id": "FailedTrack"}],
+            "failures": {"FailedTrack": {"count": 3, "last_attempt": failed.isoformat(),
+                                         "next_retry_after": (failed + timedelta(days=7)).isoformat()}},
+        })
+        [shown] = self.api.missing_tracks_response(database, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual(shown["retry"]["next_retry_after"], eligible)
+        [queued] = importlib.import_module("audio_queue").audio_queue_response(database)[1]["tracks"]
+        self.assertEqual((queued["status"], queued["retry_at"]), ("retry_wait", eligible))
+
     def test_missing_tracks_include_retry_timing_without_raw_errors(self):
         self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, library_only: true}]")
         self.state.save_playlist_state(PLAYLIST_ID, {

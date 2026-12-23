@@ -433,7 +433,7 @@ def audio_automation(request):
         else:
             settings = load_audio_settings(CONFIG_FILE)
     except (ValueError, RecursionError):
-        return JsonResponse({"error": "Enter a valid audio interval and history limits."}, status=400)
+        return JsonResponse({"error": "Enter a valid audio interval, retry limit, and history limits."}, status=400)
     except OSError:
         return JsonResponse({"error": "Audio automation settings are unavailable."}, status=503)
     try:

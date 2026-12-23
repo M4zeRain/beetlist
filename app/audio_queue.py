@@ -6,8 +6,8 @@ from datetime import datetime
 from pathlib import Path
 
 import state_store
-from download_history import successful_audio_response
-from failure_backoff import now_utc
+from download_history import audio_settings_for_history, successful_audio_response
+from failure_backoff import failure_retry_time, now_utc
 from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requested_source, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from snapshot_requests import audio_request_file, queued_upgrade_retries, request_pending
@@ -22,6 +22,8 @@ def apply_failure(error: object) -> dict:
 
 
 def pending_retry(value: object, now: datetime) -> str | None:
+    if isinstance(value, datetime):
+        value = value.isoformat()
     if isinstance(value, str):
         try:
             if datetime.fromisoformat(value) > now:
@@ -49,6 +51,7 @@ def describe_work(
 def audio_queue_response(config: Path) -> tuple[int, dict]:
     try:
         now = now_utc()
+        retry_limit = audio_settings_for_history(config).retry_limit
         tracks = []
         copies = defaultdict(list)
         missing_memberships = None
@@ -73,7 +76,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     continue
                 seen.add(track_id)
                 failure = saved.get("failures", {}).get(track_id, {})
-                retry = pending_retry(failure.get("next_retry_after"), now)
+                retry = pending_retry(failure_retry_time(failure, retry_limit), now)
                 approval_state = {}
                 candidate = TRACK_ID.fullmatch(track_id) and review_candidate(track_id) is not None
                 if candidate:

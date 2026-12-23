@@ -5,6 +5,8 @@ from provider_outcomes import validated_outcomes
 
 PROVIDER_RETRY_START = timedelta(minutes=30)
 RETRY_LIMIT = timedelta(days=7)
+# Enough doublings to reach the longest limit that can be chosen, 90 days.
+MAX_PROVIDER_FAILURES = 14
 TEMPORARY_OUTCOMES = {"provider_cooldown", "verification_paused", "verification_failed", "timed_out"}
 TEMPORARY_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
@@ -25,20 +27,34 @@ def track_key(track: dict) -> str:
     return track["spotify_track_id"]
 
 
-def should_retry(track: dict, failures: dict) -> bool:
-    key = track_key(track)
-    failure = failures.get(key)
-    if not failure:
-        return True
-
-    next_retry_after = failure.get("next_retry_after")
-    if not next_retry_after:
-        return True
-
-    return now_utc() >= parse_iso(next_retry_after)
+def saved_time(value: object) -> datetime | None:
+    try:
+        parsed = parse_iso(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else None
 
 
-def temporary_provider_retry(outcomes: object, previous: dict) -> tuple[int, timedelta] | None:
+def retry_time(attempted_at: str | None, next_at: str | None, limit: timedelta) -> datetime | None:
+    """Apply a limit that was shortened after the wait was saved."""
+    attempted, saved = saved_time(attempted_at), saved_time(next_at)
+    return min(saved, attempted + limit) if attempted and saved else saved
+
+
+def failure_retry_time(failure: dict, limit: timedelta) -> datetime | None:
+    # A provider pause runs from when it was reported, not from the track's last failure.
+    attempted = None if failure.get("waiting_for_provider") else failure.get("last_attempt")
+    return retry_time(attempted, failure.get("next_retry_after"), limit)
+
+
+def should_retry(track: dict, failures: dict, limit: timedelta = RETRY_LIMIT) -> bool:
+    eligible = failure_retry_time(failures.get(track_key(track)) or {}, limit)
+    return eligible is None or now_utc() >= eligible
+
+
+def temporary_provider_retry(
+    outcomes: object, previous: dict, limit: timedelta = RETRY_LIMIT,
+) -> tuple[int, timedelta] | None:
     rows = validated_outcomes(outcomes)
     names = {row["outcome"] for row in rows}
     # A provider that ran out of time or was paused never answered, so ask again soon whatever the others said.
@@ -48,26 +64,30 @@ def temporary_provider_retry(outcomes: object, previous: dict) -> tuple[int, tim
     ) for row in rows):
         return None
     saved_count = previous.get("provider_failures", 0)
-    count = min(max(saved_count, 0) + 1, 10) if type(saved_count) is int else 1
-    delay = min(PROVIDER_RETRY_START * 2 ** (count - 1), RETRY_LIMIT)
+    count = min(max(saved_count, 0) + 1, MAX_PROVIDER_FAILURES) if type(saved_count) is int else 1
+    delay = min(PROVIDER_RETRY_START * 2 ** (count - 1), limit)
     reported_wait = max(row.get("cooldown_seconds", 0) for row in rows)
     return count, max(delay, timedelta(seconds=reported_wait))
 
 
-def register_failure(track: dict, failures: dict, error: str, *, provider_outcomes: list[dict] | None = None) -> None:
+def register_failure(
+    track: dict, failures: dict, error: str, *, provider_outcomes: list[dict] | None = None,
+    limit: timedelta = RETRY_LIMIT,
+) -> None:
     key = track_key(track)
     current = failures.get(key, {})
     now = now_utc()
     count = int(current.get("count", 0))
     current["last_attempt"] = iso(now)
     current["last_error"] = error
-    provider_retry = temporary_provider_retry(provider_outcomes, current)
+    current.pop("waiting_for_provider", None)
+    provider_retry = temporary_provider_retry(provider_outcomes, current, limit)
     if provider_retry is not None:
         current["provider_failures"], delay = provider_retry
     else:
         current.pop("provider_failures", None)
         count += 1
-        delay = RETRY_LIMIT if count >= 3 else timedelta()
+        delay = limit if count >= 3 else timedelta()
     current["count"] = count
     current["next_retry_after"] = iso(now + delay)
 
@@ -76,7 +96,9 @@ def register_failure(track: dict, failures: dict, error: str, *, provider_outcom
 
 def wait_for_provider(track: dict, failures: dict, until: datetime) -> None:
     """Try again when a paused provider returns. No provider was asked, so nothing failed."""
-    failures[track_key(track)] = {**failures.get(track_key(track), {}), "next_retry_after": iso(until)}
+    failures[track_key(track)] = {
+        **failures.get(track_key(track), {}), "next_retry_after": iso(until), "waiting_for_provider": True,
+    }
 
 
 def clear_failure(track: dict, failures: dict) -> None:

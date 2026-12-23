@@ -18,8 +18,10 @@ from audio_check_worker import start as start_audio_checks
 from audio_jobs import run_audio_jobs
 from audio_quality import publish_audio_quality
 from audio_settings import AudioSettings, DEFAULT_AUDIO_INTERVAL, load_audio_settings
-from download_history import archive_success_entries, record_audio_successes, trim_download_history, trim_success_history
-from failure_backoff import now_utc, should_retry
+from download_history import (
+    archive_success_entries, audio_settings_for_history, record_audio_successes, trim_download_history, trim_success_history,
+)
+from failure_backoff import RETRY_LIMIT, now_utc, should_retry
 from orphan_status import publish_report
 from playlist_artwork import spotify_artwork_reference
 from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
@@ -49,6 +51,7 @@ MANUAL_REQUEST_CHECK_INTERVAL = 15
 
 def needs_reconciliation(
     snapshot_id: str, state: dict | None, *, library_only: bool = False, snapshot_only: bool = False,
+    retry_limit: timedelta = RETRY_LIMIT,
 ) -> bool:
     if (
         state is None
@@ -63,7 +66,7 @@ def needs_reconciliation(
     missing = state.get("missing", [])
     if missing:
         failures = state.get("failures", {})
-        return any(should_retry(track, failures) for track in missing)
+        return any(should_retry(track, failures, retry_limit) for track in missing)
 
     return state["last_reconciled_snapshot_id"] != snapshot_id
 
@@ -128,6 +131,7 @@ def poll_once(
                 if not needs_reconciliation(
                     snapshot_id, load_playlist_state(playlist_id),
                     library_only=configured_library_only, snapshot_only=snapshot_only,
+                    retry_limit=audio_settings_for_history(config_file).retry_limit,
                 ):
                     if "images" in metadata:
                         with reconciliation_lock():

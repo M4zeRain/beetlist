@@ -368,11 +368,33 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertEqual(retry["next_attempt_at"], (second + timedelta(hours=1)).isoformat())
             self.assertEqual(retry["provider_failures"], 2)
 
+    def test_upgrades_use_the_saved_longest_wait(self):
+        audio_settings = importlib.import_module("audio_settings")
+        config = self.config.with_suffix(".sqlite3")
+        self.config.write_text("playlists: [{name: Example, playlist_id: example, m3u_name: example.m3u8, library_only: true}]")
+        importlib.import_module("playlist_config").import_playlist_settings(self.config, config)
+        values = {"interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10}
+        audio_settings.save_audio_settings(config, {**values, "retry_limit_days": 5})
+        with patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Not found")) as downloader:
+            self.upgrades.stage_due_upgrade(config, now=self.started)
+            retry = json.loads((self.review / "retry.json").read_text())
+            self.assertEqual(retry["next_attempt_at"], (self.started + timedelta(days=5)).isoformat())
+
+            audio_settings.save_audio_settings(config, {**values, "retry_limit_days": 2})
+            with patch.object(self.upgrades, "now_utc", return_value=self.started):
+                self.upgrades.publish_upgrade_queue(config, automatic_enabled=True)
+            report = json.loads((importlib.import_module("state_store").STATE_DIR / ".audio-upgrade-queue.json").read_text())
+            self.assertEqual(report["tracks"][0]["retry_at"], (self.started + timedelta(days=2)).isoformat())
+            self.upgrades.stage_due_upgrade(config, now=self.started + timedelta(days=1))
+            downloader.assert_called_once()
+            self.upgrades.stage_due_upgrade(config, now=self.started + timedelta(days=2))
+            self.assertEqual(downloader.call_count, 2)
+
     def test_queued_upgrade_bypasses_cooldown_without_replacing_a_staged_candidate(self):
         jobs = importlib.import_module("audio_jobs")
         self.review.mkdir(parents=True)
         (self.review / "retry.json").write_text(json.dumps({
-            "status": "failed", "attempted_at": self.started.isoformat(),
+            "status": "failed", "attempted_at": datetime.now(timezone.utc).isoformat(),
             "next_attempt_at": "2099-01-01T00:00:00+00:00",
         }))
         requests = self.state_root / "requests"
