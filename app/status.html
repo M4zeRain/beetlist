@@ -99,6 +99,26 @@
       font-size: .75rem; font-weight: 700;
     }
     #review-preview audio { width: 100%; margin-top: .35rem; }
+    #review-queue-list { padding-inline-end: .8rem; scrollbar-gutter: stable; }
+    .review-comparison { inline-size: 100%; margin-block: .6rem; border-collapse: collapse; table-layout: fixed; font-size: .875rem; }
+    .review-comparison :is(th, td) { padding: .3rem .6rem .3rem 0; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+    .review-comparison th { color: var(--muted); font-weight: 400; }
+    .review-comparison thead th { color: var(--text); font-weight: 650; }
+    .review-comparison tr > :first-child { inline-size: 8.5rem; }
+    .review-comparison tbody tr { border-top: 1px solid var(--line); }
+    .review-comparison .playlist-actions { gap: .35rem; }
+    .review-warning { color: var(--warning); }
+    .review-spectrum { margin: .6rem 0; }
+    .review-spectrum img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1482 / 640; background: #000; }
+    .review-spectrum figcaption { margin-block-end: .3rem; }
+    @media (max-width: 40rem) {
+      .review-comparison, .review-comparison :is(thead, tbody) { display: block; }
+      .review-comparison tr { display: grid; grid-template-columns: minmax(0, 1fr); padding-block: .25rem; }
+      .review-comparison tr:has(> :nth-child(3)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .review-comparison tr > :first-child { grid-column: 1 / -1; inline-size: auto; }
+      .review-comparison thead tr > :first-child { display: none; }
+      .review-comparison :is(th, td) { padding-block: .1rem; }
+    }
     .notice { margin-top: 1.5rem; color: var(--warning); }
     .playlists { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; gap: .75rem; }
     .playlists[hidden] { display: none; }
@@ -400,13 +420,11 @@
     }
     .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .4rem 1rem; }
     #track-results > .track-row { padding-block: .55rem; }
-    .track-title-line {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: .15rem .65rem;
-      overflow-wrap: anywhere;
-    }
+    .track-row > div { min-inline-size: 0; }
+    .track-title-line { display: flex; align-items: baseline; line-height: 1.4; gap: .15rem .65rem; }
+    .track-title-line:has(> :nth-child(3)) { flex-wrap: wrap; }
+    .track-title-line > .muted { flex: none; margin: 0; }
+    .track-line { min-inline-size: 0; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
     .track-row-actions { display: grid; align-content: start; gap: .35rem; }
     .track-row-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .45rem; }
     .track-row-controls:empty { display: none; }
@@ -462,6 +480,7 @@
     .track-path-fallback { display: block; inline-size: 100%; margin-block-start: .3rem; }
     @media (max-width: 40rem) {
       .track-row { grid-template-columns: minmax(0, 1fr); }
+      .track-title-line { flex-wrap: wrap; }
       .track-row-controls { justify-content: flex-start; }
       .track-row-controls button { min-block-size: 2rem; }
     }
@@ -841,7 +860,7 @@
           <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
           <p>The track status shows whether BeetList resolved the track, found a lossy copy, or still needs a download or correction.</p>
           <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
-          <p>Select <strong>File details</strong> beside the track status for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. BeetList refreshes the details when the library file changes.</p>
+          <p>Select <strong>File details</strong> beside the track status for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. It also shows the full title, artists, album, and playlists when they are shortened in the list. BeetList refreshes the details when the library file changes.</p>
           <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
           <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View missing and incorrect tracks</strong> and choose Incorrect tracks to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
@@ -860,6 +879,8 @@
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless providers.</p>
           <p>The <strong>Track work</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports. Select it to see the action and the track when available. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. An approved track leaves the count once all its waiting copies are reviewed.</p>
+          <p>Each review compares the new file with your current copy. Select <strong>Listen</strong> under either copy to switch between them at the same position, or <strong>Spectrum</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
+          <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can enter a seven-day cooldown. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
@@ -2243,6 +2264,12 @@
       trigger?.focus({ preventScroll: true });
     });
 
+    function shortLine(tag, text, className = "") {
+      const line = element(tag, text, `${className} track-line`.trim());
+      line.title = text;
+      return line;
+    }
+
     function cancelTrackSearch() {
       window.clearTimeout(trackSearchTimer);
       trackSearchTimer = undefined;
@@ -2359,7 +2386,7 @@
           actions.append(statusActions, secondaryActions);
           const title = track.position ? `${number.format(track.position)}. ${track.title}` : track.title;
           const titleLine = element("div", undefined, "track-title-line");
-          titleLine.append(element("strong", title));
+          titleLine.append(shortLine("strong", title));
           const files = track.files ?? [];
           const formats = new Set();
           for (const file of files) {
@@ -2376,10 +2403,9 @@
           }
           details.append(titleLine);
           const release = [...track.artists, track.album].filter(Boolean).join(" · ");
-          if (release) details.append(element("p", release, "muted"));
-          if (track.playlists?.length) {
-            details.append(element("p", "Playlists: " + track.playlists.map(playlist => playlist.name).join(", "), "muted"));
-          }
+          if (release) details.append(shortLine("p", release, "muted"));
+          const playlistNames = (track.playlists ?? []).map(playlist => playlist.name).join(", ");
+          if (playlistNames) details.append(shortLine("p", "Playlists: " + playlistNames, "muted"));
           const incorrect = track.status === "incorrect";
           if (track.reported_in?.length && track.reported_in.length < track.playlists.length) {
             const reportedNames = track.playlists.filter(playlist => track.reported_in.includes(playlist.id))
@@ -2397,7 +2423,7 @@
             const fileDetails = element("button", "File details");
             fileDetails.type = "button";
             fileDetails.setAttribute("aria-label", `File details for ${track.title}`);
-            fileDetails.addEventListener("click", () => openTrackFileDetails(track.title, paths, fileDetails));
+            fileDetails.addEventListener("click", () => openTrackFileDetails(track, paths, fileDetails));
             statusActions.append(fileDetails);
           }
           if (paths.length === 1) secondaryActions.append(copyTrackPathButton(paths[0], details, track.title));
@@ -2448,6 +2474,7 @@
     const trackFileCopy = document.querySelector("#track-file-copy");
     const trackFileSummary = document.querySelector("#track-file-summary");
     const trackFileFields = document.querySelector("#track-file-fields");
+    let trackFileTrack;
     const trackFileArtwork = document.querySelector("#track-file-artwork");
     let trackFileRequest;
     let trackFileTrigger;
@@ -2459,9 +2486,10 @@
       (trackFileTrigger?.isConnected ? trackFileTrigger : tracksForm.elements.query).focus({ preventScroll: true });
     });
 
-    function openTrackFileDetails(title, paths, trigger) {
+    function openTrackFileDetails(track, paths, trigger) {
       trackFileTrigger = trigger;
-      document.querySelector("#track-file-title").textContent = title;
+      trackFileTrack = track;
+      document.querySelector("#track-file-title").textContent = track.title;
       document.querySelector("#track-file-copy-label").hidden = paths.length === 1;
       trackFileCopy.replaceChildren(...paths.map(path => new Option(path, path)));
       trackFileDialog.showModal();
@@ -2480,6 +2508,9 @@
       const path = trackFileCopy.value;
       trackFileFields.replaceChildren();
       trackFileArtwork.replaceChildren();
+      field("Artists", trackFileTrack.artists.join(", "));
+      field("Album", trackFileTrack.album);
+      field("Playlists", (trackFileTrack.playlists ?? []).map(playlist => playlist.name).join(", "));
       field("Library path", path);
       trackFileSummary.hidden = false;
       trackFileSummary.textContent = "Loading file details…";
@@ -2525,7 +2556,7 @@
         }
 
         for (const [label, key] of [
-          ["Title", "title"], ["Artist", "artist"], ["Album", "album"], ["Album artist", "albumartist"],
+          ["Title tag", "title"], ["Artist tag", "artist"], ["Album tag", "album"], ["Album artist", "albumartist"],
           ["Genre", "genre"], ["Year", "year"], ["Track number", "track"], ["Tracks on disc", "tracktotal"],
           ["Disc number", "disc"], ["Discs", "disctotal"], ["ISRC", "isrc"],
           ["MusicBrainz recording ID", "mb_trackid"], ["MusicBrainz release ID", "mb_albumid"],
@@ -3152,6 +3183,7 @@
     let reviewTrigger;
     let reviewQueueRequest;
     let playingReview;
+    let reviewPosition;
     let reviewSaving = false;
 
     function clearReviewPreview() {
@@ -3160,6 +3192,7 @@
       reviewAudio.load();
       reviewPreview.hidden = true;
       playingReview = undefined;
+      reviewPosition = undefined;
     }
 
     function showPendingReviews(payload) {
@@ -3182,9 +3215,176 @@
       return element("p", durationWarningText(warning), "replacement-duration-warning");
     }
 
+    const reviewCopyNames = { current: "current copy", candidate: "new file" };
+    const openSpectra = new Map();
+
+    function trackLength(value) {
+      const seconds = Math.round(value);
+      return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    }
+
+    function showReviewPlayer(track, copy) {
+      playingReview = { id: track.id, copy };
+      reviewPreviewTitle.textContent = `Playing: ${reviewCopyNames[copy]} · ${track.title || "Unknown track"}`;
+      reviewPreview.hidden = false;
+      reviewQueueNotice.textContent = "";
+    }
+
+    async function listenToReview(track, copy) {
+      const url = track.comparison[copy].audio_url;
+      const switching = playingReview?.id === track.id && playingReview.copy !== copy;
+      const restart = playingReview?.id !== track.id;
+      // Rapid switching can happen before the last copy has loaded, so keep the position it was going to use.
+      if (switching) reviewPosition ??= reviewAudio.ended ? 0 : reviewAudio.currentTime;
+      else if (restart) reviewPosition = undefined;
+      showReviewPlayer(track, copy);
+      if (switching || restart || reviewAudio.error) reviewAudio.src = url;
+      try {
+        await reviewAudio.play();
+      } catch (error) {
+        if (error.name !== "AbortError" && playingReview?.id === track.id && playingReview.copy === copy) {
+          reviewQueueNotice.textContent = "Playback is unavailable. Use Download to listen.";
+        }
+      }
+    }
+
+    reviewAudio.addEventListener("loadedmetadata", () => {
+      if (reviewPosition === undefined) return;
+      const position = reviewPosition;
+      reviewPosition = undefined;
+      reviewAudio.currentTime = Number.isFinite(reviewAudio.duration)
+        ? Math.min(position, Math.max(0, reviewAudio.duration - .5)) : position;
+    });
+
+    function reviewSpectrum(track, copy) {
+      const { spectrum_url: url, content_up_to_hz: highest } = track.comparison[copy];
+      const reach = highest ? `Content reaches ${amount.format(highest / 1000)} kHz.` : "";
+      const figure = element("figure", undefined, "review-spectrum");
+      const image = element("img");
+      image.alt = `Spectrogram of the ${reviewCopyNames[copy]}. ${reach}`.trim();
+      image.addEventListener("error", () => image.replaceWith(element("p", "The spectrogram is unavailable.", "muted")), { once: true });
+      image.src = url;
+      figure.append(element("figcaption", copy === "current" ? "Current copy" : "New file", "muted"), image);
+      return figure;
+    }
+
+    function reviewButton(track, action, label, name) {
+      const button = element("button", label);
+      button.type = "button";
+      button.dataset.reviewId = track.id;
+      button.dataset.reviewAction = action;
+      if (name) button.setAttribute("aria-label", name);
+      return button;
+    }
+
+    function reviewCopyActions(track, copy) {
+      const title = track.title || "Unknown track";
+      const details = track.comparison[copy];
+      const actions = element("div", undefined, "playlist-actions");
+      if (details.audio_url) {
+        const listen = reviewButton(track, "listen-" + copy, "Listen", `Listen to the ${reviewCopyNames[copy]}: ${title}`);
+        listen.addEventListener("click", () => listenToReview(track, copy));
+        actions.append(listen);
+      }
+      if (details.spectrum_url) {
+        const key = `${track.id} ${copy}`;
+        const spectrum = reviewButton(track, "spectrum-" + copy, "Spectrum", `Spectrum of the ${reviewCopyNames[copy]}: ${title}`);
+        spectrum.setAttribute("aria-expanded", String(openSpectra.has(key)));
+        spectrum.addEventListener("click", () => {
+          if (openSpectra.has(key)) {
+            openSpectra.get(key).remove();
+            openSpectra.delete(key);
+          } else {
+            openSpectra.set(key, reviewSpectrum(track, copy));
+            showOpenSpectra(track, spectrum.closest("li"));
+          }
+          spectrum.setAttribute("aria-expanded", String(openSpectra.has(key)));
+        });
+        actions.append(spectrum);
+      }
+      return actions;
+    }
+
+    function showOpenSpectra(track, item) {
+      const figures = ["current", "candidate"].map(copy => openSpectra.get(`${track.id} ${copy}`)).filter(Boolean);
+      item.querySelector(".review-spectra").replaceChildren(...figures);
+    }
+
+    function reviewWarnings(comparison) {
+      return comparison.warnings.map(warning => {
+        const text = element("p", undefined, "review-warning");
+        const symbol = element("span", "⚠ ");
+        symbol.setAttribute("aria-hidden", "true");
+        text.append(symbol, warning.text);
+        return text;
+      });
+    }
+
+    function reviewComparison(track) {
+      const { comparison } = track;
+      const copies = comparison.current ? ["current", "candidate"] : ["candidate"];
+      const expected = comparison.expected_seconds;
+      const khz = value => `${amount.format(value / 1000)} kHz`;
+      const source = track.kind === "fallback" ? track.source : downloadProviderNames.get(track.provider) ?? track.provider;
+      const checks = (details, copy) => {
+        const cell = element("div");
+        if (copy === "candidate") {
+          cell.append(...(comparison.warnings.length ? reviewWarnings(comparison) : [element("p", "No warnings")]));
+          if (comparison.similarity !== null && !comparison.warnings.some(warning => warning.code === "different")) {
+            cell.append(element("p", `${Math.round(comparison.similarity * 100)}% similar to the current copy`, "muted"));
+          }
+        }
+        if (details.rumble_db !== null) cell.append(element("p", `Rumble ${amount.format(details.rumble_db)} dB`, "muted"));
+        return cell.childElementCount ? cell : null;
+      };
+      const rows = [
+        ["Format", details => {
+          const quality = [details.bit_depth && `${details.bit_depth}-bit`, details.sample_rate_hz && khz(details.sample_rate_hz)];
+          return [details.codec, quality.filter(Boolean).join(" / ")].filter(Boolean).join(" ");
+        }],
+        ["Bitrate", details => details.bitrate_bps && `${number.format(Math.round(details.bitrate_bps / 1000))} kbps`],
+        ["Length", details => details.seconds && trackLength(details.seconds) +
+          (expected && Math.abs(details.seconds - expected) >= 1 ? ` (expected ${trackLength(expected)})` : "")],
+        ["Size", details => details.size_bytes && byteSize(details.size_bytes)],
+        ["Source", (_, copy) => copy === "candidate" && source],
+        ["Content up to", details => details.content_up_to_hz && khz(details.content_up_to_hz)],
+        ["Checks", checks],
+        ["Audio", (_, copy) => reviewCopyActions(track, copy)],
+      ];
+      const table = element("table", undefined, "review-comparison");
+      table.setAttribute("role", "table");
+      table.setAttribute("aria-label", `Comparison for ${track.title || "Unknown track"}`);
+      const addRow = (parent, name, values, cellTag) => {
+        const row = element("tr");
+        row.setAttribute("role", "row");
+        const heading = element(name ? "th" : "td", name);
+        if (name) heading.scope = "row";
+        heading.setAttribute("role", name ? "rowheader" : "cell");
+        row.append(heading);
+        for (const value of values) {
+          const cell = element(cellTag);
+          if (cellTag === "th") cell.scope = "col";
+          cell.setAttribute("role", cellTag === "th" ? "columnheader" : "cell");
+          cell.append(value || "–");
+          row.append(cell);
+        }
+        parent.append(row);
+      };
+      const [head, body] = [element("thead"), element("tbody")];
+      for (const section of [head, body]) section.setAttribute("role", "rowgroup");
+      addRow(head, "", copies.map(copy => copy === "current" ? "Current" : "New"), "th");
+      for (const [name, describe] of rows) addRow(body, name, copies.map(copy => describe(comparison[copy], copy)), "td");
+      table.append(head, body);
+      return table;
+    }
+
     function renderPendingReviews(message = "") {
       const tracks = pendingReviews?.tracks ?? [];
-      if (playingReview && !tracks.some(track => track.id === playingReview)) clearReviewPreview();
+      if (playingReview && !tracks.some(track => track.id === playingReview.id)) clearReviewPreview();
+      for (const key of openSpectra.keys()) {
+        const [id, copy] = key.split(" ");
+        if (!tracks.some(track => track.id === id && track.comparison[copy]?.spectrum_url)) openSpectra.delete(key);
+      }
       const focused = document.activeElement?.dataset;
       reviewQueueList.replaceChildren(...tracks.map(track => {
         const item = element("li");
@@ -3194,28 +3394,19 @@
         if (track.file) item.append(element("p", track.file, "muted orphan-file"));
         if (track.duration_warning) item.append(durationWarningNotice(track.duration_warning));
         const actions = element("div", undefined, "playlist-actions");
-        const listen = element("button", "Listen");
-        listen.type = "button";
-        listen.dataset.reviewId = track.id;
-        listen.dataset.reviewAction = "listen";
-        listen.addEventListener("click", async () => {
-          playingReview = track.id;
-          reviewPreviewTitle.textContent = "Listening to " + title;
-          reviewAudio.src = track.download_url + "?preview=1";
-          reviewPreview.hidden = false;
-          reviewQueueNotice.textContent = "";
-          try {
-            await reviewAudio.play();
-          } catch {
-            if (playingReview === track.id) reviewQueueNotice.textContent = "Playback is unavailable. Use Download to listen.";
-          }
-        });
+        if (track.comparison.state === "ready") {
+          item.append(reviewComparison(track), element("div", undefined, "review-spectra"));
+          showOpenSpectra(track, item);
+        } else {
+          item.append(element("p", track.comparison.state === "checking" ? "Checking audio…" : "Checks unavailable", "muted"));
+          actions.append(...reviewCopyActions(track, "candidate").children);
+        }
         const download = element("a", "Download");
         download.href = track.download_url;
         download.download = "";
         download.dataset.reviewId = track.id;
         download.dataset.reviewAction = "download";
-        actions.append(listen, download);
+        actions.append(download);
         if (track.kind === "fallback" && /^https?:\/\//i.test(track.source ?? "")) {
           const source = element("a", "Open source");
           source.href = track.source;
@@ -3225,8 +3416,7 @@
           source.dataset.reviewAction = "source";
           actions.append(source);
         }
-        const decisions = [["approve", "Approve", track.approve_url]];
-        if (track.kind === "fallback") decisions.push(["reject", "Reject copy", track.reject_url]);
+        const decisions = [["approve", "Approve", track.approve_url], ["reject", "Reject", track.reject_url]];
         for (const [decision, label, endpoint] of decisions) {
           const button = element("button", label);
           button.type = "button";
@@ -3255,7 +3445,8 @@
       if (reviewSaving || !endpoint) return;
       const approving = decision === "approve";
       const prompt = approving ? "Approve this candidate for the monitor to import or apply?" :
-        "Discard this fallback copy and skip its source in future searches?";
+        track.kind === "fallback" ? "Discard this file? BeetList will skip its source in future searches." :
+        "Discard this file? BeetList won't offer the same audio again. Your current copy stays.";
       if (!window.confirm(approving && warning ? warning + "\n\n" + prompt : prompt)) return;
       reviewSaving = true;
       reviewQueueRequest?.abort();
@@ -3264,7 +3455,7 @@
       }
       let message;
       try {
-        const payload = approving ? track.approval : { decision: "reject" };
+        const payload = approving ? track.approval : track.rejection;
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
@@ -3323,6 +3514,7 @@
       activityReviews.addEventListener("click", openReviewQueue);
       reviewQueueDialog.addEventListener("close", () => {
         clearReviewPreview();
+        openSpectra.clear();
         reviewTrigger?.focus({ preventScroll: true });
       });
       refreshPendingReviews();
