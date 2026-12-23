@@ -31,6 +31,7 @@ from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
+import soulseek_queue
 from state_store import (
     TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
     load_playlist_poll_default,
@@ -373,6 +374,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
             if approval is not None and approval.is_file():
                 continue
             playable = (inventory or {}).get(str(original), {})
+            saved = _read_json(candidate.with_name("retry.json")) or {}
             url = f"/api/tracks/{track_id}"
             add(candidate, {
                 "id": f"upgrade:{track_id}", "track_id": track_id, "kind": "upgrade",
@@ -380,7 +382,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "artists": [playable["artist"]] if playable.get("artist") else [],
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
-                "provider": delivering_provider((_read_json(candidate.with_name("retry.json")) or {}).get("providers")),
+                "provider": delivering_provider(saved.get("providers")),
+                **({"original_file": saved["original_file"]} if isinstance(saved.get("original_file"), str) else {}),
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
@@ -488,6 +491,8 @@ def status_response(config_file: Path) -> tuple[int, dict]:
         active = load_active_audio()
         if isinstance(active, dict):
             payload["active_audio"] = public_active_audio(active)
+        if soulseek := soulseek_queue.public_job(soulseek_queue.load()):
+            payload["soulseek"] = soulseek
         if backoff:
             payload["spotify_backoff"] = backoff
         if pauses := public_pauses():
