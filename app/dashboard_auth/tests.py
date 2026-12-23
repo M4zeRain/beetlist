@@ -563,6 +563,88 @@ class DashboardAuthTests(TestCase):
             candidate.symlink_to(outside)
             self.assertEqual(self.client.get(endpoint, secure=True).status_code, 404)
 
+    def staged_reviews_fixture(self):
+        """Stage one review of each kind and return their folders and URLs."""
+        from state_store import save_playlist_state
+        from track_replacements import library_copy_id
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        media, requests, state = root / "media", root / "requests", root / "state"
+        for folder in (media, requests):
+            folder.mkdir()
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Something, playlist_id: something}]")
+        upgrade, replacement, fallback = "U" * 22, "R" * 22, "F" * 22
+        originals = {upgrade: media / "What If.mp3", replacement: media / "Wrong.flac"}
+        for context in (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", state / "playlists"),
+            patch("track_replacements.STATE_ROOT", state),
+            patch("track_replacements.MEDIA_DIR", media),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.enterContext(context)
+        save_playlist_state("something", {
+            "resolved": [{"spotify_track_id": key, "title": path.stem, "path": str(path), "duration_ms": 168800}
+                         for key, path in originals.items()],
+            "missing": [{"spotify_track_id": fallback, "title": "Missing", "duration_ms": 168800}],
+        })
+        copy_id = library_copy_id(originals[replacement])
+        candidates = {
+            "upgrade": state / "lossless-upgrades" / upgrade / "candidate.flac",
+            "replacement": state / "track-replacements" / copy_id / replacement / "candidate.flac",
+            "fallback": state / "fallback-reviews" / fallback / "candidate.opus",
+        }
+        for kind, path in candidates.items():
+            path.parent.mkdir(parents=True)
+            path.write_bytes(f"0123456789 {kind}".encode())
+        (candidates["upgrade"].parent / "retry.json").write_text(json.dumps({
+            "status": "staged", "spotify_track_id": upgrade, "candidate": "candidate.flac",
+            "current_path": str(originals[upgrade]),
+        }))
+        (candidates["fallback"].parent / "record.json").write_text(json.dumps({
+            "sha256": "0" * 64, "title": "Missing", "artists": [], "source": "https://www.youtube.com/watch?v=abcdefghijk",
+            "staged_at": "2026-01-01T00:00:00+00:00",
+        }))
+        (requests / f"replacement-{copy_id}.json").write_text(json.dumps({
+            "track_id": replacement, "status": "staged",
+            "review_file": candidates["replacement"].relative_to(state).as_posix(),
+        }))
+        return state, candidates, {
+            "upgrade": (f"/api/tracks/{upgrade}/upgrade-rejection", {}),
+            "replacement": (f"/api/tracks/{replacement}/replacement", {"action": "reject", "copy_id": copy_id}),
+        }
+
+    def review_queue(self):
+        response = self.client.get("/api/review-queue", secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        return {track["kind"]: track for track in response.json()["tracks"]}
+
+    def test_rejecting_an_upgrade_or_replacement_requires_sign_in_and_removes_the_review(self):
+        _, candidates, rejections = self.staged_reviews_fixture()
+
+        def post(url, body, **headers):
+            return self.client.post(url, body, content_type="application/json", secure=True, **headers)
+
+        signed_out = csrf_token(self.client.get("/login/", secure=True))
+        for url, body in rejections.values():
+            self.assertEqual(post(url, body, HTTP_X_CSRFTOKEN=signed_out).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(set(self.review_queue()), {"upgrade", "replacement", "fallback"})
+        for kind, (url, body) in rejections.items():
+            with self.subTest(kind):
+                self.assertEqual(self.client.get("/api/tracks/" + "U" * 22 + "/upgrade-rejection", secure=True).status_code, 405)
+                self.assertEqual(post(url, body).status_code, 403)
+                review = self.review_queue()[kind]
+                self.assertEqual((review["reject_url"], review["rejection"]), (url, body))
+                response = post(url, body, HTTP_X_CSRFTOKEN=token)
+                self.assertEqual((response.status_code, response.json()), (202, {"status": "rejected"}))
+                self.assertIn("no-store", response["Cache-Control"])
+                self.assertNotIn(kind, self.review_queue())
+                self.assertEqual(post(url, body, HTTP_X_CSRFTOKEN=token).status_code, 409)
+                self.assertTrue(candidates[kind].is_file())
+
     def test_incorrect_track_request_stages_review_copy_and_preserves_original(self):
         from audio_jobs import run_audio_jobs
         from lossless_upgrades import stage_due_upgrade

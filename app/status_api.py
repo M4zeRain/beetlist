@@ -274,6 +274,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "download_url": url, "approve_url": url if review["can_approve"] else None,
                 "approval": {"decision": "approve"}, "duration_warning": review.get("duration_warning"),
                 "source": review["source"], "reject_url": url if can_reject else None,
+                "rejection": {"decision": "reject"},
             })
 
         queue = replacement_queue()
@@ -299,6 +300,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                     "playlists": copy["playlists"], "file": copy["file"], "duration_warning": copy["duration_warning"],
                     "download_url": f"{url}/{copy_id}/review", "approve_url": url,
                     "approval": {"action": "approve", "copy_id": copy_id},
+                    "reject_url": url, "rejection": {"action": "reject", "copy_id": copy_id},
                 })
 
         inventory, _ = lossy_inventory()
@@ -316,6 +318,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
+                "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}
     except (OSError, KeyError, TypeError, ValueError, YAMLError):

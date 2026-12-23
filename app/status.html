@@ -2616,6 +2616,7 @@
           approved: "Approved · waiting to apply",
           applied: "Replacement applied",
           failed: "Last attempt failed. You can queue another.",
+          rejected: "Rejected · discarding the file",
           occupied: "Another track already has a replacement for this copy.",
         };
         const items = element("ul", undefined, "missing-tracks");
@@ -2627,7 +2628,7 @@
           radio.id = "replacement-" + copy.copy_id;
           radio.value = copy.copy_id;
           radio.dataset.sourceUrl = copy.source_url ?? "";
-          radio.disabled = ["queued", "waiting_for_sync", "staged", "approved", "occupied"].includes(copy.status);
+          radio.disabled = ["queued", "waiting_for_sync", "staged", "approved", "rejected", "occupied"].includes(copy.status);
           const label = element("label");
           label.htmlFor = radio.id;
           label.append(element("strong", copy.file));
@@ -3486,6 +3487,7 @@
             isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
             duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
             not_flac: "The provider did not return a FLAC file.",
+            rejected_audio: "The provider returned audio you already rejected.",
           }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
           details.append(element("p", reason, "replacement-duration-warning"));
         } else if (attempt.status === "staged" && warning) {

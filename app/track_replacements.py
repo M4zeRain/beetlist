@@ -18,6 +18,7 @@ from download_history import (
 from failure_backoff import now_utc
 from fallback_settings import load_fallback_settings
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
+from rejected_audio import remember_or_warn
 from runtime_paths import MEDIA_DIR, STATE_ROOT
 from snapshot_requests import snapshot_request_file
 from spotiflac_download import DurationMismatch, validate_audio
@@ -50,7 +51,8 @@ def reported_library_copies() -> dict[str, set[str]]:
             job = _read_json(request)
         except (OSError, ValueError):
             continue
-        if not isinstance(job, dict) or job.get("status") not in ("queued", "staged", "approved", "failed", "stale"):
+        if not isinstance(job, dict) or job.get("status") not in (
+                "queued", "staged", "approved", "rejected", "failed", "stale"):
             continue
         track_id = job.get("track_id")
         if isinstance(track_id, str) and track_id:
@@ -71,7 +73,9 @@ def has_pending_replacement(path: Path) -> bool:
     if queue is None:
         return False
     job = _read_json(queue / f"replacement-{library_copy_id(path)}.json") or {}
-    return job.get("status") in ("queued", "staged", "approved")
+    # A rejected replacement leaves the known wrong recording in place, so it still blocks upgrades.
+    return (job.get("status") in ("queued", "staged", "approved", "rejected")
+            or (job.get("status") == "failed" and job.get("rejected") is True))
 
 
 def replacement_copies(
@@ -127,7 +131,7 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
         job = _read_json(queue / f"replacement-{copy_id}.json") or {}
         status = job.get("status", "available")
         if job.get("track_id") != track_id:
-            status = "occupied" if status in ("queued", "staged", "approved") else "available"
+            status = "occupied" if status in ("queued", "staged", "approved", "rejected") else "available"
             job = {}
         waits_for_sync = copy_id not in ready
         if status == "queued" and waits_for_sync:
@@ -210,7 +214,7 @@ def queue_replacement(
         if copy_id not in replacement_copies(config, track_id, playlist_id):
             return "stale"
         existing = _read_json(request) or {}
-        if existing.get("status") in ("queued", "staged", "approved"):
+        if existing.get("status") in ("queued", "staged", "approved", "rejected"):
             return existing["status"] if existing.get("track_id") == track_id else "occupied"
 
         if existing.get("track_id") != track_id:
@@ -226,6 +230,8 @@ def queue_replacement(
         source = existing.get("source_url") if source_url is None else source_url
         if source:
             job["source_url"] = source
+        if existing.get("rejected"):
+            job["rejected"] = True
         _write_json(request, job)
         return "queued"
 
@@ -280,6 +286,51 @@ def approve_replacement(config: Path, track_id: str, copy_id: str, playlist_id: 
             "approved_at": now_utc().isoformat(),
         })
         return "approved"
+
+
+def reject_replacement(config: Path, track_id: str, copy_id: str) -> str:
+    queue = replacement_queue()
+    if queue is None:
+        return "unavailable"
+    if not re.fullmatch(r"[a-f0-9]{64}", copy_id):
+        return "stale"
+    request = queue / f"replacement-{copy_id}.json"
+    with (queue / ".replacement-queue.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        job = _read_json(request) or {}
+        if (job.get("status") != "staged" or review_candidate_path(job, track_id, copy_id) is None
+                or copy_id not in replacement_copies(config, track_id)):
+            return "stale"
+        _write_json(request, {**job, "status": "rejected"})
+        return "rejected"
+
+
+def apply_rejected_replacements() -> bool:
+    """Discard rejected candidates and leave their reports open. The caller holds the reconciliation lock."""
+    queue = replacement_queue()
+    changed = False
+    for request in sorted(queue.glob("replacement-*.json")) if queue is not None else ():
+        if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
+            continue
+        try:
+            with (queue / ".replacement-queue.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                job = _read_json(request) or {}
+                if job.get("status") != "rejected":
+                    continue
+                track_id = job["track_id"]
+                candidate = saved_candidate_path(job, track_id, request.stem.removeprefix("replacement-"))
+                if candidate is not None:
+                    remember_or_warn(track_id, candidate)
+                    candidate.unlink()
+                for key in ("review_file", "duration_warning"):
+                    job.pop(key, None)
+                _write_json(request, {**job, "status": "failed", "rejected": True})
+                changed = True
+                LOG.info("Discarded the rejected replacement for %s", track_id)
+        except (OSError, ValueError, KeyError, TypeError):
+            LOG.exception("Could not discard a rejected replacement")
+    return changed
 
 
 def clean_applied_replacement(request: Path, job: dict) -> None:

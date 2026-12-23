@@ -24,6 +24,7 @@ from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
 from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
 from library_artwork import has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
+from rejected_audio import is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
 import state_store
@@ -123,9 +124,15 @@ def stage_candidate(
         if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
             raise UpgradeCandidateError("isrc_mismatch", "The lossless candidate has a different ISRC.")
 
+        refuse_rejected(track, audio)
         return publish_candidate(audio, folder, track, artwork_source=artwork_source)
     finally:
         remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
+
+
+def refuse_rejected(track: dict, audio: Path) -> None:
+    if is_rejected(track["spotify_track_id"], audio):
+        raise UpgradeCandidateError("rejected_audio", "The provider returned audio that was already rejected.")
 
 
 def keep_existing_front_cover(original: Path, staged: Path) -> None:
@@ -197,6 +204,7 @@ def stage_replacement_candidate(
         if audio is None:
             raise
     try:
+        refuse_rejected(track, audio)
         # The connector has already validated and tagged the Opus.
         return publish_candidate(audio, folder, artwork_source=original)
     finally:
@@ -326,6 +334,39 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 _write_json(request, approved)
                 LOG.exception("Could not apply the reviewed FLAC upgrade for %s", track_id)
     return False
+
+
+def apply_rejected_upgrades() -> bool:
+    """Discard rejected candidates. The caller holds the reconciliation lock."""
+    from replacement_apply import audio_digest
+
+    marker = snapshot_request_file()
+    changed = False
+    for request in sorted(marker.parent.glob("reject-upgrade-*.json")) if marker is not None else ():
+        name = re.fullmatch(r"reject-upgrade-([A-Za-z0-9]{22})\.json", request.name)
+        if name is None or request.is_symlink():
+            continue
+        track_id = name[1]
+        folder = STATE_ROOT / "lossless-upgrades" / track_id
+        candidate, retry_path = folder / "candidate.flac", folder / "retry.json"
+        try:
+            with (request.parent / ".upgrade-approvals.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                rejected = _read_json(request) or {}
+                if folder.resolve() != folder or candidate.is_symlink() or retry_path.is_symlink():
+                    raise ValueError("The rejected upgrade is a symbolic link.")
+                if candidate.is_file() and audio_digest(candidate) == rejected.get("sha256"):
+                    remember_or_warn(track_id, candidate)
+                    retry = _read_json(retry_path) or {}
+                    retry.pop("candidate", None)
+                    _write_json(retry_path, {**retry, "status": "rejected"})
+                    candidate.unlink()
+                    changed = True
+                    LOG.info("Discarded the rejected FLAC upgrade for %s", track_id)
+                request.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            LOG.exception("Could not discard the rejected FLAC upgrade for %s", track_id)
+    return changed
 
 
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:

@@ -48,10 +48,10 @@ from status_api import (
 
 from track_files import track_artwork_preview
 from track_replacements import (
-    approve_replacement, queue_replacement, replacement_review, replacement_status, retry_playlist_replacements,
+    approve_replacement, queue_replacement, reject_replacement, replacement_review, replacement_status, retry_playlist_replacements,
     save_replacement_source,
 )
-from upgrade_review import approve_lossless_upgrade, staged_lossless_reviews
+from upgrade_review import approve_lossless_upgrade, reject_lossless_upgrade, staged_lossless_reviews
 from ytptube_fallback import manual_fallback_url, manual_source_help, manual_web_urls_enabled
 
 
@@ -193,6 +193,13 @@ def replace_track(request, track_id):
                 if approval == "stale":
                     return JsonResponse({"error": "The staged replacement is unavailable."}, status=409)
                 return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
+            if body.get("action") == "reject":
+                rejection = reject_replacement(CONFIG_FILE, track_id, copy_id)
+                if rejection == "rejected":
+                    return JsonResponse({"status": rejection}, status=202)
+                if rejection == "stale":
+                    return JsonResponse({"error": "This file is no longer waiting for review."}, status=409)
+                return JsonResponse({"error": "Replacement requests are unavailable."}, status=503)
             raw_source = body.get("source_url")
             if raw_source is not None and (not isinstance(raw_source, str) or len(raw_source) > 2048):
                 return JsonResponse({"error": manual_source_help()}, status=400)
@@ -218,6 +225,8 @@ def replace_track(request, track_id):
 
     if status in ("queued", "staged"):
         return JsonResponse({"status": status}, status=202 if status == "queued" else 200)
+    if status == "rejected":
+        return JsonResponse({"error": "BeetList is still discarding the rejected file. Try again in a minute."}, status=409)
     if status == "occupied":
         return JsonResponse({"error": "This copy already has a replacement for another track."}, status=409)
     if status == "stale":
@@ -272,6 +281,19 @@ def approve_upgrade(request, track_id):
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return JsonResponse({"error": "Could not queue approval for the upgrade."}, status=503)
     return JsonResponse({"status": "approved"}, status=202)
+
+
+@never_cache
+@require_POST
+def reject_upgrade(request, track_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        if not reject_lossless_upgrade(CONFIG_FILE, track_id):
+            return JsonResponse({"error": "This file is no longer waiting for review."}, status=409)
+    except (OSError, KeyError, TypeError, ValueError, YAMLError):
+        return JsonResponse({"error": "Could not queue the rejection."}, status=503)
+    return JsonResponse({"status": "rejected"}, status=202)
 
 
 @never_cache
@@ -602,6 +624,8 @@ urlpatterns = [
             download_upgrade_review, name="upgrade-review"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-approval$",
             approve_upgrade, name="upgrade-approval"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-rejection$",
+            reject_upgrade, name="upgrade-rejection"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-retry/(?P<copy_id>[a-f0-9]{64})$",
             queue_upgrade_retry, name="upgrade-retry"),
     path("api/lossy", lossy_tracks, name="lossy-tracks"),

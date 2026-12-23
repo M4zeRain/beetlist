@@ -9,7 +9,9 @@ from pathlib import Path
 from audio_quality import publish_audio_quality
 from failure_backoff import should_retry
 from fallback_reviews import pending_approvals, stage_requested_source
-from lossless_upgrades import apply_queued_upgrade, clean_applied_upgrades, publish_upgrade_queue, stage_due_upgrade
+from lossless_upgrades import (
+    apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, publish_upgrade_queue, stage_due_upgrade,
+)
 from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
@@ -18,7 +20,7 @@ from snapshot_requests import audio_request_file, claim_request_file, queued_upg
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
-from track_replacements import apply_queued_replacement, stage_queued_replacement
+from track_replacements import apply_queued_replacement, apply_rejected_replacements, stage_queued_replacement
 
 
 LOG = logging.getLogger(__name__)
@@ -108,7 +110,21 @@ def reconcile_shared_missing(config: Path) -> bool:
     return reconciled
 
 
+def apply_rejections() -> bool:
+    with reconciliation_lock():
+        rejected_upgrade = apply_rejected_upgrades()
+        return apply_rejected_replacements() or rejected_upgrade
+
+
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
+    rejected = False
+    try:
+        rejected = apply_rejections()
+    except ReconciliationBusy:
+        LOG.info("Rejected files deferred while another reconciliation is running")
+    except OSError:
+        LOG.exception("Could not process rejected files")
+
     changed_library = False
     try:
         changed_library = apply_queued_replacement(config)
@@ -224,7 +240,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except (OSError, sqlite3.Error):
             LOG.exception("Could not refresh the lossy inventory after audio work")
 
-    if automatic or requested_upgrade or applied_upgrade:
+    if automatic or requested_upgrade or applied_upgrade or rejected:
         try:
             publish_upgrade_queue(config, stage_upgrades)
         except ReconciliationBusy:

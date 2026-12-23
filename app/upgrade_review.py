@@ -34,6 +34,8 @@ def staged_lossless_reviews(
         if record_path.is_symlink() or candidate.is_symlink() or not candidate.is_file():
             continue
         try:
+            if rejection_pending(identifier, candidate):
+                continue
             record = state_store._read_json(record_path)
         except ValueError:
             continue
@@ -72,6 +74,41 @@ def upgrade_approval_path(track_id: str) -> Path | None:
     if marker is not None:
         return marker.parent / f"approve-upgrade-{track_id}.json"
     return None
+
+
+def upgrade_rejection_path(track_id: str) -> Path | None:
+    approval = upgrade_approval_path(track_id)
+    return approval.with_name(f"reject-upgrade-{track_id}.json") if approval is not None else None
+
+
+def file_signature(path: Path) -> list[int]:
+    info = path.stat()
+    return [info.st_size, info.st_mtime_ns]
+
+
+def rejection_pending(track_id: str, candidate: Path) -> bool:
+    request = upgrade_rejection_path(track_id)
+    saved = state_store._read_json(request) if request is not None else None
+    return bool(saved) and saved.get("signature") == file_signature(candidate)
+
+
+def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
+    from replacement_apply import audio_digest
+
+    approval, request = upgrade_approval_path(track_id), upgrade_rejection_path(track_id)
+    if approval is None or request is None:
+        raise OSError("The monitor request directory is unavailable.")
+    with (request.parent / ".upgrade-approvals.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        review = next(staged_lossless_reviews(config_file, track_id=track_id), None)
+        if review is None or approval.is_file():
+            return False
+        candidate = review[2]
+        state_store._write_json(request, {
+            "track_id": track_id, "signature": file_signature(candidate), "sha256": audio_digest(candidate),
+            "rejected_at": now_utc().isoformat(),
+        })
+        return True
 
 
 def approve_lossless_upgrade(config_file: Path, track_id: str) -> bool:
