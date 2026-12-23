@@ -31,6 +31,7 @@ from playlist_config import (
 )
 from provider_cooldowns import all_paused_until
 from service_logs import record_service_event
+from soulseek_upgrades import step as step_soulseek
 from snapshot_requests import (
     claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
 )
@@ -47,6 +48,8 @@ from state_store import (
 LOG = logging.getLogger(__name__)
 REPORT_INTERVAL = 300
 MANUAL_REQUEST_CHECK_INTERVAL = 15
+SOULSEEK_INTERVAL = 15
+SOULSEEK_ERROR_INTERVAL = 60
 
 
 def needs_reconciliation(
@@ -357,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         next_report = now
         next_audio = now
         next_audio_request = now
+        next_soulseek = now
         next_cover_request = now
         last_audio = None
         providers_paused = False
@@ -444,6 +448,16 @@ def main(argv: list[str] | None = None) -> int:
                         next_audio = last_audio + audio_interval
                     next_audio_request = now + MANUAL_REQUEST_CHECK_INTERVAL
                     priority_audio_pending = False
+                    if next_soulseek is None:
+                        # Only audio work adds tracks for Soulseek.
+                        next_soulseek = now
+                if next_soulseek is not None and now >= next_soulseek:
+                    try:
+                        working = step_soulseek(args.config, automatic_upgrades=stage_upgrades)
+                        next_soulseek = now + SOULSEEK_INTERVAL if working else None
+                    except Exception:
+                        LOG.exception("Could not continue the Soulseek work")
+                        next_soulseek = now + SOULSEEK_ERROR_INTERVAL
 
             if due == []:
                 if now >= next_report:
@@ -451,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
                     next_report = now + min(args.interval, REPORT_INTERVAL)
                 if audio_enabled:
                     deadline = min(deadline, next_audio)
+                    if next_soulseek is not None:
+                        deadline = min(deadline, next_soulseek)
                     if paused_until := all_paused_until(now_utc()):
                         providers_paused = True
                         deadline = min(deadline, now + (paused_until - now_utc()).total_seconds())

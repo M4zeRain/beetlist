@@ -1,0 +1,482 @@
+import importlib
+import json
+import os
+import subprocess
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from mutagen.flac import FLAC
+from mutagen.oggopus import OggOpus
+
+from fake_slskd import FakeSlskd
+from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
+
+
+APP_DIR = Path(__file__).resolve().parents[1] / "app"
+TRACK_ID = "1" * 22
+NOW = datetime(2026, 12, 23, 20, 0, tzinfo=timezone.utc)
+SLSKD = "slskd"
+
+
+def convert(*options: str, data: bytes = SILENCE_FLAC, kind: str = "flac") -> bytes:
+    with TemporaryDirectory() as folder:
+        source, target = Path(folder, "in.flac"), Path(folder, f"out.{kind}")
+        source.write_bytes(data)
+        subprocess.run(["ffmpeg", "-v", "error", "-i", source, *options, target], check=True, stdin=subprocess.DEVNULL)
+        return target.read_bytes()
+
+
+def tagged(**tags: str) -> bytes:
+    with TemporaryDirectory() as folder:
+        path = Path(folder, "tagged.flac")
+        path.write_bytes(SILENCE_FLAC)
+        audio = FLAC(path)
+        audio.update({name: [value] for name, value in tags.items()})
+        audio.save()
+        return path.read_bytes()
+
+
+class SoulseekUpgradeTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
+        self.soulseek = importlib.import_module("soulseek_upgrades")
+        self.queue = importlib.import_module("soulseek_queue")
+        self.client = importlib.import_module("slskd_client")
+        self.upgrades = importlib.import_module("lossless_upgrades")
+        self.state_store = importlib.import_module("state_store")
+        self.history = importlib.import_module("download_history")
+        self.rejected = importlib.import_module("rejected_audio")
+        self.copy_id = importlib.import_module("track_replacements").library_copy_id
+        self.state_root, media = self.root / "state", self.root / "media"
+        media.mkdir()
+        self.original = media / "track.opus"
+        self.original.write_bytes(SILENCE_OPUS)
+        tags = OggOpus(self.original)
+        tags.update({"spotify_track_id": [TRACK_ID], "BEETLIST_DOWNLOAD_SOURCE": ["ytptube"], "BEETLIST_UPGRADE_NEEDED": ["1"]})
+        tags.save()
+        self.library = self.original.read_bytes()
+        self.config = self.root / "playlists.yaml"
+        self.config.write_text("playlists:\n  - name: Example\n    playlist_id: example\n    library_only: true\n")
+        self.enterContext(patch.multiple(self.upgrades, STATE_ROOT=self.state_root, MEDIA_DIR=media, DOWNLOAD_DIR=self.root / "downloads"))
+        self.enterContext(patch.object(self.state_store, "STATE_DIR", self.state_root / "playlists"))
+        self.enterContext(patch.object(self.soulseek, "_outage", False))
+        self.save_track()
+        self.fake = self.enterContext(FakeSlskd(self.root))
+        self.enterContext(patch.dict(os.environ, self.fake.environment()))
+        self.now = NOW
+        for module in ("failure_backoff", "soulseek_queue", "soulseek_upgrades", "lossless_upgrades"):
+            self.enterContext(patch.object(importlib.import_module(module), "now_utc", side_effect=lambda: self.now))
+        self.offer("one", "two", "three")
+        self.review = self.state_root / "lossless-upgrades" / TRACK_ID
+        self.assertTrue(self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7)))
+
+    def save_track(self, **changes):
+        self.state_store.save_playlist_state("example", {"resolved": [{
+            "spotify_track_id": TRACK_ID, "title": "Track", "artists": ["Artist"], "album": "Album",
+            "duration_ms": 60, "path": str(self.original), "isrc": "USABC0100001", **changes,
+        }]})
+
+    def offer(self, *peers, data=SILENCE_FLAC, **changes):
+        self.fake.responses = [{"username": f"peer-{name}", "queueLength": place, "files": [{
+            "filename": f"Music\\Artist\\{name} Track.flac", "size": len(data), "length": 1,
+            "sampleRate": 44100, "bitDepth": 16, **changes}]} for place, name in enumerate(peers)]
+
+    def step(self, seconds=15):
+        self.now += timedelta(seconds=seconds)
+        return self.soulseek.step(self.config, automatic_upgrades=True)
+
+    def start_download(self):
+        self.step()
+        self.step()
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
+    def attempts(self):
+        return self.history.download_history_response(self.config)[1]["attempts"]
+
+    def outcomes(self):
+        [attempt] = self.attempts()
+        return [row["outcome"] for row in attempt["providers"]]
+
+    def folders(self):
+        return sorted(path.name for path in self.fake.downloads.iterdir())
+
+    def settle(self):
+        for _ in range(3):
+            work = self.step()
+        self.assertFalse(work)
+        self.assertEqual(self.folders(), [])
+        self.assertEqual(self.fake.searches, {})
+        self.assertTrue(all(row["removed"] for batch in self.fake.batches.values() for row in batch["transfers"]))
+
+    def test_an_arrived_file_waits_for_review(self):
+        started = self.now + timedelta(seconds=15)
+        seen = []
+        request = self.client.request_download
+
+        def check_folder(batch_id, pick, folder):
+            seen.append((self.fake.downloads / folder).stat().st_uid)
+            request(batch_id, pick, folder)
+
+        with patch.object(self.soulseek, "request_download", side_effect=check_folder):
+            self.start_download()
+        self.assertEqual(seen, [os.getuid()])
+        self.fake.progress(20)
+        self.step()
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        retry = json.loads((self.review / "retry.json").read_text())
+        self.assertEqual((retry["status"], retry["candidate"], retry["current_path"]), ("staged", "candidate.flac", str(self.original)))
+        self.assertEqual([(row["provider"], row["outcome"]) for row in retry["providers"]], [(SLSKD, "downloaded")])
+        self.assertEqual(FLAC(self.review / "candidate.flac")["title"], ["Track"])
+        self.assertEqual(self.original.read_bytes(), self.library)
+        [attempt] = self.attempts()
+        self.assertEqual((attempt["status"], attempt["started_at"], attempt["kind"]), ("staged", started.isoformat(), "upgrade"))
+        review = importlib.import_module("upgrade_review")
+        self.assertEqual([row[0] for row in review.staged_lossless_reviews(self.config)], [TRACK_ID])
+        report = json.loads((self.state_root / "playlists" / ".audio-upgrade-queue.json").read_text())
+        self.assertEqual([row["status"] for row in report["tracks"]], ["staged"])
+        self.settle()
+
+    def test_a_48_khz_file_is_staged_when_it_was_the_pick(self):
+        data = convert("-ar", "48000", "-sample_fmt", "s32", "-bits_per_raw_sample", "24")
+        self.offer("one", data=data, sampleRate=48000, bitDepth=24)
+        self.start_download()
+        self.fake.deliver(data)
+        self.step()
+        info = FLAC(self.review / "candidate.flac").info
+        self.assertEqual((info.sample_rate, info.bits_per_sample), (48000, 24))
+
+    def test_a_stalled_offline_or_failing_peer_gives_the_next_one_a_turn(self):
+        self.fake.offline = {"peer-two"}
+        self.start_download()
+        self.fake.progress(20)
+        self.step()
+        self.step(299)
+        self.assertEqual(len(self.fake.batches), 1)
+        self.step(2)
+        self.assertEqual(self.fake.current()["transfers"][0]["username"], "peer-three")
+        self.fake.fail()
+        self.step()
+        self.assertEqual(self.outcomes(), ["timed_out", "unavailable", "failed"])
+        self.assertFalse(self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7)))
+        self.settle()
+
+    def test_a_long_peer_queue_is_given_up_after_half_an_hour(self):
+        self.offer("one")
+        self.start_download()
+        self.step(1799)
+        self.assertIsNotNone(self.queue.load()["job"])
+        self.step(2)
+        self.assertEqual(self.outcomes(), ["timed_out"])
+
+    def test_no_match_and_only_higher_sample_rates_are_reported(self):
+        self.offer("one", sampleRate=96000, bitDepth=24)
+        self.step()
+        self.step()
+        self.assertEqual(self.outcomes(), ["hires_only"])
+        self.settle()
+        self.offer()
+        self.now += timedelta(days=1)
+        self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
+        self.step()
+        self.step()
+        self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "no_search_match"}])
+
+    def test_a_search_that_never_ends_is_given_up(self):
+        self.fake.search_running = True
+        self.step()
+        self.step(119)
+        self.assertEqual(self.attempts(), [])
+        self.step(2)
+        self.assertEqual(self.outcomes(), ["timed_out"])
+        self.settle()
+
+    def test_a_name_without_letters_is_not_searched(self):
+        self.save_track(title="???")
+        self.step()
+        self.assertEqual(self.fake.searches, {})
+        self.assertEqual(self.outcomes(), ["no_search_match"])
+
+    def test_a_restart_never_repeats_a_request(self):
+        for name, count in (("start_search", 1), ("request_download", 1)):
+            real = getattr(self.client, name)
+
+            def stop_before(*_args):
+                raise KeyboardInterrupt
+
+            def stop_after(*args, real=real):
+                real(*args)
+                raise KeyboardInterrupt
+
+            for stop in (stop_before, stop_after):
+                with patch.object(self.soulseek, name, side_effect=stop), self.assertRaises(KeyboardInterrupt):
+                    for _ in range(3):
+                        self.step()
+        self.step()
+        self.assertEqual((len(self.fake.searches), len(self.fake.batches)), (0, 1))
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        self.assertTrue((self.review / "candidate.flac").is_file())
+        self.assertEqual(len(self.fake.batches), 1)
+        self.assertEqual(self.fake.posts("/searches"), 1)
+
+    def test_a_transfer_slskd_forgot_moves_on(self):
+        self.start_download()
+        self.fake.batches.clear()
+        self.step(300)
+        self.assertEqual(self.fake.current()["transfers"][0]["username"], "peer-two")
+        self.assertEqual(self.queue.load()["job"]["results"], [{"provider": SLSKD, "outcome": "failed"}])
+
+    def test_unavailable_slskd_keeps_the_job_and_the_queue(self):
+        self.fake.status_for = {("POST", "/searches"): 409, ("GET", "/searches"): 503}
+        with self.assertLogs(self.soulseek.LOG, "WARNING") as logs:
+            for _ in range(100):
+                self.assertTrue(self.step())
+        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(self.attempts(), [])
+        self.assertFalse((self.review / "soulseek.json").exists())
+        self.fake.status_for = {}
+        self.start_download()
+        self.fake.status_for = {("GET", "/transfers"): 503}
+        with self.assertLogs(self.soulseek.LOG, "WARNING") as logs:
+            self.step()
+        self.assertEqual(len(logs.output), 1)
+
+    def test_an_unwritable_download_folder_keeps_the_job(self):
+        self.step()
+        with patch.dict(os.environ, {"BEETLIST_SLSKD_DOWNLOAD_DIR": str(self.root / "missing")}), \
+                self.assertLogs(self.soulseek.LOG, "WARNING"):
+            self.assertTrue(self.step())
+            self.assertTrue(self.step())
+        self.assertEqual(self.fake.batches, {})
+        self.step()
+        self.assertEqual(len(self.fake.batches), 1)
+
+    def test_a_track_that_left_the_playlist_is_cancelled(self):
+        self.start_download()
+        self.state_store.save_playlist_state("example", {"resolved": []})
+        self.step()
+        self.assertIsNone(self.queue.load()["job"])
+        self.assertEqual(self.attempts(), [])
+        self.settle()
+
+    def test_a_review_staged_meanwhile_is_left_alone(self):
+        self.start_download()
+        self.review.mkdir(parents=True, exist_ok=True)
+        (self.review / "candidate.flac").write_bytes(b"other review")
+        (self.review / "retry.json").write_text('{"status": "staged"}')
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        self.assertEqual((self.review / "candidate.flac").read_bytes(), b"other review")
+        self.assertEqual((self.review / "retry.json").read_text(), '{"status": "staged"}')
+        self.settle()
+
+    def test_unsuitable_files_are_dropped_and_not_downloaded_again(self):
+        hires = convert("-ar", "96000", "-sample_fmt", "s32", "-bits_per_raw_sample", "24")
+        higher = convert("-ar", "48000")
+        damaged = bytearray(convert("-f", "lavfi", "-i", "sine=duration=0.5", "-map", "1:a", "-ar", "44100"))
+        # The middle of so short a file is only padding.
+        damaged[-200] ^= 0xFF
+        rejected = tagged(comment="rejected before")
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "x.flac")
+            path.write_bytes(rejected)
+            self.rejected.remember("2" * 22, path)
+        (self.state_root / "rejected-audio" / f"{'2' * 22}.json").rename(self.state_root / "rejected-audio" / f"{TRACK_ID}.json")
+        cases = {"hires": hires, "higher": higher, "mp3": convert(kind="mp3"), "damaged": bytes(damaged),
+                 "isrc": tagged(isrc="USXYZ9999999", encoder="x"), "rejected": rejected}
+        for name, data in cases.items():
+            if name == "isrc":
+                digests = self.rejected.record_path(TRACK_ID)
+                saved = digests.read_text()
+                digests.write_text(json.dumps({**json.loads(saved), "digests": []}))
+            with self.subTest(name=name):
+                self.offer(name, data=data)
+                self.now += timedelta(days=30)
+                self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
+                self.start_download()
+                self.fake.deliver(data)
+                self.step()
+                self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "rejected_result"}])
+                self.assertFalse((self.review / "candidate.flac").exists())
+                self.assertIn(importlib.import_module("soulseek_match").source_key(f"peer-{name}", f"Music\\Artist\\{name} Track.flac"),
+                              self.rejected.rejected_sources(TRACK_ID))
+                self.settle()
+                self.now += timedelta(days=30)
+                self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
+                self.step()
+                self.step()
+                self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "no_search_match"}])
+                self.settle()
+            if name == "isrc":
+                record = json.loads(digests.read_text())
+                digests.write_text(json.dumps({**record, "digests": json.loads(saved)["digests"]}))
+
+    def test_a_different_real_length_is_reported(self):
+        data = convert("-f", "lavfi", "-i", "sine=duration=9", "-map", "1:a", "-ar", "44100")
+        self.offer("one", data=data)
+        self.start_download()
+        self.fake.deliver(data)
+        self.step()
+        [row] = self.attempts()[0]["providers"]
+        self.assertEqual(row, {"provider": SLSKD, "outcome": "duration_mismatch", "expected_seconds": 0.1, "received_seconds": 9.0})
+
+    def test_an_unexpected_size_extra_file_or_link_is_never_used(self):
+        secret = self.root / "secret.flac"
+        secret.write_bytes(SILENCE_FLAC)
+
+        def short():
+            self.fake.deliver(SILENCE_FLAC[:-10])
+
+        def extra():
+            self.fake.deliver(SILENCE_FLAC).with_name("other.flac").write_bytes(SILENCE_FLAC)
+
+        def link():
+            path = self.fake.deliver(SILENCE_FLAC)
+            path.unlink()
+            path.symlink_to(secret)
+
+        self.start_download()
+        for deliver in (short, extra, link):
+            deliver()
+            self.step()
+        self.assertEqual(self.outcomes(), ["rejected_result"] * 3)
+        self.assertFalse((self.review / "candidate.flac").exists())
+        self.settle()
+        self.assertEqual(secret.read_bytes(), SILENCE_FLAC)
+
+    def test_a_file_that_is_not_there_yet_gets_a_minute(self):
+        self.offer("one")
+        self.start_download()
+        path = self.fake.deliver(SILENCE_FLAC)
+        path.unlink()
+        self.step()
+        self.step(30)
+        self.assertEqual(self.attempts(), [])
+        self.step(31)
+        self.assertEqual(self.outcomes(), ["failed"])
+
+    def test_an_outage_while_changing_peers_is_not_held_against_the_file(self):
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC).unlink()
+        self.step()
+        self.fake.status_for = {("POST", "/transfers"): 503}
+        with self.assertLogs(self.soulseek.LOG, "WARNING"):
+            self.step(61)
+        self.assertEqual(self.rejected.rejected_sources(TRACK_ID), set())
+        self.assertEqual([row["outcome"] for row in self.queue.load()["job"]["results"]], ["failed"])
+        self.fake.status_for = {}
+        self.step()
+        self.assertEqual(self.fake.current()["transfers"][0]["username"], "peer-two")
+
+    def test_a_transfer_that_may_still_start_does_not_hold_up_other_cleanup(self):
+        self.start_download()
+        self.fake.batches.clear()
+        self.state_store.save_playlist_state("example", {"resolved": []})
+        state = self.queue.load()
+        self.fake.searches["mine"] = {"id": "mine", "searchText": "x"}
+        self.step()
+        state = self.queue.load()
+        state["cleanup"].append({"search_id": "mine", "since": self.now.isoformat()})
+        self.queue.save(state)
+        self.assertTrue(self.step())
+        self.assertEqual((self.fake.searches, len(self.folders())), ({}, 1))
+        self.step(240)
+        self.settle()
+
+    def test_a_busy_library_keeps_the_arrived_file_for_the_next_step(self):
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        with self.state_store.reconciliation_lock():
+            self.assertTrue(self.step())
+            self.assertTrue(self.step())
+        self.assertFalse((self.review / "candidate.flac").exists())
+        self.step()
+        self.assertTrue((self.review / "candidate.flac").is_file())
+
+    def test_a_busy_library_delays_the_failed_attempt_report(self):
+        self.offer()
+        self.step()
+        with self.state_store.reconciliation_lock():
+            self.assertTrue(self.step())
+        self.assertEqual(self.attempts(), [])
+        self.step()
+        self.assertEqual(self.outcomes(), ["no_search_match"])
+
+    def test_rejecting_a_soulseek_review_remembers_its_source(self):
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        digest = importlib.import_module("replacement_apply").audio_digest(self.review / "candidate.flac")
+        requests = self.root / "requests"
+        requests.mkdir()
+        (requests / f"reject-upgrade-{TRACK_ID}.json").write_text(json.dumps({"sha256": digest}))
+        with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}):
+            self.assertTrue(self.upgrades.apply_rejected_upgrades())
+        self.now += timedelta(days=8)
+        self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
+        self.start_download()
+        self.assertEqual(self.fake.current()["transfers"][0]["username"], "peer-two")
+
+    def test_a_pending_provider_retry_time_survives_a_failed_soulseek_attempt(self):
+        self.review.mkdir(parents=True)
+        saved = '{"status": "failed", "next_attempt_at": "2026-12-23T20:30:00+00:00"}'
+        (self.review / "retry.json").write_text(saved)
+        self.offer()
+        self.step()
+        self.step()
+        self.assertEqual((self.review / "retry.json").read_text(), saved)
+
+    def test_only_our_own_searches_transfers_and_folders_are_removed(self):
+        self.fake.searches["foreign"] = {"id": "foreign", "searchText": "x"}
+        foreign = {"id": "foreign", "username": "peer-one", "filename": "x", "state": "Queued", "bytesTransferred": 0, "removed": False}
+        self.fake.batches["foreign"] = {"id": "foreign", "options": {"destination": "x"}, "transfers": [foreign]}
+        for name in ("album", "attempt-x", "attempt-" + "a" * 32):
+            (self.fake.downloads / name).mkdir()
+            (self.fake.downloads / name / "file").touch()
+        (self.fake.downloads / ("attempt-" + "b" * 32)).symlink_to(self.root / "media")
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        for _ in range(3):
+            self.step()
+        self.assertEqual(self.folders(), ["album", "attempt-" + "b" * 32, "attempt-x"])
+        self.assertEqual(list(self.fake.searches), ["foreign"])
+        self.assertEqual((foreign["state"], foreign["removed"]), ("Queued", False))
+        self.assertTrue(self.original.is_file())
+
+    def test_removal_is_finished_after_an_outage(self):
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        self.fake.status_for = {("DELETE", "/"): 503}
+        for _ in range(3):
+            self.assertTrue(self.step())
+        self.assertTrue((self.review / "candidate.flac").is_file())
+        self.assertEqual(len(self.folders()), 1)
+        self.fake.status_for = {}
+        self.settle()
+
+    def test_peer_names_are_not_logged(self):
+        with self.assertLogs(level="DEBUG") as logs:
+            self.start_download()
+            self.fake.deliver(b"not audio".ljust(len(SILENCE_FLAC)))
+            self.step()
+            self.fake.fail()
+            self.step()
+            self.fake.deliver(SILENCE_FLAC)
+            self.step()
+        text = "\n".join(row for row in logs.output if "urllib3" not in row)
+        self.assertNotRegex(text, r"peer-|Music|(?:one|two|three) Track")
+
+    def test_nothing_happens_when_slskd_is_not_configured(self):
+        with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
+            self.assertFalse(self.step())
+        self.assertEqual(self.fake.requests, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

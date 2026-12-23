@@ -22,7 +22,7 @@ from audio_queue import describe_work, pending_retry
 from beets_query import normalize
 from failure_backoff import now_utc, retry_time, temporary_provider_retry
 from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
-from library_artwork import has_ytptube_artwork, reuse_library_cover, set_artwork_source
+from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
 from rejected_audio import is_rejected, remember_or_warn
@@ -262,7 +262,7 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
             record = _read_json(record_path) or {}
             if record.get("status") != "applied" or record.get("archive_reason") != "superseded_by_upgrade":
                 continue
-            extra = {"attempted_at", "next_attempt_at", "error", "current_path", "candidate", "providers", "original_signature"} & record.keys()
+            extra = {"attempted_at", "next_attempt_at", "error", "current_path", "candidate", "providers", "sources", "original_signature"} & record.keys()
             if not extra:
                 continue
             if not all(Path(record.get(key) or "/").is_file() for key in ("archived_path", "replacement_path")):
@@ -395,8 +395,8 @@ def apply_rejected_upgrades() -> bool:
                 if folder.resolve() != folder or candidate.is_symlink() or retry_path.is_symlink():
                     raise ValueError("The rejected upgrade is a symbolic link.")
                 if candidate.is_file() and audio_digest(candidate) == rejected.get("sha256"):
-                    remember_or_warn(track_id, candidate)
                     retry = _read_json(retry_path) or {}
+                    remember_or_warn(track_id, candidate, sources=set(retry.get("sources") or []))
                     retry.pop("candidate", None)
                     _write_json(retry_path, {**retry, "status": "rejected"})
                     candidate.unlink()
@@ -616,3 +616,32 @@ def stage_due_upgrade(
             LOG.info("Staged lossless candidate for %s at %s", track_id, candidate)
             return candidate
     return None
+
+
+def stage_arrived_upgrade(
+    config_file: Path, target: tuple[str, str], audio: Path, *, source: str, results: list[dict], started_at: str,
+) -> Path | None:
+    """Stage a checked download for review, unless the track no longer needs it."""
+    with reconciliation_lock():
+        now = now_utc()
+        match = next(upgrade_candidates(config_file, None, now, True, target), None)
+        if match is None:
+            return None
+        track, folder, _ = match
+        original_path = Path(track["path"])
+        original = original_path.stat()
+        check_candidate(track, audio)
+        folder.mkdir(parents=True, exist_ok=True)
+        artwork = embedded_artwork(audio)
+        providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
+        candidate = publish_candidate(audio, folder, track, artwork_source=original_path)
+        _write_json(folder / "retry.json", {
+            "original_signature": [original.st_ino, original.st_size, original.st_mtime_ns],
+            "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),
+            "next_attempt_at": (now + audio_settings_for_history(config_file).retry_limit).isoformat(),
+            "status": "staged", "candidate": candidate.name, "providers": providers, "sources": [source],
+            "duration_warning": None,
+        })
+        with download_attempt("upgrade", track, config_file=config_file) as history:
+            history.update(status="staged", started_at=started_at, providers=providers)
+        return candidate
