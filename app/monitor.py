@@ -14,11 +14,14 @@ from typing import Callable
 from requests import HTTPError, Response
 from yaml import YAMLError
 
+from audio_check_worker import start as start_audio_checks
 from audio_jobs import run_audio_jobs
 from audio_quality import publish_audio_quality
 from audio_settings import AudioSettings, DEFAULT_AUDIO_INTERVAL, load_audio_settings
-from download_history import archive_success_entries, record_audio_successes, trim_download_history, trim_success_history
-from failure_backoff import now_utc, should_retry
+from download_history import (
+    archive_success_entries, audio_settings_for_history, record_audio_successes, trim_download_history, trim_success_history,
+)
+from failure_backoff import RETRY_LIMIT, now_utc, should_retry
 from orphan_status import publish_report
 from playlist_artwork import spotify_artwork_reference
 from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
@@ -26,6 +29,7 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, configured_playlist_id, load_default_interval, load_enabled_playlists, next_playlist_check,
     is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
 )
+from provider_cooldowns import all_paused_until
 from service_logs import record_service_event
 from snapshot_requests import (
     claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
@@ -47,6 +51,7 @@ MANUAL_REQUEST_CHECK_INTERVAL = 15
 
 def needs_reconciliation(
     snapshot_id: str, state: dict | None, *, library_only: bool = False, snapshot_only: bool = False,
+    retry_limit: timedelta = RETRY_LIMIT,
 ) -> bool:
     if (
         state is None
@@ -61,7 +66,7 @@ def needs_reconciliation(
     missing = state.get("missing", [])
     if missing:
         failures = state.get("failures", {})
-        return any(should_retry(track, failures) for track in missing)
+        return any(should_retry(track, failures, retry_limit) for track in missing)
 
     return state["last_reconciled_snapshot_id"] != snapshot_id
 
@@ -126,6 +131,7 @@ def poll_once(
                 if not needs_reconciliation(
                     snapshot_id, load_playlist_state(playlist_id),
                     library_only=configured_library_only, snapshot_only=snapshot_only,
+                    retry_limit=audio_settings_for_history(config_file).retry_limit,
                 ):
                     if "images" in metadata:
                         with reconciliation_lock():
@@ -315,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     record_service_event("monitor_started")
+    if not args.once:
+        start_audio_checks(args.config)
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
@@ -351,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         next_audio_request = now
         next_cover_request = now
         last_audio = None
+        providers_paused = False
         priority_audio_pending = False
         audio_interval = args.audio_interval
         audio_settings = AudioSettings()
@@ -418,6 +427,10 @@ def main(argv: list[str] | None = None) -> int:
                         pass
                     except (OSError, KeyError, TypeError, ValueError):
                         LOG.warning("Could not trim the audio attempt history.", exc_info=True)
+                paused_until = all_paused_until(now_utc())
+                if providers_paused and paused_until is None:
+                    next_audio = min(next_audio, now)
+                providers_paused = paused_until is not None
                 automatic_audio = now >= next_audio
                 manual_audio = priority_audio_pending or (request is not None and now >= next_audio_request)
                 if automatic_audio or manual_audio:
@@ -438,6 +451,9 @@ def main(argv: list[str] | None = None) -> int:
                     next_report = now + min(args.interval, REPORT_INTERVAL)
                 if audio_enabled:
                     deadline = min(deadline, next_audio)
+                    if paused_until := all_paused_until(now_utc()):
+                        providers_paused = True
+                        deadline = min(deadline, now + (paused_until - now_utc()).total_seconds())
                 if request is not None:
                     deadline = min(deadline, next_cover_request)
                     if audio_enabled:

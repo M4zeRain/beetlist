@@ -38,7 +38,7 @@ def validated_outcomes(rows: object) -> list[dict]:
         if outcome == "http_error" and type(code) is int and 400 <= code <= 599:
             result["http_status"] = code
         cooldown = row.get("cooldown_seconds")
-        if outcome in ("provider_cooldown", "verification_paused") and type(cooldown) is int and 0 <= cooldown <= 86400:
+        if outcome in ("provider_cooldown", "verification_paused", "verification_failed") and type(cooldown) is int and 0 <= cooldown <= 86400:
             result["cooldown_seconds"] = cooldown
         if outcome == "duration_mismatch":
             for key in ("expected_seconds", "received_seconds"):

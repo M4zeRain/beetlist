@@ -102,21 +102,44 @@ When a supplied recording has a different duration, BeetList stages it with a wa
 - **Incorrect tracks.** Open a report from the track browser or Activity. Choose the file, submit a replacement request, then listen to or download the staged candidate before selecting **Approve replacement**. A replacement needs at least one synced playlist using that exact copy for the track. If the original was already archived before an interruption, BeetList can finish applying the change after sync is paused.
 - **Lossless upgrades.** Open **View lossy tracks** from Activity or a playlist. Review the staged FLAC and select **Approve upgrade**. For automatic attempts, set `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor. Upgrade checks use lossless providers and can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. A conflicting ISRC still rejects the file. The review shows both durations so you can listen before approving.
 
-BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
+### Replace a file that two tracks share
+
+Two Spotify tracks can match the same library file, for example two editions of one song. When you approve a replacement for one of them:
+
+- The reported track gets the new file, saved beside the current one with the Spotify track ID in its name.
+- The other track keeps the current file. BeetList changes the Spotify track ID in that file’s tags to the other track, so both still match on the next sync.
+
+If the current file is wrong for both tracks, report the other track after the first replacement is applied. BeetList can’t apply a replacement when more than two tracks share the file.
+
+### What happens to the original
+
+Unless another track still uses the file, BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
 
 The lossy inventory uses format, bit depth, and sample rate reported by beets for audio files present when the monitor publishes the report. To publish it manually, run `python app/audio_quality.py --library /path/to/library.db` in the monitor environment.
 
 ## Scheduling, retries, and history
 
-Set the default audio interval and history limits under **Settings → Automation → Audio jobs**. The default interval is 30 minutes, or set `--audio-interval SECONDS` when running the monitor without an interval in SQLite. A newly added missing track in an enabled sync playlist is queued after its metadata check.
+Set the default audio interval, the longest wait between retries, and history limits under **Settings → Automation → Audio jobs**. The default interval is 30 minutes, or set `--audio-interval SECONDS` when running the monitor without an interval in SQLite. A newly added missing track in an enabled sync playlist is queued after its metadata check.
 
-Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** in the missing-track list for a sync-enabled playlist. These actions skip the local wait for eligible work. Manual missing-download and upgrade requests survive a monitor restart until the monitor finishes handling them. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two track-specific failures and wait seven days from the third onward. Track-specific upgrade failures wait seven days. When the lossless providers report only temporary failures and no alternate audio is staged or imported, BeetList starts with a 30-minute wait. Repeat temporary failures double that wait up to seven days. BeetList also honors longer waits reported by the provider. Temporary failures do not count toward a missing track’s seven-day delay. A manual upgrade check tries one eligible track, starting with the least recently tried. To retry a specific copy, select **Retry lossless upgrade** in **Lossy tracks**. The requested copy must be used by at least one enabled playlist, including **Library only**. Successful downloads still wait for review.
+Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** in the missing-track list for a sync-enabled playlist. These actions skip the local wait for eligible work. Manual missing-download and upgrade requests survive a monitor restart until the monitor finishes handling them. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two track-specific failures and wait from the third onward. Track-specific upgrade failures wait too. **Longest wait between retries** under **Settings → Automation → Audio jobs** sets this wait, from 1 to 90 days, with a default of 7. A shorter limit also applies to tracks that are already waiting. A longer one applies from the next failure. When the lossless providers report only temporary failures and no alternate audio is staged or imported, BeetList starts with a 30-minute wait. Repeat temporary failures double that wait up to the same limit. BeetList also honors longer waits reported by the provider. The same 30-minute wait applies when a provider times out, even if the others answered. Temporary failures do not count toward a missing track’s three failures. A manual upgrade check tries one eligible track, starting with the least recently tried. To retry a specific copy, select **Retry lossless upgrade** in **Lossy tracks**. The requested copy must be used by at least one enabled playlist, including **Library only**. Successful downloads still wait for review.
+
+### Paused providers
+
+When a lossless provider asks BeetList to wait, BeetList leaves it out of later downloads until the pause ends and tries the others. The dashboard header shows when each paused provider returns.
+
+While every lossless provider is paused:
+
+- A missing track goes straight to the YTPTube search if the search is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
+- A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
+- Upgrades and replacements wait. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
+
+BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass, even when automatic upgrades are off, and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
 
 When BeetList finds the same track resolved in another enabled playlist, it checks the local library and updates the missing entry and export if it finds a match. This also applies to playlists in **Library only** mode and tracks waiting out a download cooldown.
 
-In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. An open list shows queued and active downloads for that playlist, then refreshes to show how the download check ended and how many tracks are still missing. If the refresh fails, the dialog keeps the last loaded result and retries while it stays open.
+In a playlist’s missing-track list, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist you opened. **Provider verification failed** means the provider's check did not complete, with the pause that followed when it was reported. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. An open list shows queued and active downloads for that playlist, then refreshes to show how the download check ended and how many tracks are still missing. If the refresh fails, the dialog keeps the last loaded result and retries while it stays open.
 
-The transfer display shows the current phase and includes measured transfer data when the worker provides it. In Activity:
+Select **Track work** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList can search with YTPTube. Measured transfer data appears when the worker provides it. In Activity:
 
 | View | What it shows |
 | --- | --- |
@@ -130,7 +153,30 @@ BeetList can reuse an unambiguous embedded FLAC cover from the same album when d
 
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
 
-The bell beside **Help** opens the list of tracks waiting for review. Archive retention is independent of request and attempt history.
+The bell beside **Help** opens the list of tracks waiting for review. Each review compares the new file with the current library copy.
+
+### Audio checks
+
+The monitor checks staged files in the background with FFmpeg and saves the results in `audio-checks` in its state directory. The checks don't change library files or delay playlist syncs. Until they finish, the review shows **Checking audio…**. You can approve a file without waiting.
+
+| Warning | Meaning | Limits |
+| --- | --- | --- |
+| **Possible transcode** | The level falls sharply at or below 20 kHz, as it does after lossy encoding. | Some genuine masters stop at 20 kHz. A high-bitrate source may leave no clear cutoff. |
+| **Possible vinyl** | The file's tags mention vinyl. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
+| **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
+
+A warning is a reason to listen closely. It doesn't prove where a file came from. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
+
+### Reject a file
+
+**Reject** discards the new file and keeps the current copy.
+
+- **Upgrades and replacements:** BeetList remembers the audio itself, so it recognizes the same file with new tags or artwork. If a provider returns it again, BeetList asks the remaining providers in the same attempt. BeetList also skips the source link of a rejected fallback replacement in later searches.
+- **Rejected upgrades** follow the normal retry schedule.
+- **Rejected replacements** leave the report open until you retry it or add another link. The reported copy isn't eligible for lossless upgrades in the meantime.
+- **Fallback downloads:** BeetList skips the rejected source in future searches.
+
+Archive retention is independent of request and attempt history.
 
 ## Service logs
 

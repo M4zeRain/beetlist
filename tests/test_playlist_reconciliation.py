@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import unittest
@@ -701,6 +702,135 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(result["resolved"][0]["spotify_track_id"], "trackid")
         self.assertEqual(result["failures"], {})
 
+    def all_paused(self, until):
+        cooldowns = importlib.import_module("provider_cooldowns")
+
+        def download(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes += [
+                {"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": 600}
+                for provider in ("ext:tidal-web", "ext:qobuz-web")
+            ]
+            raise cooldowns.ProvidersPaused(until)
+        return download
+
+    def test_a_paused_provider_keeps_the_wait_short(self):
+        backoff = importlib.import_module("failure_backoff")
+        for outcome in ("provider_cooldown", "verification_paused", "verification_failed"):
+            rows = [{"provider": "ext:tidal-web", "outcome": outcome, "cooldown_seconds": 5400},
+                    {"provider": "ext:deezer", "outcome": "not_found"}]
+            self.assertEqual(backoff.temporary_provider_retry(rows, {}), (1, timedelta(minutes=90)))
+            rows[1]["outcome"] = "downloaded"
+            self.assertIsNone(backoff.temporary_provider_retry(rows, {}))
+
+    def test_a_track_without_a_lossy_match_waits_for_the_first_provider(self):
+        until = datetime.now(timezone.utc) + timedelta(minutes=10)
+        state = self.run_sync("--library-only")
+        state["failures"] = {"track-id": {"count": 2, "provider_failures": 3}}
+        history = importlib.import_module("download_history")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        self.download.side_effect = self.all_paused(until)
+        for name, options in (("no match", settings()), ("search off", settings(search_enabled=False))):
+            with self.subTest(name):
+                self.state.save_playlist_state("playlist-id", state)
+                with (
+                    patch.object(self.sync, "load_fallback_settings", return_value=options),
+                    patch.object(self.sync, "download_discovered_fallback", return_value=None) as search,
+                ):
+                    failed = self.run_sync()["failures"]["track-id"]
+                self.assertEqual(search.called, options.search_enabled)
+                self.assertEqual((failed["count"], failed["provider_failures"]), (2, 3))
+                self.assertEqual(failed["next_retry_after"], until.isoformat())
+                self.assertEqual(history.download_history_response()[1]["attempts"], [])
+
+    def test_missing_track_searches_back_off_while_providers_stay_paused(self):
+        backoff = importlib.import_module("failure_backoff")
+        start = datetime.now(timezone.utc)
+        self.run_sync("--library-only")
+        self.download.side_effect = self.all_paused(start)
+        for name, result in (("no match", {"return_value": None}), ("error", {"side_effect": RuntimeError("Unreachable")})):
+            with (
+                self.subTest(name),
+                patch.object(self.sync, "download_discovered_fallback", **result) as search,
+            ):
+                state = self.state.load_playlist_state("playlist-id")
+                self.state.save_playlist_state("playlist-id", {**state, "failures": {}})
+                for minutes, manual, searches in ((0, False, 1), (20, False, 1), (31, False, 2), (80, False, 2),
+                                                  (92, False, 3), (93, True, 4)):
+                    with (
+                        patch.object(backoff, "now_utc", return_value=start + timedelta(minutes=minutes)),
+                        redirect_stdout(StringIO()),
+                    ):
+                        self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, bypass_retry=manual)
+                    failed = self.state.load_playlist_state("playlist-id")["failures"]["track-id"]
+                    self.assertEqual(search.call_count, searches, minutes)
+                    self.assertEqual(failed["next_retry_after"], start.isoformat())
+
+    def test_missing_tracks_use_ytptube_while_every_provider_is_paused(self):
+        reviews = importlib.import_module("fallback_reviews")
+        upgrades = importlib.import_module("lossless_upgrades")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        track_id = "a" * 22
+        root = self.playlist_dir.parent
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
+        self.download.side_effect = self.all_paused(datetime.now(timezone.utc) + timedelta(minutes=10))
+        config = root / "playlists.yaml"
+        config.write_text("playlists:\n  - name: playlist\n    playlist_id: playlist-id\n    m3u_name: playlist.m3u8\n")
+        requests = root / "requests"
+        requests.mkdir()
+        retry = root / "upgrade-state" / "lossless-upgrades" / track_id / "retry.json"
+
+        def import_candidate(files):
+            self.library["items"].append(self.library_track)
+            self.library["by_spotify_track_id"][track_id] = [self.library_track]
+
+        self.import_downloads.side_effect = import_candidate
+        for auto_import in (True, False):
+            with (
+                self.subTest(auto_import=auto_import),
+                patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+                patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
+                patch.object(upgrades, "STATE_ROOT", root / "upgrade-state"),
+                patch.object(self.sync, "load_fallback_settings", return_value=settings(auto_import=auto_import)),
+                patch.object(self.sync, "download_discovered_fallback") as search,
+            ):
+                self.library["items"].clear()
+                self.library["by_spotify_track_id"].clear()
+                retry.unlink(missing_ok=True)
+                audio = root / "incoming.opus"
+                audio.write_bytes(SILENCE_OPUS)
+                search.return_value = (audio, "https://artist.bandcamp.com/track/title")
+                self.sync.sync_playlist("playlist-id", "playlist.m3u8", bypass_retry=True, config_file=config)
+                if not auto_import:
+                    self.assertFalse(retry.exists())
+                    self.assertTrue(reviews.queue_decision(config, track_id, "approve"))
+                    self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config)
+                self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
+                self.assertEqual(json.loads(retry.read_text())["status"], "queued")
+
+    def test_an_ordinary_fallback_is_not_queued_ahead_of_other_upgrades(self):
+        upgrades = importlib.import_module("lossless_upgrades")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        root = self.playlist_dir.parent
+        track_id = "a" * 22
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
+
+        def unavailable(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "not_found"})
+            raise RuntimeError("Not found")
+
+        self.download.side_effect = unavailable
+        audio = root / "incoming.opus"
+        audio.write_bytes(SILENCE_OPUS)
+        self.import_downloads.side_effect = lambda _files: self.library["by_spotify_track_id"].update(
+            {track_id: [self.library_track]})
+        with (
+            patch.object(upgrades, "STATE_ROOT", root / "upgrade-state"),
+            patch.object(self.sync, "load_fallback_settings", return_value=settings(auto_import=True)),
+            patch.object(self.sync, "download_discovered_fallback", return_value=(audio, "https://artist.bandcamp.com/track/title")),
+        ):
+            self.assertEqual(self.run_sync()["missing"], [])
+        self.assertFalse((root / "upgrade-state").exists())
+
     def test_provider_outage_does_not_count_as_missing_track_failure(self):
         backoff = importlib.import_module("failure_backoff")
         first = datetime(2026, 12, 20, tzinfo=timezone.utc)
@@ -732,6 +862,88 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(failed["count"], 3)
         self.assertNotIn("provider_failures", failed)
         self.assertEqual(failed["next_retry_after"], (second + timedelta(days=7)).isoformat())
+
+    def test_a_shorter_limit_applies_to_waiting_tracks(self):
+        backoff = importlib.import_module("failure_backoff")
+        failed, saved = "2026-12-20T12:00:00+00:00", "2026-12-27T12:00:00+00:00"
+        limit = timedelta(days=2)
+        soon, late = datetime(2026, 12, 22, 12, tzinfo=timezone.utc), datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        self.assertEqual(backoff.retry_time(failed, saved, limit), soon)
+        self.assertEqual(backoff.retry_time(failed, saved, timedelta(days=30)), late)
+        self.assertEqual(backoff.retry_time(None, saved, limit), late)
+        self.assertIsNone(backoff.retry_time(failed, None, limit))
+        self.assertIsNone(backoff.retry_time(failed, "later", limit))
+
+        failures = {"track-id": {"count": 3, "last_attempt": failed, "next_retry_after": saved}}
+        track = {"spotify_track_id": "track-id"}
+        with patch.object(backoff, "now_utc", return_value=soon):
+            self.assertTrue(backoff.should_retry(track, failures, limit))
+            self.assertFalse(backoff.should_retry(track, failures))
+            # The limit is about failures. A pause runs from now, however old the last failure is.
+            backoff.wait_for_provider(track, failures, late)
+            self.assertFalse(backoff.should_retry(track, failures, limit))
+            backoff.register_failure(track, failures, "Not found", limit=limit)
+        with patch.object(backoff, "now_utc", return_value=soon + limit):
+            self.assertTrue(backoff.should_retry(track, failures, limit))
+
+    def test_doubling_stops_at_the_longest_wait(self):
+        backoff = importlib.import_module("failure_backoff")
+        rows = [{"provider": "ext:deezer", "outcome": "timed_out"}]
+        self.assertEqual(backoff.temporary_provider_retry(rows, {"provider_failures": 9}, timedelta(days=2)),
+                         (10, timedelta(days=2)))
+        # Repeated outages can reach the longest limit that can be chosen.
+        self.assertEqual(backoff.temporary_provider_retry(rows, {"provider_failures": 50}, timedelta(days=90))[1],
+                         timedelta(days=90))
+
+    def test_the_third_failure_waits_for_the_saved_limit(self):
+        config = self.use_retry_limit(3)
+        state = self.run_sync("--library-only")
+        state["failures"] = {"track-id": {"count": 2}}
+        self.state.save_playlist_state("playlist-id", state)
+        self.download.side_effect = RuntimeError("Not found")
+        backoff = importlib.import_module("failure_backoff")
+        with redirect_stdout(StringIO()):
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config)
+            failed = self.state.load_playlist_state("playlist-id")["failures"]["track-id"]
+            wait = backoff.parse_iso(failed["next_retry_after"]) - backoff.parse_iso(failed["last_attempt"])
+            self.assertEqual(wait, timedelta(days=3))
+            # Lowering the limit frees the track in the scheduled pass.
+            failed["last_attempt"] = (datetime.now(timezone.utc) - timedelta(days=1, minutes=1)).isoformat()
+            state = self.state.load_playlist_state("playlist-id")
+            state["failures"]["track-id"] = failed
+            self.state.save_playlist_state("playlist-id", state)
+            jobs = importlib.import_module("audio_jobs")
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+            self.download.assert_called_once()
+            self.use_retry_limit(1)
+            jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
+        self.assertEqual(self.download.call_count, 2)
+
+    def use_retry_limit(self, days):
+        audio_settings = importlib.import_module("audio_settings")
+        config_module = importlib.import_module("playlist_config")
+        source = self.playlist_dir.parent / "playlists.yaml"
+        database = source.with_suffix(".sqlite3")
+        if not database.exists():
+            source.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
+            config_module.import_playlist_settings(source, database)
+        audio_settings.save_audio_settings(database, {
+            "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
+            "retry_limit_days": days,
+        })
+        return database
+
+    def test_a_provider_timeout_is_retried_soon_even_when_other_providers_answered(self):
+        with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
+            from failure_backoff import temporary_provider_retry
+
+        answered = [{"provider": "ext:tidal-web", "outcome": "not_found"},
+                    {"provider": "ext:qobuz-web", "outcome": "http_error", "http_status": 403}]
+        timed_out = {"provider": "ext:deezer", "outcome": "timed_out"}
+        self.assertIsNone(temporary_provider_retry(answered, {}))
+        self.assertEqual(temporary_provider_retry([*answered, timed_out], {}), (1, timedelta(minutes=30)))
+        self.assertEqual(temporary_provider_retry([*answered, timed_out], {"provider_failures": 2}),
+                         (3, timedelta(hours=2)))
 
     def test_new_snapshot_prioritizes_only_new_missing_tracks(self):
         old = self.run_sync("--library-only")

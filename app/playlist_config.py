@@ -15,7 +15,7 @@ from runtime_paths import PLAYLIST_CONFIG as CONFIG_FILE
 
 DEFAULT_POLL_INTERVAL = 1800
 SPOTIFY_PLAYLIST_PAGE_SIZE = 50
-MANUAL_POLL_MIN_INTERVAL = 900
+MANUAL_POLL_MIN_INTERVAL = 300
 
 
 def next_playlist_check(last_checked: float, interval: int, *, manual: bool = False) -> float | None:

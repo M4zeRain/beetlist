@@ -6,16 +6,17 @@ import math
 import os
 import re
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 from wsgiref.simple_server import make_server
 
 from yaml import YAMLError
 
+from audio_check_worker import load_result, review_key, saved_check_file
 from audio_quality import LOSSY_FORMATS
-from download_history import download_history_response
-from failure_backoff import now_utc, parse_iso
+from download_history import audio_settings_for_history, download_history_response
+from failure_backoff import failure_retry_time, now_utc, parse_iso
 from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
 from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
@@ -24,23 +25,29 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
     playlist_library_only, playlist_poll_interval,
 )
-from provider_outcomes import validated_outcomes
+from provider_cooldowns import public_pauses
+from provider_outcomes import PROVIDER_ID, validated_outcomes
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
 from state_store import (
-    _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
+    TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
+    load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
     load_spotify_request_usage, load_track_file_report,
 )
 from track_replacements import (
     has_pending_replacement, is_reported_copy, library_copy_id, replacement_queue, replacement_status, reported_library_copies,
+    review_candidate_path,
 )
 from upgrade_review import review_duration_warning, staged_lossless_reviews, upgrade_approval_path
 
 
 FAVICON = Path(__file__).with_name("favicon.svg").read_bytes()
+
+
+ACTIVE_STAGES = ("starting", "checking", "downloading", "searching", "waiting", "receiving", "verifying")
 
 
 def public_run(status: dict | None) -> dict | None:
@@ -67,9 +74,7 @@ def public_run(status: dict | None) -> dict | None:
         if isinstance(provider, str) and provider.strip():
             track["provider"] = provider.strip()
         progress = download.get("progress")
-        track["progress"] = {key: progress.get(key) for key in (
-            "bytes_downloaded", "total_bytes", "bytes_per_second", "sampled_at",
-        )} if progress else None
+        track["progress"] = {key: progress.get(key) for key in TRANSFER_FIELDS} if progress else None
         run["download"] = track
     return run
 
@@ -259,21 +264,77 @@ def playlist_lossy_tracks(state: dict, inventory: dict[str, dict] | None) -> lis
     return list(matches.values())
 
 
+SHOWN_MEASUREMENTS = ("codec", "bit_depth", "sample_rate_hz", "bitrate_bps", "size_bytes", "seconds",
+                      "content_up_to_hz", "rumble_db")
+CHECK_PATIENCE_SECONDS = 600
+
+
+def expected_durations(config_file: Path) -> dict[str, float]:
+    durations = {}
+    for playlist in load_playlists(config_file):
+        saved = optional_playlist_state(configured_playlist_id(playlist))
+        for track in [*saved.get("resolved", []), *saved.get("missing", [])]:
+            if track.get("spotify_track_id") and positive_int(track.get("duration_ms")):
+                durations[track["spotify_track_id"]] = round(track["duration_ms"] / 1000, 1)
+    return durations
+
+
+def delivering_provider(outcomes: object) -> str | None:
+    return next((row["provider"] for row in validated_outcomes(outcomes) if row["outcome"] == "downloaded"), None)
+
+
+def audio_comparison(review_id: str, candidate: Path | None, audio_url: str, expected_seconds: float | None) -> dict:
+    """Describe the saved audio checks for one review."""
+    try:
+        result = load_result(review_id, candidate) if candidate is not None else None
+        age = now_utc().timestamp() - candidate.stat().st_mtime if candidate is not None else None
+    except OSError:
+        result = age = None
+    comparison = {"state": "checking" if result is None and age is not None and age < CHECK_PATIENCE_SECONDS else "unavailable",
+                  "candidate": {"audio_url": audio_url}, "current": None, "expected_seconds": expected_seconds,
+                  "similarity": None, "warnings": []}
+    if result is None or result.get("error"):
+        return comparison
+
+    key = review_key(review_id)
+
+    def describe(copy: str, copy_audio_url: str | None) -> dict:
+        return {
+            **{name: result[copy].get(name) for name in SHOWN_MEASUREMENTS},
+            "spectrum_url": f"/api/reviews/{key}/{copy}/spectrum" if saved_check_file(key, copy, "spectrum") else None,
+            "audio_url": copy_audio_url,
+        }
+
+    playable = saved_check_file(key, "current", "audio")
+    return {
+        **comparison, "state": "ready", "candidate": describe("candidate", audio_url),
+        "current": describe("current", f"/api/reviews/{key}/current/audio" if playable else None) if result["current"] else None,
+        "similarity": result["similarity"], "warnings": result["warnings"],
+    }
+
+
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
         can_reject = snapshot_request_file() is not None
+        durations = expected_durations(config_file)
+
+        def add(candidate: Path | None, row: dict) -> None:
+            tracks.append({**row, "comparison": audio_comparison(
+                row["id"], candidate, row["download_url"] + "?preview=1", durations.get(row["track_id"]))})
+
         for review in list_reviews(config_file):
             if review["decision"] is not None:
                 continue
             track_id = review["track_id"]
             url = f"/api/tracks/{track_id}/fallback-review"
-            tracks.append({
+            add(review_candidate(track_id), {
                 "id": f"fallback:{track_id}", "track_id": track_id, "kind": "fallback",
                 "title": review["title"], "artists": review["artists"], "playlists": review["playlists"],
                 "download_url": url, "approve_url": url if review["can_approve"] else None,
                 "approval": {"decision": "approve"}, "duration_warning": review.get("duration_warning"),
                 "source": review["source"], "reject_url": url if can_reject else None,
+                "rejection": {"decision": "reject"},
             })
 
         queue = replacement_queue()
@@ -293,12 +354,16 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 if job is None or not copy["review_available"]:
                     continue
                 url = f"/api/tracks/{track_id}/replacement"
-                tracks.append({
+                add(review_candidate_path(job, track_id, copy_id), {
                     "id": f"replacement:{track_id}:{copy_id}", "track_id": track_id, "kind": "replacement",
                     "title": job.get("title") or Path(copy["file"]).stem, "artists": job.get("artists") or [],
-                    "playlists": copy["playlists"], "file": copy["file"], "duration_warning": copy["duration_warning"],
+                    "playlists": copy["playlists"], "file": copy["file"], "other_tracks": copy["other_tracks"],
+                    "duration_warning": copy["duration_warning"],
                     "download_url": f"{url}/{copy_id}/review", "approve_url": url,
                     "approval": {"action": "approve", "copy_id": copy_id},
+                    "provider": next((delivering_provider(attempt["providers"]) for attempt in copy["attempts"]
+                                      if attempt["status"] == "staged"), None),
+                    "reject_url": url, "rejection": {"action": "reject", "copy_id": copy_id},
                 })
 
         inventory, _ = lossy_inventory()
@@ -309,13 +374,15 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 continue
             playable = (inventory or {}).get(str(original), {})
             url = f"/api/tracks/{track_id}"
-            tracks.append({
+            add(candidate, {
                 "id": f"upgrade:{track_id}", "track_id": track_id, "kind": "upgrade",
                 "title": playable.get("title") or original.stem,
                 "artists": [playable["artist"]] if playable.get("artist") else [],
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
+                "provider": delivering_provider((_read_json(candidate.with_name("retry.json")) or {}).get("providers")),
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
+                "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
@@ -390,15 +457,41 @@ def playlist_cover_response(config_file: Path, playlist_id: str) -> tuple[int, b
     return 404, {"error": "No saved playlist cover"}
 
 
+def public_active_audio(active: dict) -> dict:
+    shown = {key: active.get(key) for key in ("kind", "title", "artists")}
+    track_id, stage, provider = (active.get(key) for key in ("track_id", "stage", "provider"))
+    if isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", track_id):
+        shown["track_id"] = track_id
+    if stage not in ACTIVE_STAGES:
+        return shown
+    shown["stage"] = stage
+    if isinstance(provider, str) and PROVIDER_ID.fullmatch(provider):
+        shown["provider"] = provider
+    for key in ("position", "count"):
+        if type(active.get(key)) is int and 0 < active[key] <= 64:
+            shown[key] = active[key]
+    for key in ("stage_started_at", "limit_ends_at"):
+        if type(active.get(key)) in (int, float) and 0 < active[key] < 1e11:
+            shown[key] = active[key]
+    shown["results"] = validated_outcomes(active.get("results"))
+    progress = active.get("progress")
+    if isinstance(progress, dict):
+        shown["progress"] = {key: value if type(value := progress.get(key)) in (int, float) else None
+                             for key in TRANSFER_FIELDS}
+    return shown
+
+
 def status_response(config_file: Path) -> tuple[int, dict]:
     try:
         backoff = public_spotify_backoff()
         payload = playlist_status(config_file, backoff)
         active = load_active_audio()
         if isinstance(active, dict):
-            payload["active_audio"] = {key: active.get(key) for key in ("kind", "title", "artists")}
+            payload["active_audio"] = public_active_audio(active)
         if backoff:
             payload["spotify_backoff"] = backoff
+        if pauses := public_pauses():
+            payload["provider_cooldowns"] = pauses
         usage = optional_spotify_request_usage()
         if usage is not None:
             started_at = epoch_timestamp(usage["started_at"])
@@ -460,18 +553,19 @@ def public_spotify_backoff() -> dict | None:
     return {"retry_until": deadline, "reason": reason}
 
 
-def public_retry(failure: object) -> dict | None:
+def public_retry(failure: object, limit: timedelta) -> dict | None:
     if not isinstance(failure, dict):
         return None
     attempts = failure.get("count")
     provider_outage = bool(failure.get("provider_failures"))
     if type(attempts) is not int or (attempts < 1 and not provider_outage):
         return None
+    eligible = failure_retry_time(failure, limit)
     return {
         "failed_attempts": attempts,
         **({"provider_outage": True} if provider_outage else {}),
         "last_attempt": public_timestamp(failure.get("last_attempt")),
-        "next_retry_after": public_timestamp(failure.get("next_retry_after")),
+        "next_retry_after": eligible.isoformat() if eligible else None,
     }
 
 
@@ -529,6 +623,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     })
     tracks = []
     manual_fallback = snapshot_request_file() is not None and not library_only and playlist.get("enabled", True)
+    retry_limit = audio_settings_for_history(config_file).retry_limit
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
             continue
@@ -540,7 +635,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
             "title": track["title"],
             "artists": [artist for artist in artists if isinstance(artist, str)] if isinstance(artists, list) else [],
             "album": album if isinstance(album, str) else None,
-            "retry": public_retry(failure),
+            "retry": public_retry(failure, retry_limit),
         }
         if isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", track_id):
             row["track_id"] = track_id

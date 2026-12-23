@@ -99,6 +99,13 @@ RUN pip install --no-cache-dir -c constraints-release.txt -r requirements-dashbo
     && pip check
 ENV DJANGO_SETTINGS_MODULE=dashboard_auth.settings
 USER beetlist
-CMD ["gunicorn", "--bind", "0.0.0.0:8766", "--worker-tmp-dir", "/tmp", "--control-socket", "/tmp/beetlist-gunicorn.ctl", "dashboard_auth.wsgi:application"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8766", "--threads", "8", "--worker-tmp-dir", "/tmp", "--control-socket", "/tmp/beetlist-gunicorn.ctl", "dashboard_auth.wsgi:application"]
 
 FROM base AS runtime
+
+# The monitor measures staged audio. The dashboard only reads the saved results.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER beetlist

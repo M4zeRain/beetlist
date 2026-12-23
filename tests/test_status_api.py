@@ -2,6 +2,7 @@ import importlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from stub_downloader import SILENCE_FLAC
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -564,7 +567,7 @@ class StatusApiTests(unittest.TestCase):
             })
             self.state.save_spotify_backoff(now, "QUOTA_EXCEEDED")
             self.assertEqual(self.get_playlist()["spotify_check"]["next_at"],
-                             (now + timedelta(minutes=15)).isoformat())
+                             (now + timedelta(minutes=5)).isoformat())
 
     def test_check_result_does_not_change_next_check_or_invent_legacy_outcomes(self):
         now = datetime(2026, 12, 7, tzinfo=timezone.utc)
@@ -602,9 +605,128 @@ class StatusApiTests(unittest.TestCase):
             code, result = self.api.status_response(self.config)
             self.assertEqual(code, 200)
             self.assertEqual(result["active_audio"], {
-                "kind": "upgrade", "title": "Fixture track", "artists": ["Fixture artist"],
+                "kind": "upgrade", "track_id": "fixture", "title": "Fixture track", "artists": ["Fixture artist"],
             })
         self.assertNotIn("active_audio", self.api.status_response(self.config)[1])
+
+    def shown_audio(self):
+        return self.api.status_response(self.config)[1].get("active_audio")
+
+    def run_downloader(self, report, *, fails):
+        """Run one lossless download whose stand-in downloader writes this progress, and return what the API showed."""
+        downloader = importlib.import_module("spotiflac_download")
+        outcomes = importlib.import_module("provider_outcomes")
+        shown, results = [], []
+
+        def run(command, **_options):
+            attempt = Path(command[-1])
+            shown.append(self.shown_audio())
+            (attempt / self.state.PROGRESS_FILENAME).write_text(json.dumps(report))
+            shown.append(self.shown_audio())
+            (attempt / outcomes.OUTCOMES_FILENAME).write_text(json.dumps(report["results"]))
+            if fails:
+                raise subprocess.CalledProcessError(1, command)
+            (attempt / "track.flac").write_bytes(SILENCE_FLAC)
+
+        staging = self.config.parent / "staging"
+        with (
+            patch.object(downloader, "HOST_DOWNLOAD_DIR", staging), patch.object(self.state, "DOWNLOAD_DIR", staging),
+            patch.object(downloader, "download_command", side_effect=lambda url, attempt: ["fixture", str(attempt)]),
+            patch.object(downloader.subprocess, "run", side_effect=run),
+            patch.object(downloader, "validate_audio", side_effect=lambda *_args: shown.append(self.shown_audio())),
+        ):
+            try:
+                downloader.download_track("fixture", provider_outcomes=results)
+            except subprocess.CalledProcessError:
+                pass
+        return shown, results
+
+    def test_upgrade_reports_its_provider(self):
+        track = {"title": "Fixture track", "artists": ["Fixture artist"], "spotify_track_id": "fixture"}
+        missed = {"provider": "ext:tidal-web", "outcome": "not_found"}
+        report = {"stage": "downloading", "provider": "ext:deezer", "position": 3, "count": 4, "stage_started_at": 100.0,
+                  "limit_ends_at": 580.0, "results": [missed], "bytes_downloaded": 1, "total_bytes": 4,
+                  "bytes_per_second": 2, "sampled_at": 101.0}
+        with self.state.reconciliation_lock(), self.state.active_audio("upgrade", track):
+            starting, downloading, verifying = self.run_downloader(report, fails=False)[0]
+        self.assertEqual((starting["stage"], starting["results"]), ("starting", []))
+        self.assertEqual(downloading, {
+            "kind": "upgrade", "track_id": "fixture", "title": "Fixture track", "artists": ["Fixture artist"],
+            "stage": "downloading", "provider": "ext:deezer", "position": 3, "count": 4, "stage_started_at": 100.0,
+            "limit_ends_at": 580.0, "results": [missed],
+            "progress": {"bytes_downloaded": 1, "total_bytes": 4, "bytes_per_second": 2, "sampled_at": 101.0},
+        })
+        self.assertEqual((verifying["stage"], verifying["results"]), ("verifying", [missed]))
+        for key in ("progress", "position", "limit_ends_at"):
+            self.assertNotIn(key, verifying)
+
+    def test_replacement_reports_the_fallback_search(self):
+        fallback = importlib.import_module("ytptube_fallback")
+        track = {"title": "Fixture track", "artists": ["Fixture artist"], "spotify_track_id": "fixture"}
+        missed = {"provider": "ext:tidal-web", "outcome": "not_found"}
+        no_match = {"provider": "ytptube:bandcamp", "outcome": "no_search_match"}
+        shown, phases = [], []
+
+        def search(*_args):
+            shown.append(self.shown_audio())
+
+        def soundcloud(*_args):
+            search()
+            return "https://soundcloud.com/artist/track"
+
+        def receive(_track, _source, *, on_status, **_options):
+            fallback.report_stage(on_status, "receiving", None)
+            fallback.report_stage(on_status, "receiving", {"bytes_downloaded": 1, "total_bytes": 4,
+                                                           "bytes_per_second": 2, "sampled_at": 101.0})
+            search()
+            return Path("track.opus")
+
+        with (
+            self.state.reconciliation_lock(), self.state.active_audio("replacement", track),
+            patch.dict("os.environ", {"BEETLIST_YTPTUBE_URL": "http://fixture", "BEETLIST_YTPTUBE_API_KEY_FILE": "/fixture"}),
+            patch.object(fallback, "discover_bandcamp_source", side_effect=search),
+            patch.object(fallback, "discover_soundcloud_source", side_effect=soundcloud),
+            patch.object(fallback, "download_from_source", side_effect=receive),
+        ):
+            outcomes = self.run_downloader({"stage": "checking", "provider": "ext:tidal-web", "results": [missed]}, fails=True)[1]
+            fallback.download_discovered_fallback(
+                track, outcomes, excluded=set(), on_status=lambda phase, progress: phases.append(phase))
+        bandcamp, soundcloud, receiving = shown
+        self.assertEqual((bandcamp["kind"], bandcamp["stage"], bandcamp["provider"], bandcamp["results"]),
+                         ("replacement", "searching", "ytptube:bandcamp", [missed]))
+        self.assertEqual((soundcloud["stage"], soundcloud["provider"], soundcloud["results"]),
+                         ("searching", "ytptube:soundcloud", [missed, no_match]))
+        self.assertEqual((receiving["stage"], receiving["provider"], receiving["progress"]["bytes_downloaded"]),
+                         ("receiving", "ytptube:soundcloud", 1))
+        # The playlist's own run status is unchanged.
+        self.assertEqual(phases, ["waiting", "waiting", "receiving", "receiving"])
+
+    def test_stage_disappears_with_the_download(self):
+        track = {"title": "Fixture track", "spotify_track_id": "fixture"}
+        with self.state.reconciliation_lock():
+            with self.state.active_audio("missing", track):
+                self.state.set_active_stage("searching", provider="ytptube")
+                self.assertEqual(self.shown_audio()["stage"], "searching")
+            self.assertIsNone(self.shown_audio())
+            self.state.set_active_stage("verifying")
+            self.assertIsNone(self.shown_audio())
+            # A monitor that was killed leaves the file but not the lock.
+            self.state._write_json(self.state.STATE_DIR / ".active-audio.json", {"kind": "missing", "stage": "checking"})
+            self.assertIsNotNone(self.shown_audio())
+        self.assertIsNone(self.shown_audio())
+
+    def test_unknown_progress_values_are_not_published(self):
+        allowed = {"kind": "upgrade", "title": "Fixture track", "artists": []}
+        with self.state.reconciliation_lock():
+            for extra in (
+                {"track_id": "../private", "stage": "private", "provider": "https://private.example", "position": "1",
+                 "count": True, "stage_started_at": "now", "limit_ends_at": -1, "attempt": "../private",
+                 "results": [{"provider": "ext:x", "outcome": "private"}], "progress": {"bytes_downloaded": "private"}},
+                {"results": 4, "progress": 4, "provider": 4, "attempt": 4, "error": "private"},
+            ):
+                self.state._write_json(self.state.STATE_DIR / ".active-audio.json", {**allowed, **extra})
+                self.assertEqual({key: value for key, value in self.shown_audio().items() if value != []},
+                                 {key: value for key, value in allowed.items() if value != []})
 
     def test_uses_the_saved_spotify_title_without_changing_the_alias(self):
         self.state.save_playlist_state(PLAYLIST_ID, {"name": "Small BEETS Test"})
@@ -764,6 +886,86 @@ class StatusApiTests(unittest.TestCase):
         self.assertIsNone(row["full_refresh_request_estimate"])
         self.assertIsNone(row["spotify_check"]["next_at"])
         self.assertFalse(row["spotify_check"]["queued"])
+
+    def test_provider_pauses_are_public_while_they_last(self):
+        queue = importlib.import_module("audio_queue")
+        file = self.state.STATE_DIR / ".provider-cooldowns.json"
+        now = datetime.now(timezone.utc)
+        first, later, past = (now + timedelta(minutes=20)).isoformat(), (now + timedelta(hours=1)).isoformat(), now.isoformat()
+        tidal, qobuz = {"ext:tidal-web": {"until": first}}, {"ext:qobuz-web": {"until": later}}
+        shown = {"ext:tidal-web": {"provider": "ext:tidal-web", "until": first},
+                 "ext:qobuz-web": {"provider": "ext:qobuz-web", "until": later}}
+        self.state.save_playlist_state(PLAYLIST_ID, {"missing": []})
+        for name, saved, expected in (
+            ("none", None, None),
+            ("ended", {"providers": {"ext:tidal-web": {"until": past}}, "all_paused_until": past}, None),
+            ("damaged", [], None),
+            ("private name", {"providers": {"https://private.example": {"until": first}}, "all_paused_until": None}, None),
+            ("one", {"providers": tidal, "all_paused_until": None},
+             {"providers": [shown["ext:tidal-web"]], "all_paused_until": None}),
+            ("all", {"providers": {**qobuz, **tidal}, "all_paused_until": first},
+             {"providers": [shown["ext:tidal-web"], shown["ext:qobuz-web"]], "all_paused_until": first}),
+        ):
+            with self.subTest(name):
+                if saved is not None:
+                    self.state._write_json(file, saved)
+                code, status = self.api.status_response(self.config)
+                self.assertEqual((code, status.get("provider_cooldowns")), (200, expected))
+                code, audio = queue.audio_queue_response(self.config)
+                self.assertEqual((code, audio.get("providers_paused_until")),
+                                 (200, expected and expected["all_paused_until"]))
+        file.write_text("{")
+        self.assertEqual(self.api.status_response(self.config)[0], 200)
+        self.assertEqual(queue.audio_queue_response(self.config)[0], 200)
+
+    def test_the_queue_shows_which_tracks_wait_for_providers(self):
+        queue = importlib.import_module("audio_queue")
+        copy_id = importlib.import_module("track_replacements").library_copy_id
+        until = (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat()
+        tracks = {name: {"spotify_track_id": name[0].upper() * 22, "title": name, "path": f"/private/{name}.opus"}
+                  for name in ("replacement", "linked", "upgrade", "manual", "staged")}
+        missing = {"spotify_track_id": "missing", "title": "missing"}
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "resolved": list(tracks.values()), "missing": [missing],
+            "failures": {"missing": {"next_retry_after": until, "waiting_for_provider": True}},
+        })
+        self.state._write_json(self.state.STATE_DIR / ".audio-upgrade-queue.json", {"tracks": [
+            {**queue.describe_work(tracks[name], "upgrade", {PLAYLIST_ID: "Fixture"}, status),
+             "copy_id": copy_id(Path(tracks[name]["path"]))}
+            for name, status in (("upgrade", "next_pass"), ("manual", "manual_only"), ("staged", "staged"))
+        ]})
+        requests = self.config.parent
+        for name, extra in (("replacement", {}), ("linked", {"source_url": "https://artist.bandcamp.com/track/x"})):
+            (requests / f"replacement-{copy_id(Path(tracks[name]['path']))}.json").write_text(json.dumps({
+                "track_id": tracks[name]["spotify_track_id"], "status": "queued", "provider_retry_at": until, **extra}))
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}):
+            for paused in (True, False):
+                self.state._write_json(self.state.STATE_DIR / ".provider-cooldowns.json", {
+                    "providers": {"ext:tidal-web": {"until": until}}, "all_paused_until": until if paused else None})
+                rows = queue.audio_queue_response(self.config)[1]["tracks"]
+                waiting = {row["title"]: row["retry_at"] for row in rows if row.get("waits_for_providers")}
+                self.assertEqual(waiting, {"missing": until, "replacement": until, **({"upgrade": until} if paused else {})})
+
+    def test_a_shorter_retry_limit_moves_the_shown_times(self):
+        audio_settings = importlib.import_module("audio_settings")
+        database = self.config.with_suffix(".sqlite3")
+        self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, m3u_name: fixture.m3u8}]")
+        importlib.import_module("playlist_config").import_playlist_settings(self.config, database)
+        audio_settings.save_audio_settings(database, {
+            "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
+            "retry_limit_days": 2,
+        })
+        failed = datetime.now(timezone.utc)
+        eligible = (failed + timedelta(days=2)).isoformat()
+        self.state.save_playlist_state(PLAYLIST_ID, {
+            "missing": [{"title": "Failed track", "spotify_track_id": "FailedTrack"}],
+            "failures": {"FailedTrack": {"count": 3, "last_attempt": failed.isoformat(),
+                                         "next_retry_after": (failed + timedelta(days=7)).isoformat()}},
+        })
+        [shown] = self.api.missing_tracks_response(database, PLAYLIST_ID)[1]["tracks"]
+        self.assertEqual(shown["retry"]["next_retry_after"], eligible)
+        [queued] = importlib.import_module("audio_queue").audio_queue_response(database)[1]["tracks"]
+        self.assertEqual((queued["status"], queued["retry_at"]), ("retry_wait", eligible))
 
     def test_missing_tracks_include_retry_timing_without_raw_errors(self):
         self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist, library_only: true}]")

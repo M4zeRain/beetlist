@@ -65,7 +65,9 @@ def rejected_sources(track_id: str) -> set[str]:
     return set(review_record(track_id).get("rejected", [])) if TRACK_ID.fullmatch(track_id) else set()
 
 
-def stage_review(track: dict, audio: Path, source: str, *, duration_warning: dict | None = None) -> None:
+def stage_review(
+    track: dict, audio: Path, source: str, *, duration_warning: dict | None = None, queue_upgrade: bool = False,
+) -> None:
     track_id = track["spotify_track_id"]
     folder = review_folder(track_id)
     folder.mkdir(parents=True, exist_ok=True)
@@ -78,6 +80,7 @@ def stage_review(track: dict, audio: Path, source: str, *, duration_warning: dic
     state_store._write_json(folder / "record.json", {
         **record, "title": track.get("title"), "artists": track.get("artists") or [], "source": source,
         "sha256": digest, "staged_at": now_utc().isoformat(), "duration_warning": duration_warning,
+        "queue_upgrade": queue_upgrade,
     })
     copy_audio(audio, candidate, mode=S_IMODE(audio.stat().st_mode))
     audio.unlink()

@@ -9,6 +9,7 @@ import selectors
 import subprocess
 import sys
 import time
+from collections.abc import Collection
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
@@ -20,9 +21,15 @@ PROGRESS_FILENAME = ".download-progress.json"
 TRACK_URL = re.compile(r"https://open\.spotify\.com/track/([A-Za-z0-9]{22})")
 
 
+class NoProviderResults(RuntimeError):
+    """Mornye finished without a result from any provider it tried."""
+
+
 def reported_tracks(stdout: str, track_id: str) -> list[dict]:
+    # Mornye can print notices, such as a provider timeout, in front of its indented report.
+    start = stdout.rfind("\n{\n") + 1
     try:
-        report = json.loads(stdout)
+        report = json.loads(stdout[start:])
     except ValueError as error:
         raise RuntimeError("Mornye did not return valid JSON") from error
 
@@ -32,7 +39,9 @@ def reported_tracks(stdout: str, track_id: str) -> list[dict]:
         raise RuntimeError("Unsupported Mornye report schema")
 
     tracks = report.get("tracks")
-    if not isinstance(tracks, list) or not tracks or not all(isinstance(row, dict) for row in tracks):
+    if tracks == []:
+        raise NoProviderResults("Mornye did not report a result from any provider")
+    if not isinstance(tracks, list) or not all(isinstance(row, dict) for row in tracks):
         raise RuntimeError("Invalid Mornye track results")
     if any(row.get("id") != track_id for row in tracks):
         raise RuntimeError("Mornye reported a different Spotify track")
@@ -40,33 +49,60 @@ def reported_tracks(stdout: str, track_id: str) -> list[dict]:
     return tracks
 
 
+def reported_wait(text: str) -> int | None:
+    """Read a wait such as "45 s", "5 min" or "1 h 05 min"."""
+    if wait := re.match(r"([0-9]{1,3}) h(?: ([0-9]{1,2}) min)?\b", text):
+        return int(wait[1]) * 3600 + int(wait[2] or 0) * 60
+    if wait := re.match(r"([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", text):
+        return int(wait[1]) * (60 if wait[2].startswith("min") else 1)
+    return None
+
+
+def with_verification(row: dict, seconds: int | None) -> dict:
+    """Name a failed verification when the provider gave no better answer, and keep the pause that follows it."""
+    if seconds is None or row["outcome"] not in ("timed_out", "failed", "verification_failed"):
+        return row
+    return {"provider": row["provider"], "outcome": "verification_failed", "cooldown_seconds": seconds}
+
+
+def failure_row(provider: str, error: str) -> dict:
+    """Name a provider's failure without keeping its text, which can hold private addresses."""
+    row = {"provider": provider, "outcome": "failed"}
+    detail = error.casefold()
+    http = re.search(r"\bhttp(?:\s+status)?\s+([45]\d{2})\b", detail)
+    if http:
+        row.update(outcome="http_error", http_status=int(http[1]))
+    elif "verification paused" in detail:
+        row["outcome"] = "verification_paused"
+        wait = reported_wait(detail.partition("next try in ")[2])
+        if wait is not None:
+            row["cooldown_seconds"] = wait
+    elif "verification" in detail or "turnstile" in detail:
+        row["outcome"] = "verification_failed"
+    elif "timed out" in detail:
+        row["outcome"] = "timed_out"
+    elif "not found" in detail or "not_found" in detail:
+        row["outcome"] = "not_found"
+    elif "not available" in detail or "unavailable" in detail:
+        row["outcome"] = "unavailable"
+    return row
+
+
 def save_provider_outcomes(
     tracks: list[dict], providers: list[str], output_dir: Path, *, cooldowns: dict[str, int] | None = None,
+    timed_out: Collection[str] = (), verifications: dict[str, int] | None = None,
 ) -> None:
-    rows = []
+    rows = [{"provider": provider, "outcome": "timed_out"} for provider in timed_out if provider in providers]
     for track in tracks:
         provider, status = track.get("provider"), track.get("status")
         if provider not in providers or status not in ("failed", "downloaded", "skipped"):
             continue
-        row = {"provider": provider, "outcome": status}
         error = track.get("error")
+        row = {"provider": provider, "outcome": status}
         if status == "failed" and isinstance(error, str):
-            detail = error.casefold()
-            http = re.search(r"\bhttp(?:\s+status)?\s+([45]\d{2})\b", detail)
-            if http:
-                row.update(outcome="http_error", http_status=int(http[1]))
-            elif "verification paused" in detail:
-                row["outcome"] = "verification_paused"
-                wait = re.search(r"\bnext try in ([0-9]{1,6}) (s(?:ec(?:ond)?s?)?|min(?:ute)?s?)\b", detail)
-                if wait:
-                    row["cooldown_seconds"] = int(wait[1]) * (60 if wait[2].startswith("min") else 1)
-            elif "verification" in detail or "turnstile" in detail:
-                row["outcome"] = "verification_failed"
-            elif "not found" in detail or "not_found" in detail:
-                row["outcome"] = "not_found"
-            elif "not available" in detail or "unavailable" in detail:
-                row["outcome"] = "unavailable"
+            row = failure_row(provider, error)
         rows.append(row)
+    rows = [with_verification(row, (verifications or {}).get(row["provider"])) for row in rows]
     if cooldowns:
         reported = {row["provider"] for row in rows if row["outcome"] != "skipped"}
         cooling = {provider: seconds for provider, seconds in cooldowns.items()
@@ -74,7 +110,7 @@ def save_provider_outcomes(
         rows = [row for row in rows if row["provider"] not in cooling]
         rows.extend({"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": seconds}
                     for provider, seconds in cooling.items())
-        rows.sort(key=lambda row: providers.index(row["provider"]))
+    rows.sort(key=lambda row: providers.index(row["provider"]))
     if outcomes := validated_outcomes(rows):
         try:
             (output_dir / OUTCOMES_FILENAME).write_text(json.dumps(outcomes), encoding="utf-8")
@@ -127,57 +163,118 @@ def move_provider_cover(audio: Path, output_dir: Path) -> None:
 SIZE = r"(\d{1,9}(?:\.\d{1,4})?)\s*(B|KB|MB|GB|KiB|MiB|GiB)"
 TRANSFER = re.compile(r"⬇.*?·\s*\d+%\s*·\s*" + SIZE + r"\s*/\s*" + SIZE)
 COOLDOWN_SKIP = re.compile(r"\[circuit\] Skipping ([A-Za-z0-9:_-]{1,64}): failing, retried in ([0-9]{1,6}) s\s*$")
+TRYING = re.compile(r"\[([A-Za-z0-9:_-]{1,64})\] Trying: ")
+VERIFICATION_FAILED = re.compile(r"\[signed_session:[^\]]{1,64}\].* no new verification for (.*)")
+FAILED = re.compile(r"✗\s+\[#\d+\]\s+([A-Za-z0-9:_-]{1,64})\s+·\s+(.*)")
+DOWNLOAD_LIMIT = 480
 UNITS = {"B": 1, "KB": 1000, "MB": 1000**2, "GB": 1000**3,
          "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
 
 
+class StageReport:
+    """Keep a small file that says which provider is being tried and how far its transfer is."""
+
+    def __init__(self, path: Path, providers: list[str], *, paused: dict[str, int] | None = None):
+        self.path = path
+        self.providers = providers
+        self.results = {provider: {"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": seconds}
+                        for provider, seconds in (paused or {}).items()}
+        self.provider = None
+        self.verifications = {}
+        self.transfer = {}
+        self.last_sample = (time.monotonic(), 0)
+        self.limit_ends_at = time.time() + DOWNLOAD_LIMIT
+        self.enter("starting")
+
+    def enter(self, stage: str) -> None:
+        self.stage = stage
+        self.stage_started_at = time.time()
+        self.transfer = {}
+        self.save()
+
+    def read(self, message: str) -> None:
+        if skipped := COOLDOWN_SKIP.search(message):
+            if skipped[1] in self.providers:
+                self.results[skipped[1]] = {"provider": skipped[1], "outcome": "provider_cooldown",
+                                            "cooldown_seconds": int(skipped[2])}
+                self.save()
+        elif attempt := TRYING.search(message):
+            if attempt[1] in self.providers:
+                if self.provider not in (None, attempt[1]):
+                    # Mornye moves on without a result when it stops a slow provider.
+                    self.results.setdefault(self.provider, {"provider": self.provider, "outcome": "timed_out"})
+                self.provider = attempt[1]
+                self.results.pop(attempt[1], None)
+                self.enter("checking")
+        elif verification := VERIFICATION_FAILED.search(message):
+            wait = reported_wait(verification[1])
+            if self.provider and wait is not None:
+                self.verifications[self.provider] = wait
+                self.results[self.provider] = {"provider": self.provider, "outcome": "verification_failed",
+                                               "cooldown_seconds": wait}
+                self.save()
+        elif failure := FAILED.search(message):
+            if failure[1] in self.providers:
+                self.results[failure[1]] = with_verification(
+                    failure_row(failure[1], failure[2]), self.verifications.get(failure[1]))
+                self.save()
+        elif "Download starting:" in message:
+            self.last_sample = (time.monotonic(), 0)
+            self.enter("downloading")
+        elif sample := TRANSFER.search(message):
+            self.measure(*sample.groups())
+
+    def measure(self, amount: str, unit: str, total: str, total_unit: str) -> None:
+        downloaded = int(float(amount) * UNITS[unit])
+        total_bytes = int(float(total) * UNITS[total_unit])
+        if not 0 <= downloaded <= total_bytes or total_bytes == 0:
+            return
+        now = time.monotonic()
+        previous_time, previous_bytes = self.last_sample
+        elapsed = now - previous_time
+        speed = None
+        if elapsed >= 0.1 and downloaded >= previous_bytes:
+            speed = int((downloaded - previous_bytes) / elapsed)
+        self.last_sample = (now, downloaded)
+        self.transfer = {"bytes_downloaded": downloaded, "total_bytes": total_bytes,
+                         "bytes_per_second": speed, "sampled_at": time.time()}
+        self.save()
+
+    def save(self) -> None:
+        progress = {"stage": self.stage, "count": len(self.providers), "stage_started_at": self.stage_started_at,
+                    "limit_ends_at": self.limit_ends_at, "results": list(self.results.values()), **self.transfer}
+        if self.provider:
+            progress.update(provider=self.provider, position=self.providers.index(self.provider) + 1)
+        try:
+            pending_file = self.path.with_suffix(".tmp")
+            pending_file.write_text(json.dumps(progress), encoding="utf-8")
+            pending_file.replace(self.path)
+        except OSError:
+            # Progress is optional. The download result is still validated.
+            pass
+
+
 def run_mornye(
-    command: list[str], progress_file: Path | None, cooldowns: dict[str, int],
+    command: list[str], stages: StageReport | None, cooldowns: dict[str, int], tried: list[str],
+    verifications: dict[str, int],
 ) -> subprocess.CompletedProcess:
-    started = time.monotonic()
-    deadline = started + 480
-    last_sample = (started, 0)
+    deadline = time.monotonic() + DOWNLOAD_LIMIT
     pending = b""
 
     def report(line: bytes) -> None:
-        nonlocal last_sample
         message = line.decode("utf-8", errors="replace")
         sys.stderr.write(message)
         sys.stderr.flush()
         if cooldown := COOLDOWN_SKIP.search(message):
             cooldowns[cooldown[1]] = int(cooldown[2])
-        if progress_file is None:
-            return
-        sample = TRANSFER.search(message)
-        if "Download starting:" in message:
-            last_sample = (time.monotonic(), 0)
-        if not sample:
-            return
-
-        amount, unit, total, total_unit = sample.groups()
-        downloaded = int(float(amount) * UNITS[unit])
-        total_bytes = int(float(total) * UNITS[total_unit])
-        if not 0 <= downloaded <= total_bytes or total_bytes == 0:
-            return
-
-        now = time.monotonic()
-        previous_time, previous_bytes = last_sample
-        elapsed = now - previous_time
-        speed = None
-        if elapsed >= 0.1 and downloaded >= previous_bytes:
-            speed = int((downloaded - previous_bytes) / elapsed)
-        last_sample = (now, downloaded)
-        progress = {
-            "bytes_downloaded": downloaded, "total_bytes": total_bytes,
-            "bytes_per_second": speed, "sampled_at": time.time(),
-        }
-        try:
-            pending_file = progress_file.with_suffix(".tmp")
-            pending_file.write_text(json.dumps(progress), encoding="utf-8")
-            pending_file.replace(progress_file)
-        except OSError:
-            # Progress is optional. The download result is still validated.
-            pass
+        if attempt := TRYING.search(message):
+            tried.append(attempt[1])
+        if tried and (verification := VERIFICATION_FAILED.search(message)):
+            wait = reported_wait(verification[1])
+            if wait is not None:
+                verifications[tried[-1]] = wait
+        if stages is not None:
+            stages.read(message)
 
     with TemporaryFile() as stdout, subprocess.Popen(command, stdout=stdout, stderr=subprocess.PIPE) as process:
         assert process.stderr is not None
@@ -187,7 +284,7 @@ def run_mornye(
                 while selector.get_map():
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not selector.select(remaining):
-                        raise subprocess.TimeoutExpired(command, 480)
+                        raise subprocess.TimeoutExpired(command, DOWNLOAD_LIMIT)
                     chunk = os.read(process.stderr.fileno(), 65536)
                     if not chunk:
                         selector.unregister(process.stderr)
@@ -208,12 +305,31 @@ def run_mornye(
         return subprocess.CompletedProcess(command, code, stdout.read().decode("utf-8"))
 
 
-def download(url: str, output_dir: Path, *, progress: bool = False) -> None:
+def excluded_providers() -> list[str]:
+    return os.environ.get("BEETLIST_EXCLUDED_PROVIDERS", "").split()
+
+
+def paused_providers() -> dict[str, int]:
+    pairs = (item.rpartition("=") for item in os.environ.get("BEETLIST_PAUSED_PROVIDERS", "").split())
+    return {provider: int(seconds) for provider, _, seconds in pairs if provider and seconds.isdecimal()}
+
+
+def download(
+    url: str, output_dir: Path, *, progress: bool = False, excluded: Collection[str] = (),
+    paused: dict[str, int] | None = None,
+) -> None:
     match = TRACK_URL.fullmatch(url)
     if not match:
         raise RuntimeError("Expected a single Spotify track URL")
     output_dir = output_dir.resolve()
-    providers = configured_providers()
+    providers = [provider for provider in configured_providers() if provider not in excluded]
+    if not providers:
+        raise RuntimeError("No other provider is configured")
+    cooldowns = {provider: seconds for provider, seconds in (paused or {}).items() if provider in providers}
+    active = [provider for provider in providers if provider not in cooldowns]
+    if not active:
+        save_provider_outcomes([], providers, output_dir, cooldowns=cooldowns)
+        raise RuntimeError("Every provider is paused")
 
     with TemporaryDirectory(prefix="mornye-", dir=output_dir) as directory:
         staging = Path(directory)
@@ -221,26 +337,42 @@ def download(url: str, output_dir: Path, *, progress: bool = False) -> None:
             os.environ.get("BEETLIST_MORNYE_EXECUTABLE") or "mornye",
             url,
             str(staging),
-            "--service", *providers,
+            "--service", *active,
             "--quality", "LOSSLESS",
             "--no-fallback",
             "--json",
         ]
-        if len(providers) > 1:
+        if len(active) > 1:
             command.extend(("--timeout", "90"))
         tracks = []
-        cooldowns = {}
+        tried = []
+        timed_out = []
+        verifications = {}
         try:
-            result = run_mornye(command, output_dir / PROGRESS_FILENAME if progress else None, cooldowns)
             try:
-                tracks = reported_tracks(result.stdout, match[1])
-                audio = reported_audio(tracks, staging, providers)
+                stages = StageReport(output_dir / PROGRESS_FILENAME, active, paused=cooldowns) if progress else None
+                result = run_mornye(command, stages, cooldowns, tried, verifications)
+            except subprocess.TimeoutExpired as error:
+                # Only the last provider was still running. The results of the others are lost with the report.
+                timed_out = tried[-1:]
+                raise RuntimeError(f"Mornye was stopped after {DOWNLOAD_LIMIT // 60} minutes") from error
+            try:
+                try:
+                    tracks = reported_tracks(result.stdout, match[1])
+                except NoProviderResults:
+                    timed_out = list(dict.fromkeys(tried))
+                    raise
+                # Mornye leaves out a provider that it stopped for taking too long.
+                answered = {track.get("provider") for track in tracks}
+                timed_out = [provider for provider in dict.fromkeys(tried) if provider not in answered]
+                audio = reported_audio(tracks, staging, active)
             except RuntimeError as error:
                 if result.returncode:
                     raise RuntimeError(f"Mornye exited with status {result.returncode}: {error}") from error
                 raise
         finally:
-            save_provider_outcomes(tracks, providers, output_dir, cooldowns=cooldowns)
+            save_provider_outcomes(tracks, providers, output_dir, cooldowns=cooldowns, timed_out=timed_out,
+                                   verifications=verifications)
         if result.returncode:
             raise RuntimeError(f"Mornye exited with status {result.returncode}")
 
@@ -258,7 +390,7 @@ def main() -> None:
     parser.add_argument("output_dir", type=Path)
     args = parser.parse_args()
     try:
-        download(args.url, args.output_dir)
+        download(args.url, args.output_dir, excluded=excluded_providers(), paused=paused_providers())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         message = f"Mornye download failed: {error}"
         write_diagnostic(message)

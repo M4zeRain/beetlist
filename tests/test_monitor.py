@@ -28,6 +28,16 @@ def rate_limit(seconds: str) -> HTTPError:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_audio_checks_run_beside_the_monitor_but_not_a_single_check(self):
+        with (
+            patch.object(self.monitor, "poll_once", side_effect=[True, KeyboardInterrupt]),
+            patch.object(self.monitor, "refresh_reports"),
+        ):
+            self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 0)
+            self.start_checks.assert_not_called()
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.start_checks.assert_called_once_with(self.config)
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -36,6 +46,7 @@ class MonitorTests(unittest.TestCase):
 
         self.monitor = importlib.import_module("monitor")
         self.state = importlib.import_module("state_store")
+        self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
         self.now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state"))
         self.clock = stack.enter_context(patch.object(self.monitor, "now_utc", return_value=self.now))
@@ -496,7 +507,7 @@ class MonitorTests(unittest.TestCase):
         ):
             self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
 
-        self.assertEqual(polls, [0, 900])
+        self.assertEqual(polls, [0, 300])
         self.assertFalse(marker.exists())
 
     def test_manual_only_and_daily_playlists_are_checked_independently(self):
@@ -651,6 +662,36 @@ class MonitorTests(unittest.TestCase):
 
         self.assertEqual(attempts, [0, 120])
         self.lookup_snapshot.assert_not_called()
+
+    def test_audio_runs_when_the_pause_ends(self):
+        cooldowns = importlib.import_module("provider_cooldowns")
+        self.state.save_spotify_backoff(self.now + timedelta(hours=12), "QUOTA_EXCEEDED")
+        elapsed = 0
+        passes = []
+        self.clock.side_effect = lambda: self.now + timedelta(seconds=elapsed)
+
+        def run(*_args, automatic, **_kwargs):
+            if automatic:
+                passes.append(elapsed)
+            if not elapsed:
+                cooldowns.record_outcomes([
+                    {"provider": "ext:tidal-web", "outcome": "verification_paused", "cooldown_seconds": 600},
+                ], {}, self.now)
+
+        def sleep(seconds):
+            nonlocal elapsed
+            if elapsed >= 2400:
+                raise KeyboardInterrupt
+            elapsed += seconds
+
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}),
+            patch.object(self.monitor, "run_audio_jobs", side_effect=run),
+            patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(self.monitor.time, "sleep", side_effect=sleep),
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertEqual(passes, [0, 600, 2400])
 
     def test_snapshot_only_skips_unchanged_playlist_with_retryable_missing_track(self):
         self.read_state.return_value = {

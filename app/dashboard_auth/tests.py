@@ -1,6 +1,7 @@
 """Regression tests for the native dashboard authentication boundary."""
 
 import json
+import os
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -563,6 +564,179 @@ class DashboardAuthTests(TestCase):
             candidate.symlink_to(outside)
             self.assertEqual(self.client.get(endpoint, secure=True).status_code, 404)
 
+    def staged_reviews_fixture(self):
+        """Stage one review of each kind and return their folders and URLs."""
+        from state_store import save_playlist_state
+        from track_replacements import library_copy_id
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        media, requests, state = root / "media", root / "requests", root / "state"
+        for folder in (media, requests):
+            folder.mkdir()
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: Something, playlist_id: something}]")
+        upgrade, replacement, fallback = "U" * 22, "R" * 22, "F" * 22
+        originals = {upgrade: media / "What If.mp3", replacement: media / "Wrong.flac"}
+        for context in (
+            patch("dashboard_auth.urls.CONFIG_FILE", config),
+            patch("state_store.STATE_DIR", state / "playlists"),
+            patch("track_replacements.STATE_ROOT", state),
+            patch("track_replacements.MEDIA_DIR", media),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.enterContext(context)
+        save_playlist_state("something", {
+            "resolved": [{"spotify_track_id": key, "title": path.stem, "path": str(path), "duration_ms": 168800}
+                         for key, path in originals.items()],
+            "missing": [{"spotify_track_id": fallback, "title": "Missing", "duration_ms": 168800}],
+        })
+        copy_id = library_copy_id(originals[replacement])
+        candidates = {
+            "upgrade": state / "lossless-upgrades" / upgrade / "candidate.flac",
+            "replacement": state / "track-replacements" / copy_id / replacement / "candidate.flac",
+            "fallback": state / "fallback-reviews" / fallback / "candidate.opus",
+        }
+        for kind, path in candidates.items():
+            path.parent.mkdir(parents=True)
+            path.write_bytes(f"0123456789 {kind}".encode())
+        (candidates["upgrade"].parent / "retry.json").write_text(json.dumps({
+            "status": "staged", "spotify_track_id": upgrade, "candidate": "candidate.flac",
+            "current_path": str(originals[upgrade]),
+            "providers": [{"provider": "ext:tidal-web", "outcome": "not_found"}, {"provider": "ext:deezer", "outcome": "downloaded"}],
+        }))
+        (candidates["fallback"].parent / "record.json").write_text(json.dumps({
+            "sha256": "0" * 64, "title": "Missing", "artists": [], "source": "https://www.youtube.com/watch?v=abcdefghijk",
+            "staged_at": "2026-01-01T00:00:00+00:00",
+        }))
+        (requests / f"replacement-{copy_id}.json").write_text(json.dumps({
+            "track_id": replacement, "status": "staged",
+            "review_file": candidates["replacement"].relative_to(state).as_posix(),
+            "attempts": [{"status": "staged", "providers": [{"provider": "ytptube", "outcome": "downloaded"}]}],
+        }))
+        return state, candidates, {
+            "upgrade": (f"/api/tracks/{upgrade}/upgrade-rejection", {}),
+            "replacement": (f"/api/tracks/{replacement}/replacement", {"action": "reject", "copy_id": copy_id}),
+        }
+
+    def review_queue(self):
+        response = self.client.get("/api/review-queue", secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        return {track["kind"]: track for track in response.json()["tracks"]}
+
+    def test_rejecting_an_upgrade_or_replacement_requires_sign_in_and_removes_the_review(self):
+        _, candidates, rejections = self.staged_reviews_fixture()
+
+        def post(url, body, **headers):
+            return self.client.post(url, body, content_type="application/json", secure=True, **headers)
+
+        signed_out = csrf_token(self.client.get("/login/", secure=True))
+        for url, body in rejections.values():
+            self.assertEqual(post(url, body, HTTP_X_CSRFTOKEN=signed_out).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(set(self.review_queue()), {"upgrade", "replacement", "fallback"})
+        for kind, (url, body) in rejections.items():
+            with self.subTest(kind):
+                self.assertEqual(self.client.get("/api/tracks/" + "U" * 22 + "/upgrade-rejection", secure=True).status_code, 405)
+                self.assertEqual(post(url, body).status_code, 403)
+                review = self.review_queue()[kind]
+                self.assertEqual((review["reject_url"], review["rejection"]), (url, body))
+                response = post(url, body, HTTP_X_CSRFTOKEN=token)
+                self.assertEqual((response.status_code, response.json()), (202, {"status": "rejected"}))
+                self.assertIn("no-store", response["Cache-Control"])
+                self.assertNotIn(kind, self.review_queue())
+                self.assertEqual(post(url, body, HTTP_X_CSRFTOKEN=token).status_code, 409)
+                self.assertTrue(candidates[kind].is_file())
+
+    def save_check(self, state, review_id, staged, **result):
+        from audio_check_worker import review_key
+
+        info = staged.stat()
+        folder = state / "audio-checks" / review_key(review_id)
+        folder.mkdir(parents=True)
+        (folder / "result.json").write_text(json.dumps({
+            "candidate_signature": [info.st_size, info.st_mtime_ns], "current_signature": None, **result,
+        }))
+        return folder
+
+    def test_review_queue_describes_audio_checks_without_exposing_paths(self):
+        state, candidates, _ = self.staged_reviews_fixture()
+        measured = {
+            "codec": "FLAC", "bit_depth": 16, "sample_rate_hz": 44100, "bitrate_bps": 821000, "size_bytes": 17248456,
+            "seconds": 168.8, "content_up_to_hz": 21000, "rumble_db": -79.5, "cutoff_hz": None, "vinyl_tag": None,
+            "bands": {"12000": -50.0},
+        }
+        warning = {"code": "different", "text": "Audio differs from your current copy (52% similar)."}
+        upgrade_id = "upgrade:" + "U" * 22
+        folder = self.save_check(state, upgrade_id, candidates["upgrade"], candidate=measured,
+                                 current={**measured, "codec": "MP3", "bit_depth": None}, similarity=0.52, warnings=[warning])
+        for name in ("candidate.png", "current.png"):
+            (folder / name).write_bytes(b"\x89PNG " + name.encode())
+        (folder / "current.mp3").write_bytes(b"current audio")
+        os.utime(candidates["fallback"], (0, 0))
+        self.post_login(self.password)
+        response = self.client.get("/api/review-queue", secure=True)
+        self.assertNotIn(str(state.parent), response.content.decode())
+        queue = self.review_queue()
+
+        self.assertEqual((queue["upgrade"]["provider"], queue["replacement"]["provider"]), ("ext:deezer", "ytptube"))
+        comparison = queue["upgrade"]["comparison"]
+        base = f"/api/reviews/{folder.name}"
+        shown = {key: value for key, value in measured.items() if key not in ("bands", "cutoff_hz", "vinyl_tag")}
+        self.assertEqual(comparison, {
+            "state": "ready", "expected_seconds": 168.8, "similarity": 0.52, "warnings": [warning],
+            "candidate": {**shown, "spectrum_url": f"{base}/candidate/spectrum",
+                          "audio_url": queue["upgrade"]["download_url"] + "?preview=1"},
+            "current": {**shown, "codec": "MP3", "bit_depth": None, "spectrum_url": f"{base}/current/spectrum",
+                        "audio_url": f"{base}/current/audio"},
+        })
+        self.assertEqual(queue["replacement"]["comparison"]["state"], "checking")
+        self.assertEqual(queue["fallback"]["comparison"]["state"], "unavailable")
+        self.assertEqual(queue["fallback"]["comparison"]["warnings"], [])
+        self.save_check(state, queue["replacement"]["id"], candidates["replacement"], error=True)
+        self.assertEqual(self.review_queue()["replacement"]["comparison"]["state"], "unavailable")
+
+        for url, body, content_type in (
+            (f"{base}/candidate/spectrum", b"\x89PNG candidate.png", "image/png"),
+            (f"{base}/current/audio", b"current audio", "audio/mpeg"),
+        ):
+            with self.subTest(url):
+                self.assertEqual(self.client_class().get(url, secure=True).status_code, 401)
+                served = self.client.get(url, secure=True)
+                self.assertEqual((served.status_code, served["Content-Type"]), (200, content_type))
+                self.assertEqual(b"".join(served.streaming_content), body)
+                self.assertIn("no-store", served["Cache-Control"])
+        self.assertEqual(self.client.get(f"{base}/candidate/audio", secure=True).status_code, 404)
+        self.assertEqual(self.client.get("/api/reviews/" + "0" * 64 + "/current/audio", secure=True).status_code, 404)
+        for name, url in (("candidate.png", "candidate/spectrum"), ("current.mp3", "current/audio")):
+            (folder / name).unlink()
+            (folder / name).symlink_to(candidates["upgrade"])
+            self.assertEqual(self.client.get(f"{base}/{url}", secure=True).status_code, 404)
+
+    def test_review_audio_supports_seeking(self):
+        _, candidates, _ = self.staged_reviews_fixture()
+        self.post_login(self.password)
+        for kind, track in self.review_queue().items():
+            url = track["comparison"]["candidate"]["audio_url"]
+            audio = candidates[kind].read_bytes()
+            size = len(audio)
+            for header, start, end in (("bytes=0-3", 0, 3), ("bytes=4-", 4, size - 1), ("bytes=-4", size - 4, size - 1),
+                                       ("bytes=2-9999", 2, size - 1)):
+                with self.subTest(kind=kind, header=header):
+                    response = self.client.get(url, secure=True, HTTP_RANGE=header)
+                    self.assertEqual(response.status_code, 206)
+                    self.assertEqual(response["Content-Range"], f"bytes {start}-{end}/{size}")
+                    self.assertEqual(response["Content-Length"], str(end - start + 1))
+                    self.assertEqual(b"".join(response.streaming_content), audio[start:end + 1])
+                    self.assertIn("no-store", response["Cache-Control"])
+            response = self.client.get(url, secure=True, HTTP_RANGE="bytes=999999-")
+            self.assertEqual((response.status_code, response["Content-Range"]), (416, f"bytes */{size}"))
+            for header in ("bytes=0-1,3-4", "bytes=5-2", "bytes=-", "items=0-1"):
+                response = self.client.get(url, secure=True, HTTP_RANGE=header)
+                self.assertEqual((response.status_code, response["Accept-Ranges"]), (200, "bytes"))
+                self.assertTrue(response["Content-Disposition"].startswith("inline"))
+                self.assertEqual(b"".join(response.streaming_content), audio)
+
     def test_incorrect_track_request_stages_review_copy_and_preserves_original(self):
         from audio_jobs import run_audio_jobs
         from lossless_upgrades import stage_due_upgrade
@@ -999,6 +1173,7 @@ class DashboardAuthTests(TestCase):
         endpoint = "/api/settings/audio-automation"
         settings = {"interval_seconds": 7200, "download_history_limit": 2, "replacement_history_limit": 1,
                     "success_history_limit": 1}
+        saved = {**settings, "retry_limit_days": 14}
 
         with (
             patch("dashboard_auth.urls.CONFIG_FILE", database),
@@ -1010,7 +1185,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.post_login(self.password).status_code, 302)
             self.assertEqual(self.client.get(endpoint, secure=True).json(), {
                 "interval_seconds": 1800, "download_history_limit": 100, "replacement_history_limit": 10,
-                "success_history_limit": 100, "editable": True,
+                "success_history_limit": 100, "retry_limit_days": 7, "editable": True,
             })
             self.assertEqual(self.client.post(endpoint, settings, content_type="application/json", secure=True).status_code, 403)
             token = csrf_token(self.client.get("/", secure=True))
@@ -1020,8 +1195,17 @@ class DashboardAuthTests(TestCase):
 
             self.assertEqual(post({**settings, "interval_seconds": 0}).status_code, 400)
             self.assertEqual(post({**settings, "download_history_limit": 1001}).status_code, 400)
-            self.assertEqual(post(settings).json(), {**settings, "editable": True})
-            self.assertEqual(self.client.get(endpoint, secure=True).json(), {**settings, "editable": True})
+            for days in (0, 91, 2.5, True):
+                self.assertEqual(post({**settings, "retry_limit_days": days}).status_code, 400)
+            self.assertEqual(post(saved).json(), {**saved, "editable": True})
+            # A page opened before the update doesn't send the new field.
+            self.assertEqual(post(settings).json(), {**saved, "editable": True})
+            self.assertEqual(self.client.get(endpoint, secure=True).json(), {**saved, "editable": True})
+            with open_settings(database) as db:
+                # An older image passes every column of this table to its settings class.
+                self.assertEqual([row[1] for row in db.execute("PRAGMA table_info(audio_settings)")],
+                                 ["id", "interval_seconds", "download_history_limit", "replacement_history_limit",
+                                  "success_history_limit"])
             self.assertEqual(self.client.get("/api/download-history", secure=True).json(), {"attempts": attempts[:2]})
             trim_download_history(settings["download_history_limit"])
             trim_replacement_history(settings["replacement_history_limit"])

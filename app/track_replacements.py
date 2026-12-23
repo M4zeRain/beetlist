@@ -15,9 +15,11 @@ from mutagen import MutagenError
 from download_history import (
     audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
-from failure_backoff import now_utc
+from failure_backoff import now_utc, record_search, saved_time, search_due
 from fallback_settings import load_fallback_settings
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
+from provider_cooldowns import ProvidersPaused, every_provider_paused
+from rejected_audio import remember_or_warn
 from runtime_paths import MEDIA_DIR, STATE_ROOT
 from snapshot_requests import snapshot_request_file
 from spotiflac_download import DurationMismatch, validate_audio
@@ -50,7 +52,8 @@ def reported_library_copies() -> dict[str, set[str]]:
             job = _read_json(request)
         except (OSError, ValueError):
             continue
-        if not isinstance(job, dict) or job.get("status") not in ("queued", "staged", "approved", "failed", "stale"):
+        if not isinstance(job, dict) or job.get("status") not in (
+                "queued", "staged", "approved", "rejected", "failed", "stale"):
             continue
         track_id = job.get("track_id")
         if isinstance(track_id, str) and track_id:
@@ -71,7 +74,9 @@ def has_pending_replacement(path: Path) -> bool:
     if queue is None:
         return False
     job = _read_json(queue / f"replacement-{library_copy_id(path)}.json") or {}
-    return job.get("status") in ("queued", "staged", "approved")
+    # A rejected replacement leaves the known wrong recording in place, so it still blocks upgrades.
+    return (job.get("status") in ("queued", "staged", "approved", "rejected")
+            or (job.get("status") == "failed" and job.get("rejected") is True))
 
 
 def replacement_copies(
@@ -116,7 +121,24 @@ def replacement_attempts(job: dict) -> list[dict]:
     return []
 
 
+def waits_for_provider(job: dict) -> bool:
+    return job.get("status") == "queued" and bool(job.get("provider_retry_at"))
+
+
+def source_editable(job: dict) -> bool:
+    return job.get("status") in ("failed", "stale", "staged") or waits_for_provider(job)
+
+
+def provider_wait(job: dict) -> str | None:
+    """When a waiting replacement tries again. A saved link is used without waiting."""
+    until = saved_time(job.get("provider_retry_at"))
+    waiting = waits_for_provider(job) and not job.get("source_url") and until is not None and now_utc() < until
+    return job["provider_retry_at"] if waiting else None
+
+
 def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> list[dict] | None:
+    from replacement_apply import other_tracks
+
     queue = replacement_queue()
     if queue is None:
         return None
@@ -127,7 +149,7 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
         job = _read_json(queue / f"replacement-{copy_id}.json") or {}
         status = job.get("status", "available")
         if job.get("track_id") != track_id:
-            status = "occupied" if status in ("queued", "staged", "approved") else "available"
+            status = "occupied" if status in ("queued", "staged", "approved", "rejected") else "available"
             job = {}
         waits_for_sync = copy_id not in ready
         if status == "queued" and waits_for_sync:
@@ -136,11 +158,14 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
             "copy_id": copy_id,
             "file": path.relative_to(MEDIA_DIR).as_posix(),
             "playlists": playlists,
+            "other_tracks": len(other_tracks(path, track_id)),
             "status": status,
             "waits_for_sync": waits_for_sync,
             "review_file": job.get("review_file") if status == "staged" else None,
             "review_available": status == "staged" and review_candidate_path(job, track_id, copy_id) is not None,
             "source_url": job.get("source_url"),
+            "source_editable": source_editable(job),
+            "provider_retry_at": provider_wait(job),
             "duration_warning": job.get("duration_warning") if status in ("staged", "approved") else None,
             "apply_retry_at": job.get("apply_retry_at") if status == "approved" else None,
             "apply_failed": bool(job.get("apply_retry_at")) if status == "approved" else False,
@@ -210,9 +235,13 @@ def queue_replacement(
         if copy_id not in replacement_copies(config, track_id, playlist_id):
             return "stale"
         existing = _read_json(request) or {}
-        if existing.get("status") in ("queued", "staged", "approved"):
+        if existing.get("status") in ("queued", "staged", "approved", "rejected"):
+            if source_url and existing.get("track_id") == track_id and waits_for_provider(existing):
+                _write_json(request, {**existing, "source_url": source_url})
             return existing["status"] if existing.get("track_id") == track_id else "occupied"
 
+        # The file stays a known wrong copy, even when it's reported through another track that uses it.
+        rejected = existing.get("rejected") is True
         if existing.get("track_id") != track_id:
             existing = {}
         generation = existing.get("generation") if existing.get("status") == "failed" else None
@@ -226,6 +255,8 @@ def queue_replacement(
         source = existing.get("source_url") if source_url is None else source_url
         if source:
             job["source_url"] = source
+        if rejected:
+            job["rejected"] = True
         _write_json(request, job)
         return "queued"
 
@@ -244,7 +275,7 @@ def save_replacement_source(
         job = _read_json(request) or {}
         if job.get("track_id") != track_id or copy_id not in replacement_copies(config, track_id, playlist_id):
             return "stale"
-        if job.get("status") not in ("failed", "stale", "staged"):
+        if not source_editable(job):
             return "occupied"
         if source_url:
             job["source_url"] = source_url
@@ -282,6 +313,53 @@ def approve_replacement(config: Path, track_id: str, copy_id: str, playlist_id: 
         return "approved"
 
 
+def reject_replacement(config: Path, track_id: str, copy_id: str) -> str:
+    queue = replacement_queue()
+    if queue is None:
+        return "unavailable"
+    if not re.fullmatch(r"[a-f0-9]{64}", copy_id):
+        return "stale"
+    request = queue / f"replacement-{copy_id}.json"
+    with (queue / ".replacement-queue.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        job = _read_json(request) or {}
+        if (job.get("status") != "staged" or review_candidate_path(job, track_id, copy_id) is None
+                or copy_id not in replacement_copies(config, track_id)):
+            return "stale"
+        _write_json(request, {**job, "status": "rejected"})
+        return "rejected"
+
+
+def apply_rejected_replacements() -> bool:
+    """Discard rejected candidates and leave their reports open. The caller holds the reconciliation lock."""
+    from ytptube_fallback import original_fallback_sources
+
+    queue = replacement_queue()
+    changed = False
+    for request in sorted(queue.glob("replacement-*.json")) if queue is not None else ():
+        if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
+            continue
+        try:
+            with (queue / ".replacement-queue.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                job = _read_json(request) or {}
+                if job.get("status") != "rejected":
+                    continue
+                track_id = job["track_id"]
+                candidate = saved_candidate_path(job, track_id, request.stem.removeprefix("replacement-"))
+                if candidate is not None:
+                    remember_or_warn(track_id, candidate, sources=original_fallback_sources(candidate))
+                    candidate.unlink()
+                for key in ("review_file", "duration_warning"):
+                    job.pop(key, None)
+                _write_json(request, {**job, "status": "failed", "rejected": True})
+                changed = True
+                LOG.info("Discarded the rejected replacement for %s", track_id)
+        except (OSError, ValueError, KeyError, TypeError):
+            LOG.exception("Could not discard a rejected replacement")
+    return changed
+
+
 def clean_applied_replacement(request: Path, job: dict) -> None:
     if "review_file" not in job and "attempts" not in job:
         return
@@ -296,7 +374,10 @@ def clean_applied_replacement(request: Path, job: dict) -> None:
 
 
 def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
-    from replacement_apply import ReplacementIndexError, apply_candidate
+    from lossless_upgrades import queue_upgrade
+    from replacement_apply import (
+        ReplacementIndexError, apply_candidate, apply_shared_candidate, other_tracks, shared_copy_path,
+    )
 
     queue = replacement_queue()
     if queue is None:
@@ -326,28 +407,38 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 archive = folder / original.name
                 if folder.resolve() != folder:
                     raise ValueError("The original backup directory is a symbolic link.")
-                # Once the archive exists, finish any interrupted file and database updates.
-                if not archive.exists() and copy_id not in replacement_copies(config, track_id, require_sync=True):
+                separate = shared_copy_path(original, track_id, candidate.suffix).exists()
+                shared = not archive.exists() and (separate or bool(other_tracks(original, track_id)))
+                # Once the archive or separate file exists, finish any interrupted file and database updates.
+                started = archive.exists() or separate
+                if not started and copy_id not in replacement_copies(config, track_id, require_sync=True):
                     continue
-                folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if not shared:
+                    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
                 expected = job.get("original_signature")
-                if expected and not archive.exists():
+                if expected and not started:
                     current = original.stat()
                     if [current.st_ino, current.st_size, current.st_mtime_ns] != expected:
                         raise ValueError("The original changed since the candidate was staged.")
                 with active_audio("applying", {"spotify_track_id": track_id, "title": job.get("title") or original.stem,
                                                "artists": job.get("artists")}):
-                    target = apply_candidate(candidate, original, archive, track_id, job["approved_sha256"])
+                    if shared:
+                        target = apply_shared_candidate(candidate, original, track_id, job["approved_sha256"])
+                    else:
+                        target = apply_candidate(candidate, original, archive, track_id, job["approved_sha256"])
                 applied_at = now_utc().isoformat()
-                _write_json(folder / "archive.json", {
-                    "file": archive.name,
-                    "archived_at": applied_at,
-                    "original_file": original.relative_to(MEDIA_DIR).as_posix(),
-                    "replacement_path": str(target),
-                })
+                if shared:
+                    archive_id = f"separate_replacement:{job['approval_id']}"
+                else:
+                    _write_json(folder / "archive.json", {
+                        "file": archive.name,
+                        "archived_at": applied_at,
+                        "original_file": original.relative_to(MEDIA_DIR).as_posix(),
+                        "replacement_path": str(target),
+                    })
+                    archive_id = "superseded_by_replacement:" + archive.relative_to(STATE_ROOT).as_posix()
                 track = {"title": job.get("title") or original.stem, "artists": job.get("artists") or []}
                 providers = next((row["providers"] for row in replacement_attempts(job) if row["status"] == "staged"), [])
-                archive_id = "superseded_by_replacement:" + archive.relative_to(STATE_ROOT).as_posix()
                 playlists = success_playlists(config, {track_id}, library_path=str(target))[track_id]
                 record_audio_successes([
                     success_entry("replacement", archive_id, track, applied_at, providers,
@@ -356,6 +447,8 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 job.update(status="applied", applied_at=applied_at, replacement_path=str(target))
                 job.pop("apply_retry_at", None)
                 job.pop("apply_error", None)
+                if job.get("queue_upgrade"):
+                    queue_upgrade(track_id)
                 LOG.info("Applied reviewed replacement for %s", track_id)
             except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error) as error:
                 if isinstance(error, ReplacementIndexError):
@@ -454,12 +547,28 @@ def stage_queued_replacement(config: Path) -> None:
             job = _read_json(request) or {}
             if job.get("status") != "queued":
                 continue
+            # A link is used right away, even while every lossless provider is paused.
+            if provider_wait(job):
+                continue
             if finish_replacement(config, request, job):
                 return
 
 
+def save_attempt(request: Path, started: dict, job: dict) -> None:
+    """Save the result and keep a link that someone changed during the attempt."""
+    with (request.parent / ".replacement-queue.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        latest = _read_json(request) or {}
+        if (waits_for_provider(latest) and latest.get("track_id") == started["track_id"]
+                and latest.get("source_url") != started.get("source_url")):
+            job = {**job, "source_url": latest.get("source_url")}
+            if job["status"] == "failed":
+                job["status"] = "queued"
+        _write_json(request, job)
+
+
 def finish_replacement(config: Path, request: Path, job: dict) -> bool:
-    from lossless_upgrades import stage_replacement_candidate
+    from lossless_upgrades import UpgradeCandidateError, stage_replacement_candidate
 
     copy_id = request.stem.removeprefix("replacement-")
     track_id = job.get("track_id")
@@ -481,6 +590,9 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     candidates = [folder / "candidate.flac", folder / "candidate.opus"]
     attempt = None
     status = "failed"
+    started = dict(job)
+    settings = audio_settings_for_history(config)
+    search_now = search_due(job, settings.retry_limit)
     try:
         if folder.resolve() != folder or any(path.is_symlink() for path in candidates):
             raise ValueError("Replacement staging path is a symbolic link.")
@@ -488,11 +600,18 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
         candidate = next((path for path in candidates if path.is_file()), None)
         if candidate is None:
             with download_attempt("replacement", track, config_file=config) as attempt:
-                candidate = stage_replacement_candidate(
-                    track, folder, attempt["providers"], source_url=job.get("source_url"), original=original,
-                    search_replacement=load_fallback_settings(config).replacement_search_enabled,
-                )
+                try:
+                    candidate = stage_replacement_candidate(
+                        track, folder, attempt["providers"], source_url=job.get("source_url"), original=original,
+                        search_replacement=load_fallback_settings(config).replacement_search_enabled,
+                        search_while_paused=search_now,
+                    )
+                except UpgradeCandidateError as error:
+                    attempt["failure_reason"] = error.reason
+                    raise
                 attempt["status"] = "staged"
+                if candidate.suffix != ".flac" and every_provider_paused(attempt["providers"]):
+                    job["queue_upgrade"] = True
         if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and job.get("source_url")):
             try:
                 validate_audio(candidate, track["duration_ms"])
@@ -506,11 +625,16 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
         job["title"], job["artists"] = track.get("title"), track.get("artists") or []
         job["original_signature"] = [fingerprint.st_ino, fingerprint.st_size, fingerprint.st_mtime_ns]
         LOG.info("Staged replacement for track %s at %s", track_id, candidate)
+    except ProvidersPaused as paused:
+        if search_now:
+            record_search(job, settings.retry_limit)
+        save_attempt(request, started, {**job, "provider_retry_at": paused.until.isoformat()})
+        return True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError):
         LOG.exception("Could not stage replacement for track %s", track_id)
     finished_at = now_utc().isoformat()
     attempts = replacement_attempts(job)
     if attempt is not None:
-        attempts = [attempt, *attempts][:audio_settings_for_history(config).replacement_history_limit]
-    _write_json(request, {**job, "status": status, "finished_at": finished_at, "attempts": attempts})
+        attempts = [attempt, *attempts][:settings.replacement_history_limit]
+    save_attempt(request, started, {**job, "status": status, "finished_at": finished_at, "attempts": attempts})
     return True
