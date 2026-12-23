@@ -30,7 +30,7 @@ The default metadata interval is 30 minutes. Use **Settings → Automation** for
 - **Refresh metadata** rereads the full track list and cover information. **Refresh all playlists** queues this work for all enabled playlists, including manual-only ones. Manual metadata requests survive a monitor restart and still honor Spotify cooldowns.
 - `python app/snapshot_requests.py PLAYLIST_ALIAS` queues a change check from the monitor container when the shared request directory is configured.
 
-Repeated manual requests coalesce. A manual check becomes eligible after the shorter of the playlist’s interval and 15 minutes have elapsed since the previous check. Manual-only playlists use 15 minutes. After you queue a check, the playlist settings show when it will start. When Spotify returns HTTP 429, BeetList stores the retry deadline and reported reason across restarts. Manual checks respect that pause. Saved data and independent audio jobs remain available during the wait.
+Repeated manual requests coalesce. A manual check becomes eligible after the shorter of the playlist’s interval and 5 minutes have elapsed since the previous check. Manual-only playlists use 5 minutes. After you queue a check, the playlist settings show when it will start. When Spotify returns HTTP 429, BeetList stores the retry deadline and reported reason across restarts. Manual checks respect that pause. Saved data and independent audio jobs remain available during the wait.
 
 The header shows BeetList’s total Spotify Web API attempts in the past 24 hours, including 429 responses. Expand **Details** on a playlist to see attributed requests and its last check outcome. Token requests and traffic from other clients sit outside this counter.
 

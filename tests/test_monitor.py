@@ -507,7 +507,7 @@ class MonitorTests(unittest.TestCase):
         ):
             self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
 
-        self.assertEqual(polls, [0, 900])
+        self.assertEqual(polls, [0, 300])
         self.assertFalse(marker.exists())
 
     def test_manual_only_and_daily_playlists_are_checked_independently(self):

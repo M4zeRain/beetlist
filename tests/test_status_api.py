@@ -564,7 +564,7 @@ class StatusApiTests(unittest.TestCase):
             })
             self.state.save_spotify_backoff(now, "QUOTA_EXCEEDED")
             self.assertEqual(self.get_playlist()["spotify_check"]["next_at"],
-                             (now + timedelta(minutes=15)).isoformat())
+                             (now + timedelta(minutes=5)).isoformat())
 
     def test_check_result_does_not_change_next_check_or_invent_legacy_outcomes(self):
         now = datetime(2026, 12, 7, tzinfo=timezone.utc)
