@@ -18,6 +18,7 @@ from download_history import (
 from failure_backoff import now_utc
 from fallback_settings import load_fallback_settings
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
+from provider_cooldowns import ProvidersPaused, every_provider_paused
 from rejected_audio import remember_or_warn
 from runtime_paths import MEDIA_DIR, STATE_ROOT
 from snapshot_requests import snapshot_request_file
@@ -354,6 +355,7 @@ def clean_applied_replacement(request: Path, job: dict) -> None:
 
 
 def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
+    from lossless_upgrades import queue_upgrade
     from replacement_apply import (
         ReplacementIndexError, apply_candidate, apply_shared_candidate, other_tracks, shared_copy_path,
     )
@@ -426,6 +428,8 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 job.update(status="applied", applied_at=applied_at, replacement_path=str(target))
                 job.pop("apply_retry_at", None)
                 job.pop("apply_error", None)
+                if job.get("queue_upgrade"):
+                    queue_upgrade(track_id)
                 LOG.info("Applied reviewed replacement for %s", track_id)
             except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error) as error:
                 if isinstance(error, ReplacementIndexError):
@@ -524,6 +528,10 @@ def stage_queued_replacement(config: Path) -> None:
             job = _read_json(request) or {}
             if job.get("status") != "queued":
                 continue
+            # A link is used right away, even while every lossless provider is paused.
+            if job.get("provider_retry_at") and not job.get("source_url"):
+                if now_utc() < datetime.fromisoformat(job["provider_retry_at"]):
+                    continue
             if finish_replacement(config, request, job):
                 return
 
@@ -567,6 +575,8 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     attempt["failure_reason"] = error.reason
                     raise
                 attempt["status"] = "staged"
+                if candidate.suffix != ".flac" and every_provider_paused(attempt["providers"]):
+                    job["queue_upgrade"] = True
         if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and job.get("source_url")):
             try:
                 validate_audio(candidate, track["duration_ms"])
@@ -580,6 +590,9 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
         job["title"], job["artists"] = track.get("title"), track.get("artists") or []
         job["original_signature"] = [fingerprint.st_ino, fingerprint.st_size, fingerprint.st_mtime_ns]
         LOG.info("Staged replacement for track %s at %s", track_id, candidate)
+    except ProvidersPaused as paused:
+        _write_json(request, {**job, "provider_retry_at": paused.until.isoformat()})
+        return True
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError):
         LOG.exception("Could not stage replacement for track %s", track_id)
     finished_at = now_utc().isoformat()

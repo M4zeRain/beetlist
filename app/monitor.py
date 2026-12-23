@@ -27,6 +27,7 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, configured_playlist_id, load_default_interval, load_enabled_playlists, next_playlist_check,
     is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
 )
+from provider_cooldowns import all_paused_until
 from service_logs import record_service_event
 from snapshot_requests import (
     claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
@@ -354,6 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         next_audio_request = now
         next_cover_request = now
         last_audio = None
+        providers_paused = False
         priority_audio_pending = False
         audio_interval = args.audio_interval
         audio_settings = AudioSettings()
@@ -421,6 +423,10 @@ def main(argv: list[str] | None = None) -> int:
                         pass
                     except (OSError, KeyError, TypeError, ValueError):
                         LOG.warning("Could not trim the audio attempt history.", exc_info=True)
+                paused_until = all_paused_until(now_utc())
+                if providers_paused and paused_until is None:
+                    next_audio = min(next_audio, now)
+                providers_paused = paused_until is not None
                 automatic_audio = now >= next_audio
                 manual_audio = priority_audio_pending or (request is not None and now >= next_audio_request)
                 if automatic_audio or manual_audio:
@@ -441,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
                     next_report = now + min(args.interval, REPORT_INTERVAL)
                 if audio_enabled:
                     deadline = min(deadline, next_audio)
+                    if paused_until := all_paused_until(now_utc()):
+                        providers_paused = True
+                        deadline = min(deadline, now + (paused_until - now_utc()).total_seconds())
                 if request is not None:
                     deadline = min(deadline, next_cover_request)
                     if audio_enabled:

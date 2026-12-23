@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import unittest
@@ -700,6 +701,112 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(result["missing"], [])
         self.assertEqual(result["resolved"][0]["spotify_track_id"], "trackid")
         self.assertEqual(result["failures"], {})
+
+    def all_paused(self, until):
+        cooldowns = importlib.import_module("provider_cooldowns")
+
+        def download(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes += [
+                {"provider": provider, "outcome": "provider_cooldown", "cooldown_seconds": 600}
+                for provider in ("ext:tidal-web", "ext:qobuz-web")
+            ]
+            raise cooldowns.ProvidersPaused(until)
+        return download
+
+    def test_a_paused_provider_keeps_the_wait_short(self):
+        backoff = importlib.import_module("failure_backoff")
+        for outcome in ("provider_cooldown", "verification_paused"):
+            rows = [{"provider": "ext:tidal-web", "outcome": outcome, "cooldown_seconds": 5400},
+                    {"provider": "ext:deezer", "outcome": "not_found"}]
+            self.assertEqual(backoff.temporary_provider_retry(rows, {}), (1, timedelta(minutes=90)))
+            rows[1]["outcome"] = "downloaded"
+            self.assertIsNone(backoff.temporary_provider_retry(rows, {}))
+
+    def test_a_track_without_a_lossy_match_waits_for_the_first_provider(self):
+        until = datetime.now(timezone.utc) + timedelta(minutes=10)
+        state = self.run_sync("--library-only")
+        state["failures"] = {"track-id": {"count": 2, "provider_failures": 3}}
+        history = importlib.import_module("download_history")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        self.download.side_effect = self.all_paused(until)
+        for name, options in (("no match", settings()), ("search off", settings(search_enabled=False))):
+            with self.subTest(name):
+                self.state.save_playlist_state("playlist-id", state)
+                with (
+                    patch.object(self.sync, "load_fallback_settings", return_value=options),
+                    patch.object(self.sync, "download_discovered_fallback", return_value=None) as search,
+                ):
+                    failed = self.run_sync()["failures"]["track-id"]
+                self.assertEqual(search.called, options.search_enabled)
+                self.assertEqual((failed["count"], failed["provider_failures"]), (2, 3))
+                self.assertEqual(failed["next_retry_after"], until.isoformat())
+                self.assertEqual(history.download_history_response()[1]["attempts"], [])
+
+    def test_missing_tracks_use_ytptube_while_every_provider_is_paused(self):
+        reviews = importlib.import_module("fallback_reviews")
+        upgrades = importlib.import_module("lossless_upgrades")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        track_id = "a" * 22
+        root = self.playlist_dir.parent
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
+        self.download.side_effect = self.all_paused(datetime.now(timezone.utc) + timedelta(minutes=10))
+        config = root / "playlists.yaml"
+        config.write_text("playlists:\n  - name: playlist\n    playlist_id: playlist-id\n    m3u_name: playlist.m3u8\n")
+        requests = root / "requests"
+        requests.mkdir()
+        retry = root / "upgrade-state" / "lossless-upgrades" / track_id / "retry.json"
+
+        def import_candidate(files):
+            self.library["items"].append(self.library_track)
+            self.library["by_spotify_track_id"][track_id] = [self.library_track]
+
+        self.import_downloads.side_effect = import_candidate
+        for auto_import in (True, False):
+            with (
+                self.subTest(auto_import=auto_import),
+                patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+                patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
+                patch.object(upgrades, "STATE_ROOT", root / "upgrade-state"),
+                patch.object(self.sync, "load_fallback_settings", return_value=settings(auto_import=auto_import)),
+                patch.object(self.sync, "download_discovered_fallback") as search,
+            ):
+                self.library["items"].clear()
+                self.library["by_spotify_track_id"].clear()
+                retry.unlink(missing_ok=True)
+                audio = root / "incoming.opus"
+                audio.write_bytes(SILENCE_OPUS)
+                search.return_value = (audio, "https://artist.bandcamp.com/track/title")
+                self.sync.sync_playlist("playlist-id", "playlist.m3u8", bypass_retry=True, config_file=config)
+                if not auto_import:
+                    self.assertFalse(retry.exists())
+                    self.assertTrue(reviews.queue_decision(config, track_id, "approve"))
+                    self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True, config_file=config)
+                self.assertEqual(self.state.load_playlist_state("playlist-id")["missing"], [])
+                self.assertEqual(json.loads(retry.read_text())["status"], "queued")
+
+    def test_an_ordinary_fallback_is_not_queued_ahead_of_other_upgrades(self):
+        upgrades = importlib.import_module("lossless_upgrades")
+        settings = importlib.import_module("fallback_settings").FallbackSettings
+        root = self.playlist_dir.parent
+        track_id = "a" * 22
+        self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
+
+        def unavailable(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "not_found"})
+            raise RuntimeError("Not found")
+
+        self.download.side_effect = unavailable
+        audio = root / "incoming.opus"
+        audio.write_bytes(SILENCE_OPUS)
+        self.import_downloads.side_effect = lambda _files: self.library["by_spotify_track_id"].update(
+            {track_id: [self.library_track]})
+        with (
+            patch.object(upgrades, "STATE_ROOT", root / "upgrade-state"),
+            patch.object(self.sync, "load_fallback_settings", return_value=settings(auto_import=True)),
+            patch.object(self.sync, "download_discovered_fallback", return_value=(audio, "https://artist.bandcamp.com/track/title")),
+        ):
+            self.assertEqual(self.run_sync()["missing"], [])
+        self.assertFalse((root / "upgrade-state").exists())
 
     def test_provider_outage_does_not_count_as_missing_track_failure(self):
         backoff = importlib.import_module("failure_backoff")

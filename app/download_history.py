@@ -12,6 +12,7 @@ import state_store
 from audio_settings import AudioSettings, load_audio_settings
 from library_artwork import artwork_details
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists
+from provider_cooldowns import ProvidersPaused
 from provider_outcomes import validated_outcomes
 from runtime_paths import MEDIA_DIR
 
@@ -45,27 +46,38 @@ def trim_download_history(limit: int) -> None:
 @contextmanager
 def download_attempt(kind: str, track: dict, *, config_file=CONFIG_FILE):
     attempt = {"started_at": datetime.now(timezone.utc).isoformat(), "status": "failed", "providers": []}
+    record = True
     try:
         with state_store.active_audio(kind, track):
             yield attempt
+    except ProvidersPaused:
+        # Nothing was tried unless a fallback search ran.
+        skipped = {"provider_cooldown", "not_configured", "no_approved_source"}
+        record = any(row["outcome"] not in skipped for row in attempt["providers"])
+        raise
     finally:
-        attempt["finished_at"] = datetime.now(timezone.utc).isoformat()
-        attempt["providers"] = validated_outcomes(attempt["providers"])
-        entry = {
-            **attempt,
-            "kind": kind,
-            "title": track.get("title"),
-            "artists": track.get("artists") or [],
-            "track_id": track.get("spotify_track_id"),
-        }
-        try:
-            path = state_store.STATE_DIR / ".download-history.json"
-            log = state_store._read_json(path) or {}
-            limit = audio_settings_for_history(config_file).download_history_limit
-            entries = [entry, *log.get("attempts", [])][:limit]
-            state_store._write_json(path, {"attempts": entries})
-        except (OSError, ValueError, TypeError):
-            LOG.warning("Could not save download history.", exc_info=True)
+        if record:
+            _save_attempt(attempt, kind, track, config_file)
+
+
+def _save_attempt(attempt: dict, kind: str, track: dict, config_file) -> None:
+    attempt["finished_at"] = datetime.now(timezone.utc).isoformat()
+    attempt["providers"] = validated_outcomes(attempt["providers"])
+    entry = {
+        **attempt,
+        "kind": kind,
+        "title": track.get("title"),
+        "artists": track.get("artists") or [],
+        "track_id": track.get("spotify_track_id"),
+    }
+    try:
+        path = state_store.STATE_DIR / ".download-history.json"
+        log = state_store._read_json(path) or {}
+        limit = audio_settings_for_history(config_file).download_history_limit
+        entries = [entry, *log.get("attempts", [])][:limit]
+        state_store._write_json(path, {"attempts": entries})
+    except (OSError, ValueError, TypeError):
+        LOG.warning("Could not save download history.", exc_info=True)
 
 
 def successful_audio_response(config_file=CONFIG_FILE) -> tuple[int, dict]:

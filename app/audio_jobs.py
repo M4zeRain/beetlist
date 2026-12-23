@@ -16,6 +16,7 @@ from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
 )
+from provider_cooldowns import ProvidersPaused, all_paused_until
 from snapshot_requests import audio_request_file, claim_request_file, queued_upgrade_retries, request_pending
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
@@ -46,9 +47,9 @@ def claim_audio_request(marker: Path | None):
         try:
             yield True
         except BaseException as error:
-            # Preserve requests after contention or shutdown. An ordinary handled
+            # Preserve requests after contention, a provider pause or shutdown. An ordinary handled
             # job failure is a completed attempt and follows the existing backoff.
-            acknowledge = isinstance(error, Exception) and not isinstance(error, ReconciliationBusy)
+            acknowledge = isinstance(error, Exception) and not isinstance(error, (ReconciliationBusy, ProvidersPaused))
             raise
         finally:
             if acknowledge:
@@ -153,6 +154,8 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
 
     requested_upgrade = False
     for track_id, copy_id, marker in queued_upgrade_retries():
+        if all_paused_until():
+            break
         try:
             with claim_audio_request(marker) as manual:
                 if manual:
@@ -160,6 +163,8 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                     stage_due_upgrade(config, bypass_retry=True, target=(track_id, copy_id))
         except ReconciliationBusy:
             LOG.info("Lossless retry for %s deferred while another reconciliation is running", track_id)
+        except ProvidersPaused as paused:
+            LOG.info("Lossless retry for %s waits: %s", track_id, paused)
         except Exception:
             LOG.exception("Could not run the queued lossless retry for %s", track_id)
 
@@ -169,7 +174,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set())
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
-            queued = request_pending(marker)
+            queued = request_pending(marker) and (action == "download" or not all_paused_until())
             if not queued and (action != "download" or (not automatic and not priority)):
                 continue
             try:
@@ -198,6 +203,8 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                         stage_due_upgrade(config, playlist_id=playlist_id, bypass_retry=True)
             except ReconciliationBusy:
                 LOG.info("Deferred %s for %s while another reconciliation is running", action, playlist["name"])
+            except ProvidersPaused as paused:
+                LOG.info("Deferred %s for %s: %s", action, playlist["name"], paused)
             except Exception:
                 LOG.exception("Could not run %s for %s", action, playlist["name"])
 
@@ -222,11 +229,13 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except (OSError, KeyError, TypeError, ValueError):
             LOG.exception("Could not clean completed upgrade attempts")
 
-    if automatic and stage_upgrades and not requested_upgrade:
+    if automatic and not requested_upgrade and not all_paused_until():
         try:
-            stage_due_upgrade(config)
+            stage_due_upgrade(config, queued_only=not stage_upgrades)
         except ReconciliationBusy:
             LOG.info("Automatic lossless upgrade deferred while another reconciliation is running")
+        except ProvidersPaused as paused:
+            LOG.info("Automatic lossless upgrade waits: %s", paused)
         except Exception:
             LOG.exception("Could not check for an automatic lossless upgrade")
 
@@ -240,7 +249,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except (OSError, sqlite3.Error):
             LOG.exception("Could not refresh the lossy inventory after audio work")
 
-    if automatic or requested_upgrade or applied_upgrade or rejected:
+    if automatic or requested_upgrade or applied_upgrade or changed_library or rejected:
         try:
             publish_upgrade_queue(config, stage_upgrades)
         except ReconciliationBusy:

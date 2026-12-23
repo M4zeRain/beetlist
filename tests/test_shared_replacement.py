@@ -94,6 +94,22 @@ class SharedReplacementTests(unittest.TestCase):
     def job(self):
         return json.loads(self.request.read_text())
 
+    def apply_with_upgrade_flag(self, wanted):
+        import lossless_upgrades
+
+        self.save_playlist("example", [self.reported])
+        self.stage()
+        self.request.write_text(json.dumps({**self.job(), "queue_upgrade": wanted}))
+        with patch.object(lossless_upgrades, "STATE_ROOT", self.state):
+            self.assertEqual(self.approve_and_apply()["status"], "applied")
+        return (self.state / "lossless-upgrades" / REPORTED / "retry.json").exists()
+
+    def test_a_lossy_replacement_made_during_a_pause_queues_its_upgrade(self):
+        self.assertTrue(self.apply_with_upgrade_flag(True))
+
+    def test_an_ordinary_replacement_does_not_queue_an_upgrade(self):
+        self.assertFalse(self.apply_with_upgrade_flag(False))
+
     def retry(self):
         self.request.write_text(json.dumps({**self.job(), "apply_retry_at": datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat()}))
         track_replacements.apply_queued_replacement(self.config)

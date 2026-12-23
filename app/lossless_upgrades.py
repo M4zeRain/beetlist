@@ -24,6 +24,7 @@ from failure_backoff import RETRY_LIMIT, now_utc, temporary_provider_retry
 from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
 from library_artwork import has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
+from provider_cooldowns import ProvidersPaused
 from rejected_audio import is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
@@ -400,6 +401,20 @@ def apply_rejected_upgrades() -> bool:
     return changed
 
 
+def queue_upgrade(track_id: str) -> None:
+    """Try this track before other automatic upgrades. The caller holds the reconciliation lock."""
+    folder = STATE_ROOT / "lossless-upgrades" / track_id
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or folder.is_symlink() or (folder / "candidate.flac").exists():
+            return
+        if (_read_json(folder / "retry.json") or {}).get("status") == "applied":
+            return
+        queued_at = now_utc().isoformat()
+        _write_json(folder / "retry.json", {"status": "queued", "queued_at": queued_at, "next_attempt_at": queued_at})
+    except (OSError, ValueError):
+        LOG.warning("Could not queue a lossless upgrade for %s", track_id, exc_info=True)
+
+
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     now = datetime.now(timezone.utc)
     rows = {}
@@ -436,6 +451,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
+                    else "next_pass" if retry.get("status") == "queued"
                     else "manual_only" if not automatic_enabled
                     else "retry_wait" if retry_at else "next_pass"
                 )
@@ -482,7 +498,7 @@ def upgrade_candidates(
 
 def stage_due_upgrade(
     config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
-    bypass_retry: bool = False, target: tuple[str, str] | None = None,
+    bypass_retry: bool = False, target: tuple[str, str] | None = None, queued_only: bool = False,
 ) -> Path | None:
     """Make at most one lossless attempt and keep the current library copy."""
     clock = now_utc if now is None else lambda: now
@@ -491,7 +507,13 @@ def stage_due_upgrade(
         matches = upgrade_candidates(config_file, playlist_id, started, bypass_retry, target)
         if bypass_retry:
             # Give untried and least recently tried tracks a turn on repeated manual checks.
-            matches = iter(sorted(matches, key=lambda match: match[2].get("attempted_at") or ""))
+            matches = sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
+        else:
+            waiting = list(matches)
+            matches = sorted((match for match in waiting if match[2].get("status") == "queued"),
+                             key=lambda match: match[2].get("queued_at") or "")
+            if not matches and not queued_only:
+                matches = waiting
         for track, folder, previous in matches:
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
@@ -529,6 +551,12 @@ def stage_due_upgrade(
                     history["status"] = "staged"
                     if duration_warning:
                         history["duration_warning"] = duration_warning
+            except ProvidersPaused:
+                if previous:
+                    _write_json(retry_file, previous)
+                else:
+                    retry_file.unlink(missing_ok=True)
+                raise
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
                 provider_retry = temporary_provider_retry(outcomes, previous_copy)

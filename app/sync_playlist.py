@@ -10,7 +10,7 @@ from requests import HTTPError
 from beets_import import import_downloads
 from beets_query import build_library_index
 from download_history import download_attempt, record_audio_successes, success_entry, success_playlists
-from failure_backoff import should_retry, register_failure, now_utc
+from failure_backoff import should_retry, register_failure, now_utc, wait_for_provider
 from fallback_settings import load_fallback_settings
 from fallback_reviews import (
     TRACK_ID, approved_for_import, approved_import, decision_for, defer_approval, rejected_sources, remove_review,
@@ -18,10 +18,12 @@ from fallback_reviews import (
 )
 from local_playlist_tracks import configured_local_entries, export_tracks, local_export_state
 from lyrics_sidecar import process_resolved_tracks as process_lyrics_for_tracks
+from lossless_upgrades import queue_upgrade
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
 from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
 from playlist_cover_cache import refresh_spotify_cover
 from playlist_writer import write_m3u8
+from provider_cooldowns import ProvidersPaused, every_provider_paused
 import state_store
 from state_store import (
     ReconciliationBusy,
@@ -467,6 +469,7 @@ def _reconcile_playlist(
     ready_for_import = []
     prepared_reviews = set()
     imported_attempts = {}
+    wants_upgrade = set()
     fallback_settings = load_fallback_settings(config_file)
 
     if download_candidates:
@@ -484,6 +487,8 @@ def _reconcile_playlist(
                 print(f"  APPROVED FALLBACK DEFERRED: {track['title']}: {error}")
                 continue
             prepared_reviews.add(track_id)
+            if staged.get("queue_upgrade"):
+                wants_upgrade.add(track_id)
             imported_attempts[track_id] = (track, {
                 "finished_at": staged["staged_at"],
                 "providers": [{"provider": fallback_provider(staged["source"]), "outcome": "downloaded"}],
@@ -497,6 +502,7 @@ def _reconcile_playlist(
             "count": len(download_candidates),
         }
         primary_failures = None
+        paused_until = None
         try:
             with download_attempt("missing", track, config_file=config_file) as attempt:
                 try:
@@ -508,6 +514,8 @@ def _reconcile_playlist(
                     )
                 except (RuntimeError, subprocess.SubprocessError) as lossless_error:
                     primary_failures = list(attempt["providers"])
+                    if isinstance(lossless_error, ProvidersPaused):
+                        paused_until = lossless_error.until
                     if track_id in awaiting_review or not fallback_settings.search_enabled:
                         raise
                     try:
@@ -523,11 +531,13 @@ def _reconcile_playlist(
                         raise
                     audio, source = fallback
                     if not fallback_settings.auto_import:
-                        stage_review(track, audio, source)
+                        stage_review(track, audio, source, queue_upgrade=every_provider_paused(primary_failures))
                         attempt["status"] = "staged"
                         print(f"  staged fallback for listening review: {track['title']}")
                         continue
                     new_files = [audio]
+                    if every_provider_paused(primary_failures):
+                        wants_upgrade.add(track_id)
                     print(f"  staged for lossless upgrade: {audio.name}")
                 else:
                     for new_file in new_files:
@@ -541,7 +551,10 @@ def _reconcile_playlist(
                 attempt["status"] = "downloaded"
             imported_attempts[track["spotify_track_id"]] = (track, attempt)
         except Exception as exc:
-            register_failure(track, failures, str(exc), provider_outcomes=primary_failures)
+            if paused_until is not None:
+                wait_for_provider(track, failures, paused_until)
+            else:
+                register_failure(track, failures, str(exc), provider_outcomes=primary_failures)
             print(f"  DOWNLOAD FAILED: {', '.join(track['artists'])} - {track['title']}")
             print(f"    Error: {exc}")
 
@@ -658,6 +671,8 @@ def _reconcile_playlist(
         else:
             defer_approval(track_id, "unmatched")
     remove_resolved_fallback_reviews(resolved)
+    for track_id in sorted(wants_upgrade & resolved_ids):
+        queue_upgrade(track_id)
 
     return len(resolved), len(missing)
 

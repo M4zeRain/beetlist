@@ -41,8 +41,8 @@ def should_retry(track: dict, failures: dict) -> bool:
 def temporary_provider_retry(outcomes: object, previous: dict) -> tuple[int, timedelta] | None:
     rows = validated_outcomes(outcomes)
     names = {row["outcome"] for row in rows}
-    # A provider that ran out of time never answered, so ask again soon whatever the others said.
-    unanswered = "timed_out" in names and "downloaded" not in names
+    # A provider that ran out of time or was paused never answered, so ask again soon whatever the others said.
+    unanswered = names & {"timed_out", "provider_cooldown", "verification_paused"} and "downloaded" not in names
     if not rows or not unanswered and any(row["outcome"] not in TEMPORARY_OUTCOMES and not (
         row["outcome"] == "http_error" and row.get("http_status") in TEMPORARY_HTTP_CODES
     ) for row in rows):
@@ -72,6 +72,11 @@ def register_failure(track: dict, failures: dict, error: str, *, provider_outcom
     current["next_retry_after"] = iso(now + delay)
 
     failures[key] = current
+
+
+def wait_for_provider(track: dict, failures: dict, until: datetime) -> None:
+    """Try again when a paused provider returns. No provider was asked, so nothing failed."""
+    failures[track_key(track)] = {**failures.get(track_key(track), {}), "next_retry_after": iso(until)}
 
 
 def clear_failure(track: dict, failures: dict) -> None:

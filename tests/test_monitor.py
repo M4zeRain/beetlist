@@ -663,6 +663,36 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(attempts, [0, 120])
         self.lookup_snapshot.assert_not_called()
 
+    def test_audio_runs_when_the_pause_ends(self):
+        cooldowns = importlib.import_module("provider_cooldowns")
+        self.state.save_spotify_backoff(self.now + timedelta(hours=12), "QUOTA_EXCEEDED")
+        elapsed = 0
+        passes = []
+        self.clock.side_effect = lambda: self.now + timedelta(seconds=elapsed)
+
+        def run(*_args, automatic, **_kwargs):
+            if automatic:
+                passes.append(elapsed)
+            if not elapsed:
+                cooldowns.record_outcomes([
+                    {"provider": "ext:tidal-web", "outcome": "verification_paused", "cooldown_seconds": 600},
+                ], {}, self.now)
+
+        def sleep(seconds):
+            nonlocal elapsed
+            if elapsed >= 2400:
+                raise KeyboardInterrupt
+            elapsed += seconds
+
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}),
+            patch.object(self.monitor, "run_audio_jobs", side_effect=run),
+            patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(self.monitor.time, "sleep", side_effect=sleep),
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertEqual(passes, [0, 600, 2400])
+
     def test_snapshot_only_skips_unchanged_playlist_with_retryable_missing_track(self):
         self.read_state.return_value = {
             **CONFIRMED, "missing": [{"spotify_track_id": "pending"}],

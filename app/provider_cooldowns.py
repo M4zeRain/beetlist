@@ -20,7 +20,8 @@ class ProvidersPaused(RuntimeError):
 
 
 def every_provider_paused(outcomes: list[dict]) -> bool:
-    return bool(outcomes) and all(row["outcome"] in PAUSE_OUTCOMES for row in outcomes)
+    lossless = [row for row in outcomes if not row["provider"].startswith("ytptube")]
+    return bool(lossless) and all(row["outcome"] in PAUSE_OUTCOMES for row in lossless)
 
 
 def _future(value: object, now: datetime) -> datetime | None:
