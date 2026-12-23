@@ -585,6 +585,8 @@
     }
     #audio-activity[data-active="true"]::before { background: var(--accent); border-color: var(--accent); }
     .transfer-track, .transfer-detail { overflow-wrap: anywhere; }
+    #transfer-detail { white-space: pre-line; }
+    .transfer-results { margin: 0; padding: 0; list-style: none; font-size: .85rem; }
     .transfer-progress { inline-size: 100%; block-size: .45rem; margin: .15rem 0; accent-color: var(--accent); }
 
     @media (max-width: 58rem) {
@@ -631,6 +633,7 @@
             <p class="muted transfer-detail" id="transfer-playlist" hidden></p>
             <progress class="transfer-progress" id="transfer-progress" aria-label="Download progress" hidden></progress>
             <p class="muted transfer-detail" id="transfer-detail" hidden></p>
+            <ul class="muted transfer-results" id="transfer-results" aria-label="Finished providers" hidden></ul>
           </section>
         </div>
         <div class="header-status">
@@ -2888,12 +2891,16 @@
       ["verified", "Verified cover"],
     ]);
 
+    function downloadOutcomeName(row) {
+      return row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
+    }
+
     function downloadProviderResults(results) {
       if (!results.length) return element("p", "No provider outcomes recorded.", "muted");
       const list = element("ul");
       for (const row of results) {
         const name = downloadProviderNames.get(row.provider) ?? row.provider;
-        let outcome = row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
+        let outcome = downloadOutcomeName(row);
         if (row.expected_seconds != null && row.received_seconds != null) {
           outcome += " (expected " + row.expected_seconds + " s, received " + row.received_seconds + " s)";
         }
@@ -4605,6 +4612,7 @@
     const transferPlaylist = document.querySelector("#transfer-playlist");
     const transferProgress = document.querySelector("#transfer-progress");
     const transferDetail = document.querySelector("#transfer-detail");
+    const transferResults = document.querySelector("#transfer-results");
 
     function showAudioActivity(open) {
       transferPanel.hidden = !open;
@@ -4646,11 +4654,66 @@
       return Math.floor(100 * bytes_downloaded / total_bytes);
     }
 
+    let lastActiveAudio;
+    const activeWorkLabels = new Map([
+      ["missing", "Missing track"], ["upgrade", "Lossless upgrade"], ["replacement", "Replacement"],
+    ]);
+
+    function stageHeading(active) {
+      const provider = active.provider === "ytptube" ? "YouTube via YTPTube" :
+        downloadProviderNames.get(active.provider) ?? active.provider ?? "a provider";
+      switch (active.stage) {
+        case "starting": return "Starting the downloader";
+        case "checking": return `Checking ${provider}` + (active.count > 1 ? ` (${active.position} of ${active.count})` : "");
+        case "downloading": return "Downloading from " + provider;
+        case "searching": return "Searching " + provider;
+        case "waiting": return "YTPTube is downloading";
+        case "receiving": return "Receiving audio from YTPTube";
+        case "verifying": return "Checking the file";
+        default: return null;
+      }
+    }
+
+    function lossyFallbackNote(active) {
+      if (!active.provider?.startsWith("ytptube")) return "";
+      const lossless = active.results.filter(row => !row.provider.startsWith("ytptube"));
+      if (!lossless.length) return "";
+      return lossless.every(row => ["provider_cooldown", "verification_paused"].includes(row.outcome))
+        ? "Lossless providers are paused. An upgrade will follow." : "No lossless source found.";
+    }
+
+    function transferMeasure({ progress }) {
+      const { bytes_downloaded, total_bytes, bytes_per_second, sampled_at } = progress;
+      const age = Date.now() / 1000 - sampled_at;
+      const speed = Number.isFinite(bytes_per_second) && bytes_per_second >= 0 &&
+        Number.isFinite(sampled_at) && age >= -2 && age <= 10 ? byteSize(bytes_per_second) + "/s" : "";
+      return [measuredTransferPercent({ progress }) + "%", byteSize(bytes_downloaded) + " of " + byteSize(total_bytes), speed]
+        .filter(Boolean).join(" · ");
+    }
+
+    function stageDetail(active, percent) {
+      const minutes = Math.floor((Date.now() / 1000 - active.stage_started_at) / 60);
+      const time = !Number.isFinite(minutes) ? "" : minutes < 1 ? "Less than a minute" : number.format(minutes) + " min";
+      const limit = active.limit_ends_at ? "stops by " + pauseTime.format(new Date(active.limit_ends_at * 1000)) : "";
+      // A changing speed would wrap the line differently on each refresh, so the limit gets its own line there.
+      const measure = percent === null ? [time, limit].filter(Boolean).join(" · ") :
+        [transferMeasure(active), limit].filter(Boolean).join("\n");
+      return [lossyFallbackNote(active), measure].filter(Boolean).join(" ");
+    }
+
+    function showTransferResults(results) {
+      const lines = results.map(row => `${downloadProviderNames.get(row.provider) ?? row.provider} · ${downloadOutcomeName(row)}`);
+      transferResults.hidden = !lines.length;
+      if (transferResults.dataset.lines === JSON.stringify(lines)) return;
+      transferResults.dataset.lines = JSON.stringify(lines);
+      transferResults.replaceChildren(...lines.map(line => element("li", line)));
+    }
+
     function missingRunKey(run) {
       return run?.started_at ?? run?.finished_at ?? null;
     }
 
-    function showMissingDownloadStatus(playlist) {
+    function showMissingDownloadStatus(playlist, active = lastActiveAudio) {
       const run = playlist?.latest_run;
       const download = run?.status === "running" ? run.download : null;
       const runKey = missingRunKey(run);
@@ -4663,7 +4726,8 @@
       let state = "";
       if (download) {
         const percent = measuredTransferPercent(download);
-        const heading = transferPhases.get(download.phase)?.[0] ?? (percent === null ? "Preparing download" : "Downloading");
+        const current = active?.kind === "missing" && active.track_id === download.spotify_track_id;
+        const heading = (current && stageHeading(active)) || (transferPhases.get(download.phase)?.[0]) || (percent === null ? "Preparing download" : "Downloading");
         phase = [heading, download.title].filter(Boolean).join(" · ");
         if (percent !== null) detail = percent + "%";
         state = "running";
@@ -4705,16 +4769,20 @@
       audioActivity.dataset.active = String(isActive);
       audioActivity.setAttribute("aria-label", isActive ? "Track work in progress" : "Track work");
 
-      const track = download?.title ? download : active;
+      const stage = active && stageHeading(active);
+      const track = !stage && download?.title ? download : active;
       transferTrack.textContent = [track?.title, track?.artists?.join(", ")].filter(Boolean).join(" · ");
       transferTrack.hidden = !transferTrack.textContent;
       const position = download?.index && download.count > 1 ? `Track ${download.index} of ${download.count}` : "";
-      transferPlaylist.textContent = [playlist?.display_name ?? playlist?.name, position, download?.provider]
+      transferPlaylist.textContent = [
+        stage && activeWorkLabels.get(active.kind), playlist?.display_name ?? playlist?.name, position, !stage && download?.provider,
+      ]
         .filter(Boolean).join(" · ");
       transferPlaylist.hidden = !transferPlaylist.textContent;
 
-      const percent = download ? measuredTransferPercent(download) : null;
-      const [heading, detail] = transferPhases.get(download?.phase) ?? [
+      const source = stage ? active : download;
+      const percent = source ? measuredTransferPercent(source) : null;
+      const [heading, detail] = stage ? [stage, stageDetail(active, percent)] : transferPhases.get(download?.phase) ?? [
         audioOperationLabels.get(active?.kind) ?? (download ? "Downloading" :
           run ? reconciliationWorkLabels.get(run.operation) ?? "Reconciling playlist tracks" : "No track work in progress"),
         "",
@@ -4722,20 +4790,16 @@
       if (transferHeading.textContent !== heading) transferHeading.textContent = heading;
       transferProgress.hidden = percent === null;
       if (percent !== null) {
-        const { bytes_downloaded, total_bytes, bytes_per_second, sampled_at } = download.progress;
-        transferProgress.max = total_bytes;
-        transferProgress.value = bytes_downloaded;
-        const age = Date.now() / 1000 - sampled_at;
-        const speed = Number.isFinite(bytes_per_second) && bytes_per_second >= 0 &&
-          Number.isFinite(sampled_at) && age >= -2 && age <= 10 ? byteSize(bytes_per_second) + "/s" : "";
-        transferDetail.textContent = [percent + "%", byteSize(bytes_downloaded) + " of " + byteSize(total_bytes), speed]
-          .filter(Boolean).join(" · ");
+        transferProgress.max = source.progress.total_bytes;
+        transferProgress.value = source.progress.bytes_downloaded;
+        transferDetail.textContent = stage ? detail : transferMeasure(source);
       } else {
-        transferDetail.textContent = download?.phase === "importing" && download.count
+        transferDetail.textContent = !stage && download?.phase === "importing" && download.count
           ? download.count + (download.count === 1 ? " file" : " files")
           : detail;
       }
       transferDetail.hidden = !transferDetail.textContent;
+      showTransferResults(stage ? active.results : []);
     }
 
     function spotifyCheckLabel(check) {
@@ -5039,7 +5103,8 @@
         }
         playlistEmpty.hidden = playlists.length > 0;
         refreshTrackViews(playlists, lossyTracks);
-        showActiveTransfer(playlists, payload.active_audio);
+        lastActiveAudio = payload.active_audio;
+        showActiveTransfer(playlists, lastActiveAudio);
         if (missingDialog.open) {
           showMissingDownloadStatus(playlists.find(playlist => playlist.playlist_id === missingPlaylistId));
         }

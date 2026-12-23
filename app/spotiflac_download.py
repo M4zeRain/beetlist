@@ -16,6 +16,7 @@ from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
 from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 from service_logs import record_service_event
+from state_store import set_active_stage
 
 
 CONTAINER_DOWNLOAD_DIR = "/downloads/run"
@@ -103,6 +104,7 @@ def download_track(
         (attempt / STAGING_MARKER).touch(exist_ok=False)
         if on_attempt is not None:
             on_attempt(attempt)
+        set_active_stage("starting", attempt=attempt.name, provider=None, results=[])
         now = datetime.now(timezone.utc)
         paused = {provider: until for provider, until in load_cooldowns(now).items() if provider not in excluded_providers}
         error_file = attempt / ".downloader-error"
@@ -124,6 +126,8 @@ def download_track(
         if provider_outcomes is not None:
             provider_outcomes.extend(outcomes)
         record_outcomes(outcomes, paused, partial=bool(excluded_providers))
+        set_active_stage(None if failure else "verifying", results=outcomes, provider=next(
+            (row["provider"] for row in outcomes if row["outcome"] == "downloaded"), None))
 
         if failure is not None:
             if outcomes and not excluded_providers and all(

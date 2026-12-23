@@ -22,6 +22,7 @@ from runtime_paths import DOWNLOAD_DIR
 from library_artwork import embedded_artwork
 from rejected_audio import rejected_sources
 from spotiflac_download import DurationMismatch, duration_matches, validate_audio
+from state_store import set_active_stage, update_active_audio
 from tag_writer import write_track_metadata
 
 
@@ -29,6 +30,16 @@ SEARCH_MINIMUM_TOLERANCE_SECONDS = 5.0
 
 
 TransferStatus = Callable[[Literal["waiting", "receiving", "verifying"], dict[str, int | None] | None], None]
+
+
+def report_stage(on_status: TransferStatus | None, phase: Literal["waiting", "receiving", "verifying"],
+                 progress: dict[str, int | None] | None = None, **fields) -> None:
+    if progress is None:
+        set_active_stage(phase, **fields)
+    else:
+        update_active_audio(progress=progress)
+    if on_status:
+        on_status(phase, progress)
 
 
 class YTPTubeValidationError(ValueError):
@@ -225,23 +236,22 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
     file_url = f"{base_url}/api/download/beetlist/{quote(filename.name, safe='')}"
     with TemporaryDirectory(prefix=".ytptube-", dir=output_dir) as work:
         candidate = Path(work) / destination.name
-        if on_status:
-            on_status("receiving", None)
+        report_stage(on_status, "receiving")
         with request(session, "GET", file_url, stream=True) as response, candidate.open("wb") as target:
             length = response.headers.get("Content-Length", "")
             encoding = response.headers.get("Content-Encoding", "identity").lower()
-            total = int(length) if on_status and encoding == "identity" and re.fullmatch(r"[0-9]{1,15}", length) else 0
+            total = int(length) if encoding == "identity" and re.fullmatch(r"[0-9]{1,15}", length) else 0
             started = time.monotonic()
             last_sample = started
             downloaded = 0
             for chunk in response.iter_content(chunk_size=65536):
                 target.write(chunk)
                 downloaded += len(chunk)
-                if on_status and 0 < downloaded <= total:
+                if 0 < downloaded <= total:
                     now = time.monotonic()
                     if now - last_sample >= 0.5 or downloaded == total:
                         elapsed = now - started
-                        on_status("receiving", {
+                        report_stage(on_status, "receiving", {
                             "bytes_downloaded": downloaded,
                             "total_bytes": total,
                             "sampled_at": time.time(),
@@ -249,8 +259,7 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
                         })
                         last_sample = now
 
-        if on_status:
-            on_status("verifying", None)
+        report_stage(on_status, "verifying")
         try:
             validate_audio(candidate, duration, minimum_tolerance_seconds=minimum_tolerance_seconds)
         except DurationMismatch:
@@ -335,8 +344,7 @@ def download_approved_fallback(
 def download_from_source(track: dict, source: str, *, on_status: TransferStatus | None = None,
                          allow_duration_mismatch: bool = False, minimum_tolerance_seconds: float = 3.0) -> Path:
     source = manual_fallback_url(source)
-    if on_status:
-        on_status("waiting", None)
+    report_stage(on_status, "waiting", provider=fallback_provider(source))
     if known_fallback_url(source):
         base_url, key = connection_settings()
         preset = os.environ.get("BEETLIST_YTPTUBE_PRESET", "beetlist-opus")
@@ -552,6 +560,7 @@ def download_discovered_fallback(track: dict, provider_outcomes: list[dict], *, 
         ("ytptube:soundcloud", discover_soundcloud_source),
         ("ytptube", discover_source),
     ):
+        set_active_stage("searching", provider=provider, results=provider_outcomes)
         try:
             result = record_fallback_outcome(
                 provider_outcomes,

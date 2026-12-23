@@ -2,6 +2,7 @@ import fcntl
 import json
 import re
 import stat
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +12,9 @@ from typing import Any
 from mornye_download import PROGRESS_FILENAME
 from runtime_paths import DOWNLOAD_DIR
 from runtime_paths import PLAYLIST_STATE_DIR as STATE_DIR
+
+
+TRANSFER_FIELDS = ("bytes_downloaded", "total_bytes", "bytes_per_second", "sampled_at")
 
 
 class ReconciliationBusy(RuntimeError):
@@ -38,10 +42,39 @@ def load_active_audio() -> dict | None:
             try:
                 fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                return _read_json(STATE_DIR / ".active-audio.json")
+                return _with_stage(_read_json(STATE_DIR / ".active-audio.json"))
     except (OSError, ValueError):
         pass
     return None
+
+
+def _with_stage(active: dict | None) -> dict | None:
+    """Add the downloader's own report while it runs."""
+    report = _attempt_progress(active.get("attempt")) if isinstance(active, dict) else None
+    if report is None:
+        return active
+    stage = {key: value for key, value in report.items() if key not in TRANSFER_FIELDS}
+    return {**active, **stage, "progress": _transfer(report)}
+
+
+def update_active_audio(**fields: Any) -> None:
+    """Change what the current work shows. A field set to None is removed."""
+    path = STATE_DIR / ".active-audio.json"
+    try:
+        active = _read_json(path)
+        if isinstance(active, dict):
+            _write_json(path, {key: value for key, value in {**active, **fields}.items() if value is not None})
+    except (OSError, ValueError, TypeError):
+        # The stage is optional for the work itself.
+        pass
+
+
+def set_active_stage(stage: str | None, **fields: Any) -> None:
+    """Start a new stage. The provider and the finished results stay until they are replaced."""
+    update_active_audio(**{
+        "stage": stage, "stage_started_at": time.time() if stage else None, "attempt": None, "position": None,
+        "count": None, "limit_ends_at": None, "progress": None, **fields,
+    })
 
 
 @contextmanager
@@ -338,16 +371,24 @@ def start_run_status(
 
 def _with_download_progress(status: dict[str, Any]) -> dict[str, Any]:
     download = status.get("download")
-    attempt = download.get("attempt") if download else None
-    if not isinstance(attempt, str) or not re.fullmatch(r"attempt-[A-Za-z0-9_]+", attempt):
-        return status
-    try:
-        progress = _read_json(DOWNLOAD_DIR / attempt / PROGRESS_FILENAME)
-    except (OSError, ValueError):
-        return status
-    if not isinstance(progress, dict) or "bytes_downloaded" not in progress:
+    report = _attempt_progress(download.get("attempt")) if download else None
+    if report is None or (progress := _transfer(report)) is None:
         return status
     return {**status, "download": {**download, "progress": progress}}
+
+
+def _attempt_progress(attempt: object) -> dict[str, Any] | None:
+    if not isinstance(attempt, str) or not re.fullmatch(r"attempt-[A-Za-z0-9_]+", attempt):
+        return None
+    try:
+        report = _read_json(DOWNLOAD_DIR / attempt / PROGRESS_FILENAME)
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def _transfer(report: dict[str, Any]) -> dict[str, Any] | None:
+    return {key: report.get(key) for key in TRANSFER_FIELDS} if "bytes_downloaded" in report else None
 
 
 def set_run_download(status: dict[str, Any], download: dict[str, Any] | None) -> None:

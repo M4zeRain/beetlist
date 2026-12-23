@@ -194,6 +194,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 tracks.append({**describe_work(matches[0][0], "upgrade", playlists, "queued", providers_paused),
                                **({"waits_for_providers": True} if providers_paused else {})})
         active = state_store.load_active_audio()
+        if active is not None:
+            active = {key: active[key] for key in ("kind", "track_id", "title", "artists", "started_at", "batch") if key in active}
         code, history = successful_audio_response(config)
         applied = None if code != 200 else [entry for entry in history["entries"]
                                             if entry["kind"] in ("replacement", "upgrade") or entry.get("reviewed")][:10]

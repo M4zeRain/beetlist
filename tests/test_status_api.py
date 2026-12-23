@@ -2,6 +2,7 @@ import importlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from stub_downloader import SILENCE_FLAC
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -602,9 +605,128 @@ class StatusApiTests(unittest.TestCase):
             code, result = self.api.status_response(self.config)
             self.assertEqual(code, 200)
             self.assertEqual(result["active_audio"], {
-                "kind": "upgrade", "title": "Fixture track", "artists": ["Fixture artist"],
+                "kind": "upgrade", "track_id": "fixture", "title": "Fixture track", "artists": ["Fixture artist"],
             })
         self.assertNotIn("active_audio", self.api.status_response(self.config)[1])
+
+    def shown_audio(self):
+        return self.api.status_response(self.config)[1].get("active_audio")
+
+    def run_downloader(self, report, *, fails):
+        """Run one lossless download whose stand-in downloader writes this progress, and return what the API showed."""
+        downloader = importlib.import_module("spotiflac_download")
+        outcomes = importlib.import_module("provider_outcomes")
+        shown, results = [], []
+
+        def run(command, **_options):
+            attempt = Path(command[-1])
+            shown.append(self.shown_audio())
+            (attempt / self.state.PROGRESS_FILENAME).write_text(json.dumps(report))
+            shown.append(self.shown_audio())
+            (attempt / outcomes.OUTCOMES_FILENAME).write_text(json.dumps(report["results"]))
+            if fails:
+                raise subprocess.CalledProcessError(1, command)
+            (attempt / "track.flac").write_bytes(SILENCE_FLAC)
+
+        staging = self.config.parent / "staging"
+        with (
+            patch.object(downloader, "HOST_DOWNLOAD_DIR", staging), patch.object(self.state, "DOWNLOAD_DIR", staging),
+            patch.object(downloader, "download_command", side_effect=lambda url, attempt: ["fixture", str(attempt)]),
+            patch.object(downloader.subprocess, "run", side_effect=run),
+            patch.object(downloader, "validate_audio", side_effect=lambda *_args: shown.append(self.shown_audio())),
+        ):
+            try:
+                downloader.download_track("fixture", provider_outcomes=results)
+            except subprocess.CalledProcessError:
+                pass
+        return shown, results
+
+    def test_upgrade_reports_its_provider(self):
+        track = {"title": "Fixture track", "artists": ["Fixture artist"], "spotify_track_id": "fixture"}
+        missed = {"provider": "ext:tidal-web", "outcome": "not_found"}
+        report = {"stage": "downloading", "provider": "ext:deezer", "position": 3, "count": 4, "stage_started_at": 100.0,
+                  "limit_ends_at": 580.0, "results": [missed], "bytes_downloaded": 1, "total_bytes": 4,
+                  "bytes_per_second": 2, "sampled_at": 101.0}
+        with self.state.reconciliation_lock(), self.state.active_audio("upgrade", track):
+            starting, downloading, verifying = self.run_downloader(report, fails=False)[0]
+        self.assertEqual((starting["stage"], starting["results"]), ("starting", []))
+        self.assertEqual(downloading, {
+            "kind": "upgrade", "track_id": "fixture", "title": "Fixture track", "artists": ["Fixture artist"],
+            "stage": "downloading", "provider": "ext:deezer", "position": 3, "count": 4, "stage_started_at": 100.0,
+            "limit_ends_at": 580.0, "results": [missed],
+            "progress": {"bytes_downloaded": 1, "total_bytes": 4, "bytes_per_second": 2, "sampled_at": 101.0},
+        })
+        self.assertEqual((verifying["stage"], verifying["results"]), ("verifying", [missed]))
+        for key in ("progress", "position", "limit_ends_at"):
+            self.assertNotIn(key, verifying)
+
+    def test_replacement_reports_the_fallback_search(self):
+        fallback = importlib.import_module("ytptube_fallback")
+        track = {"title": "Fixture track", "artists": ["Fixture artist"], "spotify_track_id": "fixture"}
+        missed = {"provider": "ext:tidal-web", "outcome": "not_found"}
+        no_match = {"provider": "ytptube:bandcamp", "outcome": "no_search_match"}
+        shown, phases = [], []
+
+        def search(*_args):
+            shown.append(self.shown_audio())
+
+        def soundcloud(*_args):
+            search()
+            return "https://soundcloud.com/artist/track"
+
+        def receive(_track, _source, *, on_status, **_options):
+            fallback.report_stage(on_status, "receiving", None)
+            fallback.report_stage(on_status, "receiving", {"bytes_downloaded": 1, "total_bytes": 4,
+                                                           "bytes_per_second": 2, "sampled_at": 101.0})
+            search()
+            return Path("track.opus")
+
+        with (
+            self.state.reconciliation_lock(), self.state.active_audio("replacement", track),
+            patch.dict("os.environ", {"BEETLIST_YTPTUBE_URL": "http://fixture", "BEETLIST_YTPTUBE_API_KEY_FILE": "/fixture"}),
+            patch.object(fallback, "discover_bandcamp_source", side_effect=search),
+            patch.object(fallback, "discover_soundcloud_source", side_effect=soundcloud),
+            patch.object(fallback, "download_from_source", side_effect=receive),
+        ):
+            outcomes = self.run_downloader({"stage": "checking", "provider": "ext:tidal-web", "results": [missed]}, fails=True)[1]
+            fallback.download_discovered_fallback(
+                track, outcomes, excluded=set(), on_status=lambda phase, progress: phases.append(phase))
+        bandcamp, soundcloud, receiving = shown
+        self.assertEqual((bandcamp["kind"], bandcamp["stage"], bandcamp["provider"], bandcamp["results"]),
+                         ("replacement", "searching", "ytptube:bandcamp", [missed]))
+        self.assertEqual((soundcloud["stage"], soundcloud["provider"], soundcloud["results"]),
+                         ("searching", "ytptube:soundcloud", [missed, no_match]))
+        self.assertEqual((receiving["stage"], receiving["provider"], receiving["progress"]["bytes_downloaded"]),
+                         ("receiving", "ytptube:soundcloud", 1))
+        # The playlist's own run status is unchanged.
+        self.assertEqual(phases, ["waiting", "waiting", "receiving", "receiving"])
+
+    def test_stage_disappears_with_the_download(self):
+        track = {"title": "Fixture track", "spotify_track_id": "fixture"}
+        with self.state.reconciliation_lock():
+            with self.state.active_audio("missing", track):
+                self.state.set_active_stage("searching", provider="ytptube")
+                self.assertEqual(self.shown_audio()["stage"], "searching")
+            self.assertIsNone(self.shown_audio())
+            self.state.set_active_stage("verifying")
+            self.assertIsNone(self.shown_audio())
+            # A monitor that was killed leaves the file but not the lock.
+            self.state._write_json(self.state.STATE_DIR / ".active-audio.json", {"kind": "missing", "stage": "checking"})
+            self.assertIsNotNone(self.shown_audio())
+        self.assertIsNone(self.shown_audio())
+
+    def test_unknown_progress_values_are_not_published(self):
+        allowed = {"kind": "upgrade", "title": "Fixture track", "artists": []}
+        with self.state.reconciliation_lock():
+            for extra in (
+                {"track_id": "../private", "stage": "private", "provider": "https://private.example", "position": "1",
+                 "count": True, "stage_started_at": "now", "limit_ends_at": -1, "attempt": "../private",
+                 "results": [{"provider": "ext:x", "outcome": "private"}], "progress": {"bytes_downloaded": "private"}},
+                {"results": 4, "progress": 4, "provider": 4, "attempt": 4, "error": "private"},
+            ):
+                self.state._write_json(self.state.STATE_DIR / ".active-audio.json", {**allowed, **extra})
+                self.assertEqual({key: value for key, value in self.shown_audio().items() if value != []},
+                                 {key: value for key, value in allowed.items() if value != []})
 
     def test_uses_the_saved_spotify_title_without_changing_the_alias(self):
         self.state.save_playlist_state(PLAYLIST_ID, {"name": "Small BEETS Test"})

@@ -25,14 +25,15 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
     playlist_library_only, playlist_poll_interval,
 )
-from provider_outcomes import validated_outcomes
+from provider_cooldowns import public_pauses
+from provider_outcomes import PROVIDER_ID, validated_outcomes
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
-from provider_cooldowns import public_pauses
 from state_store import (
-    _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks, load_playlist_poll_default,
+    TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
+    load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
     load_spotify_request_usage, load_track_file_report,
 )
@@ -44,6 +45,9 @@ from upgrade_review import review_duration_warning, staged_lossless_reviews, upg
 
 
 FAVICON = Path(__file__).with_name("favicon.svg").read_bytes()
+
+
+ACTIVE_STAGES = ("starting", "checking", "downloading", "searching", "waiting", "receiving", "verifying")
 
 
 def public_run(status: dict | None) -> dict | None:
@@ -70,9 +74,7 @@ def public_run(status: dict | None) -> dict | None:
         if isinstance(provider, str) and provider.strip():
             track["provider"] = provider.strip()
         progress = download.get("progress")
-        track["progress"] = {key: progress.get(key) for key in (
-            "bytes_downloaded", "total_bytes", "bytes_per_second", "sampled_at",
-        )} if progress else None
+        track["progress"] = {key: progress.get(key) for key in TRANSFER_FIELDS} if progress else None
         run["download"] = track
     return run
 
@@ -455,13 +457,37 @@ def playlist_cover_response(config_file: Path, playlist_id: str) -> tuple[int, b
     return 404, {"error": "No saved playlist cover"}
 
 
+def public_active_audio(active: dict) -> dict:
+    shown = {key: active.get(key) for key in ("kind", "title", "artists")}
+    track_id, stage, provider = (active.get(key) for key in ("track_id", "stage", "provider"))
+    if isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", track_id):
+        shown["track_id"] = track_id
+    if stage not in ACTIVE_STAGES:
+        return shown
+    shown["stage"] = stage
+    if isinstance(provider, str) and PROVIDER_ID.fullmatch(provider):
+        shown["provider"] = provider
+    for key in ("position", "count"):
+        if type(active.get(key)) is int and 0 < active[key] <= 64:
+            shown[key] = active[key]
+    for key in ("stage_started_at", "limit_ends_at"):
+        if type(active.get(key)) in (int, float) and 0 < active[key] < 1e11:
+            shown[key] = active[key]
+    shown["results"] = validated_outcomes(active.get("results"))
+    progress = active.get("progress")
+    if isinstance(progress, dict):
+        shown["progress"] = {key: value if type(value := progress.get(key)) in (int, float) else None
+                             for key in TRANSFER_FIELDS}
+    return shown
+
+
 def status_response(config_file: Path) -> tuple[int, dict]:
     try:
         backoff = public_spotify_backoff()
         payload = playlist_status(config_file, backoff)
         active = load_active_audio()
         if isinstance(active, dict):
-            payload["active_audio"] = {key: active.get(key) for key in ("kind", "title", "artists")}
+            payload["active_audio"] = public_active_audio(active)
         if backoff:
             payload["spotify_backoff"] = backoff
         if pauses := public_pauses():
