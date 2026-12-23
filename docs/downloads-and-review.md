@@ -103,11 +103,13 @@ BeetList can look for lossless upgrades on Soulseek through your own [slskd](htt
 
 When the lossless providers can’t deliver an upgrade, or all of them are paused, the track joins a Soulseek queue. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
 
-**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes first. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt.
+**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words. Names without extra words come first. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt.
 
 **What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, decodes the whole file, and compares an embedded ISRC if there is one. It remembers a file that fails and doesn’t download it again. A file that passes waits for your approval, marked **Soulseek**. The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
 
 **Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. **Retry lossless upgrade** skips that wait. BeetList removes only its own searches, downloads and folders from slskd.
+
+**If slskd restarts during a download**, it starts that download again outside BeetList’s folder. BeetList cancels it. A small file can finish before that and stay in slskd’s normal download folder.
 
 BeetList searches with the saved title and first artist only. It doesn’t try romanized or alternative names, and it doesn’t use Soulseek for missing tracks or incorrect-track replacements.
 

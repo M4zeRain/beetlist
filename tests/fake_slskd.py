@@ -27,6 +27,10 @@ class FakeSlskd:
         self.offline: set[str] = set()
         self.refusing: set[str] = set()
         self.slow: set[str] = set()
+        self.unreachable: set[str] = set()
+        self.logged_in = True
+        # Transfers that slskd starts by itself after a restart. They belong to no batch.
+        self.resumed: list[dict] = []
         self.release = threading.Event()
 
     def __enter__(self):
@@ -81,6 +85,8 @@ class FakeSlskd:
             if method == wanted and path.startswith(prefix):
                 return code, "fixture error"
         parts = [unquote(part) for part in path.strip("/").split("/")]
+        if parts == ["application"]:
+            return 200, {"server": {"isLoggedIn": self.logged_in}}
         if body is not None:
             self.bodies.append(body)
         if parts[0] == "searches":
@@ -88,13 +94,15 @@ class FakeSlskd:
         if parts[:3] == ["transfers", "downloads", "batches"]:
             return self.answer_batch(method, parts, body)
         if parts[:2] == ["transfers", "downloads"] and method == "DELETE":
-            for batch in self.batches.values():
-                for transfer in batch["transfers"]:
-                    if (transfer["username"], transfer["id"]) == (parts[2], parts[3]):
-                        if "Completed" not in transfer["state"]:
-                            transfer["state"] = "Completed, Cancelled"
-                        transfer["removed"] = transfer["removed"] or "remove=true" in url.query
-                        return 204, None
+            for transfer in self.transfers():
+                if (transfer["username"], transfer["id"]) == (parts[2], parts[3]):
+                    if "Completed" not in transfer["state"]:
+                        transfer["state"] = "Completed, Cancelled"
+                    transfer["removed"] = transfer["removed"] or "remove=true" in url.query
+                    return 204, None
+        if parts[:2] == ["transfers", "downloads"] and method == "GET" and len(parts) == 3:
+            files = [row for row in self.transfers() if row["username"] == parts[2] and not row["removed"]]
+            return (200, {"username": parts[2], "directories": [{"files": files}]}) if files else (404, None)
         return 404, None
 
     def answer_search(self, method, parts, body):
@@ -102,6 +110,10 @@ class FakeSlskd:
             if body["id"] in self.searches:
                 return 500, "duplicate"
             self.searches[body["id"]] = {"id": body["id"], "searchText": body["searchText"]}
+            if not self.logged_in:
+                # slskd keeps the failed search, and only then answers.
+                self.searches[body["id"]]["state"] = "Completed, Errored"
+                return 409, "not connected"
             return 200, self.searches[body["id"]]
         if parts[1] not in self.searches:
             return 404, None
@@ -109,8 +121,10 @@ class FakeSlskd:
             del self.searches[parts[1]]
             return 204, None
         if parts[2:] == ["responses"]:
-            return 200, self.responses
-        return 200, {**self.searches[parts[1]], "isComplete": not self.search_running}
+            return 200, [] if "state" in self.searches[parts[1]] else self.responses
+        state = "InProgress" if self.search_running else "Completed, TimedOut"
+        search = {"state": state, **self.searches[parts[1]]}
+        return 200, {**search, "isComplete": "Completed" in search["state"]}
 
     def answer_batch(self, method, parts, body):
         if method == "GET":
@@ -118,9 +132,13 @@ class FakeSlskd:
         username, [file] = body["username"], body["files"]
         if username in self.offline:
             return 404, "offline"
+        if not self.logged_in:
+            return 500, "not connected"
         if body["id"] in self.batches:
             return 409, "exists"
         batch = self.batches[body["id"]] = {"id": body["id"], "options": body["options"], "transfers": []}
+        if username in self.unreachable:
+            return 500, "can't connect to the peer"
         if username in self.refusing:
             return 200, {"batch": batch, "failures": [{"filename": file["filename"], "message": "refused"}]}
         batch["transfers"].append({"id": f"transfer-{len(self.batches)}", "username": username, "filename": file["filename"],
@@ -128,6 +146,22 @@ class FakeSlskd:
         if username in self.slow:
             self.release.wait(5)
         return 201, {"batch": batch, "failures": []}
+
+    def transfers(self) -> list[dict]:
+        return [row for batch in self.batches.values() for row in batch["transfers"]] + self.resumed
+
+    def restart(self, *, resume: bool = True) -> None:
+        """Stop the current transfer. After its login, slskd asks for the same file again."""
+        transfer = self.current()["transfers"][0]
+        transfer.update(state="Completed, Errored", exception="Application shut down")
+        if resume:
+            self.resume()
+
+    def resume(self) -> None:
+        transfer = self.current()["transfers"][0]
+        self.resumed.append({**transfer, "id": "resumed", "state": "Queued, Remotely", "removed": False})
+        del self.resumed[-1]["exception"]
+        transfer["removed"] = True
 
     def current(self) -> dict:
         return list(self.batches.values())[-1]

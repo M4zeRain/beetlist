@@ -13,6 +13,10 @@ EXTRA_BYTES = 20_000_000
 VERSIONS = {"extended", "remix", "cover", "instrumental", "live", "slowed", "nightcore", "karaoke", "reprise",
             "sped", "edit", "demo", "acoustic", "mix", "remixes", "tribute"}
 VINYL = re.compile(r"\b(vinyl|vinylrip|needle ?drop|lp ?rip|lp|turntable|45 ?rpm|33 ?rpm|7 ?inch|12 ?inch)\b")
+# These words in the folder name mean that the whole album is another version.
+ALBUM_VERSIONS = {"live", "remixes", "karaoke", "tribute", "instrumental", "instrumentals", "acoustic", "demos", "nightcore"}
+DISC = re.compile(r"(cd|dis[ck])? ?\d{1,2}")
+EXTRA_WORDS = {"feat", "ft", "featuring", "with", "and", "remaster", "remastered", "explicit", "flac", "album", "version"}
 SIDE = re.compile(r"([a-d]\d{1,2})(?=[\s._-])", re.IGNORECASE)
 
 
@@ -46,18 +50,46 @@ def search_text(track: dict) -> str:
     return f"{artist} {title}" if artist and title else ""
 
 
-def contains_name(text: str, name: str) -> bool:
-    """Match whole words, wherever the spaces are."""
-    wanted, parts = name.replace(" ", ""), text.split()
+def without(parts: list[str], name: str) -> list[str] | None:
+    """Take a name out once. It must be whole words, wherever the spaces are."""
+    wanted = name.replace(" ", "")
     for start in range(len(parts)):
         joined = ""
-        for part in parts[start:]:
+        for end, part in enumerate(parts[start:], start + 1):
             joined += part
             if joined == wanted:
-                return True
+                return parts[:start] + parts[end:]
             if not wanted.startswith(joined):
                 break
-    return False
+    return None
+
+
+def contains_name(text: str, name: str) -> bool:
+    return without(text.split(), name) is not None
+
+
+def own_words(track: dict) -> set[str]:
+    return set(words(" ".join([track["title"], *track["artists"], track.get("album") or ""])).split())
+
+
+def other_words(name: str, track: dict) -> list[str] | None:
+    """Return the words beside the title, artists and album, or None without the title."""
+    title, rest, found = names(track)[1], words(name).split(), False
+    known = [title, *(words(value) for value in (*track["artists"], track.get("album")))]
+    # Longer names go first, so "One Republic" doesn't count as the title "One".
+    for phrase in sorted(filter(None, known), key=len, reverse=True):
+        shorter = without(rest, phrase)
+        if shorter is not None:
+            rest, found = shorter, found or phrase == title
+    return rest if found else None
+
+
+def is_exact(name: str, track: dict) -> bool:
+    title, own = names(track)[1], own_words(track) | EXTRA_WORDS
+    rest = other_words(name, track)
+    # A translation or transcription often follows a title in another script.
+    return rest is not None and all(
+        word in own or DISC.fullmatch(word) or word.isdigit() or (word.isascii() and not title.isascii()) for word in rest)
 
 
 def source_key(username: str, filename: str) -> str:
@@ -72,13 +104,14 @@ def judge(file: dict, track: dict) -> str:
     if extension.casefold() != "flac":
         return "not FLAC"
     artist, title = names(track)
-    path_words, name_words = words(path), words(name)
-    if not title or not contains_name(name_words, title):
+    path_words, rest = words(path), other_words(name, track) if title else None
+    if rest is None or " " not in title and set(rest).isdisjoint(VERSIONS) and not is_exact(name, track):
         return "different title"
     if not artist or not contains_name(path_words, artist):
         return "different artist"
-    own = set(words(" ".join([track["title"], *track["artists"], track.get("album") or ""])).split())
-    if (set(name_words.split()) - own) & VERSIONS:
+    own = own_words(track)
+    folder = next((part for part in map(words, reversed(path.split("/")[:-1])) if not DISC.fullmatch(part)), "")
+    if set(rest) & VERSIONS or (set(folder.split()) - own) & ALBUM_VERSIONS:
         return "different version"
     side = SIDE.match(base)
     if side and side[1].casefold() not in own or any(
@@ -120,7 +153,8 @@ def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[
             if result in ("cd", "high"):
                 pick = {"username": username, "filename": file["filename"], "size": file["size"], "quality": result,
                         "key": source_key(username, file["filename"])}
-                found.append(((result == "cd", *rank), pick))
+                name = file["filename"].replace("\\", "/").rsplit("/", 1)[-1].rpartition(".")[0]
+                found.append(((is_exact(name, track), result == "cd", *rank), pick))
     usable = [row for row in found if row[1]["key"] not in refused]
     picks = {}
     for _, pick in sorted(usable, key=lambda row: row[0], reverse=True):

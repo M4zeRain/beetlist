@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -83,7 +84,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
 
     def offer(self, *peers, data=SILENCE_FLAC, **changes):
         self.fake.responses = [{"username": f"peer-{name}", "queueLength": place, "files": [{
-            "filename": f"Music\\Artist\\{name} Track.flac", "size": len(data), "length": 1,
+            "filename": f"Music\\Artist\\{name}\\Track.flac", "size": len(data), "length": 1,
             "sampleRate": 44100, "bitDepth": 16, **changes}]} for place, name in enumerate(peers)]
 
     def step(self, seconds=15):
@@ -304,7 +305,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
                 self.step()
                 self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "rejected_result"}])
                 self.assertFalse((self.review / "candidate.flac").exists())
-                self.assertIn(importlib.import_module("soulseek_match").source_key(f"peer-{name}", f"Music\\Artist\\{name} Track.flac"),
+                self.assertIn(importlib.import_module("soulseek_match").source_key(f"peer-{name}", f"Music\\Artist\\{name}\\Track.flac"),
                               self.rejected.rejected_sources(TRACK_ID))
                 self.settle()
                 self.now += timedelta(days=30)
@@ -345,6 +346,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
         for deliver in (short, extra, link):
             deliver()
             self.step()
+            self.step(61)
         self.assertEqual(self.outcomes(), ["rejected_result"] * 3)
         self.assertFalse((self.review / "candidate.flac").exists())
         self.settle()
@@ -360,6 +362,91 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual(self.attempts(), [])
         self.step(31)
         self.assertEqual(self.outcomes(), ["failed"])
+
+    def test_a_file_that_slskd_still_copies_is_not_refused(self):
+        self.start_download()
+        path = self.fake.deliver(SILENCE_FLAC)
+        path.write_bytes(SILENCE_FLAC[:20])
+        self.step()
+        path.write_bytes(SILENCE_FLAC)
+        self.step()
+        self.assertTrue((self.review / "candidate.flac").is_file())
+        self.assertEqual(self.rejected.rejected_sources(TRACK_ID), set())
+
+    def test_days_without_a_soulseek_login_cost_no_attempts(self):
+        self.fake.logged_in = False
+        with self.assertLogs(self.soulseek.LOG, "WARNING") as logs:
+            for _ in range(100):
+                self.assertTrue(self.step())
+        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(self.attempts(), [])
+        self.assertLessEqual(len(self.fake.searches), 2)
+        self.fake.logged_in = True
+        for _ in range(3):
+            self.step()
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+        self.assertEqual(self.attempts(), [])
+
+    def test_a_search_that_breaks_off_is_repeated_a_few_times(self):
+        for count in range(1, 4):
+            self.step()
+            self.assertEqual(self.fake.posts("/searches"), count)
+            for search in self.fake.searches.values():
+                search["state"] = "Completed, Errored"
+        self.step()
+        self.assertEqual(self.outcomes(), ["failed"])
+        self.settle()
+
+    def test_an_unreachable_peer_gives_the_next_one_a_turn_at_once(self):
+        self.fake.unreachable = {"peer-one"}
+        self.start_download()
+        self.assertEqual(self.fake.current()["transfers"][0]["username"], "peer-two")
+        self.assertEqual(self.queue.load()["job"]["results"], [{"provider": SLSKD, "outcome": "unavailable"}])
+
+    def test_a_download_that_slskd_resumes_by_itself_is_cancelled(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                self.offer("one")
+                self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
+                self.start_download()
+                own = {**self.fake.current()["transfers"][0], "id": "own", "filename": "Other.flac"}
+                self.fake.resumed = [own]
+                self.fake.restart(resume=not late)
+                self.step()
+                if late:
+                    self.fake.resume()
+                for _ in range(2):
+                    self.step()
+                self.assertEqual((self.fake.resumed[1]["state"], self.fake.resumed[1]["removed"]), ("Completed, Cancelled", True))
+                self.assertEqual((own["state"], own["removed"]), ("Queued, Remotely", False))
+                self.step(241)
+                self.settle()
+                self.now += timedelta(days=30)
+
+    def test_an_unreadable_library_keeps_the_job_and_the_queue(self):
+        self.start_download()
+        state = self.queue.load()
+        state["queue"].append({"track_id": "3" * 22, "copy_id": "x"})
+        self.queue.save(state)
+        locked = patch.object(self.upgrades, "read_lossy_tracks", side_effect=sqlite3.OperationalError("database is locked"))
+        moved = self.root / "unmounted"
+        with locked, self.assertLogs(self.soulseek.LOG, "WARNING") as logs:
+            self.step()
+            self.step()
+        self.assertEqual(len(logs.output), 1)
+        self.original.parent.rename(moved)
+        self.original.parent.mkdir()
+        with patch.object(self.soulseek, "_outage", False), self.assertLogs(self.soulseek.LOG, "WARNING"):
+            self.step()
+        saved = self.queue.load()
+        self.assertEqual((saved["job"], saved["queue"]), (state["job"], state["queue"]))
+        self.original.parent.rmdir()
+        moved.rename(self.original.parent)
+        self.fake.deliver(SILENCE_FLAC)
+        with locked, patch.object(self.soulseek, "_outage", False), self.assertLogs(self.soulseek.LOG, "WARNING"):
+            self.step()
+        self.step()
+        self.assertTrue((self.review / "candidate.flac").is_file())
 
     def test_an_outage_while_changing_peers_is_not_held_against_the_file(self):
         self.start_download()
@@ -470,7 +557,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
             self.fake.deliver(SILENCE_FLAC)
             self.step()
         text = "\n".join(row for row in logs.output if "urllib3" not in row)
-        self.assertNotRegex(text, r"peer-|Music|(?:one|two|three) Track")
+        self.assertNotRegex(text, r"peer-|Music|(?:one|two|three)\\Track|Track\.flac")
 
     def test_nothing_happens_when_slskd_is_not_configured(self):
         with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):

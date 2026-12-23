@@ -65,10 +65,19 @@ def tagged_fallback(path: Path, track_id: str) -> bool:
     )
 
 
-def indexed_lossy_paths() -> set[Path]:
+class LibraryUnavailable(RuntimeError):
+    """The library can't be read now, so a missing track means nothing."""
+
+
+def indexed_lossy_paths(*, strict: bool = False) -> set[Path]:
     try:
+        if strict and next(MEDIA_DIR.iterdir(), None) is None:
+            raise LibraryUnavailable("The media folder is empty.")
         return {Path(os.path.normpath(MEDIA_DIR / track["path"])) for track in read_lossy_tracks()}
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as error:
+        # A setup without a beets database still has tagged fallbacks.
+        if strict and getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_CANTOPEN:
+            raise LibraryUnavailable(f"The library can't be read ({type(error).__name__}).") from None
         LOG.debug("Could not read the beets lossy inventory. Checking explicitly tagged fallbacks.")
         return set()
 
@@ -482,11 +491,11 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
 
 def upgrade_candidates(
     config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool,
-    target: tuple[str, str] | None = None,
+    target: tuple[str, str] | None = None, *, strict: bool = False,
 ) -> Iterator[tuple[dict, Path, dict]]:
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
-    lossy_paths = indexed_lossy_paths()
+    lossy_paths = indexed_lossy_paths(strict=strict)
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
         duration = track.get("duration_ms")
@@ -624,7 +633,7 @@ def stage_arrived_upgrade(
     """Stage a checked download for review, unless the track no longer needs it."""
     with reconciliation_lock():
         now = now_utc()
-        match = next(upgrade_candidates(config_file, None, now, True, target), None)
+        match = next(upgrade_candidates(config_file, None, now, True, target, strict=True), None)
         if match is None:
             return None
         track, folder, _ = match

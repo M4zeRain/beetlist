@@ -90,7 +90,7 @@ docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beet
 BeetList can look for [lossless upgrades on Soulseek](downloads-and-review.md#optional-soulseek-upgrades) through an slskd that you already run.
 
 1. In slskd, create an API key with the `readwrite` role. Limit its `cidr` to the Docker network that the monitor and slskd share. Save the key alone in a file that only the monitor’s user can read.
-2. Create a `beetlist` folder inside slskd’s download directory. The monitor’s user must own it, because BeetList deletes finished downloads there.
+2. Create a `beetlist` folder inside slskd’s download directory. The monitor’s user must own it, because BeetList deletes finished downloads there. BeetList creates a subfolder for each download that only its own user and root can write to, so run slskd as root or as the monitor’s user.
 3. Set these variables in your deployment environment file.
 
 | Variable | Value |

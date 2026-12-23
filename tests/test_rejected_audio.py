@@ -48,7 +48,7 @@ class RejectedAudioTests(unittest.TestCase):
         self.enterContext(patch.object(state_store, "STATE_DIR", self.state / "playlists"))
         for module in (lossless_upgrades, track_replacements):
             self.enterContext(patch.multiple(module, STATE_ROOT=self.state, MEDIA_DIR=media))
-        self.enterContext(patch.multiple(lossless_upgrades, DOWNLOAD_DIR=self.downloads, indexed_lossy_paths=set))
+        self.enterContext(patch.multiple(lossless_upgrades, DOWNLOAD_DIR=self.downloads, indexed_lossy_paths=lambda **_: set()))
         self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
         self.download = self.enterContext(patch.object(lossless_upgrades, "download_track", side_effect=self.fake_download))
         self.fallback = self.enterContext(patch.object(lossless_upgrades, "download_fallback", return_value=None))

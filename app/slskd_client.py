@@ -8,6 +8,8 @@ import requests
 
 
 TIMEOUT = (5, 10)
+# slskd gives this reason to transfers that its own restart cut off, and then starts them again without their batch.
+RESTARTED = "Application shut down"
 
 
 class SlskdUnavailable(RuntimeError):
@@ -16,6 +18,10 @@ class SlskdUnavailable(RuntimeError):
 
 class PeerUnavailable(RuntimeError):
     """This peer can't deliver the file."""
+
+
+class SearchFailed(RuntimeError):
+    """slskd stopped this search before it ended, so its results say nothing."""
 
 
 class UnexpectedStatus(SlskdUnavailable):
@@ -96,6 +102,8 @@ def search_results(search_id: str) -> list[dict] | None:
     search = find(f"/searches/{search_id}")
     if search is None:
         raise KeyError(search_id)
+    if any(word in str(search.get("state")) for word in ("Errored", "Cancelled")):
+        raise SearchFailed("The search did not finish.")
     if not search.get("isComplete"):
         return None
     results = ask("GET", f"/searches/{search_id}/responses")
@@ -104,6 +112,11 @@ def search_results(search_id: str) -> list[dict] | None:
 
 def delete_search(search_id: str) -> None:
     delete(f"/searches/{search_id}")
+
+
+def logged_in() -> bool:
+    state = ask("GET", "/application")
+    return isinstance(state, dict) and bool((state.get("server") or {}).get("isLoggedIn"))
 
 
 def request_download(batch_id: str, pick: dict, folder: str) -> None:
@@ -119,6 +132,9 @@ def request_download(batch_id: str, pick: dict, folder: str) -> None:
             return
         if error.status in (400, 404):
             raise PeerUnavailable("The peer is offline.") from None
+        # slskd answers 500 both when it can't connect to the peer and when it isn't logged in itself.
+        if error.status == 500 and logged_in():
+            raise PeerUnavailable("The peer can't be reached.") from None
         raise
     if isinstance(answer, dict) and answer.get("failures"):
         raise PeerUnavailable("The peer refused the request.")
@@ -130,6 +146,22 @@ def transfer(batch_id: str) -> dict | None:
         if not row.get("removed"):
             return {"id": row["id"], "username": row["username"], "state": str(row.get("state")),
                     "bytes": row.get("bytesTransferred") or 0}
+    return None
+
+
+def cut_off_transfer(batch_id: str) -> dict | None:
+    """Return our transfer if a restart of slskd ended it."""
+    batch = find(f"/transfers/downloads/batches/{batch_id}") or {}
+    return next((row for row in batch.get("transfers") or [] if row.get("exception") == RESTARTED), None)
+
+
+def resumed_transfer(cut_off: dict) -> dict | None:
+    """Return the transfer that slskd started by itself for the same file."""
+    user = find(f"/transfers/downloads/{quote(cut_off['username'], safe='')}") or {}
+    for folder in user.get("directories") or []:
+        for row in folder.get("files") or []:
+            if row.get("filename") == cut_off["filename"] and not row.get("batchId") and row["id"] != cut_off["id"]:
+                return row
     return None
 
 

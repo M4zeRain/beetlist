@@ -88,6 +88,21 @@ class SlskdClientTests(unittest.TestCase):
         with self.assertRaises(self.client.PeerUnavailable):
             self.client.request_download(self.batch, PICK, "attempt-1")
 
+    def test_a_peer_that_cannot_be_reached_is_the_peers_problem_only_while_logged_in(self):
+        self.fake.unreachable = {"peer/one"}
+        with self.assertRaises(self.client.PeerUnavailable):
+            self.client.request_download(self.batch, PICK, "attempt-1")
+        self.fake.logged_in = False
+        with self.assertRaises(self.client.SlskdUnavailable):
+            self.client.request_download(str(uuid4()), PICK, "attempt-1")
+
+    def test_a_failed_search_is_not_an_empty_result(self):
+        self.fake.logged_in = False
+        with self.assertRaises(self.client.SlskdUnavailable):
+            self.client.start_search(self.search, "text")
+        with self.assertRaises(self.client.SearchFailed):
+            self.client.search_results(self.search)
+
     def test_a_repeated_batch_id_counts_as_requested(self):
         self.client.request_download(self.batch, PICK, "attempt-1")
         self.client.request_download(self.batch, PICK, "attempt-1")

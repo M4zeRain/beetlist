@@ -69,6 +69,42 @@ class SoulseekMatchTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(self.judge(f"UPLIFT SPICE\\{title}.flac", title), "cd")
 
+    def test_words_are_only_excused_where_the_real_name_has_them(self):
+        def judge(path, title, artist="Oasis", album="X"):
+            return self.match.judge(flac(path), {**TRACK, "title": title, "artists": [artist], "album": album})
+
+        for path, args in (("Oasis\\Live Forever (Live).flac", ("Live Forever",)),
+                           ("Oasis\\Live Forever (Live at Knebworth).flac", ("Live Forever",)),
+                           ("Oasis\\Song (Demo).flac", ("Song", "Oasis", "Demo Days")),
+                           ("Oasis\\2009 Live at Wembley\\03 Wonderwall.flac", ("Wonderwall",)),
+                           ("Oasis\\Live at Wembley\\CD 1\\03 Wonderwall.flac", ("Wonderwall",))):
+            with self.subTest(path=path):
+                self.assertEqual(judge(path, *args), "different version")
+        for path, args in (("Live\\Live - Lightning Crashes.flac", ("Lightning Crashes", "Live")),
+                           ("Oasis\\Demo Days\\Oasis - Demo Days - 02 - Song.flac", ("Song", "Oasis", "Demo Days")),
+                           ("Oasis\\Live at Wembley\\03 Wonderwall.flac", ("Wonderwall", "Oasis", "Live at Wembley")),
+                           ("Bad Company\\Bad Company - Bad Company.flac", ("Bad Company", "Bad Company", "Bad Company"))):
+            with self.subTest(path=path):
+                self.assertEqual(judge(path, *args), "cd")
+
+    def test_a_one_word_title_must_be_the_whole_name(self):
+        def judge(path, title, artist, album="X"):
+            return self.match.judge(flac(path), {**TRACK, "title": title, "artists": artist, "album": album})
+
+        self.assertEqual(judge("U2\\The Joshua Tree\\09 One Tree Hill.flac", "One", ["U2"]), "different title")
+        self.assertEqual(judge("One Republic\\One Republic.flac", "One", ["One Republic"]), "different title")
+        for path, title, artist in (("U2\\Achtung Baby\\03 - U2 - One (2011 Remastered).flac", "One", ["U2"]),
+                                    ("Rihanna\\Stay (feat. Mikky Ekko).flac", "Stay", ["Rihanna", "Mikky Ekko"]),
+                                    ("Aimer\\オメガリズム (Omega Rhythm).flac", "オメガリズム", ["Aimer"])):
+            with self.subTest(path=path):
+                self.assertEqual(judge(path, title, artist), "cd")
+
+    def test_an_exact_name_comes_before_a_longer_one(self):
+        longer, exact = flac("UPLIFT SPICE\\Omega Rhythm Part Two.flac"), flac("UPLIFT SPICE\\03 Omega Rhythm.flac")
+        high = flac("UPLIFT SPICE\\04 Omega Rhythm.flac", bitDepth=24)
+        self.assertEqual(self.names([peer("longer", longer, free=True), peer("high", high), peer("exact", exact, queue=9)]),
+                         (["exact", "high", "longer"], False))
+
     def test_a_name_without_letters_is_never_searched_or_matched(self):
         self.assertEqual(self.match.search_text({**TRACK, "title": "???"}), "")
         self.assertEqual(self.match.search_text({**TRACK, "artists": []}), "")
