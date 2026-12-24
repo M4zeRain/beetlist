@@ -146,7 +146,7 @@ def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: 
                 target = original if original.suffix.casefold() == ".flac" else original.with_suffix(".flac")
                 better_copies.mark(config_file, track_id, target, digest)
             else:
-                better_copies.unmark(config_file, track_id)
+                better_copies.unmark(config_file, track_id, original)
         except (OSError, ValueError):
             request.unlink(missing_ok=True)
             raise
