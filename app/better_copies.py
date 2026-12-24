@@ -45,6 +45,7 @@ def mark(config_file: Path, track_id: str, path: Path, digest: str) -> None:
     require_settings_database(config_file)
     if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or path.suffix.casefold() != ".flac" or not digest:
         raise ValueError("Only the FLAC of a saved track can be marked.")
+    reset(config_file, path)
     with open_settings(config_file, mode="rw") as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS better_copy_marks (
             track_id TEXT PRIMARY KEY, path TEXT NOT NULL, digest TEXT NOT NULL, marked_at TEXT NOT NULL)""")
@@ -58,13 +59,23 @@ def unmark(config_file: Path, track_id: str) -> None:
             db.execute("DELETE FROM better_copy_marks WHERE track_id = ?", (track_id,))
 
 
-def accept(config_file: Path, track_id: str, path: Path, digest: str) -> None:
-    """Stop looking, and don't list this file again while it holds the same audio."""
+def accept(config_file: Path, path: Path, digest: str, *, track_id: str | None = None) -> None:
+    """Stop looking, and remember that this file is fine while it holds the same audio."""
     require_settings_database(config_file)
+    if track_id:
+        unmark(config_file, track_id)
     with open_settings(config_file, mode="rw") as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS accepted_copies (path TEXT PRIMARY KEY, digest TEXT NOT NULL)")
         db.execute("INSERT OR REPLACE INTO accepted_copies VALUES (?, ?)", (str(path), digest))
-    unmark(config_file, track_id)
+
+
+def reset(config_file: Path, path: Path, *, track_id: str | None = None) -> None:
+    """Forget what was decided about a file."""
+    if track_id:
+        unmark(config_file, track_id)
+    if str(path) in accepted_copies(config_file):
+        with open_settings(config_file, mode="rw") as db, db:
+            db.execute("DELETE FROM accepted_copies WHERE path = ?", (str(path),))
 
 
 def is_marked(path: Path, saved: tuple[Path, str] | None) -> bool:

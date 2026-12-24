@@ -131,7 +131,7 @@ If the current file is wrong for both tracks, report the other track after the f
 
 ### What happens to the original
 
-Unless another track still uses the file, BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A superseded lossy file goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
+Unless another track still uses the file, BeetList keeps the beets item ID and updates playlist exports if the filename changes. An incorrect original is archived in `replacement-originals/` under the monitor’s state directory. A copy superseded by an upgrade goes into `upgraded-lossy/` in recoverable trash. Review mounts and upgrade approval setup are listed under [dashboard actions](deployment.md#enable-dashboard-actions). Archived audio and its retention dates appear in Activity.
 
 The lossy inventory uses format, bit depth, and sample rate reported by beets for audio files present when the monitor publishes the report. To publish it manually, run `python app/audio_quality.py --library /path/to/library.db` in the monitor environment.
 
@@ -187,7 +187,25 @@ The monitor checks staged files in the background with FFmpeg and saves the resu
 | **Possible vinyl** | The file's tags mention vinyl. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
 | **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
 
-A warning is a reason to listen closely. It doesn't prove where a file came from. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
+A warning is a reason to listen closely. It doesn't prove where a file came from. If the new file of an upgrade has a transcode or vinyl warning, **Approve and keep looking** uses it and continues the search for a better one. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
+
+### Find possible transcodes in your library
+
+A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automation → Library check** to look for such files. It needs settings in SQLite and is off by default.
+
+The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. The check never changes your files and never marks anything by itself.
+
+**Activity → View possible transcodes** lists each file with a transcode or vinyl warning:
+
+- **Look for a better copy** adds the file to the lossless upgrades, after the lossy tracks. **Look for all** does this for every undecided file in the list.
+- **This copy is fine** hides the file under **Marked as fine** until its audio changes.
+- **Show spectrum** draws its frequencies, which helps to tell a transcode from a recording that simply has little treble.
+
+A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you, and the download history says **no better than your copy** or **the audio differs from your copy**. The second can mean that your copy is the wrong recording. In that case, report it as an incorrect track.
+
+BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait. Automatic searches need `BEETLIST_STAGE_LOSSLESS_UPGRADES=1`, as for other upgrades. Every better file waits for your review. After approval, your earlier copy moves to recoverable trash.
+
+BeetList can only look for a track in an enabled playlist, and only if no other track uses the same file.
 
 ### Reject a file
 

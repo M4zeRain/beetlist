@@ -126,7 +126,7 @@ class BetterCopyTests(unittest.TestCase):
         digest = self.rejected.content_digest(self.current)
         self.assertEqual(self.better.accepted_copies(self.config), {})
         self.mark()
-        self.better.accept(self.config, TRACK_ID, self.current, digest)
+        self.better.accept(self.config, self.current, digest, track_id=TRACK_ID)
         self.assertEqual(self.better.accepted_copies(self.config), {str(self.current): digest})
         self.assertEqual(self.candidates(), [])
 

@@ -10,6 +10,7 @@ from audio_quality import publish_audio_quality
 from download_history import audio_settings_for_history
 from failure_backoff import should_retry
 from fallback_reviews import pending_approvals, stage_requested_source
+import library_checks
 from lossless_upgrades import (
     apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, publish_upgrade_queue, queue_soulseek_upgrade,
     stage_due_upgrade,
@@ -254,6 +255,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
             LOG.exception("Could not check for an automatic lossless upgrade")
 
     if applied_upgrade or changed_library:
+        library_checks.rescan.set()
         try:
             publish_track_files(config)
         except (OSError, KeyError, TypeError, ValueError):
