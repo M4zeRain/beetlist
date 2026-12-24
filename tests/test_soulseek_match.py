@@ -119,6 +119,28 @@ class SoulseekMatchTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(judge(path, title, artist), "cd")
 
+    def test_a_one_word_title_can_come_from_another_album(self):
+        def judge(path, title="Arrow", artist="Band"):
+            return self.match.judge(flac(path), {**TRACK, "title": title, "artists": [artist], "album": "First Album"})
+
+        for path in ("Band\\Greatest Hits (2005) [FLAC]\\Band - Greatest Hits - 03 - Arrow.flac",
+                     "Band - 2005 - Greatest Hits\\CD1\\Greatest Hits - Arrow.flac", "Band\\Arrow EP\\Arrow EP - 01 Arrow.flac",
+                     "Band\\Other Album\\03 Arrow.flac"):
+            with self.subTest(path=path):
+                self.assertEqual(judge(path), "cd")
+        for path in ("Band\\Broken Arrow\\01 Broken Arrow.flac", "Band\\Broken Arrow\\Band - Broken Arrow - 02 - Other.flac",
+                     "Band\\Greatest Hits\\03 Broken Arrow.flac"):
+            with self.subTest(path=path):
+                self.assertEqual(judge(path), "different title")
+        self.assertEqual(judge("Band\\The Remix EP\\Band - The Remix EP - Arrow.flac"), "different version")
+
+    def test_the_right_album_comes_first_and_another_one_still_counts(self):
+        other, right = flac("UPLIFT SPICE\\Best Of\\03 Omega Rhythm.flac"), flac("UPLIFT SPICE\\2010 - Omega\\03 Omega Rhythm.flac")
+        named = flac("Music\\UPLIFT SPICE - Omega - Omega Rhythm.flac", bitDepth=24)
+        self.assertEqual(self.names([peer("other", other, free=True), peer("named", named), peer("right", right, queue=9)]),
+                         ["right", "named", "other"])
+        self.assertEqual(self.names([peer("other", other)]), ["other"])
+
     def test_an_exact_name_comes_before_a_longer_one(self):
         longer, exact = flac("UPLIFT SPICE\\Omega Rhythm Part Two.flac"), flac("UPLIFT SPICE\\03 Omega Rhythm.flac")
         high = flac("UPLIFT SPICE\\04 Omega Rhythm.flac", bitDepth=24)
