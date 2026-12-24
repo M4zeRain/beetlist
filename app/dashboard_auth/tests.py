@@ -1104,6 +1104,12 @@ class DashboardAuthTests(TestCase):
             for body in ([], {"keep_looking": "yes"}):
                 self.assertEqual(self.client.post(url, body, content_type="application/json", secure=True,
                                                   HTTP_X_CSRFTOKEN=token).status_code, 400)
+            # The review window approves an upgrade without details.
+            for body in ("", {}):
+                # Unlike a browser, the test client leaves out the content type of an empty body.
+                self.assertEqual(self.client.post(url, body, content_type="application/json", CONTENT_TYPE="application/json",
+                                                  secure=True, HTTP_X_CSRFTOKEN=token).status_code, 202)
+                next(requests.glob("approve-upgrade-*.json")).unlink()
             self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
                                               HTTP_X_CSRFTOKEN=token).status_code, 202)
         self.assertEqual(len(list(requests.glob("approve-upgrade-*.json"))), 1)

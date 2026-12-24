@@ -287,7 +287,7 @@ def approve_upgrade(request, track_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
-        body = json.loads(request.body) if request.content_type == "application/json" else {}
+        body = json.loads(request.body or b"{}") if request.content_type == "application/json" else {}
         keep_looking = body.get("keep_looking", False)
         if type(keep_looking) is not bool:
             raise TypeError

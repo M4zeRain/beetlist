@@ -207,6 +207,9 @@
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
       gap: .75rem;
     }
+    .activity-review .dashboard-panel { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: .45rem; }
+    .activity-review h2 { margin: 0; }
+    .activity-review button { grid-row: 3; justify-self: stretch; margin: 0; }
     .activity-runs { margin-top: 1.5rem; }
     .audio-automation { margin-top: 1.05rem; padding-top: .9rem; border-top: 1px solid var(--line); }
     .audio-automation h3 { margin: 0 0 .45rem; }
@@ -663,7 +666,7 @@
     }
     .playlist-action-groups:not([hidden]) { display: grid; gap: .6rem; }
     .playlist-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
-    #library-quality-count { margin-top: .45rem; }
+    #library-quality-count { margin: 0; }
     .playlist-actions[hidden] { display: none; }
     .playlist-settings-button { padding: .18rem .48rem; font-size: 1.05rem; line-height: 1.2; }
     .playlist-mode { display: flex; flex-wrap: wrap; column-gap: .4rem; }
@@ -3075,7 +3078,7 @@
 
     const notBetterNames = new Map([
       ["same", "Downloaded, but it is the same audio as your copy"], ["transcode", "Downloaded, but it is a possible transcode too"],
-      ["vinyl", "Downloaded, but it is possibly from vinyl"], ["refused_before", "Downloaded, but it was already turned down"],
+      ["vinyl", "Downloaded, but it is possibly from vinyl"], ["refused_before", "Downloaded, but the same audio was already turned down"],
     ]);
 
     function downloadOutcomeName(row) {
@@ -3824,7 +3827,7 @@
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-          body: payload ? JSON.stringify(payload) : undefined,
+          body: JSON.stringify(payload ?? {}),
           signal: AbortSignal.timeout(6000),
         });
         if (response.status === 401) { signInAgain(); return; }
@@ -3836,8 +3839,9 @@
         showPendingReviews({ tracks, count: new Set(tracks.map(row => row.track_id)).size });
         if (approving) reviewApprovalActions.hidden = false;
         message = approving ? "Approved · waiting to apply" : "Rejection queued.";
-      } catch {
-        message = approving ? "Could not save approval. Try again." : "Could not queue rejection. Try again.";
+      } catch (error) {
+        message = error.name === "Error" && error.message ? error.message
+          : approving ? "Could not save approval. Try again." : "Could not queue rejection. Try again.";
       } finally {
         reviewSaving = false;
         if (reviewQueueDialog.open) renderPendingReviews(message);
