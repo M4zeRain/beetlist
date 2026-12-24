@@ -340,6 +340,35 @@ class SharedReplacementTests(unittest.TestCase):
         self.assertEqual(track_replacements.approve_replacement(self.config, REPORTED, self.copy_id, None), "stale")
         self.assertEqual(track_replacements.queue_replacement(self.config, REPORTED, self.copy_id, None), "queued")
         self.assertEqual((self.job()["track_id"], self.job()["status"]), (REPORTED, "queued"))
+        # The damaged request may have been a rejection, so the file stays protected if nothing better is found.
+        self.request.write_text(json.dumps({**self.job(), "status": "failed"}))
+        self.assertTrue(track_replacements.has_pending_replacement(self.original))
+        self.assertEqual(track_replacements.queue_replacement(self.config, REPORTED, self.copy_id, None), "queued")
+        self.assertTrue(self.job()["rejected"])
+
+    def test_a_request_that_is_not_an_object_still_protects_its_file(self):
+        self.assertFalse(track_replacements.has_pending_replacement(self.original))
+        for content in ("[]", "false", "0", '""', "[1]", ""):
+            self.request.write_text(content)
+            self.assertTrue(track_replacements.has_pending_replacement(self.original), content)
+
+    def test_a_request_that_cannot_be_opened_is_logged_once(self):
+        def read(path):
+            if path == self.request and blocked:
+                raise PermissionError(path)
+            return json.loads(path.read_text())
+
+        blocked = True
+        self.request.write_text(json.dumps({"track_id": REPORTED, "status": "queued"}))
+        with patch.object(track_replacements, "_read_json", side_effect=read), \
+                self.assertLogs(track_replacements.LOG, "WARNING") as logged:
+            self.assertEqual([list(track_replacements.saved_requests()) for _ in range(3)], [[], [], []])
+            self.assertEqual(len(logged.output), 1)
+            blocked = False
+            self.assertEqual(len(list(track_replacements.saved_requests())), 1)
+            blocked = True
+            self.assertEqual(list(track_replacements.saved_requests()), [])
+        self.assertEqual(len(logged.output), 2)
 
 
 if __name__ == "__main__":

@@ -36,8 +36,15 @@ def replacement_queue() -> Path | None:
     return marker.parent if marker is not None else None
 
 
+def warn_once(request: Path, problem: str) -> None:
+    """Log a request that can't be used. Open pages read the requests every few seconds."""
+    if request.name not in _unreadable:
+        _unreadable.add(request.name)
+        LOG.warning("Skipped a replacement request that %s: %s", problem, request.name)
+
+
 def read_request(request: Path) -> dict:
-    """Return a saved request, or an empty one if it's missing or damaged, so a file can be reported again."""
+    """Return a saved request, or an empty one if it's missing. A damaged one lets its file be reported again."""
     try:
         job = _read_json(request)
     except ValueError:
@@ -45,10 +52,9 @@ def read_request(request: Path) -> dict:
     if job is None or isinstance(job, dict):
         _unreadable.discard(request.name)
         return job or {}
-    if request.name not in _unreadable:
-        _unreadable.add(request.name)
-        LOG.warning("Skipped a damaged replacement request: %s", request.name)
-    return {}
+    warn_once(request, "is damaged")
+    # It may have been a rejection. A new report keeps this mark, so a known wrong recording stays protected.
+    return {"rejected": True}
 
 
 def saved_requests() -> Iterator[tuple[Path, dict]]:
@@ -60,7 +66,7 @@ def saved_requests() -> Iterator[tuple[Path, dict]]:
         try:
             yield request, read_request(request)
         except OSError as error:
-            LOG.warning("Could not read the replacement request %s (%s)", request.name, type(error).__name__)
+            warn_once(request, f"can't be opened ({type(error).__name__})")
 
 
 def library_copy_id(path: Path) -> str:
@@ -93,9 +99,11 @@ def has_pending_replacement(path: Path) -> bool:
     if queue is None:
         return False
     try:
-        job = _read_json(queue / f"replacement-{library_copy_id(path)}.json") or {}
+        job = _read_json(queue / f"replacement-{library_copy_id(path)}.json")
     except (OSError, ValueError):
         return True
+    if job is None:
+        return False
     if not isinstance(job, dict):
         return True
     # A rejected replacement leaves the known wrong recording in place, so it still blocks upgrades.
