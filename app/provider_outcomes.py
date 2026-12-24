@@ -22,6 +22,9 @@ FILE_REASONS = {
     "unknown quality", "unusual size", "hires", "refused before",
 }
 
+# Why a file that arrived is no better than the current copy.
+NOT_BETTER_REASONS = {"same", "transcode", "vinyl", "no_gain", "refused_before"}
+
 
 def validated_outcomes(rows: object) -> list[dict]:
     if not isinstance(rows, list):
@@ -52,6 +55,8 @@ def validated_outcomes(rows: object) -> list[dict]:
                 seconds = row.get(key)
                 if type(seconds) in (int, float) and 0 < seconds < 86400:
                     result[key] = seconds
+        if outcome == "not_better" and isinstance(row.get("reason"), str) and row["reason"] in NOT_BETTER_REASONS:
+            result["reason"] = row["reason"]
         reasons = row.get("file_reasons")
         if outcome in ("no_search_match", "hires_only") and isinstance(reasons, dict):
             result["file_reasons"] = {name: count for name, count in reasons.items()

@@ -165,12 +165,34 @@ class LibraryCheckTests(unittest.TestCase):
         self.run_all()
         self.measure.reset_mock()
         tags = FLAC(self.media / "b.flac")
-        tags["media"] = ["Vinyl"]
+        tags["comment"] = ["Vinyl"]
         tags.save()
         library_checks.rescan.set()
         self.assertEqual(self.run_all(), 1)
         self.measure.assert_not_called()
         self.assertEqual(self.rows()["b.flac"]["warnings"], ["Possible vinyl: the file's tags say “Vinyl”."])
+
+    def test_an_earlier_vinyl_finding_is_read_again(self):
+        # Earlier versions counted record labels and release formats.
+        self.flag("a.flac")
+        self.run_all()
+        tags = FLAC(self.media / "c.flac")
+        tags["comment"] = ["vinyl rip"]
+        tags.save()
+        report = library_checks.load_report()
+        for name, tag in (("a.flac", None), ("b.flac", '12" Vinyl'), ("c.flac", "vinyl rip")):
+            row = report["files"][name]
+            row.pop("tag_rule", None)
+            row.update(vinyl_tag=tag, signature=library_checks.signature(self.media / name))
+        report["files"]["c.flac"]["digest"] = library_checks.content_digest(self.media / "c.flac")
+        library_checks.save_report(report)
+        self.assertEqual(set(self.rows()), {"a.flac"})
+        self.measure.reset_mock()
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 2)
+        self.measure.assert_not_called()
+        self.assertEqual(set(self.rows()), {"a.flac", "c.flac"})
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 0)
+        self.assertEqual(len(list(library_checks.checks_root().glob("*.png"))), 2)
 
     def test_a_damaged_file_is_noted_once(self):
         self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")

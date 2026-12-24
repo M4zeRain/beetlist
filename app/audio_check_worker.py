@@ -20,6 +20,7 @@ from audio_formats import AUDIO_EXTS
 from audio_checks import fingerprint, measure, similarity, warnings
 from fallback_reviews import TRACK_ID, missing_playlists, review_candidate, review_root
 from library_checks import LibraryCheck
+from provider_outcomes import validated_outcomes
 from state_store import _read_json, _write_json
 from track_replacements import replacement_copies, replacement_queue, review_candidate_path
 from upgrade_review import staged_lossless_reviews
@@ -39,6 +40,7 @@ class StagedReview:
     id: str
     candidate: Path
     current: Path | None
+    from_soulseek: bool = False
 
 
 def checks_root() -> Path:
@@ -88,9 +90,17 @@ def staged_replacements(config_file: Path) -> Iterator[StagedReview]:
             yield StagedReview(f"replacement:{track_id}:{copy_id}", candidate, copy[1])
 
 
+def came_from_soulseek(candidate: Path) -> bool:
+    try:
+        record = _read_json(candidate.with_name("retry.json")) or {}
+    except (OSError, ValueError):
+        return False
+    return any(row["outcome"] == "downloaded" and row["provider"] == "slskd" for row in validated_outcomes(record.get("providers")))
+
+
 def staged_reviews(config_file: Path) -> list[StagedReview]:
     return [
-        *(StagedReview(f"upgrade:{track_id}", candidate, original)
+        *(StagedReview(f"upgrade:{track_id}", candidate, original, came_from_soulseek(candidate))
           for track_id, original, candidate in staged_lossless_reviews(config_file)),
         *staged_fallbacks(config_file),
         *staged_replacements(config_file),
@@ -132,7 +142,10 @@ def prune(reviews: list[StagedReview]) -> None:
 
 
 def compare(review: StagedReview, folder: Path, *, has_current: bool) -> dict:
-    result = {"candidate": measure(review.candidate, folder / "candidate.png"), "current": None, "similarity": None}
+    result = {
+        "candidate": measure(review.candidate, folder / "candidate.png", release_format=review.from_soulseek),
+        "current": None, "similarity": None,
+    }
     if has_current:
         # The dashboard has no library mount, so keep a copy it can play.
         copy = folder / f"current{review.current.suffix.lower()}"

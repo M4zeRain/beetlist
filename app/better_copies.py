@@ -88,13 +88,14 @@ def is_marked(path: Path, saved: tuple[Path, str] | None) -> bool:
         return False
 
 
-def compare_copy(current: Path, candidate: Path) -> str | None:
+def compare_copy(current: Path, candidate: Path, *, from_soulseek: bool = False) -> str | None:
     """Return why a file is no better than the current copy, or None if it is."""
     if rejected_audio.content_digest(current) == rejected_audio.content_digest(candidate):
         return "same"
     alike = similarity(fingerprint(current), fingerprint(candidate))
-    found = {warning["code"] for warning in warnings(measure(candidate), alike)}
+    found = {warning["code"] for warning in warnings(measure(candidate, release_format=from_soulseek), alike)}
     for reason in ("different", "transcode", "vinyl"):
         if reason in found:
             return reason
-    return None if warnings(measure(current), None) else "no_gain"
+    # Nobody knows where the current copy came from, and somebody wants it replaced, so every sign counts.
+    return None if warnings(measure(current, release_format=True), None) else "no_gain"

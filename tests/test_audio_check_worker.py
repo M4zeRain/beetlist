@@ -68,7 +68,7 @@ class AudioCheckWorkerTests(unittest.TestCase):
         self.enterContext(patch.dict(worker.postponed, clear=True))
 
     @staticmethod
-    def fake_measure(_path, spectrum):
+    def fake_measure(_path, spectrum, **_options):
         spectrum.write_bytes(b"\x89PNG")
         return dict(MEASURED)
 
@@ -105,6 +105,21 @@ class AudioCheckWorkerTests(unittest.TestCase):
                     self.assertEqual((self.folder(review_id) / copy).read_bytes(), original.read_bytes())
                     self.assertEqual(result["similarity"], 1.0)
 
+    def test_a_release_format_counts_only_for_soulseek_reviews(self):
+        record = self.candidates[f"upgrade:{UPGRADE}"].with_name("retry.json")
+        saved = json.loads(record.read_text())
+        for providers, expected in (
+            ([{"provider": "ext:qobuz-web", "outcome": "not_found"}, {"provider": "slskd", "outcome": "downloaded"}], True),
+            ([{"provider": "slskd", "outcome": "timed_out"}, {"provider": "ext:deezer", "outcome": "downloaded"}], False),
+            (None, False),
+        ):
+            with self.subTest(providers):
+                record.write_text(json.dumps({**saved, "providers": providers}))
+                [review] = [row for row in worker.staged_reviews(self.config) if row.id.startswith("upgrade:")]
+                self.measure.reset_mock()
+                worker.check_review(review, worker.current_signatures(review))
+                self.assertEqual(self.measure.call_args_list[0].kwargs, {"release_format": expected})
+
     def test_changed_candidate_is_checked_again(self):
         self.check_all()
         review_id, candidate = next(iter(self.candidates.items()))
@@ -116,7 +131,7 @@ class AudioCheckWorkerTests(unittest.TestCase):
         self.assertEqual(self.check_all(), 1)
 
     def test_candidate_removed_during_analysis_is_discarded(self):
-        def vanish(path, spectrum):
+        def vanish(path, spectrum, **_options):
             path.unlink()
             raise subprocess.CalledProcessError(1, "ffmpeg")
 

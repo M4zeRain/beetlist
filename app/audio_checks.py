@@ -29,7 +29,11 @@ SIMILARITY_WARNING = 0.85
 LOSSLESS_CODECS = {"FLAC", "ALAC", "WAVE", "AIFF"}
 # These describe the music, so a word such as "vinyl" in them says nothing about the source.
 MUSIC_TAGS = re.compile(r"(?:title|artist|album|albumartist|performer|composer|lyricist|author|work)s?(?:sort)?(?:order)?"
-                        r"|(?:unsynced|synced)?lyrics")
+                        r"|(?:unsynced|synced)?lyrics"
+                        # A label can be called Cooking Vinyl.
+                        r"|(?:record)?labels?(?:no|number)?|organi[sz]ation|publisher|copyright(?:message|url)?|license")
+# These describe a release. A downloader copies them from any edition of the recording.
+RELEASE_FORMAT_TAGS = re.compile(r"(?:source)?media(?:type)?|musicbrainz.*|releasecomment|disambiguation|albumdisambig")
 
 
 class Deadline:
@@ -95,12 +99,14 @@ def cutoff(bands: dict[int, float]) -> int | None:
     return None
 
 
-def vinyl_tag(path: Path) -> str | None:
+def vinyl_tag(path: Path, *, release_format: bool = False) -> str | None:
+    """Return a tag that says vinyl. Release formats count only for a file that its owner ripped and tagged."""
     tags = getattr(MutagenFile(path), "tags", None)
     if tags is None:
         return None
     for name, values in tags.items():
-        if MUSIC_TAGS.fullmatch(re.sub(r"[^a-z]", "", str(name).casefold())):
+        name = re.sub(r"[^a-z]", "", str(name).casefold())
+        if MUSIC_TAGS.fullmatch(name) or (not release_format and RELEASE_FORMAT_TAGS.fullmatch(name)):
             continue
         for value in values if isinstance(values, list) else [values]:
             if isinstance(value, str) and re.search(r"\bvinyl\b", value, re.IGNORECASE):
@@ -113,7 +119,7 @@ def draw_spectrum(path: Path, spectrum: Path, deadline: Deadline) -> None:
            "-frames:v", "1", "-c:v", "png", "-f", "image2", "-update", "1", "-y", f"file:{spectrum}", deadline=deadline)
 
 
-def measure(path: Path, spectrum: Path | None = None) -> dict:
+def measure(path: Path, spectrum: Path | None = None, *, release_format: bool = False) -> dict:
     deadline = Deadline()
     audio = MediaFile(path)
     size, seconds = path.stat().st_size, audio.length or None
@@ -121,7 +127,8 @@ def measure(path: Path, spectrum: Path | None = None) -> dict:
         "codec": audio.format, "sample_rate_hz": audio.samplerate or None, "bit_depth": audio.bitdepth or None,
         "bitrate_bps": audio.bitrate or (round(size * 8 / seconds) if seconds else None),
         "size_bytes": size, "seconds": round(seconds, 3) if seconds else None,
-        "bands": None, "content_up_to_hz": None, "cutoff_hz": None, "rumble_db": None, "vinyl_tag": vinyl_tag(path),
+        "bands": None, "content_up_to_hz": None, "cutoff_hz": None, "rumble_db": None,
+        "vinyl_tag": vinyl_tag(path, release_format=release_format),
     }
     if seconds and seconds >= MIN_MEASURED_SECONDS:
         bands, overall = band_levels(path, deadline)

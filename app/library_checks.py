@@ -28,6 +28,8 @@ SAVE_SECONDS = 60
 UNREADABLE_RETRY = timedelta(days=1)
 FINDING_ID = re.compile(r"[a-f0-9]{64}")
 MEASUREMENTS = ("cutoff_hz", "content_up_to_hz")
+# Raise this when the vinyl rule changes, so that earlier findings are read again.
+TAG_RULE = 2
 # Set after BeetList changes library files, so the results don't wait for the hourly look at the library.
 rescan = threading.Event()
 
@@ -68,8 +70,15 @@ def finding_id(file: str, digest: str) -> str:
     return sha256(f"{file}\0{digest}".encode()).hexdigest()
 
 
+def outdated_tag(row: dict) -> bool:
+    return bool(row.get("vinyl_tag")) and row.get("tag_rule") != TAG_RULE
+
+
 def row_warnings(row: dict) -> list[dict]:
-    return [] if row.get("error") else warnings({"codec": "FLAC", "cutoff_hz": row["cutoff_hz"], "vinyl_tag": row["vinyl_tag"]}, None)
+    if row.get("error"):
+        return []
+    vinyl = None if outdated_tag(row) else row["vinyl_tag"]
+    return warnings({"codec": "FLAC", "cutoff_hz": row["cutoff_hz"], "vinyl_tag": vinyl}, None)
 
 
 def findings(report: dict) -> dict[str, dict]:
@@ -106,7 +115,7 @@ def signature(path: Path) -> list[int] | None:
 
 def needs_check(row: dict, signed: list[int]) -> bool:
     """A disk can fail for a while, so a file that couldn't be read gets another try."""
-    if row.get("signature") != signed:
+    if row.get("signature") != signed or outdated_tag(row):
         return True
     failed = saved_time(row.get("failed_at"))
     return bool(row.get("error")) and (failed is None or now_utc() >= failed + UNREADABLE_RETRY)
@@ -201,7 +210,7 @@ class LibraryCheck:
                 measured = {**known, "vinyl_tag": vinyl_tag(path)}
             else:
                 measured = measure(path)
-            row.update({name: measured[name] for name in (*MEASUREMENTS, "vinyl_tag")})
+            row.update({name: measured[name] for name in (*MEASUREMENTS, "vinyl_tag")}, tag_rule=TAG_RULE)
         except UNREADABLE as error:
             LOG.warning("Could not check a library file (%s)", type(error).__name__)
             row.update(error=True, failed_at=now_utc().isoformat())

@@ -99,6 +99,9 @@ class BetterCopyTests(unittest.TestCase):
     def outcomes(self):
         return [row["outcome"] for row in self.attempts()[0]["providers"]]
 
+    def reasons(self):
+        return [row.get("reason") for row in self.attempts()[0]["providers"]]
+
     # Marks
 
     def test_only_a_marked_flac_is_looked_for(self):
@@ -168,6 +171,27 @@ class BetterCopyTests(unittest.TestCase):
         ffmpeg("-i", self.audio / "genuine.flac", "-af", "volume=0.9", retagged)
         self.assertEqual(self.better.compare_copy(self.audio / "genuine.flac", retagged), "no_gain")
 
+    def tagged(self, name, **tags):
+        path = Path(shutil.copyfile(self.audio / f"{name}.flac", self.root / f"tagged-{name}.flac"))
+        audio = FLAC(path)
+        audio.update({key: [value] for key, value in tags.items()})
+        audio.save()
+        return path
+
+    def test_a_release_format_counts_only_for_soulseek_files(self):
+        # A downloader copies the format of a matching release, which can be a vinyl edition of a streamed file.
+        file = self.tagged("genuine", MEDIA='12" Vinyl')
+        self.assertIsNone(self.better.compare_copy(self.current, file))
+        self.assertEqual(self.better.compare_copy(self.current, file, from_soulseek=True), "vinyl")
+        label = self.tagged("genuine", LABEL="Cooking Vinyl")
+        self.assertIsNone(self.better.compare_copy(self.current, label, from_soulseek=True))
+
+    def test_a_marked_vinyl_copy_can_still_be_beaten(self):
+        current = self.tagged("genuine", MEDIA="Vinyl")
+        cleaner = self.root / "cleaner.flac"
+        ffmpeg("-i", self.audio / "genuine.flac", "-af", "volume=0.9", cleaner)
+        self.assertIsNone(self.better.compare_copy(current, cleaner))
+
     # Lossless providers
 
     def test_a_better_file_waits_for_review_after_worse_ones(self):
@@ -177,6 +201,7 @@ class BetterCopyTests(unittest.TestCase):
             self.assertEqual(self.attempt(), self.review / "candidate.flac")
         self.assertEqual(self.asked, ["fake", "other-fake", "genuine"])
         self.assertEqual(self.outcomes(), ["not_better", "not_better", "downloaded"])
+        self.assertEqual(self.reasons(), ["same", "transcode", None])
         self.assertEqual(self.current.read_bytes(), before)
         self.assertEqual(len(self.rejected.rejected_digests(TRACK_ID)), 2)
 
@@ -198,6 +223,7 @@ class BetterCopyTests(unittest.TestCase):
             self.attempt(NOW + timedelta(days=8))
         [latest, _] = self.history.download_history_response(self.config)[1]["attempts"]
         self.assertEqual((self.outcomes(), latest["failure_reason"]), (["not_better"], "not_better"))
+        self.assertEqual(self.reasons(), ["refused_before"])
         with self.providers("other-fake", "genuine"):
             self.assertIsNotNone(self.attempt(NOW + timedelta(days=16)))
         self.assertEqual(self.outcomes(), ["not_better", "downloaded"])
@@ -475,8 +501,22 @@ class BetterCopyTests(unittest.TestCase):
             self.step()
         self.assertEqual([row["outcome"] for row in json.loads((self.review / "retry.json").read_text())["providers"]],
                          ["not_better", "different_audio", "downloaded"])
+        self.assertEqual([row.get("reason") for row in json.loads((self.review / "retry.json").read_text())["providers"]],
+                         ["transcode", None, None])
         self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 2)
         self.assertEqual(len(self.rejected.rejected_digests(TRACK_ID)), 1)
+
+    def test_soulseek_passes_over_a_file_that_its_owner_tagged_as_vinyl(self):
+        self.mark()
+        self.soulseek("genuine")
+        self.files = [self.tagged("genuine", MEDIA="Vinyl").read_bytes()]
+        self.fake.responses[0]["files"][0]["size"] = len(self.files[0])
+        self.step()
+        self.step()
+        self.fake.deliver(self.files[0])
+        self.step()
+        self.assertFalse((self.review / "candidate.flac").exists())
+        self.assertEqual(self.queue.load()["job"], None)
 
     def test_soulseek_measures_before_it_takes_the_library_lock(self):
         self.mark()
@@ -487,10 +527,10 @@ class BetterCopyTests(unittest.TestCase):
         measured = []
         compare = self.better.compare_copy
 
-        def outside_the_lock(*paths):
+        def outside_the_lock(*paths, **options):
             with self.state.reconciliation_lock():
                 measured.append(True)
-            return compare(*paths)
+            return compare(*paths, **options)
 
         with patch.object(self.better, "compare_copy", side_effect=outside_the_lock):
             self.step()

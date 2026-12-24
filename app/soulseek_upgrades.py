@@ -280,7 +280,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
             if not job["checked"]:
                 check_file(audio, job["pick"]["quality"], track["duration_ms"])
                 if is_better_copy_search(Path(track["path"])):
-                    require_better_copy(job["track_id"], Path(track["path"]), audio)
+                    require_better_copy(job["track_id"], Path(track["path"]), audio, from_soulseek=True)
                 job["checked"] = True
                 queue.save(state)
             candidate = stage_arrived_upgrade(
@@ -297,7 +297,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                received_seconds=round(error.received, 1))
         return
     except NotBetterError as error:
-        refuse(config_file, state, track, error.outcome)
+        refuse(config_file, state, track, error.outcome, **error.details)
         return
     except (UpgradeCandidateError, RuntimeError, ValueError, MutagenError, subprocess.SubprocessError) as error:
         # The error can contain the peer's file name, so log only its type.

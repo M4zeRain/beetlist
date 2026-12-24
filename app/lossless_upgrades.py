@@ -117,6 +117,7 @@ class RejectedAudioError(UpgradeCandidateError):
 class NotBetterError(UpgradeCandidateError):
     def __init__(self, reason: str):
         self.outcome = "different_audio" if reason == "different" else "not_better"
+        self.details = {} if reason == "different" else {"reason": reason}
         super().__init__(self.outcome, f"The file is not a better copy ({reason}).")
 
 
@@ -162,12 +163,12 @@ def stage_candidate(
             return publish_candidate(audio, folder, track, artwork_source=artwork_source)
         except (RejectedAudioError, NotBetterError) as error:
             # A file that was no better last time is remembered, so it comes back as rejected audio.
-            refusal = NotBetterError("refused before") if better_than and isinstance(error, RejectedAudioError) else error
+            refusal = NotBetterError("refused_before") if better_than and isinstance(error, RejectedAudioError) else error
             for row in outcomes[reported:]:
                 if isinstance(refusal, NotBetterError) and row["outcome"] == "downloaded":
                     provider = row["provider"]
                     row.clear()
-                    row.update(provider=provider, outcome=refusal.outcome)
+                    row.update(provider=provider, outcome=refusal.outcome, **refusal.details)
         finally:
             remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
 
@@ -197,9 +198,9 @@ def refuse_rejected(track: dict, audio: Path) -> None:
         raise RejectedAudioError
 
 
-def require_better_copy(track_id: str, current: Path, audio: Path) -> None:
+def require_better_copy(track_id: str, current: Path, audio: Path, *, from_soulseek: bool = False) -> None:
     try:
-        reason = better_copies.compare_copy(current, audio)
+        reason = better_copies.compare_copy(current, audio, from_soulseek=from_soulseek)
     except better_copies.UNREADABLE as error:
         raise UpgradeCandidateError("could_not_compare",
                                     f"The file could not be compared with the current copy ({type(error).__name__}).") from error

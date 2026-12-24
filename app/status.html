@@ -3061,7 +3061,13 @@
       ["verified", "Verified cover"],
     ]);
 
+    const notBetterNames = new Map([
+      ["same", "Downloaded, but it is the same audio as your copy"], ["transcode", "Downloaded, but it is a possible transcode too"],
+      ["vinyl", "Downloaded, but it is possibly from vinyl"], ["refused_before", "Downloaded, but it was already turned down"],
+    ]);
+
     function downloadOutcomeName(row) {
+      if (row.outcome === "not_better" && notBetterNames.has(row.reason)) return notBetterNames.get(row.reason);
       return row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
     }
 
@@ -4020,7 +4026,9 @@
         }
         const receivedButFailed = attempt.status === "failed" &&
           attempt.providers.some(provider => provider.outcome === "downloaded");
+        const noneBetter = attempt.providers.some(provider => ["not_better", "different_audio"].includes(provider.outcome));
         const status = attempt.applied_at ? (attempt.kind === "missing" ? "Imported" : "Applied")
+          : attempt.status === "failed" && noneBetter ? "No better copy found"
           : attempt.kind === "upgrade" && receivedButFailed ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
         const kind = downloadKinds.get(attempt.kind) ?? "Download";
         const details = element("details", undefined, "download-history-details");
