@@ -549,9 +549,13 @@ def fallback_provider(source: str) -> str:
     return "ytptube"
 
 
+def configured() -> bool:
+    return bool(os.environ.get("BEETLIST_YTPTUBE_URL") and os.environ.get("BEETLIST_YTPTUBE_API_KEY_FILE"))
+
+
 def download_discovered_fallback(track: dict, provider_outcomes: list[dict], *, excluded: set[str],
                                 on_status: TransferStatus | None = None) -> tuple[Path, str] | None:
-    if not os.environ.get("BEETLIST_YTPTUBE_URL") or not os.environ.get("BEETLIST_YTPTUBE_API_KEY_FILE"):
+    if not configured():
         provider_outcomes.append({"provider": "ytptube", "outcome": "not_configured"})
         return None
 

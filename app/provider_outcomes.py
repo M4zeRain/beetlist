@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 OUTCOMES_FILENAME = ".provider-outcomes.json"
+PROVIDERS_FILENAME = ".providers.json"
 PROVIDER_COVER_FILENAME = ".provider-cover"
 MAX_PROVIDER_COVER_BYTES = 5 * 1024 * 1024
 PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
@@ -70,6 +71,21 @@ def validated_outcomes(rows: object) -> list[dict]:
                                       if name in FILE_REASONS and type(count) is int and 0 < count < 1_000_000}
         results.append(result)
     return results
+
+
+def read_providers(attempt: Path) -> list[str]:
+    """Return every provider the downloader is configured to use, in order. The outcomes leave out those without a turn."""
+    report = attempt / PROVIDERS_FILENAME
+    try:
+        if report.is_symlink() or not report.is_file():
+            return []
+        with report.open(encoding="utf-8") as file:
+            providers = json.loads(file.read(8192))
+    except (OSError, ValueError):
+        return []
+    valid = isinstance(providers, list) and len(providers) <= 16 and all(
+        isinstance(provider, str) and PROVIDER_ID.fullmatch(provider) for provider in providers)
+    return providers if valid else []
 
 
 def read_provider_outcomes(attempt: Path) -> list[dict]:

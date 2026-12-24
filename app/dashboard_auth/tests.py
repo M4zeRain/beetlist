@@ -458,13 +458,18 @@ class DashboardAuthTests(TestCase):
                                         secure=True, HTTP_X_CSRFTOKEN=csrf)
 
             defaults = self.client.get(settings, secure=True).json()
+            order = defaults.pop("order")
             self.assertEqual(defaults, {"search_enabled": True, "auto_import": False, "replacement_search_enabled": False, "editable": True})
+            self.assertEqual([row["kind"] for row in order], ["missing", "upgrade", "incorrect"])
+            self.assertEqual(order[0]["steps"][-1], {"source": "web", "state": "unknown"})
+            (root / "playlists" / ".download-sources.json").write_text('{"soulseek": true, "web": true, "providers": []}')
             self.assertEqual(post(settings, {"search_enabled": True, "auto_import": True}).status_code, 200)
             self.assertTrue(self.client.get(settings, secure=True).json()["auto_import"])
             updated = post(settings, {
                 "search_enabled": False, "auto_import": True, "replacement_search_enabled": True,
             }).json()
             self.assertFalse(updated["auto_import"])
+            self.assertEqual([row["steps"][-1]["state"] for row in updated["order"]], ["link", "on", "on"])
             self.assertTrue(updated["replacement_search_enabled"])
             self.assertTrue(post(settings, {"search_enabled": False, "auto_import": False}).json()["replacement_search_enabled"])
             [row] = self.client.get(reviews, secure=True).json()["tracks"]

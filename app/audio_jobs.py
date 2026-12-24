@@ -8,6 +8,7 @@ from pathlib import Path
 
 from audio_quality import publish_audio_quality
 from download_history import audio_settings_for_history
+import download_order
 from failure_backoff import should_retry
 from fallback_reviews import due_lossy_turns, pending_approvals, stage_requested_source
 import library_checks
@@ -24,11 +25,13 @@ from rejected_audio import forget_requested
 from snapshot_requests import (
     audio_request_file, claim_request_file, queued_missing_searches, queued_upgrade_retries, request_pending, requested_at,
 )
+import slskd_client
 import soulseek_queue
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, apply_rejected_replacements, stage_queued_replacement
+import ytptube_fallback
 
 
 LOG = logging.getLogger(__name__)
@@ -136,7 +139,12 @@ def queue_missing_searches(config: Path) -> None:
             LOG.exception("Could not remove the search request for %s", track_id)
 
 
+def report_connections() -> None:
+    download_order.remember(soulseek=slskd_client.configured(), web=ytptube_fallback.configured())
+
+
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
+    report_connections()
     rejected = False
     try:
         rejected = apply_rejections()

@@ -205,6 +205,11 @@
     .audio-automation { margin-top: 1.05rem; padding-top: .9rem; border-top: 1px solid var(--line); }
     .audio-automation h3 { margin: 0 0 .45rem; }
     #audio-automation-form { margin-top: .7rem; }
+    #download-order { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .8rem 1.4rem; margin-top: .7rem; }
+    #download-order h4 { margin: 0 0 .3rem; font-size: 1em; }
+    #download-order ol { margin: 0; padding-left: 1.4rem; }
+    #download-order li + li { margin-top: .3rem; }
+    #download-order li p { margin: 0; }
     #audio-automation-form fieldset { border: 0; padding: 0; margin: .75rem 0 .3rem; min-width: 0; }
     #audio-automation-form button { margin-top: .65rem; }
     #orphan-settings-form { display: grid; gap: .6rem; margin-top: .65rem; justify-items: start; }
@@ -925,6 +930,12 @@
         <p class="muted" id="default-interval-result" role="status" hidden></p>
         <button id="open-full-refresh" type="button" hidden disabled>Refresh all playlists</button>
         <p class="muted" id="bulk-refresh-result" role="status" hidden></p>
+        <section class="audio-automation" aria-labelledby="download-order-heading">
+          <h3 id="download-order-heading">Download order</h3>
+          <p class="muted">BeetList asks these sources from top to bottom until one has a usable file.</p>
+          <div id="download-order"></div>
+          <p class="muted" id="download-order-status" role="status">Loading the download order…</p>
+        </section>
         <section class="audio-automation" aria-labelledby="audio-automation-heading">
           <h3 id="audio-automation-heading">Audio jobs</h3>
           <p class="muted" id="audio-automation-summary">Loading audio settings…</p>
@@ -1992,6 +2003,32 @@
     let fallbackSettingsLoaded = false;
     let fallbackSettingsBusy = false;
 
+    const downloadOrder = document.querySelector("#download-order");
+    const downloadOrderStatus = document.querySelector("#download-order-status");
+    const orderHeadings = new Map([["missing", "Missing tracks"], ["upgrade", "Lossless upgrades"], ["incorrect", "Incorrect tracks"]]);
+    const orderSources = new Map([["lossless", "Lossless providers"], ["soulseek", "Soulseek"], ["web", "YTPTube"]]);
+    const orderStates = new Map([["not_connected", "Not connected"], ["link", "Search is off. Used only for a link you saved."],
+      ["unknown", "Known after the monitor's next check"]]);
+
+    function renderDownloadOrder(order) {
+      downloadOrder.replaceChildren(...order.map(({ kind, steps }) => {
+        const group = element("section");
+        const list = element("ol");
+        for (const { source, state, providers } of steps) {
+          const used = state === "on";
+          const step = element("li", undefined, used ? undefined : "muted");
+          step.append(element("span", orderSources.get(source)));
+          const detail = !used ? orderStates.get(state)
+            : source === "web" ? "Bandcamp → SoundCloud → YouTube"
+            : source === "lossless" ? providers.map(id => downloadProviderNames.get(id) ?? id).join(" → ") || "Names appear after the next download" : "";
+          if (detail) step.append(element("p", detail, "muted"));
+          list.append(step);
+        }
+        group.append(element("h4", orderHeadings.get(kind)), list);
+        return group;
+      }));
+    }
+
     async function updateFallbackSettings(method = "GET") {
       if (fallbackSettingsBusy) return;
       fallbackSettingsBusy = true;
@@ -2016,10 +2053,13 @@
         fallbackSearch.checked = settings.search_enabled;
         fallbackImport.checked = settings.auto_import;
         fallbackReplacementSearch.checked = settings.replacement_search_enabled;
+        renderDownloadOrder(settings.order);
+        downloadOrderStatus.textContent = "";
         fallbackSettingsResult.textContent = settings.editable ? (saving ? "Fallback settings saved." : "") :
           "Editing fallback settings requires SQLite settings.";
       } catch {
         fallbackSettingsResult.textContent = saving ? "Could not save fallback settings." : "Could not load fallback settings.";
+        if (!saving) downloadOrderStatus.textContent = "Could not load the download order.";
       } finally {
         fallbackSettingsBusy = false;
         fallbackSearch.disabled = fallbackReplacementSearch.disabled = fallbackSave.disabled = false;

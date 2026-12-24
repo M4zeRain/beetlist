@@ -10,10 +10,11 @@ from tempfile import TemporaryDirectory
 from mutagen import File as MutagenFile, MutagenError
 
 from audio_formats import AUDIO_EXTS
+import download_order
 from download_staging import STAGING_MARKER, clear_managed_staging
 from library_artwork import embed_provider_cover, embedded_artwork
 from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
-from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes
+from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes, read_providers
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 from service_logs import record_service_event
 from state_store import set_active_stage
@@ -123,6 +124,8 @@ def download_track(
         except subprocess.CalledProcessError as error:
             failure = error
         outcomes = read_provider_outcomes(attempt)
+        if providers := read_providers(attempt):
+            download_order.remember(providers=providers)
         if provider_outcomes is not None:
             provider_outcomes.extend(outcomes)
         record_outcomes(outcomes, paused, partial=bool(excluded_providers))

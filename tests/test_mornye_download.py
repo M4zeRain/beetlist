@@ -1,6 +1,7 @@
 from base64 import b64decode
 import json
 import os
+import subprocess
 import sys
 import time
 import unittest
@@ -259,6 +260,24 @@ class MornyeDownloadTests(unittest.TestCase):
         }):
             [audio] = self.downloader.download_track(TRACK_ID)
         self.assertEqual(audio.read_bytes(), SILENCE_FLAC)
+
+    def test_the_whole_provider_order_is_remembered_even_when_a_run_leaves_some_out(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import state_store
+
+        order = ["ext:tidal-web", "ext:qobuz-web", "ext:deezer", "ext:amazon"]
+        with TemporaryDirectory() as state, patch.object(state_store, "STATE_DIR", Path(state)), patch.dict(os.environ, {
+            "BEETLIST_MORNYE_PROVIDERS": " ".join(order), "MORNYE_FIXTURE_SCENARIO": "downloaded",
+        }):
+            for excluded in (["ext:qobuz-web"], order):
+                with self.subTest(excluded):
+                    try:
+                        self.downloader.download_track(TRACK_ID, excluded_providers=excluded)
+                    except (RuntimeError, subprocess.SubprocessError):
+                        pass
+                    saved = Path(state) / ".download-sources.json"
+                    self.assertEqual(json.loads(saved.read_text())["providers"], order)
+                    saved.unlink()
 
     def test_preserves_reported_cooldown_when_no_valid_json_result_is_available(self):
         with patch.dict(os.environ, {"MORNYE_FIXTURE_SCENARIO": "cooldown-no-report"}):

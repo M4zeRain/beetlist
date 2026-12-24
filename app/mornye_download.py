@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from mornye_bundles import configured_providers
-from provider_outcomes import MAX_PROVIDER_COVER_BYTES, OUTCOMES_FILENAME, PROVIDER_COVER_FILENAME, validated_outcomes
+from provider_outcomes import MAX_PROVIDER_COVER_BYTES, OUTCOMES_FILENAME, PROVIDER_COVER_FILENAME, PROVIDERS_FILENAME, validated_outcomes
 
 
 PROGRESS_FILENAME = ".download-progress.json"
@@ -322,7 +322,12 @@ def download(
     if not match:
         raise RuntimeError("Expected a single Spotify track URL")
     output_dir = output_dir.resolve()
-    providers = [provider for provider in configured_providers() if provider not in excluded]
+    configured = configured_providers()
+    try:
+        (output_dir / PROVIDERS_FILENAME).write_text(json.dumps(configured), encoding="utf-8")
+    except OSError:
+        pass
+    providers = [provider for provider in configured if provider not in excluded]
     if not providers:
         raise RuntimeError("No other provider is configured")
     cooldowns = {provider: seconds for provider, seconds in (paused or {}).items() if provider in providers}
