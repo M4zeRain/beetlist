@@ -316,7 +316,8 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
                 continue
             archive = Path(record["archived_path"])
             if archive.is_relative_to(TRASH_DIR) and record.get("archived_at"):
-                track = {"title": record.get("title") or archive.stem, "artists": [record["artist"]] if record.get("artist") else []}
+                track = {"spotify_track_id": folder.name, "title": record.get("title") or archive.stem,
+                         "artists": [record["artist"]] if record.get("artist") else []}
                 event_id = "superseded_by_upgrade:" + archive.relative_to(TRASH_DIR).as_posix()
                 playlists = success_playlists(config_file, {folder.name}, library_path=record["replacement_path"])[folder.name]
                 entry = success_entry("upgrade", event_id, track, record["archived_at"], record.get("providers") or [],

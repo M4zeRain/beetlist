@@ -437,7 +437,7 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                         "replacement_path": str(target),
                     })
                     archive_id = "superseded_by_replacement:" + archive.relative_to(STATE_ROOT).as_posix()
-                track = {"title": job.get("title") or original.stem, "artists": job.get("artists") or []}
+                track = {"spotify_track_id": track_id, "title": job.get("title") or original.stem, "artists": job.get("artists") or []}
                 providers = next((row["providers"] for row in replacement_attempts(job) if row["status"] == "staged"), [])
                 playlists = success_playlists(config, {track_id}, library_path=str(target))[track_id]
                 record_audio_successes([

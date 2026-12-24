@@ -1034,8 +1034,12 @@ class PlaylistReconciliationTests(unittest.TestCase):
         completed, = history.successful_audio_response()[1]["entries"]
         self.assertEqual(completed["providers"], ["ytptube:bandcamp"])
         self.assertTrue(completed["reviewed"])
+        self.assertEqual([(row["status"], row.get("applied_at")) for row in history.download_history_response(config)[1]["attempts"]],
+                         [("failed", None), ("staged", completed["completed_at"])])
         queue = importlib.import_module("audio_queue")
-        self.assertEqual(queue.audio_queue_response(config)[1]["applied"], [completed])
+        code, payload = queue.audio_queue_response(config)
+        self.assertEqual((code, payload["tracks"]), (200, []))
+        self.assertNotIn("applied", payload)
 
     def test_manual_missing_source_can_retry_and_stages_with_duration_warning(self):
         reviews = importlib.import_module("fallback_reviews")

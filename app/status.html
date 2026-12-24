@@ -604,7 +604,7 @@
     .queue-waiting-kind h4 { margin: .7rem 0 .25rem; font-size: .9rem; }
     .queue-playlist h5 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
     .queue-active { border-inline-start: 3px solid var(--accent); padding-inline-start: .65rem; overflow-wrap: anywhere; }
-    .queue-status[data-status="queued"], .queue-status[data-status="next_pass"], .queue-status[data-status="applied"] { color: var(--success); }
+    .queue-status[data-status="queued"], .queue-status[data-status="next_pass"] { color: var(--success); }
     .queue-status[data-status="apply_wait"], .queue-status[data-status="retry_wait"] { color: var(--warning); }
     .queue-status[data-status="staged"] { color: var(--accent); }
     .track-balance {
@@ -996,10 +996,10 @@
           <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
           <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Activity → View possible transcodes</strong>. Select <strong>Look for a better copy</strong> to search for a replacement after the lossy tracks, or <strong>This copy is fine</strong> to leave the file alone. A new file reaches your review only if it is the same recording and has no transcode or vinyl warning. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
-          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
+          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting or applying. Once it is applied, it leaves the queue and its attempt in <strong>View download history</strong> says <strong>Applied</strong>, or <strong>Imported</strong> for a missing track. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
-          <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
+          <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate. <strong>Imported</strong> or <strong>Applied</strong> replaces them once the file is in your library.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Completed</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve upgrade</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
         </section>
@@ -3359,21 +3359,6 @@
         waiting.append(section);
       }
       if (waiting.childElementCount > 1) sections.push(waiting);
-      if (payload.applied?.length) {
-        const section = element("section", undefined, "trash-section");
-        const list = element("ul", undefined, "missing-tracks");
-        const appliedKinds = { missing: "Fallback download", replacement: "Incorrect-track replacement", upgrade: "Lossless upgrade" };
-        for (const track of payload.applied) {
-          const row = element("li");
-          const status = element("p", "Applied · " + appliedKinds[track.kind] + " · ", "muted queue-status");
-          status.dataset.status = "applied";
-          status.append(downloadAttemptTime({ finished_at: track.completed_at }));
-          row.append(element("strong", queueTrackName(track)), status);
-          list.append(row);
-        }
-        section.append(element("h3", "Recently applied"), list);
-        sections.push(section);
-      }
       audioQueueContent.replaceChildren(...sections);
       if (focusedRetry) {
         const button = audioQueueContent.querySelector(`[data-retry-playlist="${CSS.escape(focusedRetry)}"]`);
@@ -3392,8 +3377,8 @@
         if (!response.ok) throw new Error();
         const payload = await response.json();
         if (signal.aborted || !audioQueueDialog.open) return;
-        audioQueueNotice.textContent = payload.applied === null ? "Applied history is unavailable." : "No queued track actions.";
-        audioQueueNotice.hidden = payload.applied !== null && Boolean(payload.tracks.length || payload.active || payload.applied?.length);
+        audioQueueNotice.textContent = "No queued track actions. Finished ones are in the download history.";
+        audioQueueNotice.hidden = Boolean(payload.tracks.length || payload.active);
         audioQueueSort.disabled = !payload.tracks.length;
         audioQueuePayload = payload;
         const snapshot = JSON.stringify(payload);
@@ -4009,8 +3994,8 @@
         }
         const receivedButFailed = attempt.status === "failed" &&
           attempt.providers.some(provider => provider.outcome === "downloaded");
-        const status = attempt.kind === "upgrade" && receivedButFailed
-          ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
+        const status = attempt.applied_at ? (attempt.kind === "missing" ? "Imported" : "Applied")
+          : attempt.kind === "upgrade" && receivedButFailed ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
         const kind = downloadKinds.get(attempt.kind) ?? "Download";
         const details = element("details", undefined, "download-history-details");
         details.append(element("summary", kind + " · " + status));
@@ -4026,6 +4011,11 @@
           details.append(element("p", reason, "replacement-duration-warning"));
         } else if (attempt.status === "staged" && warning) {
           details.append(durationWarningNotice(warning));
+        }
+        if (attempt.applied_at) {
+          const applied = element("p", attempt.kind === "missing" ? "Imported · " : "Applied · ", "muted");
+          applied.append(downloadAttemptTime({ finished_at: attempt.applied_at }));
+          details.append(applied);
         }
         details.append(downloadProviderResults(attempt.providers));
         row.append(header, details);
