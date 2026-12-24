@@ -1,0 +1,334 @@
+import os
+import sys
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+import better_copies
+import library_checks
+import possible_transcodes
+import state_store
+import status_api
+import track_manager
+import upgrade_review
+from playlist_config import import_playlist_settings
+from snapshot_requests import upgrade_retry_file
+from track_replacements import library_copy_id
+
+
+def track_id(letter):
+    return letter * 22
+
+
+class TrackManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.media, self.requests = self.root / "media", self.root / "requests"
+        self.requests.mkdir()
+        yaml = self.root / "playlists.yaml"
+        yaml.write_text("playlists:\n  - {name: One, playlist_id: one, m3u_name: One.m3u8}\n"
+                        "  - {name: Two, playlist_id: two, m3u_name: Two.m3u8}\n"
+                        "  - {name: Paused, playlist_id: paused, m3u_name: Paused.m3u8, enabled: false}\n")
+        self.config = self.root / "settings.sqlite3"
+        import_playlist_settings(yaml, self.config)
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.root / "state" / "playlists"))
+        for module in (possible_transcodes, status_api, track_manager, upgrade_review):
+            self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
+        self.checked, self.inventory, self.files = {}, [], {}
+
+    # Saved reports
+
+    def track(self, letter, file=None, **extra):
+        return {"spotify_track_id": track_id(letter), "title": f"Song {letter}", "artists": [f"Artist {letter}"], "album": "Album",
+                "duration_ms": 60000, **({"path": str(self.media / file)} if file else {}), **extra}
+
+    def save(self, playlist, *resolved, missing=(), **extra):
+        state_store.save_playlist_state(playlist, {"resolved": list(resolved), "missing": list(missing),
+                                                   "tracks": [*resolved, *missing], **extra})
+
+    def flag(self, file, cutoff=16000, vinyl=None):
+        self.checked[file] = {"title": Path(file).stem, "artist": "Checked", "digest": f"flac:{file}", "signature": [1, 1],
+                              "cutoff_hz": cutoff, "content_up_to_hz": cutoff, "vinyl_tag": vinyl, "tag_rule": library_checks.TAG_RULE}
+        state_store._write_json(library_checks.report_path(), {"files": self.checked, "total": 9, "checked": 9, "complete": True})
+
+    def lossy(self, file):
+        self.inventory.append({"path": file, "title": Path(file).stem, "artist": "Lossy", "format": "MP3"})
+        state_store._write_json(state_store.STATE_DIR / ".audio-quality.json", {"tracks": self.inventory})
+
+    def details(self, file, kind="FLAC", bitrate=None):
+        self.files[str(self.media / file)] = {"format": kind, "lyrics": ["lrc"], "library_path": file,
+                                              "metadata": {"codec": kind, "bitrate_bps": bitrate}}
+        state_store.save_track_file_report(self.files)
+
+    def ask(self, **params):
+        code, report = track_manager.manager_response(self.config, params)
+        self.assertEqual(code, 200, report)
+        return report
+
+    def rows(self, **params):
+        return {row["title"]: row for row in self.ask(**params)["tracks"]}
+
+    def titles(self, **params):
+        return [row["title"] for row in self.ask(**params)["tracks"]]
+
+    # The list
+
+    def test_one_row_joins_every_source(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.save("two", self.track("A", "a.flac"))
+        self.details("a.flac", bitrate=900000)
+        self.flag("a.flac", 19000)
+        better_copies.mark(self.config, track_id("A"), self.media / "a.flac", "flac:a.flac")
+        state_store._write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": "2099-01-01T00:00:00+00:00", "tracks": [{
+            "track_id": track_id("A"), "copy_id": library_copy_id(self.media / "a.flac"), "title": "Song A", "artists": ["Artist A"],
+            "kind": "upgrade", "status": "retry_wait", "retry_at": "2099-01-02T00:00:00+00:00", "playlists": ["One"],
+            "playlist_refs": [{"id": "one", "name": "One"}]}]})
+        [row] = self.ask()["tracks"]
+        self.assertEqual((row["id"], row["album"], row["artists"], row["status"]),
+                         (f"track:{track_id('A')}", "Album", ["Artist A"], "resolved"))
+        self.assertEqual([entry["name"] for entry in row["playlists"]], ["One", "Two"])
+        self.assertEqual(row["flags"], ["transcode", "looking"])
+        self.assertEqual((row["work"]["status"], row["work"]["retry_at"]), ("retry_wait", "2099-01-02T00:00:00+00:00"))
+        [file] = row["files"]
+        self.assertEqual((file["library_path"], file["format"], file["lyrics"], file["bitrate_bps"], file["warnings"]),
+                         ("a.flac", "FLAC", ["lrc"], 900000, ["Possible transcode: content stops at 19 kHz."]))
+        self.assertEqual(row["actions"], ["stop", "search", "report"])
+        self.assertNotIn(str(self.root), str(row))
+
+    def test_a_file_outside_playlists_is_listed_without_a_search(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.flag("Loose/b.flac")
+        self.lossy("Loose/c.mp3")
+        rows = self.rows()
+        self.assertEqual(set(rows), {"Song A", "b", "c"})
+        for title, file, flags, actions in (("b", "Loose/b.flac", ["transcode"], ["fine"]), ("c", "Loose/c.mp3", ["lossy"], [])):
+            row = rows[title]
+            self.assertEqual(row["id"], "file:" + sha256(file.encode()).hexdigest())
+            self.assertEqual((row["playlists"], row["flags"], row["actions"], row["reason"]), ([], flags, actions, "no_playlist"))
+        self.assertEqual(self.titles(playlist="one"), ["Song A"])
+
+    def test_tracks_that_share_a_flac_cannot_be_searched(self):
+        self.save("one", self.track("A", "a.flac"), self.track("B", "a.flac"))
+        self.flag("a.flac")
+        rows = self.rows(show="transcode")
+        self.assertEqual(set(rows), {"Song A", "Song B"})
+        for row in rows.values():
+            self.assertEqual((row["reason"], row["actions"]), ("shared_file", ["fine", "report"]))
+
+    def test_only_the_marked_track_of_a_file_is_looked_for(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.flag("a.flac")
+        better_copies.mark(self.config, track_id("A"), self.media / "a.flac", "flac:a.flac")
+        self.save("two", self.track("B", "a.flac"))
+        self.assertEqual({title: "looking" in row["flags"] for title, row in self.rows().items()}, {"Song A": True, "Song B": False})
+        self.assertIn("stop", self.rows()["Song A"]["actions"])
+        self.assertNotIn("stop", self.rows()["Song B"]["actions"])
+
+    def test_missing_in_one_playlist_only(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.save("two", missing=[self.track("A")])
+        [row] = self.ask(show="missing")["tracks"]
+        self.assertEqual((row["status"], [file["library_path"] for file in row["files"]]), ("mixed", ["a.flac"]))
+        self.assertEqual(self.titles(show="missing", playlist="one"), [])
+        self.assertEqual(self.titles(show="missing", playlist="two"), ["Song A"])
+
+    def test_a_missing_track_shows_its_next_retry(self):
+        failure = {"count": 3, "last_attempt": "2026-01-01T00:00:00+00:00"}
+        self.save("one", missing=[self.track("A")], failures={track_id("A"): failure})
+        self.save("paused", missing=[self.track("A")])
+        [row] = self.ask()["tracks"]
+        self.assertEqual(row["missing"]["retry"]["failed_attempts"], 3)
+        self.assertEqual((row["fallback_playlist_id"], row["fallback_source"]["status"]), ("one", None))
+        self.assertIn("source", row["actions"])
+        [row] = self.ask(playlist="paused")["tracks"]
+        self.assertEqual((row["missing"]["paused"], "source" in row["actions"]), ("disabled", False))
+
+    def test_a_lossy_file_can_be_searched_until_its_search_is_queued(self):
+        self.save("one", self.track("A", "a.mp3"))
+        self.lossy("a.mp3")
+        self.assertEqual(self.rows()["Song A"]["actions"], ["search", "report"])
+        upgrade_retry_file(track_id("A"), library_copy_id(self.media / "a.mp3")).touch()
+        row = self.rows()["Song A"]
+        self.assertEqual((row["actions"], row["work"]["status"]), (["report"], "queued"))
+        self.save("one")
+        self.save("paused", self.track("A", "a.mp3"))
+        self.assertEqual((self.rows()["Song A"]["actions"], self.rows()["Song A"]["reason"]), (["report"], "no_playlist"))
+
+    def test_a_waiting_file_can_be_reviewed(self):
+        self.save("one", self.track("A", "a.mp3"))
+        self.lossy("a.mp3")
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / track_id("A")
+        folder.mkdir(parents=True)
+        (folder / "candidate.flac").write_bytes(b"fLaC")
+        state_store._write_json(folder / "retry.json", {"status": "staged", "spotify_track_id": track_id("A"),
+                                                        "current_path": str(self.media / "a.mp3"), "candidate": "candidate.flac"})
+        [row] = self.ask(show="review")["tracks"]
+        self.assertEqual((row["review_ids"], row["actions"]), ([f"upgrade:{track_id('A')}"], ["report"]))
+
+    def test_a_copy_marked_as_fine_leaves_the_warnings(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.flag("a.flac")
+        better_copies.accept(self.config, self.media / "a.flac", "flac:a.flac")
+        [row] = self.ask()["tracks"]
+        self.assertEqual((row["flags"], row["actions"]), (["fine"], ["undo", "report"]))
+
+    # Filters, counts and order
+
+    def library(self):
+        self.save("one", *(self.track(letter, f"{letter}.{kind}") for letter, kind in
+                           (("A", "mp3"), ("B", "mp3"), ("C", "flac"), ("D", "flac"), ("E", "flac"), ("F", "flac"))),
+                  missing=[self.track("M")])
+        self.save("two", self.track("F", "F.flac"), self.track("C", "C.flac"))
+        self.details("A.mp3", "MP3", 320000)
+        self.details("B.mp3", "MP3", 128000)
+        for letter in "AB":
+            self.lossy(f"{letter}.mp3")
+        self.flag("C.flac", 19000)
+        self.flag("D.flac", 16000)
+        self.flag("E.flac", None, "vinyl rip")
+
+    def test_counts_equal_the_filtered_totals(self):
+        self.library()
+        better_copies.mark(self.config, track_id("C"), self.media / "C.flac", "flac:C.flac")
+        better_copies.accept(self.config, self.media / "D.flac", "flac:D.flac")
+        for scope in ({}, {"q": "song c"}, {"playlist": "two"}, {"artist": "artist"}, {"format": "mp3"}):
+            counts = self.ask(**scope)["counts"]
+            self.assertEqual(set(counts), {"all", *track_manager.FILTERS})
+            for show, count in counts.items():
+                with self.subTest(scope=scope, show=show):
+                    report = self.ask(**scope, show="" if show == "all" else show)
+                    self.assertEqual((report["total"], len(report["tracks"])), (count, count))
+        self.assertEqual(self.ask()["counts"], {"all": 7, "missing": 1, "incorrect": 0, "lossy": 2, "transcode": 1, "vinyl": 1,
+                                                "looking": 1, "review": 0, "fine": 1})
+
+    def test_worst_quality_first(self):
+        self.library()
+        self.assertEqual(self.titles(sort="quality"),
+                         ["Song B", "Song A", "Song D", "Song C", "Song E", "Song F", "Song M"])
+
+    def test_playlist_order_and_position(self):
+        self.library()
+        report = self.ask(playlist="two", sort="playlist")
+        self.assertEqual([(row["position"], row["title"]) for row in report["tracks"]], [(1, "Song F"), (2, "Song C")])
+        self.assertEqual(self.titles(sort="playlist"), [f"Song {letter}" for letter in "ABCDEFM"])
+        self.assertIsNone(self.ask()["tracks"][0]["position"])
+
+    def test_paging_and_ids(self):
+        self.save("one", *(self.track(letter, f"{letter}.flac") for letter in "ABCDEFGHIJKL"))
+        page = self.ask(limit="10", offset="10")
+        self.assertEqual(([row["title"] for row in page["tracks"]], page["total"]), (["Song K", "Song L"], 12))
+        self.assertEqual(self.ask(limit="10", offset="50")["tracks"], [])
+        report = self.ask(ids_only="1", q="song k")
+        self.assertEqual(report["ids"], [f"track:{track_id('K')}"])
+        self.assertNotIn("tracks", report)
+
+    def test_ids_return_rows_that_left_the_filter(self):
+        self.library()
+        report = self.ask(show="lossy", ids=f"track:{track_id('F')},track:{track_id('A')},track:gone")
+        self.assertEqual([row["title"] for row in report["tracks"]], ["Song F", "Song A"])
+
+    def test_a_track_without_an_id_and_a_playlist_that_repeats_a_track(self):
+        nameless = {"title": "Local", "artists": ["Someone"], "album": ""}
+        self.save("one", self.track("A", "a.flac"), self.track("A", "a.flac"), missing=[nameless])
+        rows = self.ask()["tracks"]
+        self.assertEqual([row["id"] for row in rows], ["entry:one:3", f"track:{track_id('A')}"])
+        self.assertEqual(len(self.ask(playlist="one")["tracks"]), 2)
+
+    def test_a_broken_report_only_disables_its_filters(self):
+        self.library()
+        library_checks.report_path().write_text("{")
+        counts = self.ask()["counts"]
+        self.assertEqual([counts[name] for name in ("transcode", "vinyl", "fine")], [None] * 3)
+        self.assertEqual((counts["all"], counts["lossy"], counts["missing"]), (7, 2, 1))
+        (state_store.STATE_DIR / ".audio-quality.json").write_text("{")
+        self.assertEqual(self.ask()["counts"]["lossy"], 2)
+        (state_store.STATE_DIR / ".track-files.json").write_text("{")
+        counts = self.ask()["counts"]
+        self.assertEqual((counts["all"], counts["lossy"]), (7, None))
+        with patch.object(track_manager, "listed_findings", side_effect=OSError), \
+                patch.object(track_manager, "review_queue_response", return_value=(503, {})), \
+                patch.object(track_manager, "audio_queue_response", return_value=(503, {})):
+            counts = self.ask()["counts"]
+        self.assertEqual((counts["looking"], counts["review"], counts["all"]), (None, None, 7))
+
+    def test_invalid_parameters_are_refused(self):
+        for params in ({"show": "bad"}, {"sort": "bad"}, {"limit": "7"}, {"offset": "-1"}, {"q": "x" * 161},
+                       {"playlist": "../x"}, {"ids": ",".join(["x"] * 101)}, {"format": "x" * 17}):
+            with self.subTest(params):
+                self.assertEqual(track_manager.manager_response(self.config, params)[0], 400)
+        self.assertEqual(track_manager.manager_response(self.config, {"playlist": "gone"})[0], 404)
+
+    # Actions
+
+    def act(self, action, *ids, code=200):
+        status, report = track_manager.manager_action(self.config, action, list(ids))
+        self.assertEqual(status, code, report)
+        return report
+
+    def queued(self):
+        return sorted(path.name[:16] for path in self.requests.glob("retry-lossless-*"))
+
+    def test_looking_for_one_track_starts_and_for_several_only_marks(self):
+        self.save("one", *(self.track(letter, f"{letter}.flac") for letter in "ABC"))
+        for letter in "ABC":
+            self.flag(f"{letter}.flac")
+        report = self.act("look", f"track:{track_id('A')}")
+        self.assertEqual((report["done"], report["skipped"]), (1, {}))
+        [row] = report["tracks"]
+        self.assertEqual((row["flags"], row["work"]["status"], row["actions"]), (["transcode", "looking"], "queued", ["stop", "report"]))
+        self.assertEqual(self.queued(), ["retry-lossless-A"])
+        self.assertEqual(self.act("look", *(f"track:{track_id(letter)}" for letter in "BC"))["done"], 2)
+        self.assertEqual(self.queued(), ["retry-lossless-A"])
+        self.assertEqual(self.act("stop", *(f"track:{track_id(letter)}" for letter in "AB"))["done"], 2)
+        self.assertEqual((self.queued(), set(better_copies.saved_marks(self.config))), ([], {track_id("C")}))
+        self.assertEqual(self.act("fine", f"track:{track_id('C')}")["skipped"], {"changed": 1})
+        self.act("stop", f"track:{track_id('C')}")
+        self.assertEqual(self.act("fine", f"track:{track_id('C')}")["tracks"][0]["flags"], ["fine"])
+        self.assertEqual(self.act("undo", f"track:{track_id('C')}")["tracks"][0]["flags"], ["transcode"])
+
+    def test_searching_takes_lossy_and_marked_tracks(self):
+        self.save("one", self.track("A", "a.mp3"), self.track("B", "b.flac"), self.track("C", "c.flac"))
+        self.lossy("a.mp3")
+        self.flag("b.flac")
+        self.flag("c.flac")
+        better_copies.mark(self.config, track_id("B"), self.media / "b.flac", "flac:b.flac")
+        report = self.act("search", *(f"track:{track_id(letter)}" for letter in "ABC"))
+        self.assertEqual((report["done"], report["skipped"]), (2, {"changed": 1}))
+        self.assertEqual(self.queued(), ["retry-lossless-A", "retry-lossless-B"])
+        self.assertEqual(self.act("search", f"track:{track_id('A')}")["done"], 0)
+
+    def test_allowing_refused_files_again(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.flag("a.flac")
+        better_copies.mark(self.config, track_id("A"), self.media / "a.flac", "flac:a.flac")
+        self.assertEqual(self.act("again", f"track:{track_id('A')}")["done"], 0)
+        better_copies.save_review_refused(self.config, True)
+        self.assertEqual(self.act("again", f"track:{track_id('A')}")["done"], 1)
+        self.assertTrue((self.requests / f"forget-refused-{track_id('A')}").is_file())
+
+    def test_rows_that_no_longer_fit_are_left_out(self):
+        self.save("one", self.track("A", "a.flac"), self.track("B", "b.flac"), self.track("C", "b.flac"))
+        self.flag("a.flac")
+        self.flag("b.flac")
+        self.flag("loose.flac")
+        ids = [f"track:{track_id(letter)}" for letter in "ABC"] + ["track:gone", "file:" + sha256(b"loose.flac").hexdigest()]
+        report = self.act("look", *ids, ids[0])
+        self.assertEqual((report["done"], report["skipped"]), (1, {"shared_file": 2, "changed": 1, "no_playlist": 1}))
+        self.assertEqual([row["id"] for row in report["tracks"]], [ids[0], ids[1], ids[2], ids[4]])
+
+    def test_wrong_actions_are_refused(self):
+        self.save("one", self.track("A", "a.mp3"))
+        self.lossy("a.mp3")
+        for action, ids in (("delete", ["x"]), ("report", ["x"]), ("look", []), ("look", "x"), ("look", [1]), ("look", ["x"] * 5001),
+                            ("search", [f"track:{number}" for number in range(11)])):
+            with self.subTest(action, ids=len(ids)):
+                self.assertEqual(track_manager.manager_action(self.config, action, ids)[0], 400)
+        with patch.dict(os.environ):
+            del os.environ["BEETLIST_SNAPSHOT_REQUEST_DIR"]
+            self.act("search", f"track:{track_id('A')}", code=503)

@@ -1011,25 +1011,27 @@ class DashboardAuthTests(TestCase):
         import_playlist_settings(yaml, config)
         for context in (
             patch("dashboard_auth.urls.CONFIG_FILE", config), patch("state_store.STATE_DIR", root / "state" / "playlists"),
-            patch("possible_transcodes.MEDIA_DIR", media), patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch("possible_transcodes.MEDIA_DIR", media), patch("track_manager.MEDIA_DIR", media),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
         ):
             self.enterContext(context)
-        save_playlist_state("something", {"resolved": [{"spotify_track_id": track_id, "path": str(media / "Fake.flac"), "duration_ms": 1000}]})
+        save_playlist_state("something", {"resolved": [{"spotify_track_id": track_id, "title": "Fake", "path": str(media / "Fake.flac"), "duration_ms": 1000}]})
         _write_json(library_checks.report_path(), {"total": 1, "checked": 1, "complete": True, "generated_at": None, "files": {
             "Fake.flac": {"title": "Fake", "artist": "Artist", "digest": "flac:1", "signature": [1, 2],
                           "cutoff_hz": 16000, "content_up_to_hz": 16000, "vinyl_tag": None}}})
         key = library_checks.finding_id("Fake.flac", "flac:1")
         (library_checks.checks_root() / f"{key}.png").write_bytes(b"\x89PNG")
         listing, setting, spectrum = "/api/possible-transcodes", "/api/settings/library-check", f"/api/possible-transcodes/{key}/spectrum"
-        judging = "/api/settings/better-copies"
+        judging, acting = "/api/settings/better-copies", "/api/manager/actions"
 
         def post(url, body, token):
             return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
 
         token = csrf_token(self.client.get("/login/", secure=True))
-        for url in (listing, spectrum):
+        for url in (listing, spectrum, "/api/manager/tracks"):
             self.assertEqual(self.client.get(url, secure=True).status_code, 401)
         self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).status_code, 401)
+        self.assertEqual(post(acting, {"action": "look", "ids": [key]}, token).status_code, 401)
         self.assertEqual(post(setting, {"enabled": True}, token).status_code, 401)
         self.assertEqual(post(judging, {"review_refused": True}, token).status_code, 401)
         self.assertEqual(self.post_login(self.password).status_code, 302)
@@ -1054,6 +1056,15 @@ class DashboardAuthTests(TestCase):
         for body in ({"action": "delete", "ids": [key]}, {"action": "look", "ids": "all"}, {"action": "look", "ids": [1]}, []):
             self.assertEqual(post(listing, body, token).status_code, 400)
         self.assertEqual(post(listing, {"action": "look", "ids": ["0" * 64]}, token).json(), {"statuses": {}})
+
+        report = self.client.get("/api/manager/tracks?show=transcode", secure=True).json()
+        self.assertEqual([(row["title"], row["actions"]) for row in report["tracks"]], [("Fake", ["look", "fine", "report"])])
+        self.assertNotIn(str(root), json.dumps(report))
+        self.assertEqual(self.client.get("/api/manager/tracks?show=bad", secure=True).status_code, 400)
+        self.assertEqual(post(acting, {"action": "fine", "ids": [report["tracks"][0]["id"]]}, "").status_code, 403)
+        for body in ([], {"action": []}, {"action": [], "ids": ["x"]}, {"action": "fine", "ids": "all"}):
+            self.assertEqual(post(acting, body, token).status_code, 400)
+        self.assertEqual(post(acting, {"action": "stop", "ids": [report["tracks"][0]["id"]]}, token).json()["skipped"], {"changed": 1})
         self.assertEqual(better_copies.saved_marks(config), {})
         self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).json(), {"statuses": {key: "looking"}})
         self.assertEqual(list(better_copies.saved_marks(config)), [track_id])

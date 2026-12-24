@@ -52,6 +52,7 @@ from status_api import (
 
 
 from track_files import track_artwork_preview
+from track_manager import manager_action, manager_response
 from track_names import load_names, save_names, saved_track
 from track_replacements import (
     approve_replacement, queue_replacement, reject_replacement, replacement_review, replacement_status, retry_playlist_replacements,
@@ -534,6 +535,26 @@ def possible_transcodes(request):
 
 @never_cache
 @require_safe
+def manager_tracks(request):
+    return authenticated_json(request, manager_response, CONFIG_FILE, request.GET.dict())
+
+
+@never_cache
+@require_POST
+def manager_actions(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+        action, ids = body["action"], body["ids"]
+    except (KeyError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    code, result = manager_action(CONFIG_FILE, action, ids)
+    return JsonResponse(result, status=code)
+
+
+@never_cache
+@require_safe
 def possible_transcode_spectrum(request, key):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -748,6 +769,8 @@ urlpatterns = [
     path("api/settings/fallback", fallback_settings, name="fallback-settings"),
     path("api/settings/better-copies", better_copy_setting, name="better-copy-setting"),
     path("api/settings/library-check", library_check_setting, name="library-check-setting"),
+    path("api/manager/tracks", manager_tracks, name="manager-tracks"),
+    path("api/manager/actions", manager_actions, name="manager-actions"),
     path("api/possible-transcodes", possible_transcodes, name="possible-transcodes"),
     re_path(r"^api/possible-transcodes/(?P<key>[a-f0-9]{64})/spectrum$", possible_transcode_spectrum,
             name="possible-transcode-spectrum"),
