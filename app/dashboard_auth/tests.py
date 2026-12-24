@@ -1062,10 +1062,13 @@ class DashboardAuthTests(TestCase):
         self.assertNotIn(str(root), json.dumps(report))
         self.assertEqual(self.client.get("/api/manager/tracks?show=bad", secure=True).status_code, 400)
         self.assertEqual(post(acting, {"action": "fine", "ids": [report["tracks"][0]["id"]]}, "").status_code, 403)
-        for body in ([], {"action": []}, {"action": [], "ids": ["x"]}, {"action": "fine", "ids": "all"}):
+        for body in ([], {"action": []}, {"action": [], "ids": ["x"]}, {"action": "fine", "ids": "all"},
+                     {"action": "fine", "ids": ["x"], "playlist": ["something"]}):
             self.assertEqual(post(acting, body, token).status_code, 400)
         self.assertEqual(post(acting, {"action": "stop", "ids": [report["tracks"][0]["id"]]}, token).json()["skipped"],
                          {report["tracks"][0]["id"]: "changed"})
+        scoped = {"action": "stop", "ids": [report["tracks"][0]["id"]], "playlist": "something"}
+        self.assertEqual(post(acting, scoped, token).json()["tracks"][0]["position"], 1)
         self.assertEqual(better_copies.saved_marks(config), {})
         self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).json(), {"statuses": {key: "looking"}})
         self.assertEqual(list(better_copies.saved_marks(config)), [track_id])

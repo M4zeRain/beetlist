@@ -70,10 +70,16 @@ def is_reported_copy(track: dict, reports: dict[str, set[str]]) -> bool:
 
 
 def has_pending_replacement(path: Path) -> bool:
+    """Whether a replacement still needs this file. One that can't be read may."""
     queue = replacement_queue()
     if queue is None:
         return False
-    job = _read_json(queue / f"replacement-{library_copy_id(path)}.json") or {}
+    try:
+        job = _read_json(queue / f"replacement-{library_copy_id(path)}.json") or {}
+    except (OSError, ValueError):
+        return True
+    if not isinstance(job, dict):
+        return True
     # A rejected replacement leaves the known wrong recording in place, so it still blocks upgrades.
     return (job.get("status") in ("queued", "staged", "approved", "rejected")
             or (job.get("status") == "failed" and job.get("rejected") is True))

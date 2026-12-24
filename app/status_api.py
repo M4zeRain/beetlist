@@ -237,13 +237,17 @@ def lossy_inventory() -> tuple[dict[str, dict] | None, str | None]:
             continue
         key = os.path.normpath(MEDIA_DIR / path)
         inventory[key] = {
-            "title": track.get("title") or Path(path).stem,
-            "artist": track.get("artist") or "",
-            "format": track.get("format") or "",
+            "title": saved_text(track.get("title")) or Path(path).stem,
+            "artist": saved_text(track.get("artist")),
+            "format": saved_text(track.get("format")),
             "bit_depth": positive_int(track.get("bit_depth")),
             "sample_rate_hz": positive_int(track.get("sample_rate_hz")),
         }
     return inventory, public_timestamp(report.get("generated_at"))
+
+
+def saved_text(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def positive_int(value: object) -> int | None:
@@ -904,7 +908,9 @@ def orphan_response() -> tuple[int, dict]:
 
 def create_app(config_file: Path):
     dashboard = Path(__file__).with_name("status.html").read_bytes()
-    routes = {"/", "/favicon.svg", "/api/status", "/api/orphans", "/api/lossy", "/api/tracks"}
+    routes = {"/", "/favicon.svg", "/api/status", "/api/orphans", "/api/lossy", "/api/tracks", "/api/manager/tracks"}
+    # The track manager builds on this module.
+    from track_manager import manager_response
 
     def application(environ, start_response):
         method = environ["REQUEST_METHOD"]
@@ -930,6 +936,10 @@ def create_app(config_file: Path):
         elif route == "/api/lossy":
             _, data = lossy_tracks_response(config_file)
             status = "200 OK"
+        elif route == "/api/manager/tracks":
+            args = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+            code, data = manager_response(config_file, {name: values[-1] for name, values in args.items()})
+            status = {200: "200 OK", 400: "400 Bad Request", 404: "404 Not Found", 503: "503 Service Unavailable"}[code]
         elif route == "/api/tracks" or (playlist_route and playlist_route[2] == "tracks"):
             args = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
             playlist_id = playlist_route[1] if playlist_route else None

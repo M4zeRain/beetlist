@@ -76,8 +76,10 @@ def mark(config_file: Path, track_id: str, path: Path, digest: str) -> None:
                    (track_id, str(path), digest, now_utc().isoformat()))
 
 
-def unmark(config_file: Path, track_id: str) -> None:
-    if track_id in saved_marks(config_file):
+def unmark(config_file: Path, track_id: str, path: Path | None = None) -> None:
+    """Forget a track's mark, or only the one for this file. A track can have another file in another playlist."""
+    marked = saved_marks(config_file).get(track_id)
+    if marked is not None and path in (None, marked[0]):
         with open_settings(config_file, mode="rw") as db, db:
             db.execute("DELETE FROM better_copy_marks WHERE track_id = ?", (track_id,))
 
@@ -86,7 +88,7 @@ def accept(config_file: Path, path: Path, digest: str, *, track_id: str | None =
     """Stop looking, and remember that this file is fine while it holds the same audio."""
     require_settings_database(config_file)
     if track_id:
-        unmark(config_file, track_id)
+        unmark(config_file, track_id, path)
     with open_settings(config_file, mode="rw") as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS accepted_copies (path TEXT PRIMARY KEY, digest TEXT NOT NULL)")
         db.execute("INSERT OR REPLACE INTO accepted_copies VALUES (?, ?)", (str(path), digest))
@@ -95,7 +97,7 @@ def accept(config_file: Path, path: Path, digest: str, *, track_id: str | None =
 def reset(config_file: Path, path: Path, *, track_id: str | None = None) -> None:
     """Forget what was decided about a file."""
     if track_id:
-        unmark(config_file, track_id)
+        unmark(config_file, track_id, path)
     if str(path) in accepted_copies(config_file):
         with open_settings(config_file, mode="rw") as db, db:
             db.execute("DELETE FROM accepted_copies WHERE path = ?", (str(path),))

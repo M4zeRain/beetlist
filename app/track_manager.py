@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from hashlib import sha256
 from pathlib import Path
 
@@ -24,7 +24,7 @@ from snapshot_requests import request_pending, request_snapshot, snapshot_reques
 from state_store import load_track_file_report
 from status_api import (
     TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, optional_playlist_state, positive_int, review_queue_response,
-    saved_track_rows, search_text, track_identity,
+    saved_text, saved_track_rows, search_text, track_identity,
 )
 from track_replacements import has_pending_replacement, library_copy_id, reported_library_copies
 from upgrade_review import staged_lossless_reviews
@@ -98,7 +98,7 @@ def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[
 def file_rows(owned: set[Path], inventory: dict, found: dict) -> list[dict]:
     """Return the files that need attention although no playlist uses them."""
     loose = {Path(path): {"title": row["title"], "artist": row["artist"]} for path, row in inventory.items()}
-    loose |= {row["path"]: {"title": row["title"], "artist": row["artist"]} for _, row in found.values()}
+    loose |= {row["path"]: {name: saved_text(row.get(name)) for name in ("title", "artist")} for _, row in found.values()}
     rows = []
     for path, names in loose.items():
         file = library_path(path)
@@ -126,40 +126,49 @@ class Library:
     def __init__(self, config_file: Path):
         self.config_file = config_file
         self.unavailable = set()
-        try:
-            self.file_report = load_track_file_report()
-        except (OSError, ValueError):
-            self.file_report = {}
+        self.file_report = self.read(load_track_file_report, {})
         self.details = {media_path(path): row for path, row in self.file_report.items() if isinstance(row, dict)}
         self.inventory, _ = lossy_inventory()
         if self.inventory is None and not self.file_report:
             self.unavailable.add("lossy")
-        self.report = library_checks.load_report()
-        try:
-            self.found = {row["path"]: (key, row) for key, row in listed_findings(config_file).items()}
-        except UNREADABLE:
-            self.found = {}
-            self.unavailable.add("looking")
+        self.report = self.read(library_checks.load_report, {})
+        findings = self.read(lambda: listed_findings(config_file), {}, "looking")
+        self.found = {row["path"]: (key, row) for key, row in findings.items()}
+        # A track has one search at a time, whichever of its files it is for.
+        self.searched = {row["track_id"]: row["path"] for row in findings.values() if row["status"] == "looking"}
         if not self.report or "looking" in self.unavailable:
             self.unavailable.update(("transcode", "vinyl", "fine"))
-        code, reviews = review_queue_response(config_file)
+        code, reviews = self.read(lambda: review_queue_response(config_file), (503, {}))
         self.reviews = defaultdict(list)
         for review in reviews["tracks"] if code == 200 else ():
             self.reviews[review["track_id"]].append(review["id"])
         if code != 200:
             self.unavailable.add("review")
-        code, queue = audio_queue_response(config_file)
+        code, queue = self.read(lambda: audio_queue_response(config_file), (503, {}))
         self.work, self.active = defaultdict(list), active_tracks(queue.get("active"))
         for row in queue["tracks"] if code == 200 else ():
-            self.work[row["track_id"]].append(row)
-        _, upgradable = track_owners(config_file)
-        self.upgradable = {(media_path(path), track_id) for path, track_id in upgradable}
-        self.staged = {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}
-        self.can_request = snapshot_request_file() is not None
-        self.editable = is_settings_database(config_file)
+            if isinstance(row.get("track_id"), str) and {"kind", "status", "playlist_refs"} <= row.keys():
+                self.work[row["track_id"]].append(row)
+        owners, upgradable = self.read(lambda: track_owners(config_file), (None, None))
+        staged = self.read(lambda: {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}, None)
+        # Another track can use the same file, so nothing may change a file while its tracks aren't known.
+        self.known = owners is not None and staged is not None
+        self.owners = {media_path(path): users for path, users in (owners or {}).items()}
+        self.upgradable = {(media_path(path), track_id) for path, track_id in upgradable or ()}
+        self.staged = staged or set()
+        self.can_request = self.known and snapshot_request_file() is not None
+        self.editable = self.known and is_settings_database(config_file)
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
         self.has_soulseek = soulseek_queue.state_path().is_file()
+
+    def read(self, source: Callable, fallback: object, *filters: str):
+        """Read one source. A damaged one only takes its own filters away."""
+        try:
+            return source()
+        except UNREADABLE:
+            self.unavailable.update(filters)
+            return fallback
 
     def is_lossy(self, path: Path) -> bool:
         if self.inventory is not None:
@@ -175,8 +184,9 @@ class Library:
         metadata = details.get("metadata") if isinstance(details.get("metadata"), dict) else {}
         lyrics = details.get("lyrics") if isinstance(details.get("lyrics"), list) else None
         key, finding = self.found.get(path, (None, None))
+        kind = saved_text(details.get("format")) or known.get("format") or path.suffix[1:].upper()
         return {
-            "library_path": library_path(path), "format": details.get("format") or known.get("format") or path.suffix[1:].upper(),
+            "library_path": library_path(path), "format": kind,
             "lyrics": None if lyrics is None else [kind for kind in ("lrc", "txt") if kind in lyrics],
             "bitrate_bps": positive_int(metadata.get("bitrate_bps")), "lossy": self.is_lossy(path), "has_details": bool(details),
             "warnings": [warning["text"] for warning in finding["warnings"]] if finding else [],
@@ -187,10 +197,14 @@ class Library:
         """Add what is known about the row's files, and what can be done about them now."""
         track_id, actions, reason = row["track_id"], set(), None
         waiting = track_id in self.staged
-        row["findings"], row["searches"], row["cutoff_hz"], row["queued"] = [], [], None, False
+        # Each action has its own files, because the files of one track can differ.
+        row["findings"], row["searches"], row["cutoff_hz"], row["queued"] = defaultdict(list), [], None, False
         for path in row["paths"]:
-            _, finding = self.found.get(path, (None, None))
-            looking = finding is not None and finding["status"] == "looking" and finding["track_id"] == track_id
+            key, finding = self.found.get(path, (None, None))
+            searched = finding is not None and finding["status"] == "looking"
+            looking = searched and finding["track_id"] == track_id
+            # The track of this search left the playlists, so whoever has the file now can stop it.
+            left_over = searched and self.known and finding["track_id"] not in self.owners.get(path, ())
             lossy = self.is_lossy(path)
             if lossy:
                 row["flags"].add("lossy")
@@ -201,27 +215,34 @@ class Library:
                 else:
                     row["flags"].update(warning["code"] for warning in finding["warnings"] if warning["code"] in ("transcode", "vinyl"))
                     row["cutoff_hz"] = min(filter(None, (row["cutoff_hz"], finding.get("cutoff_hz"))), default=None)
-                if looking:
+                if looking or left_over:
                     row["flags"].add("looking")
-                reason = finding["reason"] or ("shared_file" if status == "looking" and not looking else None) or reason
+                elsewhere = status == "open" and self.searched.get(track_id, path) != path
+                reason = ("old_search" if left_over else finding["reason"] or (
+                    "shared_file" if searched and not looking else "other_copy" if elsewhere else None)) or reason
                 if self.editable and not waiting:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
-                    if looking:
+                    if looking or left_over:
                         offered = {"stop"}
-                    elif track_id is None:
+                    elif track_id is None or elsewhere or row["findings"]["look"]:
                         offered = offered - {"look"}
-                    if offered:
-                        row["findings"].append(self.found[path][0])
-                        actions |= offered
+                    for name in offered:
+                        row["findings"][name].append(key)
+                    actions |= offered
             if track_id is None or not (lossy or looking) or waiting:
-                reason = "no_playlist" if lossy and not row["playlists"] else reason
+                if lossy and not row["playlists"]:
+                    reason = "no_playlist" if self.known else "unreadable"
                 continue
-            if (path, track_id) not in self.upgradable:
+            if not self.known:
+                reason = "unreadable"
+            elif (path, track_id) not in self.upgradable:
                 reason = "no_playlist"
             elif has_pending_replacement(path):
                 reason = "replacement"
             elif self.can_request and not (looking and finding["reason"]):
                 request = upgrade_retry_file(track_id, library_copy_id(path))
+                if request is None:
+                    continue
                 if request_pending(request):
                     row["queued"] = True
                 else:
@@ -229,6 +250,7 @@ class Library:
                     row["searches"].append(request)
                     if looking and self.review_refused:
                         actions.add("again")
+                        row["findings"]["again"].append(key)
                 if lossy and self.editable and self.has_soulseek:
                     actions.add("names")
                     row["names_url"] = f"/api/tracks/{track_id}/names/{library_copy_id(path)}"
@@ -293,6 +315,12 @@ def sort_key(sort: str, library: Library):
     }[sort]
 
 
+def next_try(missing: dict) -> tuple:
+    """Order what each playlist says about a missing track by when it tries again. Without a wait that is the next check."""
+    retry = missing["retry"]
+    return bool(missing["paused"]), (retry or {}).get("next_retry_after") or "", retry is None
+
+
 def add_missing_details(config_file: Path, rows: list[dict]) -> None:
     """Add failed attempts, the next retry and the fallback link to the missing tracks on a page."""
     reports = {}
@@ -306,11 +334,9 @@ def add_missing_details(config_file: Path, rows: list[dict]) -> None:
             track, paused = reports[playlist].get(row["track_id"], (None, None))
             if track is None:
                 continue
-            retry, known = track["retry"], row.get("missing")
-            # The playlist that tries next decides what the row says.
-            if known is None or (known["paused"] and not paused) or (not paused and retry and known["retry"] and (
-                    (retry.get("next_retry_after") or "") < (known["retry"].get("next_retry_after") or ""))):
-                row["missing"] = {"retry": retry, "paused": paused, "download_attempt": track.get("download_attempt")}
+            missing = {"retry": track["retry"], "paused": paused, "download_attempt": track.get("download_attempt")}
+            if "missing" not in row or next_try(missing) < next_try(row["missing"]):
+                row["missing"] = missing
             if "fallback_source" in track and "fallback_source" not in row:
                 row.update(fallback_source=track["fallback_source"], fallback_playlist_id=playlist)
                 row["actions"].add("source")
@@ -366,16 +392,20 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         return 503, {"error": "The track list is unavailable"}
 
 
-def manager_action(config_file: Path, action: object, ids: object) -> tuple[int, dict]:
-    """Do one thing for several rows. Every row is judged again, because it can have changed since the page showed it."""
+def manager_action(config_file: Path, action: object, ids: object, playlist: object = "") -> tuple[int, dict]:
+    """Do one thing for several rows, with only the files that the chosen playlist uses.
+
+    Every row is judged again, because it can have changed since the page showed it.
+    """
     if (not isinstance(action, str) or action != "search" and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
-            or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES):
+            or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
+            or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)):
         return 400, {"error": "Invalid request."}
     if action == "search" and snapshot_request_file() is None:
         return 503, {"error": "The monitor can't be asked to search."}
     try:
         ids = list(dict.fromkeys(ids))
-        known = {row["id"]: row for row in track_rows(config_file)[0]}
+        known = {row["id"]: row for row in track_rows(config_file, playlist)[0]}
         fitting, skipped = [], {}
         for key in ids:
             row = known.get(key)
@@ -389,8 +419,8 @@ def manager_action(config_file: Path, action: object, ids: object) -> tuple[int,
                 for request in row["searches"]:
                     request_snapshot(request)
         elif fitting:
-            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"]])
-        rows, library, _ = track_rows(config_file)
+            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]])
+        rows, library, _ = track_rows(config_file, playlist)
         known = {row["id"]: row for row in rows}
         return 200, {"done": len(fitting), "skipped": skipped,
                      "tracks": public_rows([known[key] for key in ids if key in known], library)}

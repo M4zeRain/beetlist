@@ -546,10 +546,10 @@ def manager_actions(request):
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
         body = json.loads(request.body)
-        action, ids = body["action"], body["ids"]
-    except (KeyError, RecursionError, TypeError, ValueError):
+        action, ids, playlist = body["action"], body["ids"], body.get("playlist", "")
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
-    code, result = manager_action(CONFIG_FILE, action, ids)
+    code, result = manager_action(CONFIG_FILE, action, ids, playlist)
     return JsonResponse(result, status=code)
 
 

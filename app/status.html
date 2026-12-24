@@ -1107,6 +1107,7 @@
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
+          <p>A track can use a different file in each playlist. With a playlist chosen under <strong>Filters</strong>, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.</p>
           <p>The playlist counts and bar show incorrect tracks separately from resolved and missing ones. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
           <p>For a resolved track that contains the wrong audio, select <strong>More → Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it if the lossless providers fail. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Select <strong>View report</strong> and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
         </section>
@@ -4185,10 +4186,14 @@
       no_playlist: "BeetList can only look for tracks in an enabled playlist.",
       shared_file: "More than one track uses this file, so BeetList can't replace it.",
       replacement: "This file is already reported as an incorrect track.",
+      other_copy: "BeetList looks for a better copy of one file of this track at a time.",
+      old_search: "BeetList was looking for a better copy, but that track is no longer in your playlists.",
+      unreadable: "A saved playlist can't be read, so BeetList can't tell which tracks use this file.",
     };
     const trackSkipReasons = {
       no_playlist: "not in an enabled playlist", shared_file: "more than one track uses the file", replacement: "reported as incorrect",
-      review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
+      other_copy: "another file of the track is looked for", old_search: "the search is for a track that left your playlists",
+      unreadable: "a saved playlist can't be read", review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
     };
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
@@ -4205,6 +4210,7 @@
     let trackRefreshRequest;
     let trackRefreshTimer;
     let trackActionPending = false;
+    const trackActions = [];
     let trackReturn;
     let focusTrackSearch = false;
 
@@ -4384,7 +4390,7 @@
       tracksRecover.onclick = recover ?? null;
     }
 
-    async function loadTracks(focusList = false) {
+    async function loadTracks(focusList = false, quiet = false) {
       tracksRequest?.abort();
       trackRefreshRequest?.abort();
       window.clearTimeout(trackRefreshTimer);
@@ -4393,7 +4399,7 @@
       const view = trackView;
       const size = Number(trackPageSizeSelect.value);
       trackResults.setAttribute("aria-busy", "true");
-      if (!trackRows.size) tracksSummary.textContent = "Loading saved tracks…";
+      if (!trackRows.size && !quiet) tracksSummary.textContent = "Loading saved tracks…";
       try {
         const report = await fetchTracks(view, { offset: (view.page - 1) * size, limit: size }, signal);
         if (!report || signal.aborted) return;
@@ -4428,7 +4434,7 @@
           tracksForm.scrollIntoView({ block: "start" });
         }
       } catch {
-        if (signal.aborted) return;
+        if (signal.aborted || quiet) return;
         if (!trackRows.size) tracksSummary.textContent = "";
         showTracksNotice(trackRows.size ? "Could not load these tracks. The list still shows the previous ones." : "Could not load the tracks.",
           "Try again", () => loadTracks());
@@ -4451,7 +4457,7 @@
       };
       if (show && report.counts[show] === null) {
         const checked = ["transcode", "vinyl", "fine"].includes(show);
-        return showTracksNotice(!checked ? "This list is unavailable at the moment." : report.library_check.enabled
+        return showTracksNotice(!checked || report.counts.looking === null ? "This list is unavailable at the moment." : report.library_check.enabled
           ? "The library check has no results yet." : "The library check is off. Turn it on under Settings → Automation → Library check.",
         "Show all tracks", clear);
       }
@@ -4472,8 +4478,8 @@
       return [track.title, ...track.artists].join(" · ");
     }
 
-    function trackWork({ work, flags, missing }) {
-      const looking = flags.includes("looking") ? "Looking for a better copy" : "";
+    function trackWork({ work, flags, missing, reason }) {
+      const looking = flags.includes("looking") && reason !== "old_search" ? "Looking for a better copy" : "";
       if (!work) return looking;
       if (missing?.retry && ["retry_wait", "next_pass"].includes(work.status)) return "";
       const kind = { replacement: "Replacement", upgrade: looking || "Lossless upgrade" }[work.kind];
@@ -4488,9 +4494,9 @@
       return [kind, state].filter(Boolean).join(" · ");
     }
 
-    function trackIsBusy({ work, fallback_source: source, actions, flags }) {
+    function trackIsBusy({ work, fallback_source: source, actions, flags, reason }) {
       return Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
-        (flags.includes("looking") && !actions.includes("search"));
+        (flags.includes("looking") && !reason && !actions.includes("search"));
     }
 
     function trackControls(row) {
@@ -4736,7 +4742,7 @@
 
     function scheduleTrackRefresh() {
       window.clearTimeout(trackRefreshTimer);
-      if (tracksView.hidden || !trackRows.size) return;
+      if (tracksView.hidden) return;
       const busy = [...trackRows.values()].some(row => trackIsBusy(row.track));
       trackRefreshTimer = window.setTimeout(refreshTrackRows, busy ? 10000 : 60000);
     }
@@ -4744,8 +4750,9 @@
     // Update the listed rows where they are. A row that no longer fits the filter leaves with the next search or page.
     async function refreshTrackRows() {
       window.clearTimeout(trackRefreshTimer);
-      if (tracksView.hidden || !trackRows.size || tracksRequest || trackActionPending) return;
+      if (tracksView.hidden || tracksRequest || trackActionPending) return;
       if (document.hidden) return scheduleTrackRefresh();
+      if (!trackRows.size) return loadTracks(false, true);
       trackRefreshRequest?.abort();
       const { signal } = trackRefreshRequest = new AbortController();
       try {
@@ -4842,42 +4849,75 @@
       });
     }
 
+    // Going down a list is faster than saving, so further actions wait for their turn.
     async function actOnTracks(action, ids) {
+      const wanted = { action, ids, playlist: trackView.playlist };
+      const same = JSON.stringify(wanted);
+      if (trackActions.some(waiting => JSON.stringify(waiting) === same)) return;
+      trackActions.push(wanted);
+      showTrackMessage("Saving…", { stays: true });
       if (trackActionPending) return;
       trackActionPending = true;
       trackRefreshRequest?.abort();
       showTrackSelection();
-      showTrackMessage("Saving…", { stays: true });
+      const results = [];
+      while (trackActions.length) {
+        results.push(await saveTrackAction(trackActions[0]));
+        trackActions.shift();
+      }
+      trackActionPending = false;
+      showTrackResults(results);
+      showTrackSelection();
+      refreshTrackRows();
+    }
+
+    function showTrackResults(results) {
+      const failed = results.filter(result => result.error);
+      const saved = results.filter(result => !result.error);
+      const reasons = new Map();
+      for (const { skipped } of saved) for (const reason of Object.values(skipped)) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+      const parts = [];
+      for (const action of new Set(saved.filter(result => result.done).map(result => result.action))) {
+        const same = saved.filter(result => result.action === action);
+        const done = same.reduce((total, result) => total + result.done, 0);
+        const starts = action === "search" || action === "again" || (action === "look" && same.some(result => result.done === 1));
+        const wait = starts ? providerWait() : "";
+        const single = same.length === 1 && same[0].ids.length === 1;
+        parts.push(trackDone[action] + (single ? "" : `: ${number.format(done)} ${done === 1 ? "track" : "tracks"}`) + (wait ? ". " + wait : ""));
+      }
+      for (const [reason, count] of reasons) parts.push(`${number.format(count)} skipped: ${trackSkipReasons[reason] ?? reason}`);
+      if (failed.length) parts.push(results.length === 1 ? failed[0].error
+        : `${number.format(failed.length)} of ${number.format(results.length)} changes weren't saved. ${failed[0].error}`);
+      showTrackMessage(parts.join(" · "), { error: failed.length > 0 });
+    }
+
+    async function saveTrackAction({ action, ids, playlist }) {
       try {
         const response = await fetch("/api/manager/actions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-          body: JSON.stringify({ action, ids }),
+          body: JSON.stringify({ action, ids, playlist }),
           signal: AbortSignal.timeout(20000),
         });
-        if (response.status === 401) return signInAgain();
+        if (response.status === 401) {
+          trackActions.length = 0;
+          signInAgain();
+          return { action, ids, done: 0, skipped: {} };
+        }
         const result = await response.json();
         if (!response.ok) throw new Error(result.error);
-        for (const track of result.tracks) updateTrackRow(track, true);
+        // The rows of another playlist's view can hold other files.
+        const sameView = playlist === trackView.playlist;
+        if (sameView) for (const track of result.tracks) updateTrackRow(track, true);
         for (const id of ids) {
-          if (id in result.skipped) continue;
+          if (!sameView || id in result.skipped) continue;
           selectedTracks.delete(id);
           const box = trackRows.get(id)?.item.querySelector("[data-control=check]");
           if (box) box.checked = false;
         }
-        const reasons = new Map();
-        for (const reason of Object.values(result.skipped)) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
-        const skipped = [...reasons].map(([reason, count]) => `${number.format(count)} skipped: ${trackSkipReasons[reason] ?? reason}`);
-        const wait = action === "search" || action === "again" || (action === "look" && result.done === 1) ? providerWait() : "";
-        const done = !result.done ? "" : ids.length === 1 ? trackDone[action] + (wait ? ". " + wait : "") :
-          `${trackDone[action]}: ${number.format(result.done)} ${result.done === 1 ? "track" : "tracks"}${wait ? ". " + wait : ""}`;
-        showTrackMessage([done, ...skipped].filter(Boolean).join(" · "));
+        return { action, ids, done: result.done, skipped: result.skipped };
       } catch (error) {
-        showTrackMessage(error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.", { error: true });
-      } finally {
-        trackActionPending = false;
-        showTrackSelection();
-        refreshTrackRows();
+        return { action, ids, error: error.name === "Error" && error.message ? error.message : "Could not save the change. Try again." };
       }
     }
 

@@ -1,6 +1,8 @@
+import json
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -149,6 +151,18 @@ class TrackManagerTests(unittest.TestCase):
         [row] = self.ask(playlist="paused")["tracks"]
         self.assertEqual((row["missing"]["paused"], "source" in row["actions"]), ("disabled", False))
 
+    def test_the_playlist_that_tries_next_decides_the_retry(self):
+        now = datetime.now(timezone.utc)
+        later, sooner = ({"count": count, "last_attempt": now.isoformat(), "next_retry_after": (now + timedelta(hours=hours)).isoformat()}
+                         for count, hours in ((5, 3), (2, 1)))
+        for first, second, attempts in ((later, sooner, 2), (sooner, later, 2), (later, None, None), (None, later, None)):
+            with self.subTest(first=first, second=second):
+                for playlist, failure in (("one", first), ("two", second)):
+                    self.save(playlist, missing=[self.track("A")], failures={track_id("A"): failure} if failure else {})
+                [row] = self.ask()["tracks"]
+                self.assertEqual((row["missing"]["retry"] or {}).get("failed_attempts"), attempts)
+                self.assertEqual(row["work"]["status"], "retry_wait" if attempts else "next_pass")
+
     def test_a_lossy_file_can_be_searched_until_its_search_is_queued(self):
         self.save("one", self.track("A", "a.mp3"))
         self.lossy("a.mp3")
@@ -277,6 +291,60 @@ class TrackManagerTests(unittest.TestCase):
             counts = self.ask()["counts"]
         self.assertEqual((counts["looking"], counts["review"], counts["all"]), (None, None, 7))
 
+    def test_one_damaged_file_does_not_close_the_list(self):
+        self.library()
+        state = state_store.state_file_for_playlist("two")
+        queue = state_store.STATE_DIR / ".audio-upgrade-queue.json"
+        replacement = self.requests / f"replacement-{library_copy_id(self.media / 'A.mp3')}.json"
+        quality = state_store.STATE_DIR / ".audio-quality.json"
+        saved = {path: path.read_text() for path in (state, quality)}
+        for path, text, titles in (
+            (state, '{"resol', "ABCDEFM"), (state, '{"resolved": null, "missing": []}', "ABCDEFM"), (state, '{"resolved": [7]}', "ABCDEFM"),
+            (replacement, "{bad", "ABCDEFM"), (replacement, "[1]", "ABCDEFM"),
+            (queue, '{"tracks": [{"status": "next_pass", "playlist_refs": []}]}', "ABCDEFM"), (queue, '{"tracks": [7]}', "ABCDEFM"),
+            (quality, '{"tracks": [{"path": "x.mp3", "title": 5, "artist": 7, "format": 9}]}', "ABCDEFM"),
+        ):
+            with self.subTest(path=path.name[:20], text=text):
+                path.write_text(text)
+                for show in ("", *track_manager.FILTERS):
+                    self.assertEqual(track_manager.manager_response(self.config, {"show": show, "sort": "quality", "format": "mp3"})[0], 200)
+                self.assertLessEqual({f"Song {letter}" for letter in titles}, set(self.titles()))
+                path.write_text(saved[path]) if path in saved else path.unlink()
+        library_checks.report_path().unlink()
+        library_checks.report_path().mkdir()
+        counts = self.ask()["counts"]
+        self.assertEqual((counts["all"], counts["lossy"], counts["transcode"], counts["looking"]), (7, 2, None, None))
+
+    def test_a_damaged_replacement_only_blocks_its_own_file(self):
+        self.save("one", self.track("A", "a.mp3"), self.track("B", "b.mp3"), self.track("C", "c.flac"), self.track("D", "d.flac"))
+        for file in ("a.mp3", "b.mp3"):
+            self.lossy(file)
+        for file in ("c.flac", "d.flac"):
+            self.flag(file)
+        for file in ("a.mp3", "c.flac"):
+            (self.requests / f"replacement-{library_copy_id(self.media / file)}.json").write_text("{bad")
+        self.assertEqual({title: (row["reason"], row["actions"]) for title, row in self.rows().items()}, {
+            "Song A": ("replacement", ["report"]), "Song B": (None, ["search", "report"]),
+            "Song C": ("replacement", ["fine", "report"]), "Song D": (None, ["look", "fine", "report"])})
+
+    def test_nothing_can_be_searched_while_a_playlist_is_unreadable(self):
+        self.save("one", self.track("A", "a.mp3"), self.track("B", "b.flac"))
+        self.lossy("a.mp3")
+        self.flag("b.flac")
+        state_store.state_file_for_playlist("two").write_text("{")
+        rows = self.rows()
+        self.assertEqual({title: (row["reason"], row["actions"]) for title, row in rows.items()},
+                         {"Song A": ("unreadable", ["report"]), "Song B": (None, ["report"])})
+
+    def test_the_local_preview_serves_the_list(self):
+        self.save("one", self.track("A", "a.flac"))
+        application, answers = status_api.create_app(self.config), []
+        for query in ("q=song&show=", "show=bad"):
+            environ = {"REQUEST_METHOD": "GET", "PATH_INFO": "/api/manager/tracks", "QUERY_STRING": query}
+            body = b"".join(application(environ, lambda status, headers: answers.append(status)))
+            answers.append([row["title"] for row in json.loads(body).get("tracks", [])])
+        self.assertEqual(answers, ["200 OK", ["Song A"], "400 Bad Request", []])
+
     def test_invalid_parameters_are_refused(self):
         for params in ({"show": "bad"}, {"sort": "bad"}, {"limit": "7"}, {"offset": "-1"}, {"q": "x" * 161},
                        {"playlist": "../x"}, {"ids": ",".join(["x"] * 101)}, {"format": "x" * 17}):
@@ -286,8 +354,8 @@ class TrackManagerTests(unittest.TestCase):
 
     # Actions
 
-    def act(self, action, *ids, code=200):
-        status, report = track_manager.manager_action(self.config, action, list(ids))
+    def act(self, action, *ids, code=200, **scope):
+        status, report = track_manager.manager_action(self.config, action, list(ids), **scope)
         self.assertEqual(status, code, report)
         return report
 
@@ -311,6 +379,77 @@ class TrackManagerTests(unittest.TestCase):
         self.act("stop", f"track:{track_id('C')}")
         self.assertEqual(self.act("fine", f"track:{track_id('C')}")["tracks"][0]["flags"], ["fine"])
         self.assertEqual(self.act("undo", f"track:{track_id('C')}")["tracks"][0]["flags"], ["transcode"])
+
+    def two_files(self):
+        """Save one track that has another file in each playlist."""
+        self.save("one", self.track("A", "a.flac"))
+        self.save("two", self.track("A", "b.flac"))
+        self.flag("a.flac")
+        self.flag("b.flac")
+        return f"track:{track_id('A')}"
+
+    def decided(self):
+        return ({path.name for path, _ in better_copies.saved_marks(self.config).values()},
+                {Path(path).name for path in better_copies.accepted_copies(self.config)})
+
+    def test_an_action_only_changes_the_files_that_it_fits(self):
+        key = self.two_files()
+        better_copies.accept(self.config, self.media / "b.flac", "flac:b.flac")
+        self.assertEqual(self.act("look", key)["tracks"][0]["actions"], ["stop", "undo", "report"])
+        self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, {"b.flac"}), ["retry-lossless-A"]))
+        self.act("undo", key)
+        self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, set()), ["retry-lossless-A"]))
+        self.act("fine", key)
+        self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, {"b.flac"}), ["retry-lossless-A"]))
+        self.act("stop", key)
+        self.assertEqual((self.decided(), self.queued()), ((set(), {"b.flac"}), []))
+
+    def test_one_file_of_a_track_is_looked_for_at_a_time(self):
+        key = self.two_files()
+        [row] = self.act("look", key)["tracks"]
+        self.assertEqual((row["actions"], row["reason"], row["work"]["status"]), (["fine", "stop", "report"], "other_copy", "queued"))
+        self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, set()), ["retry-lossless-A"]))
+        self.assertEqual(self.act("look", key)["skipped"], {key: "other_copy"})
+        [row] = self.ask(playlist="two")["tracks"]
+        self.assertEqual((row["flags"], row["actions"], row["reason"]), (["transcode"], ["fine", "report"], "other_copy"))
+        better_copies.save_review_refused(self.config, True)
+        for request in self.requests.iterdir():
+            request.unlink()
+        self.assertEqual(self.act("again", key)["done"], 1)
+        self.assertEqual(self.decided(), ({"a.flac"}, set()))
+
+    def test_an_action_stays_within_the_chosen_playlist(self):
+        key = self.two_files()
+        report = self.act("fine", key, playlist="two")
+        self.assertEqual((self.decided(), report["tracks"][0]["position"]), ((set(), {"b.flac"}), 1))
+        self.assertEqual([file["library_path"] for file in report["tracks"][0]["files"]], ["b.flac"])
+        self.assertEqual(self.act("undo", key, playlist="one")["skipped"], {key: "changed"})
+        for playlist in ("../x", 7, None, []):
+            self.act("undo", key, code=400, playlist=playlist)
+        self.assertEqual(self.act("undo", key, playlist="gone")["skipped"], {key: "changed"})
+
+    def test_a_search_can_be_stopped_after_its_track_left(self):
+        for others, title in (((), "a"), (("B",), "Song B"), (("B", "C"), "Song B")):
+            with self.subTest(others):
+                self.save("one", self.track("A", "a.flac"))
+                self.flag("a.flac")
+                self.act("look", f"track:{track_id('A')}")
+                self.save("one", *(self.track(letter, "a.flac") for letter in others))
+                self.assertEqual(self.ask()["counts"]["looking"], max(1, len(others)))
+                row = self.rows()[title]
+                self.assertEqual((row["flags"], row["reason"]), (["transcode", "looking"], "old_search"))
+                self.assertEqual(row["actions"], ["stop", "report"] if others else ["stop"])
+                self.assertEqual(self.act("stop", row["id"])["done"], 1)
+                self.assertEqual((self.decided(), self.queued()), ((set(), set()), []))
+                self.assertEqual("look" in self.rows()[title]["actions"], len(others) == 1)
+
+    def test_a_track_with_an_unusual_id_is_not_searched(self):
+        self.save("one", self.track("A", "a.mp3", spotify_track_id="short"), self.track("B", "b.mp3"))
+        self.lossy("a.mp3")
+        self.lossy("b.mp3")
+        self.assertEqual(self.rows()["Song A"]["actions"], [])
+        report = self.act("search", "track:short", f"track:{track_id('B')}")
+        self.assertEqual((report["done"], report["skipped"]), (1, {"track:short": "changed"}))
 
     def test_searching_takes_lossy_and_marked_tracks(self):
         self.save("one", self.track("A", "a.mp3"), self.track("B", "b.flac"), self.track("C", "c.flac"))
