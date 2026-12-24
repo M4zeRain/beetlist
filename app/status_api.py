@@ -39,8 +39,8 @@ from state_store import (
     load_spotify_request_usage, load_track_file_report,
 )
 from track_replacements import (
-    has_pending_replacement, is_reported_copy, library_copy_id, replacement_queue, replacement_status, reported_library_copies,
-    review_candidate_path,
+    has_pending_replacement, is_reported_copy, library_copy_id, replacement_status, reported_library_copies,
+    review_candidate_path, saved_requests,
 )
 from upgrade_review import review_duration_warning, staged_lossless_reviews, upgrade_approval_path
 
@@ -344,13 +344,11 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "rejection": {"decision": "reject"},
             })
 
-        queue = replacement_queue()
         staged = {}
-        for path in queue.glob("replacement-*.json") if queue is not None else ():
-            copy_id = path.stem.removeprefix("replacement-")
-            if path.is_symlink() or not re.fullmatch(r"[a-f0-9]{64}", copy_id):
+        for path, job in saved_requests():
+            if path.is_symlink():
                 continue
-            job = _read_json(path) or {}
+            copy_id = path.stem.removeprefix("replacement-")
             track_id = job.get("track_id")
             if job.get("status") == "staged" and isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
                 staged.setdefault(track_id, {})[copy_id] = job

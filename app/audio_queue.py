@@ -15,7 +15,7 @@ from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requeste
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import all_paused_until
 from snapshot_requests import audio_request_file, queued_upgrade_retries, request_pending
-from track_replacements import library_copy_id, replacement_queue
+from track_replacements import library_copy_id, saved_requests
 from upgrade_review import upgrade_approval_path
 
 
@@ -123,43 +123,37 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 if isinstance(path, str) and path and track.get("spotify_track_id"):
                     copies[(track["spotify_track_id"], library_copy_id(Path(path)))].append((track, identifier, name, synced))
 
-        queue = replacement_queue()
-        if queue is not None:
-            for path in queue.glob("replacement-*.json"):
-                try:
-                    job = state_store._read_json(path) or {}
-                except (OSError, ValueError):
-                    continue
-                copy_id = path.stem.removeprefix("replacement-")
-                matches = copies.get((job.get("track_id"), copy_id))
-                if not matches:
-                    continue
-                status = job.get("status")
-                if status not in {"queued", "staged", "approved", "failed", "stale"}:
-                    continue
-                retry = pending_retry(job.get("apply_retry_at"), now) if status == "approved" else None
-                synced_playlists = [identifier for _, identifier, _, synced in matches if synced]
-                approval_state = {}
-                if status == "approved":
-                    if not synced_playlists:
-                        approval_state["waits_for_sync"] = True
-                    if job.get("apply_retry_at"):
-                        approval_state.update(apply_failure(job.get("apply_error")))
-                if synced_playlists and (status in {"failed", "stale"} or "apply_error" in approval_state):
-                    approval_state["retry_playlist_id"] = synced_playlists[0]
-                if status == "queued" and not synced_playlists:
-                    status = "requires_sync"
-                elif retry:
-                    status = "apply_wait"
-                elif status == "stale":
-                    status = "failed"
-                if status == "queued" and not job.get("source_url") and (
-                    provider_retry := pending_retry(job.get("provider_retry_at"), now)
-                ):
-                    retry = provider_retry
-                    approval_state["waits_for_providers"] = True
-                playlists = {identifier: name for _, identifier, name, _ in matches}
-                tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
+        for path, job in saved_requests():
+            copy_id = path.stem.removeprefix("replacement-")
+            matches = copies.get((job.get("track_id"), copy_id))
+            if not matches:
+                continue
+            status = job.get("status")
+            if status not in {"queued", "staged", "approved", "failed", "stale"}:
+                continue
+            retry = pending_retry(job.get("apply_retry_at"), now) if status == "approved" else None
+            synced_playlists = [identifier for _, identifier, _, synced in matches if synced]
+            approval_state = {}
+            if status == "approved":
+                if not synced_playlists:
+                    approval_state["waits_for_sync"] = True
+                if job.get("apply_retry_at"):
+                    approval_state.update(apply_failure(job.get("apply_error")))
+            if synced_playlists and (status in {"failed", "stale"} or "apply_error" in approval_state):
+                approval_state["retry_playlist_id"] = synced_playlists[0]
+            if status == "queued" and not synced_playlists:
+                status = "requires_sync"
+            elif retry:
+                status = "apply_wait"
+            elif status == "stale":
+                status = "failed"
+            if status == "queued" and not job.get("source_url") and (
+                provider_retry := pending_retry(job.get("provider_retry_at"), now)
+            ):
+                retry = provider_retry
+                approval_state["waits_for_providers"] = True
+            playlists = {identifier: name for _, identifier, name, _ in matches}
+            tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 
         soulseek = soulseek_queue.public_progress(soulseek_queue.load())
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}

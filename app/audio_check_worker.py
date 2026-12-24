@@ -22,7 +22,7 @@ from fallback_reviews import TRACK_ID, missing_playlists, review_candidate, revi
 from library_checks import LibraryCheck
 from provider_outcomes import validated_outcomes
 from state_store import _read_json, _write_json
-from track_replacements import replacement_copies, replacement_queue, review_candidate_path
+from track_replacements import replacement_copies, review_candidate_path, saved_requests
 from upgrade_review import staged_lossless_reviews
 
 
@@ -74,14 +74,11 @@ def staged_fallbacks(config_file: Path) -> Iterator[StagedReview]:
 
 
 def staged_replacements(config_file: Path) -> Iterator[StagedReview]:
-    queue = replacement_queue()
-    for request in sorted(queue.glob("replacement-*.json")) if queue is not None else ():
-        copy_id = request.stem.removeprefix("replacement-")
+    for request, job in saved_requests():
+        copy_id, track_id = request.stem.removeprefix("replacement-"), job.get("track_id")
+        if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
+            continue
         try:
-            job = _read_json(request) or {}
-            track_id = job.get("track_id")
-            if not REVIEW_KEY.fullmatch(copy_id) or not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
-                continue
             candidate = review_candidate_path(job, track_id, copy_id)
         except (OSError, ValueError):
             continue

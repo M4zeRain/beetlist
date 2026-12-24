@@ -5,6 +5,7 @@ import logging
 import re
 import sqlite3
 import subprocess
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -27,11 +28,39 @@ from state_store import _read_json, _write_json, active_audio, load_playlist_sta
 
 
 LOG = logging.getLogger(__name__)
+_unreadable: set[str] = set()
 
 
 def replacement_queue() -> Path | None:
     marker = snapshot_request_file()
     return marker.parent if marker is not None else None
+
+
+def read_request(request: Path) -> dict:
+    """Return a saved request, or an empty one if it's missing or damaged, so a file can be reported again."""
+    try:
+        job = _read_json(request)
+    except ValueError:
+        job = False
+    if job is None or isinstance(job, dict):
+        _unreadable.discard(request.name)
+        return job or {}
+    if request.name not in _unreadable:
+        _unreadable.add(request.name)
+        LOG.warning("Skipped a damaged replacement request: %s", request.name)
+    return {}
+
+
+def saved_requests() -> Iterator[tuple[Path, dict]]:
+    """List the saved requests. One that can't be read must not hold up the others."""
+    queue = replacement_queue()
+    for request in sorted(queue.glob("replacement-*.json")) if queue is not None else ():
+        if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
+            continue
+        try:
+            yield request, read_request(request)
+        except OSError as error:
+            LOG.warning("Could not read the replacement request %s (%s)", request.name, type(error).__name__)
 
 
 def library_copy_id(path: Path) -> str:
@@ -40,24 +69,13 @@ def library_copy_id(path: Path) -> str:
 
 def reported_library_copies() -> dict[str, set[str]]:
     """Index reported copy IDs by source track without exposing library paths."""
-    queue = replacement_queue()
     reports = {}
-    if queue is None:
-        return reports
-    for request in queue.glob("replacement-*.json"):
-        copy_id = request.stem.removeprefix("replacement-")
-        if not re.fullmatch(r"[a-f0-9]{64}", copy_id):
-            continue
-        try:
-            job = _read_json(request)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(job, dict) or job.get("status") not in (
-                "queued", "staged", "approved", "rejected", "failed", "stale"):
+    for request, job in saved_requests():
+        if job.get("status") not in ("queued", "staged", "approved", "rejected", "failed", "stale"):
             continue
         track_id = job.get("track_id")
         if isinstance(track_id, str) and track_id:
-            reports.setdefault(track_id, set()).add(copy_id)
+            reports.setdefault(track_id, set()).add(request.stem.removeprefix("replacement-"))
     return reports
 
 
@@ -152,7 +170,7 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
     ready = replacement_copies(config, track_id, require_sync=True)
     limit = audio_settings_for_history(config).replacement_history_limit
     for copy_id, (_, path, playlists) in replacement_copies(config, track_id, playlist_id).items():
-        job = _read_json(queue / f"replacement-{copy_id}.json") or {}
+        job = read_request(queue / f"replacement-{copy_id}.json")
         status = job.get("status", "available")
         if job.get("track_id") != track_id:
             status = "occupied" if status in ("queued", "staged", "approved", "rejected") else "available"
@@ -218,7 +236,7 @@ def replacement_review(config: Path, track_id: str, copy_id: str) -> tuple[Path,
     copy = replacement_copies(config, track_id).get(copy_id)
     if copy is None:
         return None
-    job = _read_json(queue / f"replacement-{copy_id}.json") or {}
+    job = read_request(queue / f"replacement-{copy_id}.json")
     path = review_candidate_path(job, track_id, copy_id)
     if path is None:
         return None
@@ -240,7 +258,7 @@ def queue_replacement(
         fcntl.flock(lock, fcntl.LOCK_EX)
         if copy_id not in replacement_copies(config, track_id, playlist_id):
             return "stale"
-        existing = _read_json(request) or {}
+        existing = read_request(request)
         if existing.get("status") in ("queued", "staged", "approved", "rejected"):
             if source_url and existing.get("track_id") == track_id and waits_for_provider(existing):
                 _write_json(request, {**existing, "source_url": source_url})
@@ -278,7 +296,7 @@ def save_replacement_source(
     request = queue / f"replacement-{copy_id}.json"
     with (queue / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        job = _read_json(request) or {}
+        job = read_request(request)
         if job.get("track_id") != track_id or copy_id not in replacement_copies(config, track_id, playlist_id):
             return "stale"
         if not source_editable(job):
@@ -302,7 +320,7 @@ def approve_replacement(config: Path, track_id: str, copy_id: str, playlist_id: 
     request = queue / f"replacement-{copy_id}.json"
     with (queue / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        job = _read_json(request) or {}
+        job = read_request(request)
         if job.get("track_id") == track_id and job.get("status") in ("approved", "applied"):
             return job["status"]
         copy = replacement_copies(config, track_id, playlist_id).get(copy_id)
@@ -328,7 +346,7 @@ def reject_replacement(config: Path, track_id: str, copy_id: str) -> str:
     request = queue / f"replacement-{copy_id}.json"
     with (queue / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        job = _read_json(request) or {}
+        job = read_request(request)
         if (job.get("status") != "staged" or review_candidate_path(job, track_id, copy_id) is None
                 or copy_id not in replacement_copies(config, track_id)):
             return "stale"
@@ -340,15 +358,12 @@ def apply_rejected_replacements() -> bool:
     """Discard rejected candidates and leave their reports open. The caller holds the reconciliation lock."""
     from ytptube_fallback import original_fallback_sources
 
-    queue = replacement_queue()
     changed = False
-    for request in sorted(queue.glob("replacement-*.json")) if queue is not None else ():
-        if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
-            continue
+    for request, _ in saved_requests():
         try:
-            with (queue / ".replacement-queue.lock").open("a") as lock:
+            with (request.parent / ".replacement-queue.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                job = _read_json(request) or {}
+                job = read_request(request)
                 if job.get("status") != "rejected":
                     continue
                 track_id = job["track_id"]
@@ -388,13 +403,11 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
     queue = replacement_queue()
     if queue is None:
         return False
-    for request in sorted(queue.glob("replacement-*.json")):
-        if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
-            continue
-        if (_read_json(request) or {}).get("status") != "approved":
+    for request, saved in saved_requests():
+        if saved.get("status") != "approved":
             continue
         with reconciliation_lock():
-            job = _read_json(request) or {}
+            job = read_request(request)
             if job.get("status") != "approved":
                 continue
             retry_at = job.get("apply_retry_at")
@@ -482,14 +495,13 @@ def trim_replacement_history(limit: int) -> None:
     queue = replacement_queue()
     if queue is None:
         return
-    requests = [path for path in queue.glob("replacement-*.json")
-                if re.fullmatch(r"replacement-[a-f0-9]{64}\.json", path.name)]
+    requests = [request for request, _ in saved_requests()]
     if not requests:
         return
     with (queue / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for request in requests:
-            job = _read_json(request) or {}
+            job = read_request(request)
             if job.get("status") == "applied":
                 clean_applied_replacement(request, job)
                 continue
@@ -501,7 +513,7 @@ def trim_replacement_history(limit: int) -> None:
 def retry_approved_replacement(queue: Path, request: Path, track_id: str) -> bool:
     with (queue / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        job = _read_json(request) or {}
+        job = read_request(request)
         if job.get("track_id") != track_id or job.get("status") != "approved" or not job.get("apply_retry_at"):
             return False
         job.pop("apply_retry_at")
@@ -527,7 +539,7 @@ def retry_playlist_replacements(config: Path, playlist_id: str) -> int | None:
         if copy_id in retried:
             continue
         path_to_request = queue / f"replacement-{copy_id}.json"
-        request = _read_json(path_to_request) or {}
+        request = read_request(path_to_request)
         if request.get("track_id") != track_id:
             continue
         if request.get("status") in ("failed", "stale"):
@@ -541,16 +553,11 @@ def retry_playlist_replacements(config: Path, playlist_id: str) -> int | None:
 
 def stage_queued_replacement(config: Path) -> None:
     """Attempt one requested replacement while leaving library files untouched."""
-    queue = replacement_queue()
-    if queue is None:
-        return
-    for request in sorted(queue.glob("replacement-*.json")):
-        if not re.fullmatch(r"replacement-[a-f0-9]{64}\.json", request.name):
-            continue
-        if (_read_json(request) or {}).get("status") != "queued":
+    for request, saved in saved_requests():
+        if saved.get("status") != "queued":
             continue
         with reconciliation_lock():
-            job = _read_json(request) or {}
+            job = read_request(request)
             if job.get("status") != "queued":
                 continue
             # A link is used right away, even while every lossless provider is paused.
@@ -564,7 +571,7 @@ def save_attempt(request: Path, started: dict, job: dict) -> None:
     """Save the result and keep a link that someone changed during the attempt."""
     with (request.parent / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        latest = _read_json(request) or {}
+        latest = read_request(request)
         if (waits_for_provider(latest) and latest.get("track_id") == started["track_id"]
                 and latest.get("source_url") != started.get("source_url")):
             job = {**job, "source_url": latest.get("source_url")}

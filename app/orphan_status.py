@@ -13,7 +13,7 @@ from orphan_settings import load_orphan_grace_days, load_trash_retention
 from playlist_config import CONFIG_FILE
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
 from state_store import _read_json, save_orphan_report
-from track_replacements import replacement_queue
+from track_replacements import saved_requests
 from trash_retention import configured_expiry, managed_orphan, move_due_orphans, purge_expired_archives, safe_path
 
 
@@ -96,17 +96,8 @@ def upgrade_archives(history: dict) -> dict[Path, dict]:
 
 
 def replacement_receipts() -> dict:
-    queue = replacement_queue()
-    receipts = {}
-    if queue is not None:
-        for path in queue.glob("replacement-*.json"):
-            try:
-                job = _read_json(path) or {}
-                if job.get("status") == "applied":
-                    receipts[path.stem.removeprefix("replacement-"), job["approval_id"]] = job
-            except (OSError, KeyError, TypeError, ValueError):
-                continue
-    return receipts
+    return {(path.stem.removeprefix("replacement-"), job["approval_id"]): job for path, job in saved_requests()
+            if job.get("status") == "applied" and isinstance(job.get("approval_id"), str)}
 
 
 def replacement_archives(history: dict) -> list[dict]:
