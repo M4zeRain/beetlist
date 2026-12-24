@@ -43,6 +43,10 @@ def trim_download_history(limit: int) -> None:
         state_store._write_json(path, {"attempts": log["attempts"][:limit]})
 
 
+class LosslessSkipped(RuntimeError):
+    """The lossless providers were already asked, so only the lossy search is left."""
+
+
 @contextmanager
 def download_attempt(kind: str, track: dict, *, config_file=CONFIG_FILE):
     attempt = {"started_at": datetime.now(timezone.utc).isoformat(), "status": "failed", "providers": []}
@@ -50,7 +54,7 @@ def download_attempt(kind: str, track: dict, *, config_file=CONFIG_FILE):
     try:
         with state_store.active_audio(kind, track):
             yield attempt
-    except ProvidersPaused:
+    except (ProvidersPaused, LosslessSkipped):
         # Nothing was tried unless a fallback search ran.
         skipped = {"provider_cooldown", "not_configured", "no_approved_source"}
         record = any(row["outcome"] not in skipped for row in attempt["providers"])

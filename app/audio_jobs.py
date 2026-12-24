@@ -9,7 +9,7 @@ from pathlib import Path
 from audio_quality import publish_audio_quality
 from download_history import audio_settings_for_history
 from failure_backoff import should_retry
-from fallback_reviews import pending_approvals, stage_requested_source
+from fallback_reviews import due_lossy_turns, pending_approvals, stage_requested_source
 import library_checks
 from lossless_upgrades import (
     apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, offer_leftovers, publish_upgrade_queue, queue_soulseek_upgrade,
@@ -63,7 +63,8 @@ def claim_audio_request(marker: Path | None):
                 claimed.unlink(missing_ok=True)
 
 
-def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None) -> bool:
+def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None,
+                     lossy_ids: set[str] = frozenset()) -> bool:
     playlist_id = configured_playlist_id(playlist)
     if playlist_library_only(playlist):
         if manual:
@@ -82,7 +83,7 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     LOG.info("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
     sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
-                  **({"download_ids": download_ids} if download_ids is not None else {}))
+                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"lossy_ids": lossy_ids} if lossy_ids else {}))
     updated = load_playlist_state(playlist_id) or state
     return len(updated.get("missing", state["missing"])) < len(state["missing"])
 
@@ -150,11 +151,12 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not process approved FLAC upgrades")
 
-    approvals = {}
+    approvals, lossy = {}, set()
     try:
         with reconciliation_lock():
             approvals = pending_approvals(config)
             stage_requested_source(config)
+            lossy = due_lossy_turns(config)
     except ReconciliationBusy:
         LOG.info("Fallback approvals deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
@@ -182,7 +184,10 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     for playlist in load_enabled_playlists(config):
         playlist_id = configured_playlist_id(playlist)
         saved = load_playlist_state(playlist_id) or {}
-        priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set())
+        # Any playlist that can import the track may run its lossy search, but only one does.
+        turns = set() if playlist_library_only(playlist) else lossy & playlist_track_ids(saved.get("missing", []))
+        lossy -= turns
+        priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set()) | turns
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
             queued = request_pending(marker) and (action == "download" or not all_paused_until())
@@ -205,7 +210,8 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                                 download_ids = priority | {
                                     track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures, retry_limit)
                                 }
-                            downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids)
+                            downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids,
+                                                          **({"lossy_ids": turns} if turns else {}))
                         else:
                             downloaded = download_missing(playlist, manual=manual, config_file=config)
                         changed_library = downloaded or changed_library

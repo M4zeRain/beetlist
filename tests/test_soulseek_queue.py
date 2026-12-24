@@ -113,6 +113,9 @@ class SoulseekQueueTests(unittest.TestCase):
         self.queue.give_lossy_turn(ONE)
         self.queue.give_lossy_turn(TWO)
         self.assertEqual(self.queue.load()["lossy"], [ONE, TWO])
+        saved = self.queue.state_path().stat().st_mtime_ns
+        self.queue.end_lossy_turns({THREE})
+        self.assertEqual(self.queue.state_path().stat().st_mtime_ns, saved)
         self.queue.add(ONE, None, WEEK, requested_at=NOW)
         self.assertEqual(self.queue.lossy_turns(), {TWO})
         self.queue.end_lossy_turns({TWO})

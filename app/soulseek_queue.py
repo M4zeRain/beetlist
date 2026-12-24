@@ -111,6 +111,17 @@ def waits(track_id: str) -> bool:
     return any(is_missing(entry) and entry["track_id"] == track_id for entry in (*state["queue"], *([state["job"]] if state["job"] else [])))
 
 
+def takes_turn(track: dict, limit: timedelta) -> bool:
+    """Return whether a missing track waits for Soulseek now, before the lossy search."""
+    track_id, duration = track.get("spotify_track_id"), track.get("duration_ms")
+    if not configured() or not _valid_id(track_id):
+        return False
+    if waits(track_id):
+        return True
+    # Without a length, a wrong file couldn't be recognized.
+    return track_id not in lossy_turns() and type(duration) is int and duration > 0 and add(track_id, None, limit)
+
+
 def note_lossy_turn(state: dict, track_id: str) -> None:
     """Let the lossy search go next, unless the operator asked for another search here."""
     queued = any(is_missing(entry) and entry["track_id"] == track_id for entry in state["queue"])
@@ -130,7 +141,9 @@ def lossy_turns() -> set[str]:
 
 def end_lossy_turns(track_ids: set[str]) -> None:
     state = load()
-    save({**state, "lossy": [track_id for track_id in state["lossy"] if track_id not in track_ids]})
+    remaining = [track_id for track_id in state["lossy"] if track_id not in track_ids]
+    if remaining != state["lossy"]:
+        save({**state, "lossy": remaining})
 
 
 def public_progress(state: dict) -> dict[tuple[str, str | None], dict]:

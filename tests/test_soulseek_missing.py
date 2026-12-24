@@ -473,5 +473,204 @@ class SoulseekTurnTests(MissingTrackTests):
         self.assertEqual(review["found_as"], "Other · Artist")
 
 
+class DownloadOrderTests(MissingTrackTests):
+    """Lossless providers, then Soulseek, then the lossy search."""
+
+    def soulseek(self, steps=6):
+        for _ in range(steps):
+            self.now += timedelta(seconds=15)
+            self.upgrades.step(self.config, automatic_upgrades=False)
+
+    def calls(self):
+        return self.lossless.call_count, self.lossy.call_count
+
+    def failure(self, playlist="one"):
+        return self.saved(playlist)["failures"].get(TRACK_ID)
+
+    def staged_source(self):
+        [review] = self.fallback_reviews.list_reviews(self.config)
+        return review.get("provider") or review["source"]
+
+    def test_soulseek_has_its_turn_before_the_lossy_search(self):
+        self.fake.responses = []
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (1, 0))
+        self.assertTrue(self.queue.waits(TRACK_ID))
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 0))
+        self.soulseek()
+        before = self.failure()
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 1))
+        self.assertEqual(self.staged_source(), LOSSY)
+        self.assertEqual(self.failure(), before)
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 1))
+        self.assertEqual([(row["status"], [name["provider"] for name in row["providers"]]) for row in self.attempts()],
+                         [("staged", ["ytptube:bandcamp"]), ("failed", ["slskd"]), ("failed", ["ext:qobuz-web"])])
+
+    def test_a_soulseek_file_makes_the_lossy_search_unnecessary(self):
+        self.audio_pass(automatic=True)
+        self.soulseek(2)
+        self.fake.deliver(SILENCE_FLAC)
+        self.soulseek()
+        self.assertEqual(self.staged_source(), "slskd")
+        self.audio_pass()
+        self.decide("approve")
+        self.audio_pass()
+        self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.flac"])
+        self.assertEqual(self.calls(), (1, 0))
+        self.assertEqual(self.queue.lossy_turns(), set())
+
+    def test_paused_providers_leave_the_track_to_soulseek_too(self):
+        self.lossless.side_effect = self.paused
+        self.fake.responses = []
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (1, 0))
+        self.assertTrue(self.queue.waits(TRACK_ID))
+        self.soulseek()
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 1))
+        self.assertTrue(self.failure()["waiting_for_provider"])
+        # The lossy copy is upgraded early, because no provider was asked.
+        self.assertTrue(self.fallback_reviews.review_record(TRACK_ID)["queue_upgrade"])
+
+    def test_a_retry_during_the_soulseek_wait_goes_straight_to_the_lossy_search(self):
+        self.fake.responses = []
+        self.lossy.side_effect = self.nothing_lossy
+        self.audio_pass(automatic=True)
+        self.soulseek()
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 1))
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (2, 2))
+        self.assertFalse(self.queue.waits(TRACK_ID))
+        self.now += timedelta(minutes=31)
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (3, 2))
+        self.assertTrue(self.queue.waits(TRACK_ID))
+
+    def test_without_slskd_or_a_length_the_lossy_search_runs_at_once(self):
+        with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
+            self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (1, 1))
+        self.assertFalse(self.queue.state_path().exists())
+        self.fallback_reviews.remove_review(TRACK_ID)
+        self.save("one", {**self.track, "duration_ms": None})
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (2, 2))
+        self.assertFalse(self.queue.waits(TRACK_ID))
+
+    def test_a_command_line_sync_has_no_worker_to_wait_for(self):
+        with patch.object(self.sync, "get_playlist", return_value={"id": "one", "name": "One", "snapshot_id": "current"}), \
+                redirect_stdout(StringIO()):
+            self.sync.sync_playlist("one", "One.m3u8", config_file=self.config)
+        self.assertEqual(self.calls(), (1, 1))
+        self.assertFalse(self.queue.waits(TRACK_ID))
+
+    def test_two_playlists_share_one_search_and_one_review(self):
+        self.save("two", self.track)
+        self.fake.responses = []
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.calls(), (2, 0))
+        self.assertEqual(len(self.queue.load()["queue"]), 1)
+        self.soulseek()
+        self.assertEqual(self.fake.posts("/searches"), 1)
+        self.audio_pass()
+        self.assertEqual(self.calls(), (2, 1))
+        [review] = self.fallback_reviews.list_reviews(self.config)
+        self.assertEqual(review["playlists"], ["One", "Two"])
+
+    def test_the_lossy_search_runs_for_the_playlist_that_can_import(self):
+        self.save("two", self.track)
+        settings = importlib.import_module("playlist_config")
+        with settings.open_settings(self.config, mode="rw") as db, db:
+            db.execute("UPDATE playlists SET config = json_set(config, '$.library_only', json('true')) WHERE spotify_id = 'one'")
+        self.queue.give_lossy_turn(TRACK_ID)
+        self.audio_pass()
+        self.assertEqual(self.calls(), (0, 1))
+
+    def test_rejecting_the_file_runs_the_lossy_search_in_the_same_pass(self):
+        self.audio_pass(automatic=True)
+        self.soulseek(2)
+        self.fake.deliver(SILENCE_FLAC)
+        self.soulseek()
+        self.decide("reject")
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 1))
+        self.assertEqual(self.staged_source(), LOSSY)
+        self.assertFalse(self.queue.waits(TRACK_ID))
+
+    def test_the_lossy_turn_ends_when_that_search_is_off_or_not_connected(self):
+        def not_connected(_track, outcomes, **_options):
+            outcomes.append({"provider": "ytptube", "outcome": "not_configured"})
+
+        self.lossy.side_effect = not_connected
+        self.queue.give_lossy_turn(TRACK_ID)
+        self.audio_pass()
+        self.assertEqual((self.calls(), self.queue.lossy_turns(), self.attempts()), ((0, 1), set(), []))
+        settings = importlib.import_module("fallback_settings")
+        with patch.object(self.sync, "load_fallback_settings", return_value=settings.FallbackSettings(search_enabled=False)):
+            self.queue.give_lossy_turn(TRACK_ID)
+            self.audio_pass()
+            self.assertEqual((self.calls(), self.queue.lossy_turns(), self.attempts()), ((0, 1), set(), []))
+            # Soulseek has lossless files, so that setting doesn't concern it.
+            self.audio_pass(automatic=True)
+        self.assertTrue(self.queue.waits(TRACK_ID))
+
+    def test_an_automatic_import_of_lossy_copies_does_not_import_soulseek_files(self):
+        settings = importlib.import_module("fallback_settings")
+        with patch.object(self.sync, "load_fallback_settings", return_value=settings.FallbackSettings(auto_import=True)):
+            self.audio_pass(automatic=True)
+            self.soulseek(2)
+            self.fake.deliver(SILENCE_FLAC)
+            self.soulseek()
+            self.audio_pass()
+            self.assertEqual((self.imported, self.staged_source()), ([], "slskd"))
+            self.decide("reject")
+            self.audio_pass()
+        self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.opus"])
+
+    def test_every_queued_url_is_used(self):
+        other = {**self.track, "spotify_track_id": OTHER_ID}
+        self.save("one", self.track, other)
+        self.audio_pass(automatic=True)
+        for track_id in (TRACK_ID, OTHER_ID):
+            self.assertTrue(self.fallback_reviews.queue_missing_source(self.config, "one", track_id, LOSSY + track_id))
+        self.soulseek()
+
+        def download(track, source, **_options):
+            used.append(source)
+            return self.lossy_file(track, [])[0]
+
+        used = []
+        with patch.object(self.fallback_reviews, "download_from_source", side_effect=download):
+            self.audio_pass(automatic=True)
+            self.audio_pass()
+        self.assertEqual(used, [LOSSY + TRACK_ID, LOSSY + OTHER_ID])
+        self.assertEqual(self.lossy.call_count, 0)
+        self.audio_pass()
+        self.assertEqual(self.queue.lossy_turns(), set())
+
+    def test_a_failed_url_still_leaves_the_lossy_search(self):
+        self.audio_pass(automatic=True)
+        self.fallback_reviews.queue_missing_source(self.config, "one", TRACK_ID, LOSSY)
+        self.soulseek()
+        with patch.object(self.fallback_reviews, "download_from_source", side_effect=RuntimeError("gone")), \
+                self.assertLogs(self.fallback_reviews.LOG, "ERROR"):
+            self.audio_pass()
+        self.assertEqual(self.lossy.call_count, 1)
+
+    def test_a_track_that_left_every_playlist_leaves_nothing_behind(self):
+        self.audio_pass(automatic=True)
+        self.soulseek(2)
+        self.save("one")
+        self.soulseek()
+        self.audio_pass()
+        state = self.queue.load()
+        self.assertEqual((state["queue"], state["job"], state["lossy"], state["cleanup"]), ([], None, [], []))
+        self.assertEqual(self.lossy.call_count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

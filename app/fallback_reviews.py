@@ -22,6 +22,7 @@ from playlist_config import configured_playlist_id, load_playlists, playlist_lib
 from rejected_audio import remember_or_warn
 from replacement_apply import audio_digest, copy_audio
 from runtime_paths import DOWNLOAD_DIR
+import soulseek_queue
 from snapshot_requests import snapshot_request_file
 from spotiflac_download import duration_matches
 
@@ -150,12 +151,31 @@ def missing_track(config_file: Path, track_id: str) -> dict | None:
 def needs_soulseek(config_file: Path, track_id: str) -> dict | None:
     """Return a missing track that Soulseek may still look for. Without a length, a wrong file couldn't be recognized."""
     try:
-        if review_candidate(track_id) is not None or requested_source(track_id).get("status") == "queued":
+        if review_candidate(track_id) is not None or link_queued(track_id):
             return None
     except ValueError:
         return None  # A damaged review must not hold up the tracks behind this one.
     track = missing_track(config_file, track_id)
     return track if track and type(track.get("duration_ms")) is int and track["duration_ms"] > 0 else None
+
+
+def due_lossy_turns(config_file: Path) -> set[str]:
+    """Return the tracks that Soulseek had its turn for and that can have their lossy search now."""
+    turns = soulseek_queue.lossy_turns()
+    if not turns:
+        return turns
+    memberships, due, over = missing_playlists(config_file), set(), set()
+    for track_id in turns:
+        try:
+            reviewed, linked = review_candidate(track_id) is not None, link_queued(track_id)
+        except ValueError:
+            reviewed = linked = True
+        if reviewed or not any(row["can_import"] for row in memberships.get(track_id, [])):
+            over.add(track_id)
+        elif not linked:
+            due.add(track_id)
+    soulseek_queue.end_lossy_turns(over)
+    return due
 
 
 def source_request(track_id: str) -> Path | None:
@@ -171,6 +191,10 @@ def requested_source(track_id: str) -> dict:
         return {}
     record = state_store._read_json(request)
     return record if isinstance(record, dict) else {}
+
+
+def link_queued(track_id: str) -> bool:
+    return requested_source(track_id).get("status") == "queued"
 
 
 def queue_missing_source(config_file: Path, playlist_id: str, track_id: str, source: str) -> bool:
@@ -344,6 +368,7 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
         state_store._write_json(folder / "record.json", {
             "rejected": record.get("rejected", []), "rejected_digest": record["sha256"],
         })
+        soulseek_queue.give_lossy_turn(track_id)
     elif reject and record.get("source"):
         source = public_web_url(record["source"])
         # Keep compatibility with existing rejected YouTube video IDs.
