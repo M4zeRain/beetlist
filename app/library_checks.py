@@ -7,13 +7,14 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 
 import state_store
 from audio_checks import Deadline, draw_spectrum, measure, vinyl_tag, warnings
 from better_copies import UNREADABLE, require_settings_database, saved_rows
-from failure_backoff import now_utc
+from failure_backoff import now_utc, saved_time
 from playlist_config import open_settings
 from rejected_audio import content_digest
 from runtime_paths import MEDIA_DIR
@@ -24,9 +25,10 @@ LOG = logging.getLogger(__name__)
 RESCAN_SECONDS = 3600
 UNAVAILABLE_SECONDS = 300
 SAVE_SECONDS = 60
+UNREADABLE_RETRY = timedelta(days=1)
 FINDING_ID = re.compile(r"[a-f0-9]{64}")
 MEASUREMENTS = ("cutoff_hz", "content_up_to_hz")
-# Set after BeetList changes library files, so the next check doesn't wait for the hourly look at the library.
+# Set after BeetList changes library files, so the results don't wait for the hourly look at the library.
 rescan = threading.Event()
 
 
@@ -102,6 +104,42 @@ def signature(path: Path) -> list[int] | None:
     return [info.st_size, info.st_mtime_ns]
 
 
+def needs_check(row: dict, signed: list[int]) -> bool:
+    """A disk can fail for a while, so a file that couldn't be read gets another try."""
+    if row.get("signature") != signed:
+        return True
+    failed = saved_time(row.get("failed_at"))
+    return bool(row.get("error")) and (failed is None or now_utc() >= failed + UNREADABLE_RETRY)
+
+
+def save_report(report: dict) -> None:
+    _write_json(report_path(), report)
+    checks_root().chmod(0o755)
+    report_path().chmod(0o644)
+    current = findings(report)
+    for picture in checks_root().glob("*.png"):
+        if picture.stem not in current:
+            picture.unlink(missing_ok=True)
+
+
+def forget_replaced_files() -> None:
+    """Drop findings about earlier audio. This doesn't measure anything, so it also runs while the check is off."""
+    report = load_report()
+    found = findings(report).values()
+    try:
+        present = {row["file"] for row in found if signature(MEDIA_DIR / row["file"])}
+        gone = [row["file"] for row in found
+                if row["file"] not in present or content_digest(MEDIA_DIR / row["file"]) != row["digest"]]
+    except UNREADABLE as error:
+        LOG.warning("Could not look for replaced files (%s)", type(error).__name__)
+        return
+    if not present or not gone:
+        return
+    for file in gone:
+        del report["files"][file]
+    save_report({**report, "total": report["total"] - len(gone), "checked": report["checked"] - len(gone)})
+
+
 class LibraryCheck:
     """Walk through the library. Progress is saved at least once a minute, so a restart continues."""
 
@@ -113,7 +151,12 @@ class LibraryCheck:
 
     def check_next_file(self, config_file: Path) -> bool:
         if not is_enabled(config_file):
-            self.pending, self.next_listing = {}, 0.0
+            if self.pending:
+                self.save()
+            self.files, self.pending, self.next_listing = {}, {}, 0.0
+            if rescan.is_set():
+                rescan.clear()
+                forget_replaced_files()
             return False
         if rescan.is_set() or (not self.pending and time.monotonic() >= self.next_listing):
             rescan.clear()
@@ -140,7 +183,7 @@ class LibraryCheck:
         self.next_listing = time.monotonic() + RESCAN_SECONDS
         known = load_report().get("files", {}) | self.files
         self.files = {file: {**known[file], **tracks[file]} for file in present if file in known}
-        changed = {file: tracks[file] for file in self.files if self.files[file].get("signature") != present[file]}
+        changed = {file: tracks[file] for file in self.files if needs_check(self.files[file], present[file])}
         self.pending = changed | {file: tracks[file] for file in present if file not in self.files}
         self.save()
 
@@ -161,7 +204,7 @@ class LibraryCheck:
             row.update({name: measured[name] for name in (*MEASUREMENTS, "vinyl_tag")})
         except UNREADABLE as error:
             LOG.warning("Could not check a library file (%s)", type(error).__name__)
-            row["error"] = True
+            row.update(error=True, failed_at=now_utc().isoformat())
         self.files[file] = row
         if not row_warnings(row):
             return False
@@ -179,11 +222,5 @@ class LibraryCheck:
         waiting = sum(file not in self.files for file in self.pending)
         report = {"generated_at": now_utc().isoformat(), "total": len(self.files) + waiting,
                   "checked": len(self.files) + waiting - len(self.pending), "complete": not self.pending, "files": self.files}
-        _write_json(report_path(), report)
-        checks_root().chmod(0o755)
-        report_path().chmod(0o644)
-        current = findings(report)
-        for picture in checks_root().glob("*.png"):
-            if picture.stem not in current:
-                picture.unlink(missing_ok=True)
+        save_report(report)
         self.saved_at = time.monotonic()

@@ -63,14 +63,13 @@ def without(parts: list[str], name: str) -> list[str] | None:
     """Take a name out once. It must be whole words, wherever the spaces are and with or without "and" between them."""
     wanted = without_and(name).replace(" ", "")
     for start in range(len(parts)):
-        joined = ""
+        joined = {""}
         for end, part in enumerate(parts[start:], start + 1):
-            if part == "and" and joined and not wanted.startswith(joined + part):
-                continue
-            joined += part
-            if joined == wanted:
+            # An "and" can be left out, or start the next word, as in "Tom & Andy".
+            joined = {text + part for text in joined if wanted.startswith(text + part)} | (joined - {""} if part == "and" else set())
+            if wanted in joined:
                 return parts[:start] + parts[end:]
-            if not wanted.startswith(joined):
+            if not joined:
                 break
     return None
 

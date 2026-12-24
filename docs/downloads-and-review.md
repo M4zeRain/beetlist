@@ -193,12 +193,13 @@ A warning is a reason to listen closely. It doesn't prove where a file came from
 
 A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automation → Library check** to look for such files. It needs settings in SQLite and is off by default.
 
-The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. The check never changes your files and never marks anything by itself.
+The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. A file that can't be read is tried again after a day. The check never changes your files and never marks anything by itself.
 
 **Activity → View possible transcodes** lists each file with a transcode or vinyl warning:
 
 - **Look for a better copy** adds the file to the lossless upgrades, after the lossy tracks. **Look for all** does this for every undecided file in the list.
 - **This copy is fine** hides the file under **Marked as fine** until its audio changes.
+- **Stop looking** ends the search. Files that BeetList is still looking for stay listed without a warning too, for example after **Approve and keep looking** while the library check is off.
 - **Show spectrum** draws its frequencies, which helps to tell a transcode from a recording that simply has little treble.
 
 A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you, and the download history says **no better than your copy** or **the audio differs from your copy**. The second can mean that your copy is the wrong recording. In that case, report it as an incorrect track.

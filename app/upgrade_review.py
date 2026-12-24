@@ -7,10 +7,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
+import better_copies
 import state_store
-from better_copies import require_settings_database
 from failure_backoff import now_utc
 from playlist_config import configured_playlist_id, load_playlists
+from rejected_audio import content_digest
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import snapshot_request_file
 
@@ -113,10 +114,11 @@ def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
 
 
 def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: bool = False) -> bool:
+    """Queue the approval and save what to look for next, because the monitor may only read the settings."""
     from replacement_apply import audio_digest
 
     if keep_looking:
-        require_settings_database(config_file)
+        better_copies.require_settings_database(config_file)
     request = upgrade_approval_path(track_id)
     if request is None:
         raise OSError("The monitor request directory is unavailable.")
@@ -128,12 +130,24 @@ def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: 
         _, original, candidate = review
         if request.is_file():
             return True
+        try:
+            digest = content_digest(candidate) if keep_looking else None
+        except better_copies.UNREADABLE as error:
+            raise ValueError("The new file's audio can't be identified.") from error
         state_store._write_json(request, {
             "track_id": track_id,
             "original_path": str(original),
             "approved_sha256": audio_digest(candidate),
             "approval_id": uuid4().hex,
             "approved_at": now_utc().isoformat(),
-            **({"keep_looking": True} if keep_looking else {}),
         })
+        try:
+            if keep_looking:
+                target = original if original.suffix.casefold() == ".flac" else original.with_suffix(".flac")
+                better_copies.mark(config_file, track_id, target, digest)
+            else:
+                better_copies.unmark(config_file, track_id)
+        except (OSError, ValueError):
+            request.unlink(missing_ok=True)
+            raise
         return True

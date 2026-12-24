@@ -36,6 +36,13 @@ class SoulseekMatchTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(self.judge(f"UPLIFT SPICE\\{name}.flac", title), "cd")
 
+    def test_words_that_start_with_and_are_not_taken_for_and(self):
+        for artist, folder in (("Tom & Andy", "Tom & Andy"), ("Tom & Andy", "Tom Andy"), ("Tom & Andy", "TomAndy"),
+                               ("Tom Andy", "Tom and Andy"), ("Now And", "Now And")):
+            with self.subTest(artist=artist, folder=folder):
+                track = {**TRACK, "artists": [artist], "title": "Song"}
+                self.assertEqual(self.match.judge(flac(f"{folder}\\Song.flac"), track), "cd")
+
     def test_marks_that_change_a_letter_are_kept(self):
         self.assertEqual(self.judge("UPLIFT SPICE\\か.flac", "が"), "different title")
         self.assertEqual(self.judge("UPLIFT SPICE\\が.flac", "が"), "cd")

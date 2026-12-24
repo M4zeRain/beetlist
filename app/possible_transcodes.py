@@ -7,6 +7,7 @@ from yaml import YAMLError
 
 import better_copies
 import library_checks
+import state_store
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, snapshot_request_file, upgrade_retry_file
@@ -33,12 +34,30 @@ def track_owners(config_file: Path) -> tuple[dict[str, set[str]], set[tuple[str,
     return owners, upgradable
 
 
+def other_searches(marks: dict[str, tuple[Path, str]], listed: set[str]) -> dict[str, dict]:
+    """Return the marked files that the library check doesn't list, so that their search can be stopped."""
+    # The dashboard can't read the library, but the monitor only queues a mark that still fits its file.
+    queue = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
+    queued = {(row.get("track_id"), row.get("copy_id")): row for row in queue.get("tracks", [])}
+    found = {}
+    for track_id, (path, digest) in marks.items():
+        row = queued.get((track_id, library_copy_id(path)))
+        if row is None or not path.is_relative_to(MEDIA_DIR) or (file := path.relative_to(MEDIA_DIR).as_posix()) in listed:
+            continue
+        found[library_checks.finding_id(file, digest)] = {
+            "file": file, "digest": digest, "title": row.get("title") or path.stem,
+            "artist": ", ".join(row.get("artists") or []), "warnings": []}
+    return found
+
+
 def listed_findings(config_file: Path) -> dict[str, dict]:
     found = library_checks.findings(library_checks.load_report())
+    marks = better_copies.saved_marks(config_file)
+    found |= other_searches(marks, {finding["file"] for finding in found.values()})
     if not found:
         return {}
     owners, upgradable = track_owners(config_file)
-    marks, accepted = better_copies.saved_marks(config_file), better_copies.accepted_copies(config_file)
+    accepted = better_copies.accepted_copies(config_file)
     marked = {mark: track_id for track_id, mark in marks.items()}
     rows = {}
     for key, finding in found.items():
@@ -65,13 +84,12 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
         tracks = []
         for key, row in listed_findings(config_file).items():
             retry_url, retry_queued = None, False
-            if row["status"] == "looking":
-                if row["track_id"] in waiting:
-                    row["status"] = "review"
-                elif can_retry and row["reason"] is None:
-                    copy_id = library_copy_id(row["path"])
-                    retry_url = f"/api/tracks/{row['track_id']}/upgrade-retry/{copy_id}"
-                    retry_queued = request_pending(upgrade_retry_file(row["track_id"], copy_id))
+            if row["status"] in ("looking", "open") and row["track_id"] in waiting:
+                row["status"] = "review"
+            elif row["status"] == "looking" and can_retry and row["reason"] is None:
+                copy_id = library_copy_id(row["path"])
+                retry_url = f"/api/tracks/{row['track_id']}/upgrade-retry/{copy_id}"
+                retry_queued = request_pending(upgrade_retry_file(row["track_id"], copy_id))
             tracks.append({
                 "id": key, **{name: row[name] for name in ("title", "artist", "file", "status", "reason")},
                 "warnings": [warning["text"] for warning in row["warnings"]],
@@ -105,4 +123,6 @@ def decide(config_file: Path, action: str, keys: list[str]) -> dict[str, str]:
         elif row["reason"] is None and row["track_id"]:
             better_copies.mark(config_file, row["track_id"], row["path"], row["digest"])
     current = listed_findings(config_file)
-    return {key: current[key]["status"] for key in keys if key in current}
+    # A search without a finding leaves the list once it is stopped.
+    stopped = {key: "stopped" for key in keys if key in rows and not rows[key]["warnings"]}
+    return stopped | {key: current[key]["status"] for key in keys if key in current}

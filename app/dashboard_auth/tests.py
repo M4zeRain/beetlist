@@ -998,6 +998,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(post(setting, {"enabled": True}, token).status_code, 503)
 
     def test_a_flawed_upgrade_can_be_approved_while_the_search_goes_on(self):
+        from better_copies import saved_marks
         from playlist_config import import_playlist_settings
 
         state, candidates, _ = self.staged_reviews_fixture()
@@ -1015,14 +1016,21 @@ class DashboardAuthTests(TestCase):
                     self.assertEqual({kind: row.get("can_keep_looking", False) for kind, row in self.review_queue().items()},
                                      {"upgrade": offered, "replacement": False, "fallback": False})
         url = f"/api/tracks/{'U' * 22}/upgrade-approval"
+        requests = root / "requests"
         with patch("dashboard_auth.urls.CONFIG_FILE", config):
+            self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
+                                              HTTP_X_CSRFTOKEN=token).status_code, 503)
+            self.assertEqual(list(requests.glob("approve-upgrade-*.json")), [])
+            # A FLAC header is enough to identify the audio.
+            candidates["upgrade"].write_bytes(b"fLaC\x80\0\0\x22\x10\0\x10\0" + bytes(6)
+                                              + (44100 << 44 | 1 << 41 | 15 << 36 | 44100).to_bytes(8) + (7).to_bytes(16))
             for body in ([], {"keep_looking": "yes"}):
                 self.assertEqual(self.client.post(url, body, content_type="application/json", secure=True,
                                                   HTTP_X_CSRFTOKEN=token).status_code, 400)
             self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
                                               HTTP_X_CSRFTOKEN=token).status_code, 202)
-        [request] = (root / "requests").glob("approve-upgrade-*.json")
-        self.assertIs(json.loads(request.read_text())["keep_looking"], True)
+        self.assertEqual(len(list(requests.glob("approve-upgrade-*.json"))), 1)
+        self.assertEqual(saved_marks(config), {"U" * 22: (root / "media" / "What If.flac", f"flac:{7:032x}")})
 
     def test_can_queue_lossless_retry_for_a_specific_enabled_lossy_copy(self):
         from runtime_paths import MEDIA_DIR

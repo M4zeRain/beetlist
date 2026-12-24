@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -179,6 +180,39 @@ class LibraryCheckTests(unittest.TestCase):
         library_checks.rescan.set()
         self.assertEqual(self.run_all(), 0)
 
+    def test_an_unreadable_file_is_tried_again_after_a_day(self):
+        # The disk can fail for a while, so an error says little about the file.
+        self.flag("b.flac")
+        with patch.object(library_checks, "content_digest", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.run_all(), 3)
+        self.assertEqual(self.listed()["unreadable"], 3)
+        later = library_checks.now_utc() + timedelta(days=1, minutes=1)
+        with patch.object(library_checks, "now_utc", return_value=later):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 3)
+        self.assertEqual((self.listed()["unreadable"], list(self.rows())), (0, ["b.flac"]))
+
+    def test_a_replaced_file_leaves_the_list_while_the_check_is_off(self):
+        self.flag("a.flac", "b.flac", "c.flac")
+        self.run_all()
+        library_checks.save_enabled(self.config, False)
+        flac(self.media / "a.flac", 9)
+        tags = FLAC(self.media / "b.flac")
+        tags["title"] = ["Renamed"]
+        tags.save()
+        self.measure.reset_mock()
+        for check in (self.check, library_checks.LibraryCheck()):
+            library_checks.rescan.set()
+            self.assertEqual(self.run_all(check), 0)
+            self.assertEqual(list(self.rows()), ["b.flac", "c.flac"])
+            self.assertEqual((self.listed()["checked"], self.listed()["total"]), (2, 2))
+        self.measure.assert_not_called()
+        self.assertEqual(len(list(library_checks.checks_root().glob("*.png"))), 2)
+        self.media.rename(self.root / "away")
+        self.media.mkdir()
+        library_checks.rescan.set()
+        self.run_all()
+        self.assertEqual(list(self.rows()), ["b.flac", "c.flac"])
+
     def test_an_unavailable_library_keeps_the_findings(self):
         self.flag("a.flac")
         self.run_all()
@@ -269,6 +303,33 @@ class LibraryCheckTests(unittest.TestCase):
         self.decide("fine", "a.flac")
         self.assertEqual(self.rows()["a.flac"]["status"], "fine")
 
+    def queue(self, *names):
+        copy_id = importlib.import_module("track_replacements").library_copy_id
+        state_store._write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"tracks": [
+            {"track_id": TRACKS[name], "copy_id": copy_id(self.media / name), "title": name[0].upper(), "artists": ["Artist"]}
+            for name in names]})
+
+    def test_a_search_without_a_finding_can_be_stopped(self):
+        # The check can be off, or a corrected tag can end the warning while the search goes on.
+        library_checks.save_enabled(self.config, False)
+        for name in ("a.flac", "b.flac"):
+            better_copies.mark(self.config, TRACKS[name], self.media / name, "flac:1")
+        self.assertEqual(self.rows(), {})
+        self.queue("a.flac")
+        [row] = self.listed()["tracks"]
+        self.assertEqual((row["title"], row["artist"], row["file"], row["status"], row["warnings"], row["spectrum_url"]),
+                         ("A", "Artist", "a.flac", "looking", [], None))
+        self.assertIsNotNone(row["retry_url"])
+        self.assertEqual(self.decide("reset", "a.flac"), {row["id"]: "stopped"})
+        self.assertEqual((self.rows(), list(better_copies.saved_marks(self.config))), ({}, [TRACKS["b.flac"]]))
+
+    def test_a_search_appears_once_beside_its_finding(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.decide("look", "a.flac")
+        self.queue("a.flac")
+        self.assertEqual(len(self.listed()["tracks"]), 1)
+
     def test_two_playlists_with_one_track_give_one_mark(self):
         self.flag("a.flac")
         self.save_playlist("two", "a.flac")
@@ -297,6 +358,8 @@ class LibraryCheckTests(unittest.TestCase):
             "status": "staged", "spotify_track_id": "A" * 22, "candidate": "candidate.flac", "current_path": str(self.media / "a.flac")}))
         row = self.rows()["a.flac"]
         self.assertEqual((row["status"], row["retry_url"]), ("review", None))
+        better_copies.unmark(self.config, "A" * 22)
+        self.assertEqual(self.rows()["a.flac"]["status"], "review")
 
 
 @unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")

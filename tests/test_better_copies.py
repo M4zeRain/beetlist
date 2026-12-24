@@ -188,6 +188,32 @@ class BetterCopyTests(unittest.TestCase):
         self.assertFalse((self.review / "candidate.flac").exists())
         self.assertEqual(self.history.download_history_response(self.config)[1]["attempts"][-1]["failure_reason"], "not_better")
 
+    def test_a_remembered_file_is_still_named_as_no_better(self):
+        self.mark()
+        with self.providers("other-fake"), self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.attempt()
+            self.attempt(NOW + timedelta(days=8))
+        [latest, _] = self.history.download_history_response(self.config)[1]["attempts"]
+        self.assertEqual((self.outcomes(), latest["failure_reason"]), (["not_better"], "not_better"))
+        with self.providers("other-fake", "genuine"):
+            self.assertIsNotNone(self.attempt(NOW + timedelta(days=16)))
+        self.assertEqual(self.outcomes(), ["not_better", "downloaded"])
+
+    def test_a_provider_without_an_answer_does_not_repeat_the_download_early(self):
+        self.mark()
+        for name in ("other-fake", "unlike"):
+            with self.subTest(name), self.providers(name) as download, self.assertLogs(self.upgrades.LOG, "WARNING"):
+                answer = download.side_effect
+
+                def then_time_out(*args, provider_outcomes, excluded_providers, **kwargs):
+                    if excluded_providers:
+                        provider_outcomes.append({"provider": "p1", "outcome": "timed_out"})
+                    return answer(*args, provider_outcomes=provider_outcomes, excluded_providers=excluded_providers, **kwargs)
+
+                download.side_effect = then_time_out
+                self.attempt(bypass_retry=True)
+            self.assertNotIn("provider_failures", json.loads((self.review / "retry.json").read_text()))
+
     def test_other_audio_is_named_but_not_remembered(self):
         # The current copy can be the wrong recording. The right file must stay welcome once that is fixed.
         self.mark()
@@ -201,6 +227,17 @@ class BetterCopyTests(unittest.TestCase):
         lossy.write_bytes(b"lossy")
         self.save_tracks(self.track(LOSSY_ID, lossy))
         with patch.object(self.upgrades, "indexed_lossy_paths", return_value={lossy}), self.providers("fake"):
+            self.assertIsNotNone(self.attempt())
+
+    def test_a_mislabeled_file_does_not_stop_other_upgrades(self):
+        wrong = self.media / "wrong.flac"
+        wrong.write_bytes(b"not a FLAC")
+        lossy = self.media / "lossy.mp3"
+        lossy.write_bytes(b"lossy")
+        self.save_tracks(self.track(path=wrong), self.track(LOSSY_ID, lossy))
+        with patch.object(self.upgrades, "indexed_lossy_paths", return_value={wrong, lossy}), self.providers("genuine"):
+            with self.assertLogs(self.upgrades.LOG, "WARNING"):
+                self.assertIsNone(self.attempt())
             self.assertIsNotNone(self.attempt())
 
     # Approval
@@ -253,16 +290,20 @@ class BetterCopyTests(unittest.TestCase):
             candidate = self.attempt().read_bytes()
         self.approve()
         [request] = self.requests.glob("approve-upgrade-*.json")
-        original_write = apply.write_file
+        original_write, original_record = apply.write_file, self.upgrades._write_json
 
         def full_disk(path, *args, **kwargs):
             if path == self.current:
                 raise OSError("Interrupted")
             return original_write(path, *args, **kwargs)
 
+        def no_record(path, value):
+            if path.name == "retry.json":
+                raise OSError("Interrupted")
+            original_record(path, value)
+
         for target, name, fault, expected in (
-            (apply, "write_file", full_disk, before),
-            (self.better, "unmark", lambda *_: (_ for _ in ()).throw(OSError("Interrupted")), candidate),
+            (apply, "write_file", full_disk, before), (self.upgrades, "_write_json", no_record, candidate),
         ):
             with self.subTest(name), patch.object(target, name, side_effect=fault), self.assertLogs(self.upgrades.LOG, "ERROR"):
                 self.assertFalse(self.upgrades.apply_queued_upgrade(self.config))
@@ -324,6 +365,73 @@ class BetterCopyTests(unittest.TestCase):
         orphans = importlib.import_module("orphan_status")
         with patch.multiple(orphans, TRASH_DIR=self.root / "trash", MEDIA_DIR=self.media, PLAYLIST_STATE_DIR=self.state.STATE_DIR):
             self.assertEqual({path.name for path in orphans.upgrade_archives({})}, {"track.mp3", "track.flac"})
+
+    def test_the_monitor_never_writes_the_settings(self):
+        # Its settings folder can be mounted read-only.
+        self.library()
+        self.mark()
+        open_settings = self.better.open_settings
+
+        def read_only(path, *, mode="ro"):
+            if mode != "ro":
+                raise OSError("Read-only file system")
+            return open_settings(path, mode=mode)
+
+        for keep_looking, name in ((True, "other-fake"), (False, "genuine")):
+            with self.subTest(keep_looking=keep_looking):
+                with (patch.object(self.better, "open_settings", side_effect=read_only), self.providers(name),
+                      patch.object(self.upgrades, "require_better_copy")):
+                    self.assertIsNotNone(self.attempt())
+                self.approve(keep_looking=keep_looking)
+                with patch.object(self.better, "open_settings", side_effect=read_only):
+                    self.assertTrue(self.upgrades.apply_queued_upgrade(self.config))
+                    self.upgrades.clean_applied_upgrades(self.config)
+                self.assertEqual(self.candidates(), [TRACK_ID] if keep_looking else [])
+
+    def test_an_approval_that_cannot_save_the_mark_is_not_queued(self):
+        review = importlib.import_module("upgrade_review")
+        self.library()
+        self.mark()
+        with self.providers("genuine"):
+            self.attempt()
+        for keep_looking, name in ((True, "mark"), (False, "unmark")):
+            with self.subTest(name), patch.object(self.better, name, side_effect=OSError("Locked")), self.assertRaises(OSError):
+                review.approve_lossless_upgrade(self.config, TRACK_ID, keep_looking=keep_looking)
+            self.assertEqual(list(self.requests.glob("*.json")), [])
+        self.assertEqual(list(self.better.saved_marks(self.config)), [TRACK_ID])
+
+    def test_an_approval_stays_in_the_queue_until_it_is_applied(self):
+        self.library()
+        self.mark()
+        with self.providers("genuine"):
+            self.attempt()
+        self.approve()
+        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
+        [row] = json.loads((self.state.STATE_DIR / ".audio-upgrade-queue.json").read_text())["tracks"]
+        self.assertEqual(row["status"], "staged")
+        unrelated = self.track("3" * 22, self.media / "other.flac")
+        shutil.copyfile(self.audio / "genuine.flac", self.media / "other.flac")
+        self.state.save_playlist_state("example", {**self.state.load_playlist_state("example"), "resolved": [self.track(), unrelated]})
+        damaged = self.state_root / "lossless-upgrades" / ("3" * 22)
+        damaged.mkdir()
+        (damaged / "retry.json").write_text("{")
+        self.assertTrue(self.upgrades.apply_queued_upgrade(self.config))
+        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
+        self.assertEqual(json.loads((self.state.STATE_DIR / ".audio-upgrade-queue.json").read_text())["tracks"], [])
+
+    def test_new_tags_during_a_review_do_not_block_the_approval(self):
+        self.library()
+        self.mark()
+        with self.providers("genuine"):
+            candidate = self.attempt().read_bytes()
+        tags = FLAC(self.current)
+        tags["genre"] = ["Pop"]
+        tags.save()
+        tagged = self.current.read_bytes()
+        self.approve()
+        self.assertTrue(self.upgrades.apply_queued_upgrade(self.config))
+        self.assertEqual(self.current.read_bytes(), candidate)
+        self.assertEqual([path.read_bytes() for path in self.archived()], [tagged])
 
     def test_keep_looking_needs_the_settings_database(self):
         review = importlib.import_module("upgrade_review")
