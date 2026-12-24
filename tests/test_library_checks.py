@@ -1,0 +1,396 @@
+import importlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import unittest
+from contextlib import closing
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from mutagen.flac import FLAC
+
+from stub_downloader import SILENCE_FLAC
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+import audio_check_worker as worker
+import better_copies
+import library_checks
+import possible_transcodes
+import state_store
+from playlist_config import import_playlist_settings
+
+
+TRACKS = {"a.flac": "A" * 22, "b.flac": "B" * 22, "c.flac": "C" * 22}
+CLEAN = {"codec": "FLAC", "cutoff_hz": None, "content_up_to_hz": 21000, "vinyl_tag": None}
+
+
+def flac(path, number):
+    """Write a FLAC whose saved audio checksum depends on the number."""
+    path.write_bytes(SILENCE_FLAC)
+    data = bytearray(path.read_bytes())
+    data[26:42] = number.to_bytes(16)
+    path.write_bytes(data)
+    # Two writes can fall in one clock tick, so give each version its own time.
+    os.utime(path, (number, number))
+
+
+class LibraryCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.media, self.requests = self.root / "media", self.root / "requests"
+        self.media.mkdir()
+        self.requests.mkdir()
+        self.database = self.root / "library.db"
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, format TEXT)")
+        yaml = self.root / "playlists.yaml"
+        yaml.write_text("playlists:\n  - {name: One, playlist_id: one, m3u_name: One.m3u8}\n"
+                        "  - {name: Two, playlist_id: two, m3u_name: Two.m3u8}\n"
+                        "  - {name: Paused, playlist_id: paused, m3u_name: Paused.m3u8, enabled: false}\n")
+        self.yaml, self.config = yaml, self.root / "settings.sqlite3"
+        import_playlist_settings(yaml, self.config)
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.root / "state" / "playlists"))
+        for module in (library_checks, possible_transcodes):
+            self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
+        self.enterContext(patch.dict(os.environ, {
+            "BEETLIST_BEETS_DB": str(self.database), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
+        self.measured = {}
+        self.measure = self.enterContext(patch.object(library_checks, "measure", side_effect=self.fake_measure))
+        self.draw = self.enterContext(patch.object(library_checks, "draw_spectrum",
+                                                   side_effect=lambda _path, picture, _deadline: picture.write_bytes(b"\x89PNG")))
+        library_checks.rescan.clear()
+        for number, name in enumerate(TRACKS, 1):
+            self.add(name, number)
+        self.save_playlist("one", *TRACKS)
+        library_checks.save_enabled(self.config, True)
+        self.check = library_checks.LibraryCheck()
+
+    def fake_measure(self, path):
+        result = self.measured.get(path.name, CLEAN)
+        if isinstance(result, Exception):
+            raise result
+        return dict(result)
+
+    def add(self, name, number, fmt="FLAC"):
+        flac(self.media / name, number)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO items (path, title, artist, format) VALUES (?, ?, 'Artist', ?)", (os.fsencode(name), name[0].upper(), fmt))
+
+    def save_playlist(self, playlist, *names, **ids):
+        state_store.save_playlist_state(playlist, {"resolved": [
+            {"spotify_track_id": ids.get(name[0], TRACKS.get(name)), "title": name, "path": str(self.media / name), "duration_ms": 60000}
+            for name in names]})
+
+    def flag(self, *names):
+        self.measured.update({name: {**CLEAN, "cutoff_hz": 16000, "content_up_to_hz": 16000} for name in names})
+
+    def run_all(self, check=None):
+        done = 0
+        while (check or self.check).check_next_file(self.config):
+            done += 1
+            self.assertLess(done, 20)
+        return done
+
+    def listed(self):
+        code, report = possible_transcodes.possible_transcodes_response(self.config)
+        self.assertEqual(code, 200)
+        return report
+
+    def rows(self):
+        return {row["file"]: row for row in self.listed()["tracks"]}
+
+    def decide(self, action, *names):
+        rows = self.rows()
+        return possible_transcodes.decide(self.config, action, [rows[name]["id"] for name in names])
+
+    # The check
+
+    def test_lists_only_files_with_a_warning(self):
+        self.flag("b.flac")
+        self.assertEqual(self.run_all(), 3)
+        report = self.listed()
+        self.assertEqual((report["checked"], report["total"], report["complete"], report["enabled"]), (3, 3, True, True))
+        [row] = report["tracks"]
+        self.assertEqual((row["title"], row["artist"], row["file"], row["status"]), ("B", "Artist", "b.flac", "open"))
+        self.assertEqual(row["warnings"], ["Possible transcode: content stops at 16 kHz."])
+        self.assertEqual(library_checks.spectrum_file(row["id"]).read_bytes(), b"\x89PNG")
+        self.assertEqual(self.draw.call_count, 1)
+        self.assertNotIn(str(self.root), json.dumps(report))
+        self.assertEqual(self.run_all(), 0)
+
+    def test_does_nothing_while_it_is_off(self):
+        library_checks.save_enabled(self.config, False)
+        self.assertEqual(self.run_all(), 0)
+        self.assertEqual((self.listed()["enabled"], self.listed()["total"]), (False, 0))
+        library_checks.save_enabled(self.config, True)
+        self.assertEqual(self.run_all(), 3)
+        library_checks.save_enabled(self.config, False)
+        self.assertEqual(self.listed()["checked"], 3)
+
+    def test_a_yaml_configuration_never_checks(self):
+        self.assertEqual(library_checks.LibraryCheck().check_next_file(self.yaml), False)
+        code, report = possible_transcodes.possible_transcodes_response(self.yaml)
+        self.assertEqual((code, report["editable"], report["tracks"]), (200, False, []))
+
+    def test_continues_after_a_restart(self):
+        self.flag("a.flac")
+        self.check.check_next_file(self.config)
+        self.assertEqual((self.listed()["checked"], self.listed()["complete"]), (1, False))
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 2)
+        self.assertEqual(self.measure.call_count, 3)
+
+    def test_checks_changed_audio_first_and_drops_removed_files(self):
+        self.flag("c.flac")
+        self.run_all()
+        self.add("d.flac", 4)
+        flac(self.media / "c.flac", 9)
+        self.measured.clear()
+        (self.media / "a.flac").unlink()
+        library_checks.rescan.set()
+        self.measure.reset_mock()
+        self.assertEqual(self.run_all(), 2)
+        self.assertEqual([call.args[0].name for call in self.measure.call_args_list], ["c.flac", "d.flac"])
+        self.assertEqual((self.listed()["total"], self.listed()["tracks"]), (3, []))
+        self.assertEqual(list(library_checks.checks_root().glob("*.png")), [])
+
+    def test_new_tags_do_not_measure_the_audio_again(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.measure.reset_mock()
+        tags = FLAC(self.media / "b.flac")
+        tags["media"] = ["Vinyl"]
+        tags.save()
+        library_checks.rescan.set()
+        self.assertEqual(self.run_all(), 1)
+        self.measure.assert_not_called()
+        self.assertEqual(self.rows()["b.flac"]["warnings"], ["Possible vinyl: the file's tags say “Vinyl”."])
+
+    def test_a_damaged_file_is_noted_once(self):
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        (self.media / "b.flac").write_bytes(b"not audio")
+        self.assertEqual(self.run_all(), 3)
+        self.assertEqual((self.listed()["unreadable"], self.listed()["checked"]), (2, 3))
+        library_checks.rescan.set()
+        self.assertEqual(self.run_all(), 0)
+
+    def test_an_unreadable_file_is_tried_again_after_a_day(self):
+        # The disk can fail for a while, so an error says little about the file.
+        self.flag("b.flac")
+        with patch.object(library_checks, "content_digest", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.run_all(), 3)
+        self.assertEqual(self.listed()["unreadable"], 3)
+        later = library_checks.now_utc() + timedelta(days=1, minutes=1)
+        with patch.object(library_checks, "now_utc", return_value=later):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 3)
+        self.assertEqual((self.listed()["unreadable"], list(self.rows())), (0, ["b.flac"]))
+
+    def test_a_replaced_file_leaves_the_list_while_the_check_is_off(self):
+        self.flag("a.flac", "b.flac", "c.flac")
+        self.run_all()
+        library_checks.save_enabled(self.config, False)
+        flac(self.media / "a.flac", 9)
+        tags = FLAC(self.media / "b.flac")
+        tags["title"] = ["Renamed"]
+        tags.save()
+        self.measure.reset_mock()
+        for check in (self.check, library_checks.LibraryCheck()):
+            library_checks.rescan.set()
+            self.assertEqual(self.run_all(check), 0)
+            self.assertEqual(list(self.rows()), ["b.flac", "c.flac"])
+            self.assertEqual((self.listed()["checked"], self.listed()["total"]), (2, 2))
+        self.measure.assert_not_called()
+        self.assertEqual(len(list(library_checks.checks_root().glob("*.png"))), 2)
+        self.media.rename(self.root / "away")
+        self.media.mkdir()
+        library_checks.rescan.set()
+        self.run_all()
+        self.assertEqual(list(self.rows()), ["b.flac", "c.flac"])
+
+    def test_an_unavailable_library_keeps_the_findings(self):
+        self.flag("a.flac")
+        self.run_all()
+        for hide, show in (
+            (lambda: self.media.rename(self.root / "away") and self.media.mkdir(),
+             lambda: (self.media.rmdir(), (self.root / "away").rename(self.media))),
+            (lambda: self.database.rename(self.root / "away.db"), lambda: (self.root / "away.db").rename(self.database)),
+        ):
+            hide()
+            if not self.media.exists():
+                self.media.mkdir()
+            library_checks.rescan.set()
+            with self.assertLogs(library_checks.LOG, "WARNING"):
+                self.assertEqual(self.run_all(library_checks.LibraryCheck()), 0)
+            self.assertEqual(list(self.rows()), ["a.flac"])
+            show()
+
+    def test_ignores_lossy_files(self):
+        self.add("lossy.mp3", 7, "MP3")
+        self.assertEqual(self.run_all(), 3)
+
+    def test_staged_reviews_go_first(self):
+        order = []
+        with (patch.object(worker, "check_next", side_effect=[True, False, False]),
+              patch.object(self.check, "check_next_file", side_effect=lambda _config: order.append("library") or False)):
+            self.assertTrue(worker.check_anything(self.config, self.check))
+            self.assertEqual(order, [])
+            self.assertFalse(worker.check_anything(self.config, self.check))
+        self.assertEqual(order, ["library"])
+
+    def test_the_dashboard_can_read_the_results_and_review_cleanup_keeps_them(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.assertTrue(library_checks.checks_root().is_relative_to(worker.checks_root()))
+        worker.prune([])
+        self.assertEqual(list(self.rows()), ["a.flac"])
+        self.assertIsNotNone(library_checks.spectrum_file(self.rows()["a.flac"]["id"]))
+        for path in (library_checks.checks_root(), *library_checks.checks_root().iterdir()):
+            self.assertEqual(path.stat().st_mode & 0o044, 0o044, path.name)
+
+    # Decisions
+
+    def test_looking_stopping_and_accepting(self):
+        self.flag("a.flac", "b.flac")
+        self.run_all()
+        ids = {name: row["id"] for name, row in self.rows().items()}
+        self.assertEqual(self.decide("look", "a.flac"), {ids["a.flac"]: "looking"})
+        path, digest = better_copies.saved_marks(self.config)["A" * 22]
+        self.assertEqual((path, digest), (self.media / "a.flac", f"flac:{1:032x}"))
+        self.assertEqual(self.rows()["a.flac"]["status"], "looking")
+        self.assertEqual(self.decide("reset", "a.flac"), {ids["a.flac"]: "open"})
+        self.assertEqual(better_copies.saved_marks(self.config), {})
+        self.decide("look", "a.flac")
+        self.decide("fine", "a.flac")
+        self.assertEqual({name: row["status"] for name, row in self.rows().items()}, {"a.flac": "fine", "b.flac": "open"})
+        self.assertEqual(better_copies.saved_marks(self.config), {})
+        self.decide("look", "a.flac")
+        self.assertEqual(self.rows()["a.flac"]["status"], "looking")
+        self.assertEqual(better_copies.accepted_copies(self.config), {})
+        self.decide("fine", "a.flac")
+        self.decide("reset", "a.flac")
+        self.assertEqual(self.rows()["a.flac"]["status"], "open")
+
+    def test_a_decision_ends_when_the_audio_changes(self):
+        self.flag("a.flac", "b.flac")
+        self.run_all()
+        old = self.rows()["a.flac"]["id"]
+        self.decide("look", "a.flac")
+        self.decide("fine", "b.flac")
+        flac(self.media / "a.flac", 8)
+        flac(self.media / "b.flac", 9)
+        library_checks.rescan.set()
+        self.run_all()
+        self.assertEqual({row["status"] for row in self.rows().values()}, {"open"})
+        self.assertEqual(possible_transcodes.decide(self.config, "look", [old]), {})
+
+    def test_says_why_a_file_cannot_be_looked_for(self):
+        self.flag("a.flac", "b.flac", "c.flac")
+        self.run_all()
+        self.save_playlist("one", "b.flac")
+        self.save_playlist("two", "b.flac", b="D" * 22)
+        self.save_playlist("paused", "c.flac")
+        rows = self.rows()
+        self.assertEqual({name: (row["status"], row["reason"]) for name, row in rows.items()}, {
+            "a.flac": ("unavailable", "no_playlist"), "b.flac": ("unavailable", "shared_file"), "c.flac": ("unavailable", "no_playlist")})
+        self.assertEqual(self.decide("look", "a.flac", "b.flac", "c.flac"), {row["id"]: "unavailable" for row in rows.values()})
+        self.assertEqual(better_copies.saved_marks(self.config), {})
+        self.decide("fine", "a.flac")
+        self.assertEqual(self.rows()["a.flac"]["status"], "fine")
+
+    def queue(self, *names):
+        copy_id = importlib.import_module("track_replacements").library_copy_id
+        state_store._write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"tracks": [
+            {"track_id": TRACKS[name], "copy_id": copy_id(self.media / name), "title": name[0].upper(), "artists": ["Artist"]}
+            for name in names]})
+
+    def test_a_search_without_a_finding_can_be_stopped(self):
+        # The check can be off, or a corrected tag can end the warning while the search goes on.
+        library_checks.save_enabled(self.config, False)
+        for name in ("a.flac", "b.flac"):
+            better_copies.mark(self.config, TRACKS[name], self.media / name, "flac:1")
+        self.assertEqual(self.rows(), {})
+        self.queue("a.flac")
+        [row] = self.listed()["tracks"]
+        self.assertEqual((row["title"], row["artist"], row["file"], row["status"], row["warnings"], row["spectrum_url"]),
+                         ("A", "Artist", "a.flac", "looking", [], None))
+        self.assertIsNotNone(row["retry_url"])
+        self.assertEqual(self.decide("reset", "a.flac"), {row["id"]: "stopped"})
+        self.assertEqual((self.rows(), list(better_copies.saved_marks(self.config))), ({}, [TRACKS["b.flac"]]))
+
+    def test_a_search_appears_once_beside_its_finding(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.decide("look", "a.flac")
+        self.queue("a.flac")
+        self.assertEqual(len(self.listed()["tracks"]), 1)
+
+    def test_two_playlists_with_one_track_give_one_mark(self):
+        self.flag("a.flac")
+        self.save_playlist("two", "a.flac")
+        self.run_all()
+        self.decide("look", "a.flac")
+        self.assertEqual(list(better_copies.saved_marks(self.config)), ["A" * 22])
+
+    def test_a_file_reported_as_the_wrong_track_waits_for_its_replacement(self):
+        self.flag("a.flac")
+        self.run_all()
+        replacements = importlib.import_module("track_replacements")
+        copy_id = replacements.library_copy_id(self.media / "a.flac")
+        (self.requests / f"replacement-{copy_id}.json").write_text(json.dumps({"status": "queued"}))
+        self.assertEqual((self.rows()["a.flac"]["status"], self.rows()["a.flac"]["reason"]), ("unavailable", "replacement"))
+
+    def test_a_marked_file_offers_a_retry_until_a_review_waits(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.decide("look", "a.flac")
+        row = self.rows()["a.flac"]
+        self.assertRegex(row["retry_url"], r"^/api/tracks/A{22}/upgrade-retry/[a-f0-9]{64}$")
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / ("A" * 22)
+        folder.mkdir(parents=True)
+        (folder / "candidate.flac").write_bytes(SILENCE_FLAC)
+        (folder / "retry.json").write_text(json.dumps({
+            "status": "staged", "spotify_track_id": "A" * 22, "candidate": "candidate.flac", "current_path": str(self.media / "a.flac")}))
+        row = self.rows()["a.flac"]
+        self.assertEqual((row["status"], row["retry_url"]), ("review", None))
+        better_copies.unmark(self.config, "A" * 22)
+        self.assertEqual(self.rows()["a.flac"]["status"], "review")
+
+
+@unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")
+class MeasuredLibraryTests(unittest.TestCase):
+    def test_finds_a_flac_made_from_an_mp3(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        media = root / "media"
+        media.mkdir()
+
+        def ffmpeg(*options):
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", *map(str, options)], check=True, timeout=30)
+
+        ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=12:c=pink:r=44100:a=0.5:s=7,aformat=s16:44100:stereo", media / "real.flac")
+        ffmpeg("-i", media / "real.flac", "-b:a", "128k", root / "lossy.mp3")
+        ffmpeg("-i", root / "lossy.mp3", "-sample_fmt", "s16", media / "fake.flac")
+        before = {path.name: path.read_bytes() for path in media.iterdir()}
+        with closing(sqlite3.connect(root / "library.db")) as db, db:
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, format TEXT)")
+            db.executemany("INSERT INTO items (path, format) VALUES (?, 'FLAC')", [(os.fsencode(name),) for name in before])
+        with (patch.object(library_checks, "MEDIA_DIR", media), patch.object(state_store, "STATE_DIR", root / "state" / "playlists"),
+              patch.object(library_checks, "is_enabled", return_value=True),
+              patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(root / "library.db")})):
+            library_checks.rescan.clear()
+            check = library_checks.LibraryCheck()
+            while check.check_next_file(root / "settings.sqlite3"):
+                pass
+            [(key, row)] = library_checks.findings(library_checks.load_report()).items()
+            self.assertEqual(row["file"], "fake.flac")
+            self.assertTrue(library_checks.spectrum_file(key).read_bytes().startswith(b"\x89PNG"))
+        self.assertEqual({path.name: path.read_bytes() for path in media.iterdir()}, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

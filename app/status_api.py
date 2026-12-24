@@ -270,14 +270,14 @@ SHOWN_MEASUREMENTS = ("codec", "bit_depth", "sample_rate_hz", "bitrate_bps", "si
 CHECK_PATIENCE_SECONDS = 600
 
 
-def expected_durations(config_file: Path) -> dict[str, float]:
-    durations = {}
+def saved_tracks(config_file: Path) -> dict[str, dict]:
+    found = {}
     for playlist in load_playlists(config_file):
         saved = optional_playlist_state(configured_playlist_id(playlist))
         for track in [*saved.get("resolved", []), *saved.get("missing", [])]:
-            if track.get("spotify_track_id") and positive_int(track.get("duration_ms")):
-                durations[track["spotify_track_id"]] = round(track["duration_ms"] / 1000, 1)
-    return durations
+            if track.get("spotify_track_id"):
+                found[track["spotify_track_id"]] = track
+    return found
 
 
 def delivering_provider(outcomes: object) -> str | None:
@@ -318,7 +318,9 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
         can_reject = snapshot_request_file() is not None
-        durations = expected_durations(config_file)
+        known = saved_tracks(config_file)
+        durations = {track_id: round(track["duration_ms"] / 1000, 1) for track_id, track in known.items()
+                     if positive_int(track.get("duration_ms"))}
 
         def add(candidate: Path | None, row: dict) -> None:
             tracks.append({**row, "comparison": audio_comparison(
@@ -375,11 +377,13 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 continue
             playable = (inventory or {}).get(str(original), {})
             saved = _read_json(candidate.with_name("retry.json")) or {}
+            track = known.get(track_id, {})
             url = f"/api/tracks/{track_id}"
             add(candidate, {
                 "id": f"upgrade:{track_id}", "track_id": track_id, "kind": "upgrade",
-                "title": playable.get("title") or original.stem,
-                "artists": [playable["artist"]] if playable.get("artist") else [],
+                "title": playable.get("title") or track.get("title") or original.stem,
+                "artists": [playable["artist"]] if playable.get("artist") else track.get("artists") or [],
+                "better_copy": original.suffix.casefold() == ".flac",
                 "file": original.relative_to(MEDIA_DIR).as_posix() if original.is_relative_to(MEDIA_DIR) else None,
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
@@ -388,6 +392,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
+            tracks[-1]["can_keep_looking"] = tracks[-1]["approve_url"] is not None and is_settings_database(config_file) and any(
+                warning["code"] in ("transcode", "vinyl") for warning in tracks[-1]["comparison"]["warnings"])
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return 503, {"error": "Pending reviews are unavailable."}

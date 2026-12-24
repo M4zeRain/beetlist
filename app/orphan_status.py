@@ -58,7 +58,8 @@ def describe(relative_path: Path, history: dict) -> dict:
 def upgrade_archives(history: dict) -> dict[Path, dict]:
     archives = {}
     upgraded = TRASH_DIR / "upgraded-lossy"
-    for status_file in (PLAYLIST_STATE_DIR.parent / "lossless-upgrades").glob("*/retry.json"):
+    journal = PLAYLIST_STATE_DIR.parent / "lossless-upgrades"
+    for status_file in [*journal.glob("*/applied-*.json"), *journal.glob("*/retry.json")]:
         try:
             record = json.loads(status_file.read_text(encoding="utf-8"))
             if (

@@ -573,6 +573,7 @@
     .missing-tracks { margin: .85rem 0 0; padding: 0; list-style: none; }
     .missing-tracks > li { padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     .missing-tracks .muted { margin-top: .2rem; }
+    #transcodes-dialog .track-review-line { margin-block-start: .35rem; }
     .track-review-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
     #playlist-recent-changes { margin-top: .9rem; }
     #playlist-recent-changes summary { cursor: pointer; }
@@ -746,6 +747,10 @@
           <button id="library-quality" type="button">View lossy tracks</button>
           <p class="muted" id="library-quality-count" hidden></p>
         </section>
+        <section class="dashboard-panel">
+          <h2>Possible transcodes</h2>
+          <button id="open-transcodes" type="button" aria-haspopup="dialog">View possible transcodes</button>
+        </section>
       </div>
     </div>
     <section id="logs-view" aria-label="Service logs" hidden>
@@ -826,7 +831,7 @@
                 <label class="muted">Days <input type="number" name="retry_limit_days" min="1" max="90" required aria-describedby="retry-limit-help"></label>
               </div>
             </fieldset>
-            <p class="muted" id="retry-limit-help">Used after a track fails three times or an upgrade fails. Temporary provider problems start at 30 minutes and double up to this limit. A manual retry skips the wait.</p>
+            <p class="muted" id="retry-limit-help">Used after a track fails three times or an upgrade fails. Also the wait between searches for a better copy. Temporary provider problems start at 30 minutes and double up to this limit. A manual retry skips the wait.</p>
             <fieldset aria-label="Attempt history retention">
               <legend>Keep the most recent attempts</legend>
               <div class="interval-fields">
@@ -852,6 +857,12 @@
             <button type="submit">Save fallback settings</button>
           </form>
         </section>
+        <section class="audio-automation" aria-labelledby="library-check-heading">
+          <h3 id="library-check-heading">Library check</h3>
+          <p><label><input type="checkbox" id="library-check-enabled" aria-describedby="library-check-help" disabled> Check library for possible transcodes</label></p>
+          <p class="muted" id="library-check-help">BeetList measures one FLAC at a time and never changes your files. The first pass can take a few hours. Findings are listed in Activity.</p>
+          <p class="muted" id="library-check-status" role="status">Loading the library check…</p>
+        </section>
         <section class="audio-automation" aria-labelledby="orphan-settings-heading">
           <h3 id="orphan-settings-heading">Orphans and trash</h3>
           <p class="muted" id="orphan-settings-help">Confirmed orphaned tracks move to recoverable trash after the grace period.</p>
@@ -866,7 +877,7 @@
               <div class="interval-fields">
                 <label class="muted">Orphans in trash <input type="number" name="orphan_trash_days" min="1" placeholder="Keep"></label>
                 <label class="muted">Replaced incorrect copies <input type="number" name="incorrect_copy_days" min="1" placeholder="Keep"></label>
-                <label class="muted">Superseded lossy copies <input type="number" name="superseded_copy_days" min="1" placeholder="Keep"></label>
+                <label class="muted">Superseded copies <input type="number" name="superseded_copy_days" min="1" placeholder="Keep"></label>
               </div>
             </fieldset>
             <button type="submit" disabled>Save trash settings</button>
@@ -913,6 +924,7 @@
         <div>
           <a id="review-download" download>Download</a>
           <a id="review-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
+          <button type="button" id="review-keep-looking" hidden>Approve and keep looking</button>
           <button type="button" id="review-reject">Reject</button>
           <button type="button" id="review-approve">Approve</button>
         </div>
@@ -982,21 +994,22 @@
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
+          <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Activity → View possible transcodes</strong>. Select <strong>Look for a better copy</strong> to search for a replacement after the lossy tracks, or <strong>This copy is fine</strong> to leave the file alone. A new file reaches your review only if it is the same recording and has no transcode or vinyl warning. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Completed</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
-          <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve upgrade</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded lossy copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
+          <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve upgrade</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
         </section>
 
         <section>
           <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
           <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash. Each trash section shows audio sizes from the saved report.</p>
           <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
-          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded lossy copies. Each period starts when the copy is archived. When a confirmed orphan expires, BeetList also removes its unambiguous standalone entry from the beets index. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. Find originals whose replacements were applied under <strong>Archived incorrect copies</strong>.</p>
-          <p>Open <strong>Superseded lossy copies</strong> in the trash view to see recoverable originals from lossless upgrades. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
+          <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded copies. Each period starts when the copy is archived. When a confirmed orphan expires, BeetList also removes its unambiguous standalone entry from the beets index. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. Find originals whose replacements were applied under <strong>Archived incorrect copies</strong>.</p>
+          <p>Open <strong>Superseded copies</strong> in the trash view to see recoverable originals from lossless upgrades. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
         </section>
         <section>
           <h3 id="help-service-logs" tabindex="-1">Service logs</h3>
@@ -1205,6 +1218,27 @@
       </header>
       <p class="notice" id="lossy-notice" role="status" hidden></p>
       <ul class="missing-tracks scrolling-tracks" id="lossy-tracks" aria-label="Lossy tracks" tabindex="0" hidden></ul>
+    </dialog>
+    <dialog class="scrolling-dialog" id="transcodes-dialog" aria-labelledby="transcodes-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="transcodes-heading">Possible transcodes</h2>
+          <p class="muted" id="transcodes-progress"></p>
+        </div>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </header>
+      <p class="muted missing-policy" id="transcodes-help">These FLACs may have been made from a lossy file. A genuine recording can look the same, so listen or check the spectrum first.</p>
+      <div class="playlist-actions">
+        <button type="button" id="transcodes-look-all" hidden></button>
+      </div>
+      <p class="notice" id="transcodes-notice" role="status" hidden></p>
+      <div class="scrolling-tracks" id="transcodes-content" role="region" aria-labelledby="transcodes-heading" tabindex="0" hidden>
+        <ul class="missing-tracks" id="transcodes-list" aria-label="Possible transcodes"></ul>
+        <details id="transcodes-fine" hidden>
+          <summary></summary>
+          <ul class="missing-tracks" id="transcodes-fine-list" aria-label="Copies marked as fine"></ul>
+        </details>
+      </div>
     </dialog>
     <dialog id="add-playlist-dialog" aria-labelledby="add-playlist-heading">
       <header class="dialog-heading">
@@ -2967,6 +3001,7 @@
       ["http_error", "Provider HTTP error"], ["failed", "Failed"], ["skipped", "Skipped"],
       ["not_configured", "Not configured"], ["no_approved_source", "No approved source"], ["no_search_match", "No confident search match"], ["hires_only", "Only copies above 48 kHz found"], ["timed_out", "Timed out"],
       ["duration_mismatch", "Downloaded, but duration differs"], ["rejected_result", "Downloaded, but BeetList rejected the result"],
+      ["not_better", "Downloaded, but no better than your copy"], ["different_audio", "Downloaded, but the audio differs from your copy"],
     ]);
 
     function sharedFileNote(otherTracks) {
@@ -3006,6 +3041,21 @@
       return row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
     }
 
+    const fileReasonNames = new Map([
+      ["not FLAC", "not FLAC"], ["different title", "another title"], ["different artist", "another artist"],
+      ["different version", "another version"], ["vinyl", "vinyl"], ["different length", "another length"],
+      ["unknown quality", "unknown quality"], ["unusual size", "unusual size"], ["hires", "above 48 kHz"],
+      ["refused before", "refused before"],
+    ]);
+
+    function fileReasons(reasons) {
+      const known = Object.entries(reasons).filter(([name]) => fileReasonNames.has(name)).sort((a, b) => b[1] - a[1]);
+      if (!known.length) return "No files offered";
+      const total = known.reduce((sum, [, count]) => sum + count, 0);
+      return `${number.format(total)} ${total === 1 ? "file" : "files"}: ` +
+        known.map(([name, count]) => `${number.format(count)} ${fileReasonNames.get(name)}`).join(", ");
+    }
+
     function downloadProviderResults(results) {
       if (!results.length) return element("p", "No provider outcomes recorded.", "muted");
       const list = element("ul");
@@ -3022,7 +3072,7 @@
           outcome += row.outcome === "verification_failed" ? ` (paused for ${wait})` : ` (${wait} remaining at the time)`;
         }
         const artwork = row.cover_file_embedded ? "Separate cover file embedded" : embeddedArtworkLabels.get(row.embedded_artwork);
-        list.append(element("li", [name, outcome, artwork].filter(Boolean).join(" · ")));
+        list.append(element("li", [name, outcome, row.file_reasons && fileReasons(row.file_reasons), artwork].filter(Boolean).join(" · ")));
       }
       return list;
     }
@@ -3043,7 +3093,7 @@
         const status = attempt.status === "staged" ? "Ready for review" : "Failed";
         item.append(downloadAttemptTime(attempt), document.createTextNode((attempt.started_at ? " · " : " · Finished · ") + status));
         if (attempt.failure_reason === "rejected_audio") {
-          item.append(element("p", "A source returned audio you already rejected.", "muted"));
+          item.append(element("p", "A source returned audio that was already turned down.", "muted"));
         }
         item.append(downloadProviderResults(attempt.providers));
         list.append(item);
@@ -3389,6 +3439,7 @@
     const reviewSource = document.querySelector("#review-source");
     const reviewReject = document.querySelector("#review-reject");
     const reviewApprove = document.querySelector("#review-approve");
+    const reviewKeepLooking = document.querySelector("#review-keep-looking");
     const reviewAudio = document.querySelector("#review-audio");
     const reviewKinds = {
       fallback: "Fallback download",
@@ -3602,7 +3653,7 @@
     }
 
     function reviewSubject(track) {
-      return [reviewKinds[track.kind], ...(track.playlists ?? [])].join(" · ");
+      return [track.better_copy ? "Better copy" : reviewKinds[track.kind], ...(track.playlists ?? [])].join(" · ");
     }
 
     function renderPendingReviews(message = "") {
@@ -3656,6 +3707,8 @@
       reviewPositionText.textContent = `${number.format(index + 1)} of ${number.format(tracks.length)}`;
       reviewApprove.disabled = reviewSaving || !track.approve_url;
       reviewApprove.title = track.approve_url ? "" : "An eligible playlist and the monitor request directory are required.";
+      reviewKeepLooking.hidden = !track.can_keep_looking;
+      reviewKeepLooking.disabled = reviewSaving;
       reviewReject.disabled = reviewSaving || !track.reject_url;
       if (reviewDialog.open && reviewDialog.contains(focused) && (focused.disabled || focused.hidden)) {
         reviewTitle.focus({ preventScroll: true });
@@ -3695,9 +3748,9 @@
       if (!button.disabled) button.focus({ preventScroll: true });
     }
 
-    function decideReview(decision) {
+    function decideReview(decision, keepLooking = false) {
       const track = currentReview();
-      if (track) savePendingReview(track, decision, track[decision + "_url"], durationWarningText(track.duration_warning));
+      if (track) savePendingReview(track, decision, track[decision + "_url"], durationWarningText(track.duration_warning), keepLooking);
     }
 
     reviewCopy.addEventListener("click", () => {
@@ -3706,12 +3759,14 @@
     reviewPrevious.addEventListener("click", () => moveReview(-1));
     reviewNext.addEventListener("click", () => moveReview(1));
     reviewApprove.addEventListener("click", () => decideReview("approve"));
+    reviewKeepLooking.addEventListener("click", () => decideReview("approve", true));
     reviewReject.addEventListener("click", () => decideReview("reject"));
 
-    async function savePendingReview(track, decision, endpoint, warning) {
+    async function savePendingReview(track, decision, endpoint, warning, keepLooking) {
       if (reviewSaving || !endpoint) return;
       const approving = decision === "approve";
-      const prompt = approving ? ["Approve this candidate for the monitor to import or apply?", sharedFileNote(track.other_tracks)].filter(Boolean).join("\n\n") :
+      const prompt = approving ? ["Approve this candidate for the monitor to import or apply?",
+        keepLooking && "BeetList will use this file and keep looking for a better one.", sharedFileNote(track.other_tracks)].filter(Boolean).join("\n\n") :
         track.kind === "fallback" ? "Discard this file? BeetList will skip its source in future searches." :
         "Discard this file? BeetList won't offer the same audio again. Your current copy stays.";
       const name = [track.title || "Unknown track", ...track.artists].join(" · ");
@@ -3724,7 +3779,7 @@
       let following;
       let saved = false;
       try {
-        const payload = approving ? track.approval : track.rejection;
+        const payload = keepLooking ? { keep_looking: true } : approving ? track.approval : track.rejection;
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
@@ -3965,7 +4020,8 @@
             isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
             duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
             not_flac: "The provider did not return a FLAC file.",
-            rejected_audio: "A source returned audio you already rejected.",
+            rejected_audio: "A source returned audio that was already turned down.",
+            could_not_compare: "BeetList could not compare the new file with your copy.",
           }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
           details.append(element("p", reason, "replacement-duration-warning"));
         } else if (attempt.status === "staged" && warning) {
@@ -4116,6 +4172,7 @@
       if (missingDialog.open) missingDialog.close();
       if (orphanDialog.open) orphanDialog.close();
       if (lossyDialog.open) lossyDialog.close();
+      if (transcodesDialog.open) transcodesDialog.close();
       if (replacementDialog.open) replacementDialog.close();
       if (reviewQueueDialog.open) reviewQueueDialog.close();
       if (downloadHistoryDialog.open) downloadHistoryDialog.close();
@@ -4137,7 +4194,7 @@
     }
 
     const archiveStatuses = new Map([
-      ["superseded_by_upgrade", "Superseded by lossless upgrade"],
+      ["superseded_by_upgrade", "Superseded by an upgrade"],
       ["superseded_by_replacement", "Superseded by reviewed replacement"],
       ["replacement_backup", "Replacement backup · completion unconfirmed"],
     ]);
@@ -4287,7 +4344,7 @@
       ];
       for (const [reason, title] of [
         ["superseded_by_replacement", "Archived incorrect copies"],
-        ["superseded_by_upgrade", "Superseded lossy copies"],
+        ["superseded_by_upgrade", "Superseded copies"],
         ["replacement_backup", "Replacement recovery backups"],
       ]) {
         const copies = tracks.filter(track => track.archive_reason === reason)
@@ -4498,6 +4555,261 @@
         }
       }
     }
+
+    const transcodesDialog = document.querySelector("#transcodes-dialog");
+    const transcodesProgress = document.querySelector("#transcodes-progress");
+    const transcodesLookAll = document.querySelector("#transcodes-look-all");
+    const transcodesNotice = document.querySelector("#transcodes-notice");
+    const transcodesContent = document.querySelector("#transcodes-content");
+    const transcodesList = document.querySelector("#transcodes-list");
+    const transcodesFine = document.querySelector("#transcodes-fine");
+    const transcodesFineList = document.querySelector("#transcodes-fine-list");
+    const libraryCheckEnabled = document.querySelector("#library-check-enabled");
+    const libraryCheckStatus = document.querySelector("#library-check-status");
+    let transcodeRows = [];
+    let transcodesEditable = false;
+    let transcodesSaving = false;
+    let transcodesRequest;
+
+    function libraryCheckProgress(report) {
+      if (!report.editable) return "The library check requires SQLite settings.";
+      const counted = `${number.format(report.checked)} of ${number.format(report.total)} files checked`;
+      const unreadable = report.unreadable ? ` · ${number.format(report.unreadable)} could not be read` : "";
+      if (!report.enabled) return report.total ? `Off · ${counted}${unreadable}` : "Off";
+      return report.total ? counted + unreadable : "Waiting for the monitor to start the check";
+    }
+
+    async function fetchTranscodes(signal) {
+      const timeout = AbortSignal.timeout(8000);
+      const response = await fetch("/api/possible-transcodes", { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      if (response.status === 401) { signInAgain(); return null; }
+      if (!response.ok) throw new Error();
+      return response.json();
+    }
+
+    async function decideTranscodes(action, tracks) {
+      const response = await fetch("/api/possible-transcodes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+        body: JSON.stringify({ action, ids: tracks.map(track => track.id) }),
+        signal: AbortSignal.timeout(20000),
+      });
+      if (response.status === 401) { signInAgain(); return null; }
+      if (!response.ok) throw new Error();
+      return (await response.json()).statuses;
+    }
+
+    const transcodeStatuses = {
+      looking: "Looking for a better copy",
+      review: "A better copy is ready for review",
+      fine: "Marked as fine",
+      stopped: "Stopped looking",
+    };
+    const transcodeReasons = {
+      no_playlist: "BeetList can only look for tracks in an enabled playlist.",
+      shared_file: "More than one track uses this file, so BeetList can't replace it.",
+      replacement: "This file is already reported as an incorrect track.",
+    };
+
+    function showLookAll() {
+      const open = transcodeRows.filter(row => row.track.status === "open");
+      // Keep the button's place after the last file is handled, so the list below doesn't move.
+      if (open.length && transcodesEditable) transcodesLookAll.hidden = false;
+      transcodesLookAll.disabled = !open.length || transcodesSaving;
+      transcodesLookAll.textContent = `Look for all (${number.format(open.length)})`;
+    }
+
+    function transcodeRow(track) {
+      const item = element("li");
+      const name = [track.title, track.artist].filter(Boolean).join(" · ");
+      const spectrum = element("div");
+      const controls = element("div", "", "track-review-line");
+      const status = element("p", "", "muted");
+      status.setAttribute("role", "status");
+      item.append(element("strong", name), element("p", track.file, "muted orphan-file"),
+        ...track.warnings.map(text => element("p", text, "review-warning")), status, controls, spectrum);
+
+      const button = (label, onClick) => {
+        const node = element("button", label);
+        node.type = "button";
+        node.setAttribute("aria-label", `${label}: ${name}`);
+        node.addEventListener("click", onClick);
+        return node;
+      };
+      const show = (message = "") => {
+        const focused = controls.contains(document.activeElement);
+        const actions = [];
+        if (transcodesEditable) {
+          const change = (label, action) => actions.push(button(label, () => decide(action)));
+          if (track.status === "open") change("Look for a better copy", "look");
+          if (track.status === "open" || track.status === "unavailable") change("This copy is fine", "fine");
+          if (track.status === "looking") change("Stop looking", "reset");
+          if (track.status === "fine") change("Undo", "reset");
+        }
+        if (track.status === "looking" && track.retry_url) {
+          const retry = button("Search now", async () => {
+            retry.disabled = true;
+            try {
+              const response = await fetch(track.retry_url, {
+                method: "POST", headers: { "X-CSRFToken": csrfInput.value }, signal: AbortSignal.timeout(6000),
+              });
+              if (response.status === 401) return signInAgain();
+              if (!response.ok) throw new Error();
+              track.retry_queued = true;
+              status.textContent = "Search queued";
+            } catch {
+              status.textContent = "Could not queue the search. Try again.";
+              retry.disabled = false;
+            }
+          });
+          retry.disabled = track.retry_queued;
+          actions.push(retry);
+        }
+        if (track.spectrum_url) {
+          const toggle = button(spectrum.childElementCount ? "Hide spectrum" : "Show spectrum", () => {
+            const open = !spectrum.childElementCount;
+            toggle.textContent = open ? "Hide spectrum" : "Show spectrum";
+            toggle.setAttribute("aria-label", `${toggle.textContent}: ${name}`);
+            toggle.setAttribute("aria-expanded", String(open));
+            if (!open) return spectrum.replaceChildren();
+            const figure = element("figure", undefined, "review-spectrum");
+            const image = element("img");
+            image.alt = `Spectrogram of ${name}.`;
+            image.addEventListener("error", () => image.replaceWith(element("p", "The spectrogram is unavailable.", "muted")), { once: true });
+            image.src = track.spectrum_url;
+            figure.append(image);
+            spectrum.replaceChildren(figure);
+          });
+          toggle.setAttribute("aria-expanded", String(Boolean(spectrum.childElementCount)));
+          actions.push(toggle);
+        }
+        status.textContent = message || (track.status === "looking" && track.retry_queued ? "Search queued" :
+          transcodeStatuses[track.status] ?? transcodeReasons[track.reason] ?? "Not decided");
+        controls.replaceChildren(...actions);
+        if (focused) (controls.querySelector("button:not(:disabled)") ?? transcodesContent).focus({ preventScroll: true });
+      };
+      const decide = async action => {
+        if (transcodesSaving) return;
+        transcodesSaving = true;
+        showLookAll();
+        status.textContent = "Saving…";
+        let message = "";
+        try {
+          const statuses = await decideTranscodes(action, [track]);
+          if (!statuses) return;
+          if (statuses[track.id]) {
+            track.status = statuses[track.id];
+            // A new mark gets its retry link when the list is opened again.
+            track.retry_url = null;
+          } else message = "This file changed since the check. Open the list again.";
+        } catch {
+          message = "Could not save the change. Try again.";
+        } finally {
+          transcodesSaving = false;
+          show(message);
+          showLookAll();
+        }
+      };
+      show();
+      return { track, item, show };
+    }
+
+    async function openTranscodes() {
+      transcodesRequest?.abort();
+      transcodesRequest = new AbortController();
+      const { signal } = transcodesRequest;
+      transcodesProgress.textContent = "";
+      transcodesLookAll.hidden = true;
+      transcodesContent.hidden = true;
+      transcodesNotice.textContent = "Loading possible transcodes…";
+      transcodesNotice.hidden = false;
+      if (!transcodesDialog.open) transcodesDialog.showModal();
+      try {
+        const report = await fetchTranscodes(signal);
+        if (!report || signal.aborted || !transcodesDialog.open) return;
+        transcodesEditable = report.editable;
+        transcodesProgress.textContent = libraryCheckProgress(report);
+        transcodeRows = report.tracks.map(transcodeRow);
+        const fine = transcodeRows.filter(row => row.track.status === "fine");
+        const listed = transcodeRows.filter(row => row.track.status !== "fine");
+        transcodesList.replaceChildren(...listed.map(row => row.item));
+        transcodesList.hidden = !listed.length;
+        transcodesFineList.replaceChildren(...fine.map(row => row.item));
+        transcodesFine.hidden = !fine.length;
+        transcodesFine.open = false;
+        transcodesFine.querySelector("summary").textContent = `Marked as fine (${number.format(fine.length)})`;
+        transcodesContent.hidden = !transcodeRows.length;
+        transcodesNotice.hidden = listed.length > 0;
+        transcodesNotice.textContent = !report.enabled && !report.total && report.editable
+          ? "The library check is off. Turn it on under Settings → Automation → Library check."
+          : report.complete ? "No possible transcodes to decide on." : "No possible transcodes found so far.";
+        showLookAll();
+      } catch {
+        if (!signal.aborted && transcodesDialog.open) transcodesNotice.textContent = "The list is unavailable. Try opening it again.";
+      }
+    }
+
+    document.querySelector("#open-transcodes").addEventListener("click", openTranscodes);
+    transcodesDialog.addEventListener("close", () => {
+      if (!transcodesDialog.open) transcodesRequest?.abort();
+    });
+    transcodesLookAll.addEventListener("click", async () => {
+      const rows = transcodeRows.filter(row => row.track.status === "open");
+      if (transcodesSaving || !rows.length) return;
+      const count = `${number.format(rows.length)} ${rows.length === 1 ? "track" : "tracks"}`;
+      if (!window.confirm(`Look for a better copy of ${count}? BeetList tries one track at a time, and every new file waits for your review.`)) return;
+      transcodesSaving = true;
+      showLookAll();
+      transcodesNotice.hidden = true;
+      try {
+        const statuses = await decideTranscodes("look", rows.map(row => row.track));
+        if (!statuses) return;
+        for (const row of rows) {
+          const saved = statuses[row.track.id];
+          if (saved) row.track.status = saved;
+          row.show(saved ? "" : "This file changed since the check. Open the list again.");
+        }
+      } catch {
+        transcodesNotice.textContent = "Could not save every change. Open the list again to see what was saved.";
+        transcodesNotice.hidden = false;
+      } finally {
+        transcodesSaving = false;
+        showLookAll();
+      }
+    });
+
+    let libraryCheckLoading = false;
+    async function loadLibraryCheck() {
+      if (window.location.hash !== "#settings" || libraryCheckLoading) return;
+      libraryCheckLoading = true;
+      try {
+        const report = await fetchTranscodes();
+        if (!report) return;
+        libraryCheckEnabled.checked = report.enabled;
+        libraryCheckEnabled.disabled = !report.editable;
+        libraryCheckStatus.textContent = libraryCheckProgress(report);
+      } catch {
+        libraryCheckStatus.textContent = "The library check is unavailable. Reopen Settings to retry.";
+      } finally {
+        libraryCheckLoading = false;
+      }
+    }
+    window.addEventListener("hashchange", loadLibraryCheck);
+    loadLibraryCheck();
+    libraryCheckEnabled.addEventListener("change", async () => {
+      const enabled = libraryCheckEnabled.checked;
+      libraryCheckEnabled.disabled = true;
+      libraryCheckStatus.textContent = "Saving…";
+      try {
+        await saveSettings("/api/settings/library-check", { enabled });
+        libraryCheckEnabled.disabled = false;
+        libraryCheckStatus.textContent = enabled ? "On · the monitor starts within a minute" : "Off";
+      } catch (error) {
+        libraryCheckEnabled.checked = !enabled;
+        libraryCheckEnabled.disabled = false;
+        libraryCheckStatus.textContent = error.message;
+      }
+    });
 
     function refreshTrackViews(playlists, libraryLossy) {
       const current = new Map(playlists.map(playlist => {

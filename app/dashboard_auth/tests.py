@@ -932,6 +932,106 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(original.read_bytes(), b"fixture original")
             self.assertEqual(load_playlist_state("first")["resolved"], [saved])
 
+    def test_possible_transcodes_need_sign_in_and_a_csrf_token(self):
+        import better_copies
+        import library_checks
+        from playlist_config import import_playlist_settings
+        from state_store import _write_json, save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        media, requests = root / "media", root / "requests"
+        requests.mkdir()
+        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22
+        yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
+        import_playlist_settings(yaml, config)
+        for context in (
+            patch("dashboard_auth.urls.CONFIG_FILE", config), patch("state_store.STATE_DIR", root / "state" / "playlists"),
+            patch("possible_transcodes.MEDIA_DIR", media), patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.enterContext(context)
+        save_playlist_state("something", {"resolved": [{"spotify_track_id": track_id, "path": str(media / "Fake.flac"), "duration_ms": 1000}]})
+        _write_json(library_checks.report_path(), {"total": 1, "checked": 1, "complete": True, "generated_at": None, "files": {
+            "Fake.flac": {"title": "Fake", "artist": "Artist", "digest": "flac:1", "signature": [1, 2],
+                          "cutoff_hz": 16000, "content_up_to_hz": 16000, "vinyl_tag": None}}})
+        key = library_checks.finding_id("Fake.flac", "flac:1")
+        (library_checks.checks_root() / f"{key}.png").write_bytes(b"\x89PNG")
+        listing, setting, spectrum = "/api/possible-transcodes", "/api/settings/library-check", f"/api/possible-transcodes/{key}/spectrum"
+
+        def post(url, body, token):
+            return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        for url in (listing, spectrum):
+            self.assertEqual(self.client.get(url, secure=True).status_code, 401)
+        self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).status_code, 401)
+        self.assertEqual(post(setting, {"enabled": True}, token).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        for url in (listing, setting):
+            self.assertEqual(self.client.post(url, {}, content_type="application/json", secure=True).status_code, 403)
+        token = csrf_token(self.client.get("/", secure=True))
+
+        report = self.client.get(listing, secure=True).json()
+        self.assertEqual((report["enabled"], report["editable"], report["tracks"][0]["id"]), (False, True, key))
+        self.assertNotIn(str(root), json.dumps(report))
+        response = self.client.get(spectrum, secure=True)
+        self.assertEqual((response.headers["Content-Type"], b"".join(response.streaming_content)), ("image/png", b"\x89PNG"))
+        self.assertEqual(self.client.get(f"/api/possible-transcodes/{'0' * 64}/spectrum", secure=True).status_code, 404)
+
+        self.assertEqual(post(setting, {"enabled": "yes"}, token).status_code, 400)
+        self.assertEqual(post(setting, {"enabled": True}, token).status_code, 200)
+        self.assertTrue(self.client.get(listing, secure=True).json()["enabled"])
+        for body in ({"action": "delete", "ids": [key]}, {"action": "look", "ids": "all"}, {"action": "look", "ids": [1]}, []):
+            self.assertEqual(post(listing, body, token).status_code, 400)
+        self.assertEqual(post(listing, {"action": "look", "ids": ["0" * 64]}, token).json(), {"statuses": {}})
+        self.assertEqual(better_copies.saved_marks(config), {})
+        self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).json(), {"statuses": {key: "looking"}})
+        self.assertEqual(list(better_copies.saved_marks(config)), [track_id])
+
+        retry = self.client.get(listing, secure=True).json()["tracks"][0]["retry_url"]
+        self.assertEqual(post(retry, {}, token).status_code, 202)
+        self.assertTrue(self.client.get(listing, secure=True).json()["tracks"][0]["retry_queued"])
+        post(listing, {"action": "reset", "ids": [key]}, token)
+        self.assertEqual(post(retry, {}, token).status_code, 409)
+
+        with patch("dashboard_auth.urls.CONFIG_FILE", yaml):
+            self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).status_code, 503)
+            self.assertEqual(post(setting, {"enabled": True}, token).status_code, 503)
+
+    def test_a_flawed_upgrade_can_be_approved_while_the_search_goes_on(self):
+        from better_copies import saved_marks
+        from playlist_config import import_playlist_settings
+
+        state, candidates, _ = self.staged_reviews_fixture()
+        root = state.parent
+        yaml, config = root / "with-exports.yaml", root / "settings.sqlite3"
+        yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
+        import_playlist_settings(yaml, config)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+        warned = {"candidate": {}, "current": None, "similarity": None, "warnings": [{"code": "transcode", "text": "Possible transcode"}]}
+        for settings, result, offered in ((config, warned, True), (config, {**warned, "warnings": []}, False),
+                                          (root / "playlists.yaml", warned, False)):
+            with self.subTest(settings=settings.name, warnings=result["warnings"]):
+                with patch("dashboard_auth.urls.CONFIG_FILE", settings), patch("status_api.load_result", return_value=result):
+                    self.assertEqual({kind: row.get("can_keep_looking", False) for kind, row in self.review_queue().items()},
+                                     {"upgrade": offered, "replacement": False, "fallback": False})
+        url = f"/api/tracks/{'U' * 22}/upgrade-approval"
+        requests = root / "requests"
+        with patch("dashboard_auth.urls.CONFIG_FILE", config):
+            self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
+                                              HTTP_X_CSRFTOKEN=token).status_code, 503)
+            self.assertEqual(list(requests.glob("approve-upgrade-*.json")), [])
+            # A FLAC header is enough to identify the audio.
+            candidates["upgrade"].write_bytes(b"fLaC\x80\0\0\x22\x10\0\x10\0" + bytes(6)
+                                              + (44100 << 44 | 1 << 41 | 15 << 36 | 44100).to_bytes(8) + (7).to_bytes(16))
+            for body in ([], {"keep_looking": "yes"}):
+                self.assertEqual(self.client.post(url, body, content_type="application/json", secure=True,
+                                                  HTTP_X_CSRFTOKEN=token).status_code, 400)
+            self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
+                                              HTTP_X_CSRFTOKEN=token).status_code, 202)
+        self.assertEqual(len(list(requests.glob("approve-upgrade-*.json"))), 1)
+        self.assertEqual(saved_marks(config), {"U" * 22: (root / "media" / "What If.flac", f"flac:{7:032x}")})
+
     def test_can_queue_lossless_retry_for_a_specific_enabled_lossy_copy(self):
         from runtime_paths import MEDIA_DIR
         from snapshot_requests import claimed_request_file, upgrade_retry_file

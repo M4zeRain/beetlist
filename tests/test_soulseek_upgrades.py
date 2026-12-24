@@ -185,14 +185,24 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.offer("one", sampleRate=96000, bitDepth=24)
         self.step()
         self.step()
-        self.assertEqual(self.outcomes(), ["hires_only"])
+        self.assertEqual(self.attempts()[0]["providers"],
+                         [{"provider": SLSKD, "outcome": "hires_only", "file_reasons": {"hires": 1}}])
         self.settle()
         self.offer()
         self.now += timedelta(days=1)
         self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
         self.step()
         self.step()
-        self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "no_search_match"}])
+        self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {}}])
+
+    def test_refused_files_are_counted_without_naming_them(self):
+        self.offer("one", "two", length=9)
+        self.fake.responses[0]["files"].append({**self.fake.responses[0]["files"][0], "filename": "Music\\Artist\\Track.mp3"})
+        self.step()
+        self.step()
+        self.assertEqual(self.attempts()[0]["providers"], [
+            {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"different length": 2, "not FLAC": 1}}])
+        self.assertNotIn("peer-", json.dumps(self.attempts()))
 
     def test_a_search_that_never_ends_is_given_up(self):
         self.fake.search_running = True
@@ -318,7 +328,8 @@ class SoulseekUpgradeTests(unittest.TestCase):
                 self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
                 self.step()
                 self.step()
-                self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "no_search_match"}])
+                self.assertEqual(self.attempts()[0]["providers"], [
+                    {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"refused before": 1}}])
                 self.settle()
             if name == "isrc":
                 record = json.loads(digests.read_text())

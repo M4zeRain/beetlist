@@ -29,6 +29,19 @@ The [full Docker Compose example](compose.full-example.yaml) adds the Mornye dow
 | [Downloads and review](docs/downloads-and-review.md) | Providers, fallback sources, approvals, and retries |
 | [Development](docs/development.md) | Tests, isolated rehearsals, and release portability |
 
+## Other projects to consider
+
+[MusicHoarder](https://github.com/Jeffreyyvdb/MusicHoarder) covers similar ground in a different way, and may suit you better if you want to:
+
+- Clean up an untidy collection. It recognizes files by their sound, tags them, and writes an organized copy to a second folder.
+- Listen in the same app, on the web or on your phone. BeetList has no player and leaves listening to servers such as Navidrome and Jellyfin.
+
+It can also sync Spotify playlists and download missing songs.
+
+[Mornye](https://github.com/mornyeapp/Mornye) is a player and downloader you run on your own device instead of a server. It has apps for Android and iOS, and a separate [desktop app](https://github.com/mornyeapp/Mornye-Desktop) for Windows, macOS, and Linux. BeetList's optional downloader is built on the same project.
+
+BeetList fits better if you already use beets, or mainly want M3U8 playlists that stay in sync with your own library.
+
 ## Development
 
 BeetList was developed with extensive assistance from AI

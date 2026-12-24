@@ -25,6 +25,7 @@ from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, queue_decision, queue_missing_source, review_candidate
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from download_history import download_history_response, successful_audio_response
+from library_checks import save_enabled, spectrum_file
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -34,6 +35,7 @@ from playlist_config import (
     PlaylistAliasConflict, PlaylistRegistrationConflict, register_playlist, save_default_interval,
     save_playlist_interval, save_playlist_settings,
 )
+from possible_transcodes import MAX_DECISIONS, decide, possible_transcodes_response
 from playlist_activity import recent_playlist_changes
 from playlist_cover_cache import cover_details, local_cover_status
 from playlist_writer import PLAYLIST_DIR
@@ -283,7 +285,14 @@ def approve_upgrade(request, track_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
-        if not approve_lossless_upgrade(CONFIG_FILE, track_id):
+        body = json.loads(request.body) if request.content_type == "application/json" else {}
+        keep_looking = body.get("keep_looking", False)
+        if type(keep_looking) is not bool:
+            raise TypeError
+    except (AttributeError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid approval."}, status=400)
+    try:
+        if not approve_lossless_upgrade(CONFIG_FILE, track_id, keep_looking=keep_looking):
             return JsonResponse({"error": "No enabled playlist uses this staged upgrade."}, status=409)
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return JsonResponse({"error": "Could not queue approval for the upgrade."}, status=503)
@@ -361,7 +370,11 @@ def queue_upgrade_retry(request, track_id, copy_id):
     code, report = lossy_tracks_response(CONFIG_FILE, include_reviews=True)
     if code != 200:
         return JsonResponse(report, status=code)
-    if not any(row.get("upgrade_retry_url") == request.path for row in report["tracks"]):
+    eligible = {row.get("upgrade_retry_url") for row in report["tracks"]}
+    if request.path not in eligible:
+        code, report = possible_transcodes_response(CONFIG_FILE)
+        eligible = {row["retry_url"] for row in report["tracks"]} if code == 200 else set()
+    if request.path not in eligible:
         return JsonResponse({"error": "This copy is no longer eligible for a lossless retry."}, status=409)
     try:
         if not request_pending(marker):
@@ -462,6 +475,57 @@ def fallback_settings(request):
     except (OSError, sqlite3.Error):
         return JsonResponse({"error": "Fallback settings are unavailable."}, status=503)
     return JsonResponse({**asdict(settings), "editable": editable})
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def possible_transcodes(request):
+    if request.method != "POST" or not request.user.is_authenticated:
+        return authenticated_json(request, possible_transcodes_response, CONFIG_FILE)
+    try:
+        body = json.loads(request.body)
+        action, keys = body["action"], body["ids"]
+        if action not in ("look", "fine", "reset") or not isinstance(keys, list) or len(keys) > MAX_DECISIONS or any(
+            not isinstance(key, str) for key in keys
+        ):
+            raise ValueError
+    except (KeyError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    try:
+        return JsonResponse({"statuses": decide(CONFIG_FILE, action, keys)})
+    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
+        return JsonResponse({"error": "Could not save the change."}, status=503)
+
+
+@never_cache
+@require_safe
+def possible_transcode_spectrum(request, key):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        path = spectrum_file(key)
+        if path is not None:
+            return ranged_file(request, path, content_type="image/png", filename=path.name, attachment=False)
+    except OSError:
+        pass
+    return JsonResponse({"error": "The spectrum is unavailable."}, status=404)
+
+
+@never_cache
+@require_POST
+def library_check_setting(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if not is_settings_database(CONFIG_FILE):
+        return JsonResponse({"error": "The library check requires SQLite settings."}, status=503)
+    try:
+        enabled = json.loads(request.body)["enabled"]
+        save_enabled(CONFIG_FILE, enabled)
+    except (KeyError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid library check setting."}, status=400)
+    except (OSError, sqlite3.Error):
+        return JsonResponse({"error": "The library check setting is unavailable."}, status=503)
+    return JsonResponse({"enabled": enabled})
 
 
 @never_cache
@@ -630,6 +694,10 @@ urlpatterns = [
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/(?P<action>download|upgrade|retry-replacements)$",
             queue_playlist_action, name="queue-playlist-audio"),
     path("api/settings/fallback", fallback_settings, name="fallback-settings"),
+    path("api/settings/library-check", library_check_setting, name="library-check-setting"),
+    path("api/possible-transcodes", possible_transcodes, name="possible-transcodes"),
+    re_path(r"^api/possible-transcodes/(?P<key>[a-f0-9]{64})/spectrum$", possible_transcode_spectrum,
+            name="possible-transcode-spectrum"),
     path("api/review-queue", review_queue, name="review-queue"),
     re_path(r"^api/reviews/(?P<key>[a-f0-9]{64})/(?P<copy>candidate|current)/(?P<kind>spectrum|audio)$",
             review_check_file, name="review-check-file"),

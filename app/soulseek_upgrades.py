@@ -14,7 +14,10 @@ from mutagen.flac import FLAC
 import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
 from failure_backoff import now_utc, saved_time
-from lossless_upgrades import LibraryUnavailable, UpgradeCandidateError, publish_upgrade_queue, stage_arrived_upgrade, upgrade_candidates
+from lossless_upgrades import (
+    LibraryUnavailable, NotBetterError, UpgradeCandidateError, is_better_copy_search, publish_upgrade_queue, require_better_copy,
+    stage_arrived_upgrade, upgrade_candidates,
+)
 from rejected_audio import rejected_sources, remember_values
 from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
@@ -159,14 +162,17 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         return
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
-    picks, only_hires = choose(results or [], track, rejected_sources(job["track_id"]))
+    picks, reasons = choose(results or [], track, rejected_sources(job["track_id"]))
     LOG.info("Soulseek has %d suitable files for %s", len(picks), job["track_id"])
     discard(state)
     job["picks"] = picks
     if picks:
         ask_next_peer(config_file, state)
+    elif results is None:
+        report(config_file, state, "timed_out")
     else:
-        report(config_file, state, "timed_out" if results is None else "hires_only" if only_hires else "no_search_match")
+        only_hires = "hires" in reasons and "refused before" not in reasons
+        report(config_file, state, "hires_only" if only_hires else "no_search_match", file_reasons=reasons)
 
 
 def ask_next_peer(config_file: Path, state: dict) -> None:
@@ -236,6 +242,8 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
         if audio is not None:
             if not job["checked"]:
                 check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                if is_better_copy_search(Path(track["path"])):
+                    require_better_copy(job["track_id"], Path(track["path"]), audio)
                 job["checked"] = True
                 queue.save(state)
             candidate = stage_arrived_upgrade(
@@ -249,6 +257,9 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
     except DurationMismatch as error:
         refuse(config_file, state, "duration_mismatch", expected_seconds=round(error.expected, 1),
                received_seconds=round(error.received, 1))
+        return
+    except NotBetterError as error:
+        refuse(config_file, state, error.outcome)
         return
     except (UpgradeCandidateError, RuntimeError, ValueError, MutagenError, subprocess.SubprocessError) as error:
         # The error can contain the peer's file name, so log only its type.
@@ -317,11 +328,11 @@ def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
         raise ValueError("The audio is damaged.")
 
 
-def report(config_file: Path, state: dict, outcome: str | None = None) -> None:
+def report(config_file: Path, state: dict, outcome: str | None = None, **details) -> None:
     """Save a failed attempt in the history, and wait before the next one."""
     job = state["job"]
     if outcome is not None:
-        job["results"].append({"provider": PROVIDER, "outcome": outcome})
+        job["results"].append({"provider": PROVIDER, "outcome": outcome, **details})
     job["phase"] = "reporting"
     queue.save(state)
     track = {"spotify_track_id": job["track_id"], "title": job["title"], "artists": job["artists"]}

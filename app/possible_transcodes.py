@@ -1,0 +1,128 @@
+"""List the library check's findings for the dashboard and save what to do about them."""
+
+import sqlite3
+from pathlib import Path
+
+from yaml import YAMLError
+
+import better_copies
+import library_checks
+import state_store
+from playlist_config import configured_playlist_id, is_settings_database, load_playlists
+from runtime_paths import MEDIA_DIR
+from snapshot_requests import request_pending, snapshot_request_file, upgrade_retry_file
+from state_store import load_playlist_state
+from track_replacements import has_pending_replacement, library_copy_id
+from upgrade_review import staged_lossless_reviews
+
+
+MAX_DECISIONS = 5000
+
+
+def track_owners(config_file: Path) -> tuple[dict[str, set[str]], set[tuple[str, str]]]:
+    """Return every saved track that uses a file, and the ones that an enabled playlist can upgrade."""
+    owners, upgradable = {}, set()
+    for playlist in load_playlists(config_file):
+        saved = load_playlist_state(configured_playlist_id(playlist)) or {}
+        for track in saved.get("resolved", []):
+            track_id, path, duration = track.get("spotify_track_id"), track.get("path"), track.get("duration_ms")
+            if not isinstance(track_id, str) or not isinstance(path, str) or not path:
+                continue
+            owners.setdefault(path, set()).add(track_id)
+            if playlist.get("enabled", True) and type(duration) is int and duration > 0:
+                upgradable.add((path, track_id))
+    return owners, upgradable
+
+
+def other_searches(marks: dict[str, tuple[Path, str]], listed: set[str]) -> dict[str, dict]:
+    """Return the marked files that the library check doesn't list, so that their search can be stopped."""
+    # The dashboard can't read the library, but the monitor only queues a mark that still fits its file.
+    queue = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
+    queued = {(row.get("track_id"), row.get("copy_id")): row for row in queue.get("tracks", [])}
+    found = {}
+    for track_id, (path, digest) in marks.items():
+        row = queued.get((track_id, library_copy_id(path)))
+        if row is None or not path.is_relative_to(MEDIA_DIR) or (file := path.relative_to(MEDIA_DIR).as_posix()) in listed:
+            continue
+        found[library_checks.finding_id(file, digest)] = {
+            "file": file, "digest": digest, "title": row.get("title") or path.stem,
+            "artist": ", ".join(row.get("artists") or []), "warnings": []}
+    return found
+
+
+def listed_findings(config_file: Path) -> dict[str, dict]:
+    found = library_checks.findings(library_checks.load_report())
+    marks = better_copies.saved_marks(config_file)
+    found |= other_searches(marks, {finding["file"] for finding in found.values()})
+    if not found:
+        return {}
+    owners, upgradable = track_owners(config_file)
+    accepted = better_copies.accepted_copies(config_file)
+    marked = {mark: track_id for track_id, mark in marks.items()}
+    rows = {}
+    for key, finding in found.items():
+        path = MEDIA_DIR / finding["file"]
+        users = owners.get(str(path), set())
+        track_id = marked.get((path, finding["digest"]))
+        reason = (
+            "no_playlist" if not any((str(path), user) in upgradable for user in users)
+            else "shared_file" if len(users) > 1
+            else "replacement" if has_pending_replacement(path) else None
+        )
+        status = ("fine" if accepted.get(str(path)) == finding["digest"] else "looking" if track_id
+                  else "unavailable" if reason else "open")
+        rows[key] = {**finding, "path": path, "status": status, "reason": reason if status in ("unavailable", "looking") else None,
+                     "track_id": track_id or (next(iter(users)) if len(users) == 1 else None)}
+    return rows
+
+
+def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
+    try:
+        report = library_checks.load_report()
+        waiting = {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}
+        can_retry = snapshot_request_file() is not None
+        tracks = []
+        for key, row in listed_findings(config_file).items():
+            retry_url, retry_queued = None, False
+            if row["status"] in ("looking", "open") and row["track_id"] in waiting:
+                row["status"] = "review"
+            elif row["status"] == "looking" and can_retry and row["reason"] is None:
+                copy_id = library_copy_id(row["path"])
+                retry_url = f"/api/tracks/{row['track_id']}/upgrade-retry/{copy_id}"
+                retry_queued = request_pending(upgrade_retry_file(row["track_id"], copy_id))
+            tracks.append({
+                "id": key, **{name: row[name] for name in ("title", "artist", "file", "status", "reason")},
+                "warnings": [warning["text"] for warning in row["warnings"]],
+                "spectrum_url": f"/api/possible-transcodes/{key}/spectrum" if library_checks.spectrum_file(key) else None,
+                "retry_url": retry_url, "retry_queued": retry_queued,
+            })
+        return 200, {
+            "enabled": library_checks.is_enabled(config_file), "editable": is_settings_database(config_file),
+            **{name: report.get(name, default) for name, default in
+               (("generated_at", None), ("checked", 0), ("total", 0), ("complete", False))},
+            "unreadable": sum(bool(row.get("error")) for row in report.get("files", {}).values()),
+            "tracks": sorted(tracks, key=lambda track: (track["artist"].casefold(), track["title"].casefold())),
+        }
+    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
+        return 503, {"error": "The library check is unavailable."}
+
+
+def decide(config_file: Path, action: str, keys: list[str]) -> dict[str, str]:
+    """Look for a better copy, accept a file as it is, or undo either. Files that changed since are left out."""
+    better_copies.require_settings_database(config_file)
+    rows = listed_findings(config_file)
+    statuses = {}
+    for key in keys:
+        row = rows.get(key)
+        if row is None:
+            continue
+        if action == "fine":
+            better_copies.accept(config_file, row["path"], row["digest"], track_id=row["track_id"])
+        elif action == "reset":
+            better_copies.reset(config_file, row["path"], track_id=row["track_id"])
+        elif row["reason"] is None and row["track_id"]:
+            better_copies.mark(config_file, row["track_id"], row["path"], row["digest"])
+    current = listed_findings(config_file)
+    # A search without a finding leaves the list once it is stopped.
+    stopped = {key: "stopped" for key in keys if key in rows and not rows[key]["warnings"]}
+    return stopped | {key: current[key]["status"] for key in keys if key in current}

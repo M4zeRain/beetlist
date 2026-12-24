@@ -19,6 +19,7 @@ import state_store
 from audio_formats import AUDIO_EXTS
 from audio_checks import fingerprint, measure, similarity, warnings
 from fallback_reviews import TRACK_ID, missing_playlists, review_candidate, review_root
+from library_checks import LibraryCheck
 from state_store import _read_json, _write_json
 from track_replacements import replacement_copies, replacement_queue, review_candidate_path
 from upgrade_review import staged_lossless_reviews
@@ -190,13 +191,18 @@ def check_next(config_file: Path) -> bool:
     return False
 
 
+def check_anything(config_file: Path, library: LibraryCheck) -> bool:
+    """A waiting review goes before the library, because someone may be looking at it."""
+    return check_next(config_file) or library.check_next_file(config_file)
+
+
 def run(config_file: Path) -> None:
-    pause = threading.Event()
+    pause, library = threading.Event(), LibraryCheck()
     while True:
         try:
-            checked = check_next(config_file)
+            checked = check_anything(config_file, library)
         except Exception:
-            LOG.exception("Could not check staged audio")
+            LOG.exception("Could not check audio")
             checked = False
         if not checked:
             pause.wait(CHECK_INTERVAL)
