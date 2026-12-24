@@ -388,7 +388,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
                 "provider": delivering_provider(saved.get("providers")),
-                **{key: saved[key] for key in ("original_file", "found_as") if isinstance(saved.get(key), str)},
+                **{key: saved[key] for key in ("original_file", "found_as", "offered_because") if isinstance(saved.get(key), str)},
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })

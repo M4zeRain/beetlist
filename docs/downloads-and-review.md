@@ -186,7 +186,7 @@ The monitor checks staged files in the background with FFmpeg and saves the resu
 | Warning | Meaning | Limits |
 | --- | --- | --- |
 | **Possible transcode** | The level falls sharply at or below 20 kHz, as it does after lossy encoding. | Some genuine masters stop at 20 kHz. A high-bitrate source may leave no clear cutoff. |
-| **Possible vinyl** | The file's tags mention vinyl. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
+| **Possible vinyl** | The file's tags say that it comes from vinyl. Label and copyright tags don't count. A release format such as `MEDIA=Vinyl` counts only for files from Soulseek, because downloaders copy it from a matching release. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
 | **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
 
 A warning is a reason to listen closely. It doesn't prove where a file came from. If the new file of an upgrade has a transcode or vinyl warning, **Approve and keep looking** uses it and continues the search for a better one. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
@@ -199,16 +199,30 @@ The monitor measures one FLAC at a time, at low priority and after staged review
 
 **Activity → View possible transcodes** lists each file with a transcode or vinyl warning:
 
-- **Look for a better copy** adds the file to the lossless upgrades, after the lossy tracks. **Look for all** does this for every undecided file in the list.
+- **Look for a better copy** queues a search for the track. It starts within about 15 seconds unless other audio work is running.
+- **Look for all** marks every undecided file in the list. BeetList then searches for one track per automatic check, after the lossy tracks.
 - **This copy is fine** hides the file under **Marked as fine** until its audio changes.
 - **Stop looking** ends the search. Files that BeetList is still looking for stay listed without a warning too, for example after **Approve and keep looking** while the library check is off.
 - **Show spectrum** draws its frequencies, which helps to tell a transcode from a recording that simply has little treble.
 
-A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you, and the download history says **no better than your copy** or **the audio differs from your copy**. The second can mean that your copy is the wrong recording. In that case, report it as an incorrect track.
+A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you. The download history then says **No better copy found** and gives a reason for each file, such as **it is a possible transcode too**. If the audio differs from your copy, your copy may be the wrong recording. In that case, report it as an incorrect track.
 
 BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait. Automatic searches need `BEETLIST_STAGE_LOSSLESS_UPGRADES=1`, as for other upgrades. Every better file waits for your review. After approval, your earlier copy moves to recoverable trash.
 
 BeetList can only look for a track in an enabled playlist, and only if no other track uses the same file.
+
+#### Decide about refused files yourself
+
+Under **Settings → Automation → Better copies**, set **When no clearly better copy is found** to **Let me decide**. The default is **Keep my copy**.
+
+BeetList still tries every source first. If no file is clearly better, it offers the most promising one for review:
+
+1. A file without a transcode or vinyl warning whose audio differs from your copy.
+2. A file with such a warning whose frequencies reach higher than those of your copy.
+
+The review says why the file was held back. Files with the same audio as yours, and files that measure no better, are never offered. The setting applies only to FLACs that you chose to replace.
+
+BeetList remembers the files that it or you turned down for a track. While it is looking for that track, **Allow refused files again** in **View possible transcodes** forgets them and searches again. The button appears when **Let me decide** is on.
 
 ### Reject a file
 

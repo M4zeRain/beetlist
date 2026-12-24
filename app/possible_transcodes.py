@@ -10,7 +10,7 @@ import library_checks
 import state_store
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from runtime_paths import MEDIA_DIR
-from snapshot_requests import request_pending, snapshot_request_file, upgrade_retry_file
+from snapshot_requests import forget_refused_file, request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
 from state_store import load_playlist_state
 from track_replacements import has_pending_replacement, library_copy_id
 from upgrade_review import staged_lossless_reviews
@@ -98,6 +98,7 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
             })
         return 200, {
             "enabled": library_checks.is_enabled(config_file), "editable": is_settings_database(config_file),
+            "review_refused": better_copies.review_refused(config_file),
             **{name: report.get(name, default) for name, default in
                (("generated_at", None), ("checked", 0), ("total", 0), ("complete", False))},
             "unreadable": sum(bool(row.get("error")) for row in report.get("files", {}).values()),
@@ -108,7 +109,7 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
 
 
 def decide(config_file: Path, action: str, keys: list[str]) -> dict[str, str]:
-    """Look for a better copy, accept a file as it is, or undo either. Files that changed since are left out."""
+    """Look for a better copy, accept a file as it is, allow refused files again, or undo. Files that changed since are left out."""
     better_copies.require_settings_database(config_file)
     rows = listed_findings(config_file)
     statuses = {}
@@ -116,12 +117,26 @@ def decide(config_file: Path, action: str, keys: list[str]) -> dict[str, str]:
         row = rows.get(key)
         if row is None:
             continue
+        if action in ("fine", "reset") and row["track_id"]:
+            request = upgrade_retry_file(row["track_id"], library_copy_id(row["path"]))
+            if request is not None:
+                request.unlink(missing_ok=True)
         if action == "fine":
             better_copies.accept(config_file, row["path"], row["digest"], track_id=row["track_id"])
         elif action == "reset":
             better_copies.reset(config_file, row["path"], track_id=row["track_id"])
+        elif action == "again":
+            request = upgrade_retry_file(row["track_id"], library_copy_id(row["path"])) if row["track_id"] else None
+            if row["status"] == "looking" and request is not None:
+                # The monitor forgets first and then searches.
+                request_snapshot(forget_refused_file(row["track_id"]))
+                request_snapshot(request)
         elif row["reason"] is None and row["track_id"]:
             better_copies.mark(config_file, row["track_id"], row["path"], row["digest"])
+            # One search can start now. Many at once would hold up the downloads, so they wait for the automatic checks.
+            request = upgrade_retry_file(row["track_id"], library_copy_id(row["path"]))
+            if len(keys) == 1 and request is not None:
+                request_snapshot(request)
     current = listed_findings(config_file)
     # A search without a finding leaves the list once it is stopped.
     stopped = {key: "stopped" for key in keys if key in rows and not rows[key]["warnings"]}

@@ -26,6 +26,7 @@ from fallback_reviews import list_reviews, queue_decision, queue_missing_source,
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from download_history import download_history_response, successful_audio_response
 from library_checks import save_enabled, spectrum_file
+from better_copies import save_review_refused
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -286,7 +287,7 @@ def approve_upgrade(request, track_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
-        body = json.loads(request.body) if request.content_type == "application/json" else {}
+        body = json.loads(request.body or b"{}") if request.content_type == "application/json" else {}
         keep_looking = body.get("keep_looking", False)
         if type(keep_looking) is not bool:
             raise TypeError
@@ -519,7 +520,7 @@ def possible_transcodes(request):
     try:
         body = json.loads(request.body)
         action, keys = body["action"], body["ids"]
-        if action not in ("look", "fine", "reset") or not isinstance(keys, list) or len(keys) > MAX_DECISIONS or any(
+        if action not in ("look", "fine", "reset", "again") or not isinstance(keys, list) or len(keys) > MAX_DECISIONS or any(
             not isinstance(key, str) for key in keys
         ):
             raise ValueError
@@ -560,6 +561,23 @@ def library_check_setting(request):
     except (OSError, sqlite3.Error):
         return JsonResponse({"error": "The library check setting is unavailable."}, status=503)
     return JsonResponse({"enabled": enabled})
+
+
+@never_cache
+@require_POST
+def better_copy_setting(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if not is_settings_database(CONFIG_FILE):
+        return JsonResponse({"error": "Better copies require SQLite settings."}, status=503)
+    try:
+        enabled = json.loads(request.body)["review_refused"]
+        save_review_refused(CONFIG_FILE, enabled)
+    except (KeyError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid better copy setting."}, status=400)
+    except (OSError, sqlite3.Error):
+        return JsonResponse({"error": "The better copy setting is unavailable."}, status=503)
+    return JsonResponse({"review_refused": enabled})
 
 
 @never_cache
@@ -728,6 +746,7 @@ urlpatterns = [
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/(?P<action>download|upgrade|retry-replacements)$",
             queue_playlist_action, name="queue-playlist-audio"),
     path("api/settings/fallback", fallback_settings, name="fallback-settings"),
+    path("api/settings/better-copies", better_copy_setting, name="better-copy-setting"),
     path("api/settings/library-check", library_check_setting, name="library-check-setting"),
     path("api/possible-transcodes", possible_transcodes, name="possible-transcodes"),
     re_path(r"^api/possible-transcodes/(?P<key>[a-f0-9]{64})/spectrum$", possible_transcode_spectrum,
