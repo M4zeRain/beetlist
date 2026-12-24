@@ -316,8 +316,12 @@ class LosslessUpgradeTests(unittest.TestCase):
             with self.assertRaises(downloader.DurationMismatch):
                 self.upgrades.stage_candidate(track, 217_800, self.review)
             title, album, isrc = "Track", "Album", "USABC0100002"
-            with self.assertRaisesRegex(self.upgrades.UpgradeCandidateError, "different ISRC"):
-                self.upgrades.stage_candidate(track, 217_800, self.review)
+            warned = {}
+            other = self.state_root / "other-code"
+            other.mkdir()
+            candidate = self.upgrades.stage_candidate(track, 217_800, other, duration_warning=warned)
+            self.assertEqual(warned, warning)
+            self.assertEqual(importlib.import_module("release_details").load(candidate)["isrc"]["received"], isrc)
             title, album, isrc = "Track", "Other release", "USABC0100001"
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
         self.assertEqual(candidate, self.review / "candidate.flac")
@@ -332,7 +336,72 @@ class LosslessUpgradeTests(unittest.TestCase):
         [review] = response["tracks"]
         self.assertEqual(review["duration_warning"], warning)
         self.assertEqual(review["file"], "track.opus")
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Other release"})
         self.assertEqual(list(self.downloads.iterdir()), [])
+
+    def test_another_recording_code_from_a_provider_is_a_warning(self):
+        def download(*_args, **_kwargs):
+            [audio] = self.fake_download()
+            tags = FLAC(audio)
+            tags["isrc"] = ["USXYZ9900009"]
+            tags.save()
+            return [audio]
+
+        details = importlib.import_module("release_details")
+        expected = {"isrc": {"expected": "USABC0100001", "received": "USXYZ9900009"}}
+        track = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0]
+        with patch.object(self.upgrades, "download_track", side_effect=download):
+            candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
+            self.assertEqual(details.load(candidate), expected)
+            self.assertEqual(FLAC(candidate)["isrc"], ["USABC0100001"])
+            replacement = self.state_root / "replacement"
+            replacement.mkdir()
+            candidate = self.upgrades.stage_replacement_candidate(track, replacement, [], original=self.original)
+            self.assertEqual(details.load(candidate), expected)
+        candidate.unlink()
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            candidate = self.upgrades.stage_replacement_candidate(track, replacement, [], original=self.original)
+        self.assertEqual(details.load(candidate), {})
+
+    def test_the_details_are_saved_before_the_candidate_appears(self):
+        def download(*_args, **_kwargs):
+            [audio] = self.fake_download()
+            tags = FLAC(audio)
+            tags["isrc"] = ["USXYZ9900009"]
+            tags.save()
+            return [audio]
+
+        details = importlib.import_module("release_details")
+        track = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0]
+        self.review.mkdir(parents=True)
+        for error in (KeyboardInterrupt, BlockingIOError):
+            with (patch.object(self.upgrades, "download_track", side_effect=download),
+                  patch.object(details, "save", side_effect=error), self.assertRaises(error)):
+                self.upgrades.stage_candidate(track, track["duration_ms"], self.review)
+            self.assertFalse((self.review / "candidate.flac").exists())
+
+    def test_a_replacement_is_never_the_reported_audio_again(self):
+        reported = self.original.with_suffix(".flac")
+        reported.write_bytes(SILENCE_FLAC)
+        tags = FLAC(reported)
+        tags["isrc"] = ["USABC0100001"]
+        tags.save()
+        folder = self.state_root / "replacement"
+        folder.mkdir()
+        opus = self.downloads / "ytptube-x" / "linked.opus"
+        opus.parent.mkdir(parents=True)
+        opus.write_bytes(self.original_bytes)
+        track, link = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0], "https://artist.bandcamp.com/track/title"
+
+        def download(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "downloaded"})
+            return self.fake_download()
+
+        with (patch.object(self.upgrades, "download_track", side_effect=download),
+              patch.object(self.upgrades, "download_fallback", return_value=opus) as fallback):
+            candidate = self.upgrades.stage_replacement_candidate(track, folder, [], source_url=link, original=reported)
+        fallback.assert_called_once()
+        self.assertEqual(candidate.name, "candidate.opus")
 
     def test_upgrade_reports_validation_failure_after_provider_download(self):
         def mismatched(*_args, provider_outcomes, **_kwargs):

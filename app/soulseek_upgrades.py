@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mutagen import MutagenError
-from mutagen.flac import FLAC
+from mutagen.flac import FLAC, FLACNoHeaderError
 
 import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
@@ -20,6 +20,7 @@ from lossless_upgrades import (
     LibraryUnavailable, NotBetterError, RejectedAudioError, UpgradeCandidateError, check_candidate, is_better_copy_search, leftover_details, offer_leftovers,
     publish_upgrade_queue, require_better_copy, stage_arrived_upgrade, upgrade_candidates,
 )
+from provider_outcomes import REJECTED_REASONS
 from rejected_audio import rejected_sources, remember_values
 from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
@@ -48,6 +49,12 @@ CLEANUP_LIMIT = timedelta(days=1)
 DECODE_TIMEOUT = 120
 FOLDER = re.compile(r"attempt-[a-f0-9]{32}")
 _outage = False
+
+
+class UnusableFile(ValueError):
+    def __init__(self, reason: str, message: str):
+        self.reason = reason
+        super().__init__(message)
 
 
 def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
@@ -238,7 +245,7 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         discard(state)
         if job.get("tries", 0) >= SEARCH_TRIES:
             if not search_next_name(state, track):
-                report(config_file, state, "failed")
+                report(config_file, state, "failed", reason="search")
             return
         job["search_id"] = str(uuid4())
         queue.save(state)
@@ -322,11 +329,11 @@ def follow_transfer(config_file: Path, state: dict, track: dict) -> None:
         elif not job["requested"]:
             ask_peer(config_file, state, track)
         elif past(job["since"], REQUEST_LIMIT) or cut_off_transfer(job["batch_id"]):
-            next_peer(config_file, state, track, "failed")
+            next_peer(config_file, state, track, "failed", reason="not_finished")
         return
     if "Completed" in current["state"]:
         if "Succeeded" not in current["state"]:
-            next_peer(config_file, state, track, "failed")
+            next_peer(config_file, state, track, "failed", reason="not_finished")
             return
         job.update(phase="arrived", since=now_utc().isoformat(), bytes=job["pick"]["size"], checked=False)
         queue.save(state)
@@ -349,7 +356,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                     # Only a file that can be offered may take the place of another one.
                     check_candidate(track, audio)
                     details = leftover_details(config_file, Path(track["path"]), saved_time(job["started_at"]) or now_utc())
-                    require_better_copy(job["track_id"], Path(track["path"]), audio, from_soulseek=True, leftover=details and {
+                    require_better_copy(track, Path(track["path"]), audio, from_soulseek=True, leftover=details and {
                         **details, "provider": PROVIDER, "source": job["pick"]["key"], "found_as": found_as(job),
                         "original_file": original_name(job["pick"]["filename"], job["pick"]["username"])})
                 job["checked"] = True
@@ -377,9 +384,10 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
         if isinstance(error, RejectedAudioError) and replaces_flac(job, track):
             refuse(config_file, state, track, "not_better", reason="refused_before")
             return
-        # The error can contain the peer's file name, so log only its type.
-        LOG.warning("The Soulseek file for %s is not usable (%s)", job["track_id"], type(error).__name__)
-        refuse(config_file, state, track, "rejected_result")
+        # The error can contain the peer's file name, so log only its type and our reason.
+        reason = getattr(error, "reason", None)
+        LOG.warning("The Soulseek file for %s is not usable (%s)", job["track_id"], reason or type(error).__name__)
+        refuse(config_file, state, track, "rejected_result", **({"reason": reason} if reason in REJECTED_REASONS else {}))
         return
     except OSError as error:
         LOG.warning("Could not stage the Soulseek file for %s (%s)", job["track_id"], type(error).__name__)
@@ -429,7 +437,7 @@ def found_as(job: dict) -> str | None:
 def arrived_file(job: dict) -> Path | None:
     folder = download_root() / job["folder"]
     if folder.is_symlink():
-        raise ValueError("The download folder is a symbolic link.")
+        raise UnusableFile("wrong_file", "The download folder is a symbolic link.")
     try:
         entries = list(folder.iterdir())
     except FileNotFoundError:
@@ -442,25 +450,36 @@ def arrived_file(job: dict) -> Path | None:
         # slskd can still be copying the file from its folder for unfinished downloads.
         return None
     if size != job["pick"]["size"]:
-        raise ValueError("The download folder does not hold exactly the requested file.")
+        raise UnusableFile("wrong_file", "The download folder does not hold exactly the requested file.")
     return entries[0]
 
 
 def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
     """Confirm that a stranger's file is the FLAC they offered and is undamaged."""
-    info = FLAC(audio).info
-    if quality(info.sample_rate, info.bits_per_sample) not in ("cd", advertised):
-        raise ValueError("The file has another sample rate or bit depth than offered.")
-    validate_audio(audio, duration_ms)
-    samples = "pcm_s16le" if info.bits_per_sample == 16 else "pcm_s24le"
-    output = subprocess.run(
-        ["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
-         "-i", f"file:{audio}", "-map", "0:a:0", "-c:a", samples, "-f", "md5", "pipe:1"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=DECODE_TIMEOUT, text=True,
-    ).stdout.strip()
+    # A file that can't be opened says nothing about the peer's copy, so this error isn't caught below.
+    audio.open("rb").close()
+    try:
+        info = FLAC(audio).info
+        if quality(info.sample_rate, info.bits_per_sample) not in ("cd", advertised):
+            raise UnusableFile("wrong_quality", "The file has another sample rate or bit depth than offered.")
+        validate_audio(audio, duration_ms)
+        samples = "pcm_s16le" if info.bits_per_sample == 16 else "pcm_s24le"
+        output = subprocess.run(
+            ["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
+             "-i", f"file:{audio}", "-map", "0:a:0", "-c:a", samples, "-f", "md5", "pipe:1"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=DECODE_TIMEOUT, text=True,
+        ).stdout.strip()
+    except DurationMismatch:
+        raise
+    except FLACNoHeaderError as error:
+        raise UnusableFile("not_flac", "The file is not a FLAC.") from error
+    except (MutagenError, RuntimeError, subprocess.CalledProcessError) as error:
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode < 0:
+            raise OSError("FFmpeg was stopped before it finished.") from error
+        raise UnusableFile("damaged", "The file can't be decoded.") from error
     # A checksum of zero means that the encoder didn't save one.
     if info.md5_signature and output != f"MD5={info.md5_signature:032x}":
-        raise ValueError("The audio is damaged.")
+        raise UnusableFile("damaged", "The audio is damaged.")
 
 
 def report(config_file: Path, state: dict, outcome: str | None = None, **details) -> None:

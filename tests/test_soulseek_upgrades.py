@@ -285,7 +285,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.step()
         self.assertEqual(self.searched(), ["artist first song", "artist other song"])
         self.assertEqual(len(self.fake.batches), 1)
-        self.assertEqual(self.outcomes(), ["failed"])
+        self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "failed", "reason": "not_finished"}])
         self.settle()
 
     def test_one_attempt_asks_a_limited_number_of_peers_over_all_names(self):
@@ -378,7 +378,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.fake.batches.clear()
         self.step(300)
         self.assertEqual(self.fake.current()["transfers"][0]["username"], "peer-two")
-        self.assertEqual(self.queue.load()["job"]["results"], [{"provider": SLSKD, "outcome": "failed"}])
+        self.assertEqual(self.queue.load()["job"]["results"], [{"provider": SLSKD, "outcome": "failed", "reason": "not_finished"}])
 
     def test_unavailable_slskd_keeps_the_job_and_the_queue(self):
         self.fake.status_for = {("POST", "/searches"): 409, ("GET", "/searches"): 503}
@@ -436,13 +436,9 @@ class SoulseekUpgradeTests(unittest.TestCase):
             path.write_bytes(rejected)
             self.rejected.remember("2" * 22, path)
         (self.state_root / "rejected-audio" / f"{'2' * 22}.json").rename(self.state_root / "rejected-audio" / f"{TRACK_ID}.json")
-        cases = {"hires": hires, "higher": higher, "mp3": convert(kind="mp3"), "damaged": bytes(damaged),
-                 "isrc": tagged(isrc="USXYZ9999999", encoder="x"), "rejected": rejected}
-        for name, data in cases.items():
-            if name == "isrc":
-                digests = self.rejected.record_path(TRACK_ID)
-                saved = digests.read_text()
-                digests.write_text(json.dumps({**json.loads(saved), "digests": []}))
+        cases = {"hires": (hires, "wrong_quality"), "higher": (higher, "wrong_quality"), "mp3": (convert(kind="mp3"), "not_flac"),
+                 "damaged": (bytes(damaged), "damaged"), "rejected": (rejected, "rejected_audio")}
+        for name, (data, reason) in cases.items():
             with self.subTest(name=name):
                 self.offer(name, data=data)
                 self.now += timedelta(days=30)
@@ -450,7 +446,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
                 self.start_download()
                 self.fake.deliver(data)
                 self.step()
-                self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "rejected_result"}])
+                self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "rejected_result", "reason": reason}])
                 self.assertFalse((self.review / "candidate.flac").exists())
                 self.assertIn(importlib.import_module("soulseek_match").source_key(f"peer-{name}", f"Music\\Artist\\{name}\\Track.flac"),
                               self.rejected.rejected_sources(TRACK_ID))
@@ -462,9 +458,43 @@ class SoulseekUpgradeTests(unittest.TestCase):
                 self.assertEqual(self.attempts()[0]["providers"], [
                     {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"refused before": 1}}])
                 self.settle()
-            if name == "isrc":
-                record = json.loads(digests.read_text())
-                digests.write_text(json.dumps({**record, "digests": json.loads(saved)["digests"]}))
+
+    def test_a_file_that_the_monitor_cannot_check_is_not_called_damaged(self):
+        real_open, real_run = Path.open, subprocess.run
+
+        def denied(path, *args, **options):
+            if path.suffix == ".flac":
+                raise PermissionError("not allowed")
+            return real_open(path, *args, **options)
+
+        def killed(command, *args, **options):
+            if "md5" in command and "nice" in command:
+                raise subprocess.CalledProcessError(-9, command)
+            return real_run(command, *args, **options)
+
+        for problem in (patch.object(Path, "open", denied), patch.object(self.soulseek.subprocess, "run", side_effect=killed)):
+            self.start_download()
+            self.fake.deliver(SILENCE_FLAC)
+            with problem, self.assertLogs(self.soulseek.LOG, "WARNING"):
+                self.step()
+            self.assertEqual(self.queue.load()["job"]["results"][-1], {"provider": SLSKD, "outcome": "failed"})
+            self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 0)
+
+    def test_a_file_from_another_release_waits_for_review_with_a_warning(self):
+        data = tagged(isrc="USXYZ9999999", album="Greatest Hits")
+        self.offer("one", data=data)
+        self.start_download()
+        self.fake.deliver(data)
+        self.step()
+        candidate = self.review / "candidate.flac"
+        self.assertEqual((FLAC(candidate)["isrc"], FLAC(candidate)["album"]), (["USABC0100001"], ["Album"]))
+        status = importlib.import_module("status_api")
+        with patch.object(status, "MEDIA_DIR", self.original.parent):
+            [review] = status.review_queue_response(self.config)[1]["tracks"]
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Greatest Hits"})
+        self.assertEqual([warning["code"] for warning in review["comparison"]["warnings"]], ["isrc"])
+        self.assertIn("USXYZ9999999", review["comparison"]["warnings"][0]["text"])
+        self.assertIn("USABC0100001", review["comparison"]["warnings"][0]["text"])
 
     def test_a_different_real_length_is_reported(self):
         data = convert("-f", "lavfi", "-i", "sine=duration=9", "-map", "1:a", "-ar", "44100")
@@ -495,7 +525,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
             deliver()
             self.step()
             self.step(61)
-        self.assertEqual(self.outcomes(), ["rejected_result"] * 3)
+        self.assertEqual([row.get("reason") for row in self.attempts()[0]["providers"]], ["wrong_file"] * 3)
         self.assertFalse((self.review / "candidate.flac").exists())
         self.settle()
         self.assertEqual(secret.read_bytes(), SILENCE_FLAC)

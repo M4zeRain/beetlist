@@ -23,6 +23,7 @@ from dashboard_auth.ranged_files import ranged_file
 from dashboard_auth.service_events import dashboard_log_directory
 from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, missing_track, queue_decision, queue_missing_source, review_candidate
+from download_order import download_order
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from download_history import download_history_response, successful_audio_response
 from library_checks import save_enabled, spectrum_file
@@ -511,7 +512,7 @@ def fallback_settings(request):
         return JsonResponse({"error": "Invalid fallback settings."}, status=400)
     except (OSError, sqlite3.Error):
         return JsonResponse({"error": "Fallback settings are unavailable."}, status=503)
-    return JsonResponse({**asdict(settings), "editable": editable})
+    return JsonResponse({**asdict(settings), "editable": editable, "order": download_order(settings)})
 
 
 @never_cache

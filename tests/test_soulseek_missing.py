@@ -320,22 +320,27 @@ class SoulseekTurnTests(MissingTrackTests):
         self.assert_over()
         self.assertFalse(self.queue.add(TRACK_ID, None, WEEK))
 
-    def test_a_damaged_or_different_file_is_refused_and_the_next_peer_asked(self):
+    def test_a_file_from_another_release_waits_for_review_with_a_warning(self):
         self.save("one", {**self.track, "isrc": "USABC0100001"})
+        self.start_download()
+        other = FLAC(self.fake.deliver(SILENCE_FLAC))
+        other.update({"isrc": ["USXYZ9900009"], "album": ["Greatest Hits"]})
+        other.save()
+        state = self.queue.load()
+        state["job"]["pick"]["size"] = Path(other.filename).stat().st_size
+        self.queue.save(state)
+        self.step()
+        self.assertEqual(FLAC(self.fallback_reviews.review_candidate(TRACK_ID))["isrc"], ["USABC0100001"])
+        [review] = self.status_api.review_queue_response(self.config)[1]["tracks"]
+        self.assertEqual([warning["code"] for warning in review["comparison"]["warnings"]], ["isrc"])
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Greatest Hits"})
+
+    def test_a_damaged_file_is_refused_and_the_next_peer_asked(self):
         self.start_download()
         self.fake.deliver(b"x" * len(SILENCE_FLAC))
         with self.assertLogs(self.upgrades.LOG, "WARNING"):
             self.step()
-        other = FLAC(self.fake.deliver(SILENCE_FLAC))
-        other["isrc"] = ["USXYZ9900009"]
-        other.save()
-        size = Path(other.filename).stat().st_size
-        state = self.queue.load()
-        state["job"]["pick"]["size"] = size
-        self.queue.save(state)
-        with self.assertLogs(self.upgrades.LOG, "WARNING"):
-            self.step()
-        self.assertEqual(len(self.rejected_audio.rejected_sources(TRACK_ID)), 2)
+        self.assertEqual(len(self.rejected_audio.rejected_sources(TRACK_ID)), 1)
         self.fake.deliver(SILENCE_FLAC)
         self.step()
         self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))

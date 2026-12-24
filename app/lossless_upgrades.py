@@ -31,6 +31,7 @@ from provider_cooldowns import ProvidersPaused
 from rejected_audio import content_digest, is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
+import release_details
 import soulseek_queue
 import state_store
 from state_store import ReconciliationBusy, _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
@@ -172,9 +173,12 @@ def stage_candidate(
         try:
             check_wanted()
             check_candidate(track, audio)
+            if better_than is None and artwork_source is not None and is_same_flac(artwork_source, audio):
+                # The track was reported as incorrect, so this audio can't replace it.
+                raise RejectedAudioError
             if better_than is not None:
                 provider = next((row["provider"] for row in reversed(outcomes) if row["outcome"] == "downloaded"), None)
-                require_better_copy(track["spotify_track_id"], better_than, audio,
+                require_better_copy(track, better_than, audio,
                                     leftover=None if leftover is None else {**leftover, "provider": provider})
                 check_wanted()  # Measuring takes a while.
             return publish_candidate(audio, folder, track, artwork_source=artwork_source)
@@ -202,12 +206,17 @@ def check_candidate(track: dict, audio: Path) -> None:
     if audio.suffix.casefold() != ".flac":
         raise UpgradeCandidateError("not_flac", "The lossless downloader did not return FLAC audio.")
 
-    expected_isrc = (track.get("isrc") or "").upper()
-    reported_isrc = {value.upper() for value in FLAC(audio).get("isrc", []) if value}
-    if expected_isrc and reported_isrc and expected_isrc not in reported_isrc:
-        raise UpgradeCandidateError("isrc_mismatch", "The lossless candidate has a different ISRC.")
-
     refuse_rejected(track, audio)
+
+
+def is_same_flac(current: Path, audio: Path) -> bool:
+    if current.suffix.casefold() != ".flac":
+        return False
+    try:
+        return content_digest(current) == content_digest(audio)
+    except (OSError, ValueError, MutagenError, subprocess.SubprocessError) as error:
+        LOG.warning("Could not compare a new file with the current copy (%s)", type(error).__name__)
+        return False
 
 
 def refuse_rejected(track: dict, audio: Path) -> None:
@@ -215,9 +224,10 @@ def refuse_rejected(track: dict, audio: Path) -> None:
         raise RejectedAudioError
 
 
-def require_better_copy(track_id: str, current: Path, audio: Path, *, from_soulseek: bool = False,
+def require_better_copy(track: dict, current: Path, audio: Path, *, from_soulseek: bool = False,
                         leftover: dict | None = None) -> None:
     """Refuse a file that isn't better. With details for a leftover, the best refused file is kept for the operator."""
+    track_id = track["spotify_track_id"]
     try:
         reason, rank = better_copies.compare_copy(current, audio, from_soulseek=from_soulseek)
     except better_copies.UNREADABLE as error:
@@ -226,6 +236,9 @@ def require_better_copy(track_id: str, current: Path, audio: Path, *, from_souls
     if reason is None:
         return
     if leftover is not None and rank is not None:
+        if reason == "different" and "isrc" in release_details.release_details(track, audio):
+            # Other audio with another recording code is probably another recording, so any other file goes first.
+            rank = (0, *rank[1:])
         leftovers.keep(track_id, audio, rank, {**leftover, "reason": reason})
         raise NotBetterError(reason, kept=True)
     # Other audio can be the right recording, and a clean file can suit a later copy. Only bad files are remembered.
@@ -266,6 +279,8 @@ def publish_candidate(
     audio: Path, folder: Path, track: dict | None = None, *, artwork_source: Path | None = None,
 ) -> Path:
     candidate = folder / f"candidate{audio.suffix.lower()}"
+    # The new tags name Spotify's release, so look at the file's own ones first.
+    details = release_details.release_details(track, audio) if track is not None and candidate.suffix == ".flac" else {}
     with TemporaryDirectory(dir=folder) as directory:
         staged = Path(directory) / candidate.name
         shutil.copyfile(audio, staged)
@@ -274,6 +289,8 @@ def publish_candidate(
         reuse_library_cover(staged)
         if artwork_source is not None:
             keep_existing_front_cover(artwork_source, staged)
+        # Save these first. Once the candidate exists, nothing else shows which release it came from.
+        release_details.save(candidate, details, staged)
         candidate.hardlink_to(staged)
     return candidate
 

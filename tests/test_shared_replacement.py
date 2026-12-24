@@ -267,6 +267,19 @@ class SharedReplacementTests(unittest.TestCase):
         [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
         self.assertEqual(copy["other_tracks"], 0)
 
+    def test_the_report_warns_about_another_release(self):
+        import release_details
+
+        self.stage()
+        [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
+        self.assertEqual((copy["review_available"], copy["release_warning"], copy["other_album"]), (True, None, None))
+        album = {"expected": "Album", "received": "Greatest Hits"}
+        candidate = self.state / json.loads(self.request.read_text())["review_file"]
+        release_details.save(candidate, {"isrc": {"expected": "USABC0100001", "received": "USXYZ9900009"}, "album": album})
+        [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
+        self.assertIn("USXYZ9900009", copy["release_warning"])
+        self.assertEqual(copy["other_album"], album)
+
     def damaged_requests(self):
         """Put a request that can't be used ahead of the usable one, in each way a file can be damaged."""
         damaged = self.requests / ("replacement-" + "0" * 64 + ".json")

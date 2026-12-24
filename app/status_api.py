@@ -26,6 +26,7 @@ from playlist_config import (
     playlist_library_only, playlist_poll_interval,
 )
 from provider_cooldowns import public_pauses
+from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
@@ -318,6 +319,14 @@ def audio_comparison(review_id: str, candidate: Path | None, audio_url: str, exp
     }
 
 
+def add_release_details(row: dict, release: dict) -> None:
+    """Tell the operator when a file's own tags name another recording or album than Spotify."""
+    if warning := isrc_warning(release):
+        row["comparison"]["warnings"] = [*row["comparison"]["warnings"], {"code": "isrc", "text": warning}]
+    if release.get("album"):
+        row["other_album"] = release["album"]
+
+
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
@@ -326,9 +335,10 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
         durations = {track_id: round(track["duration_ms"] / 1000, 1) for track_id, track in known.items()
                      if positive_int(track.get("duration_ms"))}
 
-        def add(candidate: Path | None, row: dict) -> None:
+        def add(candidate: Path | None, row: dict, release: dict | None = None) -> None:
             tracks.append({**row, "comparison": audio_comparison(
                 row["id"], candidate, row["download_url"] + "?preview=1", durations.get(row["track_id"]))})
+            add_release_details(tracks[-1], (load_release_details(candidate) if candidate else {}) if release is None else release)
 
         for review in list_reviews(config_file):
             if review["decision"] is not None:
@@ -343,7 +353,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "source": review["source"], **{key: review[key] for key in ("provider", "original_file", "found_as") if key in review},
                 "reject_url": url if can_reject else None,
                 "rejection": {"decision": "reject"},
-            })
+            }, review.get("release", {}))
 
         staged = {}
         for path, job in saved_requests():
