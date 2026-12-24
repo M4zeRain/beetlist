@@ -113,7 +113,9 @@ When the lossless providers can’t deliver an upgrade, or all of them are pause
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
-BeetList searches with the saved title and first artist only. It doesn’t try romanized or alternative names, and it doesn’t use Soulseek for missing tracks or incorrect-track replacements.
+BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for missing tracks or incorrect-track replacements.
+
+**Other names.** People may share a track under a romanized, translated or older name. In **View lossy tracks**, select **Other names** beside a track, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit, and the review shows **Found as** with the name that was used. This needs settings in SQLite, and the button appears once BeetList has used slskd.
 
 ## Review a replacement or upgrade
 

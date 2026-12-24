@@ -4,6 +4,7 @@ import logging
 import re
 import shutil
 import subprocess
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -26,6 +27,7 @@ from slskd_client import (
 from soulseek_match import choose, original_name, quality, search_text
 from spotiflac_download import DurationMismatch, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
+from track_names import load_names, search_names
 
 
 LOG = logging.getLogger(__name__)
@@ -91,17 +93,38 @@ def start_next(config_file: Path, state: dict) -> None:
         queue.save(state)
     else:
         return
-    now = now_utc().isoformat()
+    now, names = now_utc().isoformat(), search_names(track, load_names(config_file, track))
     state["job"] = job = {
         "track_id": entry["track_id"], "copy_id": entry["copy_id"], "title": track.get("title"),
         "artists": track.get("artists") or [], "started_at": now, "phase": "searching", "since": now,
-        "search_id": str(uuid4()), "picks": [], "results": [],
+        "search_id": str(uuid4()), "picks": [], "results": [], "names": names, "name": 0,
     }
-    if not search_text(track):
+    if not names:
         report(config_file, state, "no_search_match")
         return
     LOG.info("Searching Soulseek for %s", job["track_id"])
     search(state, track)
+
+
+def named(job: dict, track: dict) -> dict:
+    """Return the track under the name that is searched now. A job from an earlier version has no list."""
+    return {**track, **job["names"][job["name"]]} if job.get("names") else track
+
+
+def search_next_name(state: dict, track: dict) -> bool:
+    """Go on with the next name, and return whether there is one."""
+    job = state["job"]
+    if job.get("name", 0) + 1 >= len(job.get("names") or []):
+        return False
+    for key in ("folder", "batch_id", "pick", "bytes", "moved_at", "requested", "checked"):
+        job.pop(key, None)
+    job.update(name=job["name"] + 1, phase="searching", since=now_utc().isoformat(), search_id=str(uuid4()), tries=0, picks=[])
+    # Save first, so a restart or the search limit doesn't lose the place in the list.
+    queue.save(state)
+    LOG.info("Searching Soulseek for another name of %s", job["track_id"])
+    if queue.search_allowed(state, now_utc()):
+        search(state, track)
+    return True
 
 
 def search(state: dict, track: dict) -> None:
@@ -111,7 +134,7 @@ def search(state: dict, track: dict) -> None:
     state["job"].update(since=now.isoformat(), tries=state["job"].get("tries", 0) + 1)
     queue.save(state)
     try:
-        start_search(state["job"]["search_id"], search_text(track))
+        start_search(state["job"]["search_id"], search_text(named(state["job"], track)))
     except SlskdUnavailable as error:
         if isinstance(error, UnexpectedStatus) and error.status == 400:
             # slskd refuses this text, so it saved a failed search that counts as a try.
@@ -137,7 +160,7 @@ def continue_job(config_file: Path, state: dict, automatic_upgrades: bool) -> No
     elif job["phase"] == "searching":
         read_search(config_file, state, track)
     elif job["phase"] == "downloading":
-        follow_transfer(config_file, state)
+        follow_transfer(config_file, state, track)
     if state["job"] and job["phase"] == "arrived":
         use_file(config_file, state, track, automatic_upgrades)
 
@@ -162,33 +185,38 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         return
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
-    picks, reasons = choose(results or [], track, rejected_sources(job["track_id"]))
+    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]))
     LOG.info("Soulseek has %d suitable files for %s", len(picks), job["track_id"])
     discard(state)
     job["picks"] = picks
     if picks:
-        ask_next_peer(config_file, state)
-    elif results is None:
+        ask_next_peer(config_file, state, track)
+        return
+    job["reasons"] = reasons = dict(Counter(job.get("reasons") or {}) + Counter(reasons))
+    if search_next_name(state, track):
+        return
+    if results is None:
         report(config_file, state, "timed_out")
     else:
         only_hires = "hires" in reasons and "refused before" not in reasons
         report(config_file, state, "hires_only" if only_hires else "no_search_match", file_reasons=reasons)
 
 
-def ask_next_peer(config_file: Path, state: dict) -> None:
+def ask_next_peer(config_file: Path, state: dict, track: dict) -> None:
     job = state["job"]
     if not job["picks"]:
-        report(config_file, state)
+        if not search_next_name(state, track):
+            report(config_file, state)
         return
     now = now_utc().isoformat()
     job.update(phase="downloading", since=now, moved_at=now, pick=job["picks"].pop(0), batch_id=str(uuid4()),
                folder=f"attempt-{uuid4().hex}", bytes=0, requested=False)
     # Save the IDs before asking, so a restart finds this request instead of repeating it.
     queue.save(state)
-    ask_peer(config_file, state)
+    ask_peer(config_file, state, track)
 
 
-def ask_peer(config_file: Path, state: dict) -> None:
+def ask_peer(config_file: Path, state: dict, track: dict) -> None:
     job = state["job"]
     try:
         # slskd runs as another user. BeetList can only delete the file from a folder of its own.
@@ -198,32 +226,32 @@ def ask_peer(config_file: Path, state: dict) -> None:
     try:
         request_download(job["batch_id"], job["pick"], job["folder"])
     except PeerUnavailable:
-        next_peer(config_file, state, "unavailable", refused=True)
+        next_peer(config_file, state, track, "unavailable", refused=True)
         return
     job.update(requested=True, since=now_utc().isoformat())
     queue.save(state)
 
 
-def next_peer(config_file: Path, state: dict, outcome: str, *, refused: bool = False, **details) -> None:
+def next_peer(config_file: Path, state: dict, track: dict, outcome: str, *, refused: bool = False, **details) -> None:
     job = state["job"]
     job["results"].append({"provider": PROVIDER, "outcome": outcome, **details})
     LOG.info("A Soulseek download for %s did not work out: %s", job["track_id"], outcome)
     discard(state, refused=refused)
-    ask_next_peer(config_file, state)
+    ask_next_peer(config_file, state, track)
 
 
-def follow_transfer(config_file: Path, state: dict) -> None:
+def follow_transfer(config_file: Path, state: dict, track: dict) -> None:
     job = state["job"]
     current = transfer(job["batch_id"])
     if current is None:
         if not job["requested"]:
-            ask_peer(config_file, state)
+            ask_peer(config_file, state, track)
         elif past(job["since"], REQUEST_LIMIT) or cut_off_transfer(job["batch_id"]):
-            next_peer(config_file, state, "failed")
+            next_peer(config_file, state, track, "failed")
         return
     if "Completed" in current["state"]:
         if "Succeeded" not in current["state"]:
-            next_peer(config_file, state, "failed")
+            next_peer(config_file, state, track, "failed")
             return
         job.update(phase="arrived", since=now_utc().isoformat(), bytes=job["pick"]["size"], checked=False)
         queue.save(state)
@@ -232,7 +260,7 @@ def follow_transfer(config_file: Path, state: dict) -> None:
         job.update(bytes=current["bytes"], moved_at=now_utc().isoformat())
         queue.save(state)
     elif past(job["moved_at"], STALL_LIMIT) if job["bytes"] else past(job["since"], PEER_QUEUE_LIMIT):
-        next_peer(config_file, state, "timed_out")
+        next_peer(config_file, state, track, "timed_out")
 
 
 def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bool) -> None:
@@ -249,30 +277,31 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
             candidate = stage_arrived_upgrade(
                 config_file, (job["track_id"], job["copy_id"]), audio, source=job["pick"]["key"],
                 original_file=original_name(job["pick"]["filename"], job["pick"]["username"]),
-                results=[*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], started_at=job["started_at"])
+                results=[*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], started_at=job["started_at"],
+                found_as=found_as(job))
     except ReconciliationBusy:
         return
     except LibraryUnavailable:
         raise
     except DurationMismatch as error:
-        refuse(config_file, state, "duration_mismatch", expected_seconds=round(error.expected, 1),
+        refuse(config_file, state, track, "duration_mismatch", expected_seconds=round(error.expected, 1),
                received_seconds=round(error.received, 1))
         return
     except NotBetterError as error:
-        refuse(config_file, state, error.outcome)
+        refuse(config_file, state, track, error.outcome)
         return
     except (UpgradeCandidateError, RuntimeError, ValueError, MutagenError, subprocess.SubprocessError) as error:
         # The error can contain the peer's file name, so log only its type.
         LOG.warning("The Soulseek file for %s is not usable (%s)", job["track_id"], type(error).__name__)
-        refuse(config_file, state, "rejected_result")
+        refuse(config_file, state, track, "rejected_result")
         return
     except OSError as error:
         LOG.warning("Could not stage the Soulseek file for %s (%s)", job["track_id"], type(error).__name__)
-        next_peer(config_file, state, "failed")
+        next_peer(config_file, state, track, "failed")
         return
     if audio is None:
         if past(job["since"], FILE_LIMIT):
-            next_peer(config_file, state, "failed")
+            next_peer(config_file, state, track, "failed")
         return
     discard(state)
     state["job"] = None
@@ -285,10 +314,16 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
             LOG.info("Upgrade queue report deferred while another reconciliation is running")
 
 
-def refuse(config_file: Path, state: dict, outcome: str, **details) -> None:
+def refuse(config_file: Path, state: dict, track: dict, outcome: str, **details) -> None:
     """Remember a file that arrived but isn't usable, so it isn't downloaded again."""
     remember_values(state["job"]["track_id"], "sources", [state["job"]["pick"]["key"]])
-    next_peer(config_file, state, outcome, **details)
+    next_peer(config_file, state, track, outcome, **details)
+
+
+def found_as(job: dict) -> str | None:
+    """Return the added name that led to the file."""
+    name = job["names"][job["name"]] if job.get("names") else {"kind": "spotify"}
+    return " · ".join([name["title"], *name["artists"][:1]]) if name["kind"] == "added" else None
 
 
 def arrived_file(job: dict) -> Path | None:

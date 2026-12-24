@@ -718,7 +718,7 @@ def stage_due_upgrade(
 
 def stage_arrived_upgrade(
     config_file: Path, target: tuple[str, str], audio: Path, *, source: str, original_file: str, results: list[dict],
-    started_at: str,
+    started_at: str, found_as: str | None = None,
 ) -> Path | None:
     """Stage a checked download for review, unless the track no longer needs it."""
     with reconciliation_lock():
@@ -739,7 +739,7 @@ def stage_arrived_upgrade(
             **details, "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),
             "next_attempt_at": (now + audio_settings_for_history(config_file).retry_limit).isoformat(),
             "status": "staged", "candidate": candidate.name, "providers": providers, "sources": [source],
-            "original_file": original_file,
+            "original_file": original_file, **({"found_as": found_as} if found_as else {}),
             "duration_warning": None,
         })
         with download_attempt("upgrade", track, config_file=config_file) as history:
