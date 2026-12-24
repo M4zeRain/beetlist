@@ -340,7 +340,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "title": review["title"], "artists": review["artists"], "playlists": review["playlists"],
                 "download_url": url, "approve_url": url if review["can_approve"] else None,
                 "approval": {"decision": "approve"}, "duration_warning": review.get("duration_warning"),
-                "source": review["source"], "reject_url": url if can_reject else None,
+                "source": review["source"], **{key: review[key] for key in ("provider", "original_file", "found_as") if key in review},
+                "reject_url": url if can_reject else None,
                 "rejection": {"decision": "reject"},
             })
 

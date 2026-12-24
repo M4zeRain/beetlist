@@ -628,7 +628,7 @@ def fallback_review(request, track_id):
             candidate = review_candidate(track_id)
             if candidate is None:
                 return JsonResponse({"error": "No fallback copy is ready for review."}, status=404)
-            return ranged_file(request, candidate, content_type="audio/ogg", filename=f"{track_id}.opus",
+            return ranged_file(request, candidate, content_type=CHECK_FILE_TYPES[candidate.suffix], filename=track_id + candidate.suffix,
                                attachment=request.GET.get("preview") != "1")
         try:
             values = json.loads(request.body)

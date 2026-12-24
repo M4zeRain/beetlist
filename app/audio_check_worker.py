@@ -70,7 +70,7 @@ def staged_fallbacks(config_file: Path) -> Iterator[StagedReview]:
         except (OSError, ValueError):
             continue
         if candidate is not None:
-            yield StagedReview(f"fallback:{track_id}", candidate, None)
+            yield StagedReview(f"fallback:{track_id}", candidate, None, candidate.suffix == ".flac")
 
 
 def staged_replacements(config_file: Path) -> Iterator[StagedReview]:

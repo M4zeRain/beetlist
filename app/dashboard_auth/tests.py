@@ -420,7 +420,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual([row["completed_at"] for row in result["earlier_changes"]], [cutoff["completed_at"]])
 
     def test_fallback_review_and_settings_require_sign_in_and_csrf(self):
-        from fallback_reviews import pending_approvals, rejected_sources, review_candidate, stage_review
+        from fallback_reviews import pending_approvals, rejected_sources, review_candidate, stage_review, stage_soulseek_review
         from playlist_config import import_playlist_settings
         from state_store import save_playlist_state
 
@@ -490,6 +490,24 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(pending_approvals(config), {})
             self.assertIsNone(review_candidate(track_id))
             self.assertEqual(rejected_sources(track_id), {"abcdefghijk"})
+
+            # A file from Soulseek for the same track is a FLAC.
+            save_playlist_state("something", {"missing": [{**track, "duration_ms": 60}]})
+            flac = root / "download.flac"
+            # The smallest header that counts as FLAC: 44.1 kHz, stereo, 16 bits and no samples.
+            flac.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34, 16, 0, 16, 0, *bytes(6), 0x0A, 0xC4, 0x42, 0xF0, *bytes(20)]))
+            with patch("fallback_reviews.DOWNLOAD_DIR", root / "downloads"):
+                self.assertTrue(stage_soulseek_review(
+                    config, track_id, flac, key="peer-key", original_file="peer / Title.flac", found_as=None,
+                    results=[{"provider": "slskd", "outcome": "downloaded"}], started_at="2026-12-24T20:00:00+00:00"))
+            item, = self.client.get("/api/review-queue", secure=True).json()["tracks"]
+            self.assertEqual((item["source"], item["provider"], item["original_file"]), (None, "slskd", "peer / Title.flac"))
+            response = self.client.get(endpoint, secure=True)
+            self.assertEqual(response["Content-Type"], "audio/flac")
+            self.assertIn(f'filename="{track_id}.flac"', response["Content-Disposition"])
+            self.assertEqual(b"".join(response.streaming_content), review_candidate(track_id).read_bytes())
+            self.assertEqual(post(endpoint, {"decision": "approve"}).status_code, 202)
+            self.assertEqual({key: set(ids) for key, ids in pending_approvals(config).items()}, {"something": {track_id}})
 
     def test_lossless_upgrade_candidate_download_is_authenticated_and_matches_the_lossy_copy(self):
         from state_store import save_audio_quality_report, save_playlist_state

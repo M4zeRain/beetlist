@@ -1,4 +1,4 @@
-"""Keep automatically discovered Opus files outside the library until reviewed."""
+"""Keep the files found for missing tracks outside the library until reviewed."""
 
 import fcntl
 import logging
@@ -17,13 +17,16 @@ from requests import RequestException
 from download_history import download_attempt
 from download_staging import new_staging_directory
 from failure_backoff import now_utc
+from library_artwork import embedded_artwork, reuse_library_cover
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
+from rejected_audio import remember_or_warn
 from replacement_apply import audio_digest, copy_audio
 from runtime_paths import DOWNLOAD_DIR
 from snapshot_requests import snapshot_request_file
 from spotiflac_download import duration_matches
 
 import state_store
+from tag_writer import write_track_metadata
 from ytptube_fallback import (
     download_from_source, fallback_provider, manual_fallback_url, public_web_url, record_fallback_outcome, youtube_id,
 )
@@ -31,6 +34,7 @@ from ytptube_fallback import (
 
 LOG = logging.getLogger(__name__)
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
+CANDIDATES = ("candidate.flac", "candidate.opus")
 
 
 def review_root() -> Path:
@@ -53,9 +57,15 @@ def review_record(track_id: str) -> dict:
     return state_store._read_json(file) or {}
 
 
+def soulseek_details(record: dict) -> dict | None:
+    """Return what is known about a file from Soulseek. An older version keeps this part when it stages another file."""
+    details = record.get("soulseek")
+    return details if isinstance(details, dict) and details.get("sha256") == record.get("sha256") else None
+
+
 def review_candidate(track_id: str) -> Path | None:
-    candidate = review_folder(track_id) / "candidate.opus"
     record = review_record(track_id)
+    candidate = review_folder(track_id) / ("candidate.flac" if soulseek_details(record) else "candidate.opus")
     if record.get("sha256") and candidate.is_file() and not candidate.is_symlink():
         return candidate
     return None
@@ -68,22 +78,51 @@ def rejected_sources(track_id: str) -> set[str]:
 def stage_review(
     track: dict, audio: Path, source: str, *, duration_warning: dict | None = None, queue_upgrade: bool = False,
 ) -> None:
+    save_review(track, audio, "candidate.opus", source=manual_fallback_url(source), duration_warning=duration_warning,
+                queue_upgrade=queue_upgrade)
+    audio.unlink()
+
+
+def save_review(track: dict, audio: Path, name: str, *, soulseek: dict | None = None, **details) -> None:
     track_id = track["spotify_track_id"]
     folder = review_folder(track_id)
     folder.mkdir(parents=True, exist_ok=True)
-    candidate = folder / "candidate.opus"
-    record = review_record(track_id)
-    if candidate.is_symlink() or candidate.exists():
-        raise ValueError("A fallback is already staged for this track.")
+    if any((folder / known).is_symlink() or (folder / known).exists() for known in CANDIDATES):
+        raise ValueError("A file is already staged for this track.")
     digest = audio_digest(audio)
-    source = manual_fallback_url(source)
+    # Save the record first. Without its file it counts for nothing, so an interrupted attempt can be repeated.
     state_store._write_json(folder / "record.json", {
-        **record, "title": track.get("title"), "artists": track.get("artists") or [], "source": source,
-        "sha256": digest, "staged_at": now_utc().isoformat(), "duration_warning": duration_warning,
-        "queue_upgrade": queue_upgrade,
+        **{key: value for key, value in review_record(track_id).items() if key != "soulseek"},
+        "title": track.get("title"), "artists": track.get("artists") or [], "sha256": digest, "staged_at": now_utc().isoformat(),
+        **details, **({"soulseek": {**soulseek, "sha256": digest}} if soulseek else {}),
     })
-    copy_audio(audio, candidate, mode=S_IMODE(audio.stat().st_mode))
-    audio.unlink()
+    copy_audio(audio, folder / name, mode=S_IMODE(audio.stat().st_mode))
+
+
+def stage_soulseek_review(
+    config_file: Path, track_id: str, audio: Path, *, key: str, original_file: str | None, found_as: str | None, results: list[dict],
+    started_at: str,
+) -> bool:
+    """Stage a checked download for review, unless the track no longer needs it."""
+    with state_store.reconciliation_lock():
+        track = needs_soulseek(config_file, track_id)
+        if track is None:
+            return False
+        folder = new_staging_directory(DOWNLOAD_DIR, "reviewed-fallback-")
+        try:
+            tagged = folder / f"{track_id}.flac"
+            shutil.copyfile(audio, tagged)
+            write_track_metadata(tagged, track)
+            reuse_library_cover(tagged)
+            artwork = embedded_artwork(tagged)
+            save_review(track, tagged, "candidate.flac", source=None, duration_warning=None, queue_upgrade=False,
+                        soulseek={"key": key, "original_file": original_file, "found_as": found_as})
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        with download_attempt("missing", track, config_file=config_file) as attempt:
+            attempt.update(status="staged", started_at=started_at, providers=[
+                *results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}])
+        return True
 
 
 def missing_playlists(config_file: Path) -> dict[str, list[dict]]:
@@ -99,6 +138,21 @@ def missing_playlists(config_file: Path) -> dict[str, list[dict]]:
                 "can_import": playlist.get("enabled", True) and not playlist_library_only(playlist),
             })
     return membership
+
+
+def missing_track(config_file: Path, track_id: str) -> dict | None:
+    """Return the saved track from a playlist that can import it."""
+    playlist = next((row for row in missing_playlists(config_file).get(track_id, []) if row["can_import"]), None)
+    saved = (state_store.load_playlist_state(playlist["id"]) or {}) if playlist else {}
+    return next((track for track in saved.get("missing", []) if track.get("spotify_track_id") == track_id), None)
+
+
+def needs_soulseek(config_file: Path, track_id: str) -> dict | None:
+    """Return a missing track that Soulseek may still look for. Without a length, a wrong file couldn't be recognized."""
+    if review_candidate(track_id) is not None or requested_source(track_id).get("status") == "queued":
+        return None
+    track = missing_track(config_file, track_id)
+    return track if track and type(track.get("duration_ms")) is int and track["duration_ms"] > 0 else None
 
 
 def source_request(track_id: str) -> Path | None:
@@ -233,8 +287,11 @@ def list_reviews(config_file: Path) -> list[dict]:
         queued = decision_for(track_id)
         decision = queued.get("decision") if record["sha256"] == queued.get("sha256") else None
         playlists = memberships.get(track_id, [])
+        soulseek = soulseek_details(record)
         rows.append({
             **{key: record[key] for key in ("title", "artists", "source", "staged_at")},
+            **({"provider": "slskd", **{key: soulseek[key] for key in ("original_file", "found_as") if soulseek.get(key)}}
+               if soulseek else {}),
             "track_id": track_id, "playlists": [row["name"] for row in playlists], "decision": decision,
             **({"duration_warning": record["duration_warning"]} if record.get("duration_warning") else {}),
             "retry_at": queued.get("retry_at") if decision == "approve" else None,
@@ -269,7 +326,7 @@ def approved_import(track_id: str) -> Path:
     if candidate is None or audio_digest(candidate) != decision_for(track_id).get("sha256"):
         raise ValueError("The approved fallback no longer matches the staged file.")
     folder = new_staging_directory(DOWNLOAD_DIR, "reviewed-fallback-")
-    copy = folder / f"{track_id}.opus"
+    copy = folder / f"{track_id}{candidate.suffix}"
     shutil.copyfile(candidate, copy)
     return copy
 
@@ -278,7 +335,13 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     folder = review_folder(track_id)
     record = review_record(track_id)
     request = review_request(track_id)
-    if reject and record.get("source"):
+    soulseek = soulseek_details(record)
+    if reject and soulseek:
+        remember_or_warn(track_id, folder / "candidate.flac", sources={soulseek["key"]})
+        state_store._write_json(folder / "record.json", {
+            "rejected": record.get("rejected", []), "rejected_digest": record["sha256"],
+        })
+    elif reject and record.get("source"):
         source = public_web_url(record["source"])
         # Keep compatibility with existing rejected YouTube video IDs.
         key = youtube_id(source) if urlsplit(source).netloc == "www.youtube.com" else source
@@ -286,7 +349,8 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
         state_store._write_json(folder / "record.json", {
             "rejected": [*rejected[-19:], key], "rejected_digest": record["sha256"],
         })
-    (folder / "candidate.opus").unlink(missing_ok=True)
+    for name in CANDIDATES:
+        (folder / name).unlink(missing_ok=True)
     if request is not None:
         request.unlink(missing_ok=True)
     if not reject and folder.is_dir():
