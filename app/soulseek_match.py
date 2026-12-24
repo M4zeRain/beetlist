@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections import Counter
 
+from audio_formats import AUDIO_EXTS
 from spotiflac_download import duration_matches
 
 
@@ -18,6 +19,7 @@ VINYL = re.compile(r"\b(vinyl|vinylrip|needle ?drop|lp ?rip|lp|turntable|45 ?rpm
 ALBUM_VERSIONS = {"live", "remixes", "karaoke", "tribute", "instrumental", "instrumentals", "acoustic", "demos", "nightcore"}
 DISC = re.compile(r"(cd|dis[ck])? ?\d{1,2}")
 EXTRA_WORDS = {"feat", "ft", "featuring", "with", "and", "remaster", "remastered", "explicit", "flac", "album", "version"}
+OTHER_AUDIO = AUDIO_EXTS | {".aif", ".aiff", ".ape", ".m4b", ".mpc", ".wma", ".wv"}
 SIDE = re.compile(r"([a-d]\d{1,2})(?=[\s._-])", re.IGNORECASE)
 
 
@@ -170,7 +172,9 @@ def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[
             except (AttributeError, KeyError, TypeError):
                 continue
             if result not in ("cd", "high"):
-                reasons[result] += 1
+                # Lyrics, covers and torrent parts say nothing about whether someone has the track.
+                if file["filename"].casefold().endswith(tuple(OTHER_AUDIO)):
+                    reasons[result] += 1
             elif source_key(username, file["filename"]) in refused:
                 reasons["refused before"] += 1
             else:

@@ -111,7 +111,7 @@ When the lossless providers can’t deliver an upgrade, or all of them are pause
 
 **If slskd restarts during a download**, it starts that download again outside BeetList’s folder. BeetList cancels it. A small file can finish before that and stay in slskd’s normal download folder.
 
-If no file is suitable, the attempt history shows how many files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared the track at that moment, so a later attempt can still find it.
+If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
 BeetList searches with the saved title and first artist only. It doesn’t try romanized or alternative names, and it doesn’t use Soulseek for missing tracks or incorrect-track replacements.
 

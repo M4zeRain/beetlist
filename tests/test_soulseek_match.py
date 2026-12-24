@@ -136,6 +136,12 @@ class SoulseekMatchTests(unittest.TestCase):
         self.assertEqual(self.match.choose(responses, TRACK, set()),
                          ([], {"different length": 2, "not FLAC": 1, "vinyl": 1, "hires": 1}))
 
+    def test_files_that_are_not_audio_are_not_counted(self):
+        folder = [flac(f"UPLIFT SPICE\\Omega Rhythm{ending}") for ending in (".txt", ".lrc", ".jpg", ".zip", ".frag", "")]
+        self.assertEqual(self.match.choose([peer("one", *folder)], TRACK, set()), ([], {}))
+        lossy = [flac(f"UPLIFT SPICE\\Omega Rhythm{ending}") for ending in (".MP3", ".m4a", ".wav", ".wma")]
+        self.assertEqual(self.match.choose([peer("one", *lossy)], TRACK, set()), ([], {"not FLAC": 4}))
+
     def test_and_is_optional_inside_a_name(self):
         for title, name in (("Wait & See", "01 Wait and See"), ("Wait and See", "Wait & See"), ("Wait & See", "Wait See"),
                             ("Wait ＆ See", "Wait and See"), ("And One", "And One"), ("Sand & Sea", "UPLIFT SPICE - Sand and Sea")):
