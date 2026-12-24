@@ -315,6 +315,13 @@ class LosslessUpgradeTests(unittest.TestCase):
             track = saved["resolved"][0]
             with self.assertRaises(downloader.DurationMismatch):
                 self.upgrades.stage_candidate(track, 217_800, self.review)
+            title, album, isrc = "Track", "Album", "USABC0100002"
+            warned = {}
+            other = self.state_root / "other-code"
+            other.mkdir()
+            candidate = self.upgrades.stage_candidate(track, 217_800, other, duration_warning=warned)
+            self.assertEqual(warned, warning)
+            self.assertEqual(importlib.import_module("release_details").load(candidate)["isrc"]["received"], isrc)
             title, album, isrc = "Track", "Other release", "USABC0100001"
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
         self.assertEqual(candidate, self.review / "candidate.flac")
