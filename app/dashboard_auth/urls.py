@@ -51,6 +51,7 @@ from status_api import (
 
 
 from track_files import track_artwork_preview
+from track_names import load_names, save_names, saved_track
 from track_replacements import (
     approve_replacement, queue_replacement, reject_replacement, replacement_review, replacement_status, retry_playlist_replacements,
     save_replacement_source,
@@ -382,6 +383,39 @@ def queue_upgrade_retry(request, track_id, copy_id):
     except OSError:
         return JsonResponse({"error": "Could not queue the lossless retry."}, status=503)
     return JsonResponse({"queued": True}, status=202)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def track_names(request, track_id, copy_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    if not is_settings_database(CONFIG_FILE):
+        return JsonResponse({"error": "Other names require SQLite settings."}, status=503)
+    try:
+        track = saved_track(CONFIG_FILE, track_id, copy_id)
+        if track is None:
+            return JsonResponse({"error": "No enabled playlist uses this copy."}, status=404)
+        if request.method != "POST":
+            added = load_names(CONFIG_FILE, track)
+            return JsonResponse({"title": track.get("title") or "", "artist": (track.get("artists") or [""])[0],
+                                 "added_title": added["title"] or "", "added_artist": added["artist"] or ""})
+        marker = upgrade_retry_file(track_id, copy_id)
+        try:
+            body = json.loads(request.body)
+            title, artist = body["title"], body["artist"]
+            save_names(CONFIG_FILE, track, title=title, artist=artist)
+        except (KeyError, RecursionError, TypeError, json.JSONDecodeError):
+            return JsonResponse({"error": "Invalid names."}, status=400)
+        except ValueError as error:
+            return JsonResponse({"error": str(error)}, status=400)
+        search = bool((title.strip() or artist.strip()) and marker is not None)
+        if search:
+            # A newer time tells the monitor that a search which already ran didn't know these names.
+            marker.touch()
+        return JsonResponse({"queued": search})
+    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
+        return JsonResponse({"error": "Could not read or save the names."}, status=503)
 
 
 @never_cache
@@ -722,6 +756,7 @@ urlpatterns = [
             reject_upgrade, name="upgrade-rejection"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-retry/(?P<copy_id>[a-f0-9]{64})$",
             queue_upgrade_retry, name="upgrade-retry"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/names/(?P<copy_id>[a-f0-9]{64})$", track_names, name="track-names"),
     path("api/lossy", lossy_tracks, name="lossy-tracks"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/lossy$", lossy_tracks, name="playlist-lossy"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing$", missing_tracks, name="missing-tracks"),

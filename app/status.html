@@ -400,6 +400,11 @@
     .toast[data-faded] { opacity: 0; }
     @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
     #add-playlist-form { display: grid; gap: .75rem; margin-top: .75rem; }
+    #names-form { display: grid; gap: .25rem; margin-top: .75rem; }
+    #names-form input { inline-size: 100%; min-inline-size: 0; }
+    #names-form label { margin-top: .5rem; }
+    #names-form .playlist-actions { margin-top: .75rem; }
+    #names-track, #names-artist-help, #names-result { min-block-size: 1lh; overflow-wrap: anywhere; }
     #add-playlist-form input { width: 100%; }
     .scrolling-dialog {
       width: min(52rem, calc(100% - 2rem));
@@ -604,7 +609,7 @@
     .queue-waiting-kind h4 { margin: .7rem 0 .25rem; font-size: .9rem; }
     .queue-playlist h5 { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
     .queue-active { border-inline-start: 3px solid var(--accent); padding-inline-start: .65rem; overflow-wrap: anywhere; }
-    .queue-status[data-status="queued"], .queue-status[data-status="next_pass"], .queue-status[data-status="applied"] { color: var(--success); }
+    .queue-status[data-status="queued"], .queue-status[data-status="next_pass"] { color: var(--success); }
     .queue-status[data-status="apply_wait"], .queue-status[data-status="retry_wait"] { color: var(--warning); }
     .queue-status[data-status="staged"] { color: var(--accent); }
     .track-balance {
@@ -990,16 +995,16 @@
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>When a lossless provider asks BeetList to wait, BeetList skips it until the pause ends. The header shows when it returns. While every lossless provider is paused, missing tracks go straight to the YTPTube search if it is on, and BeetList queues a lossless upgrade for each lossy copy it imports. A search that finds nothing is repeated after 30 minutes at first, and less often each time after that. Upgrades and replacements without a source URL wait for the first provider to return. To skip the wait for a replacement, open its report and select <strong>Add source URL</strong>. These waits do not count as failures.</p>
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless files.</p>
-          <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. Files there come from other people, so check the warnings and listen before you approve one.</p>
+          <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. If people share a track under another name, open <strong>View lossy tracks</strong> and select <strong>Other names</strong>. Files on Soulseek come from other people, so check the warnings and listen before you approve one.</p>
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
           <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Activity → View possible transcodes</strong>. Select <strong>Look for a better copy</strong> to search for a replacement after the lossy tracks, or <strong>This copy is fine</strong> to leave the file alone. A new file reaches your review only if it is the same recording and has no transcode or vinyl warning. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
-          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting, applying, or applied. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements. <strong>Recently applied</strong> shows up to ten reviewed changes from successful download history.</p>
+          <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting or applying. Once it is applied, it leaves the queue and its attempt in <strong>View download history</strong> says <strong>Applied</strong>, or <strong>Imported</strong> for a missing track. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
           <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
-          <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate.</p>
+          <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate. <strong>Imported</strong> or <strong>Applied</strong> replaces them once the file is in your library.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Completed</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve upgrade</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
         </section>
@@ -1218,6 +1223,25 @@
       </header>
       <p class="notice" id="lossy-notice" role="status" hidden></p>
       <ul class="missing-tracks scrolling-tracks" id="lossy-tracks" aria-label="Lossy tracks" tabindex="0" hidden></ul>
+    </dialog>
+    <dialog id="names-dialog" aria-labelledby="names-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="names-heading">Other names</h2>
+          <p id="names-track" class="muted"></p>
+        </div>
+        <form method="dialog"><button>Close</button></form>
+      </header>
+      <form id="names-form">
+        <p id="names-help" class="muted">Soulseek searches use the names from Spotify first, then these. Add a romanized, translated or older name that people may use for their files.</p>
+        <label for="names-title">Title</label>
+        <input id="names-title" type="text" autocomplete="off" maxlength="200" aria-describedby="names-help" autofocus>
+        <label for="names-artist">Artist</label>
+        <input id="names-artist" type="text" autocomplete="off" maxlength="200" aria-describedby="names-artist-help">
+        <p id="names-artist-help" class="muted"></p>
+        <div class="playlist-actions"><button type="submit">Save and search</button></div>
+        <p id="names-result" class="muted" role="status"></p>
+      </form>
     </dialog>
     <dialog class="scrolling-dialog" id="transcodes-dialog" aria-labelledby="transcodes-heading">
       <header class="dialog-heading">
@@ -3359,21 +3383,6 @@
         waiting.append(section);
       }
       if (waiting.childElementCount > 1) sections.push(waiting);
-      if (payload.applied?.length) {
-        const section = element("section", undefined, "trash-section");
-        const list = element("ul", undefined, "missing-tracks");
-        const appliedKinds = { missing: "Fallback download", replacement: "Incorrect-track replacement", upgrade: "Lossless upgrade" };
-        for (const track of payload.applied) {
-          const row = element("li");
-          const status = element("p", "Applied · " + appliedKinds[track.kind] + " · ", "muted queue-status");
-          status.dataset.status = "applied";
-          status.append(downloadAttemptTime({ finished_at: track.completed_at }));
-          row.append(element("strong", queueTrackName(track)), status);
-          list.append(row);
-        }
-        section.append(element("h3", "Recently applied"), list);
-        sections.push(section);
-      }
       audioQueueContent.replaceChildren(...sections);
       if (focusedRetry) {
         const button = audioQueueContent.querySelector(`[data-retry-playlist="${CSS.escape(focusedRetry)}"]`);
@@ -3392,8 +3401,8 @@
         if (!response.ok) throw new Error();
         const payload = await response.json();
         if (signal.aborted || !audioQueueDialog.open) return;
-        audioQueueNotice.textContent = payload.applied === null ? "Applied history is unavailable." : "No queued track actions.";
-        audioQueueNotice.hidden = payload.applied !== null && Boolean(payload.tracks.length || payload.active || payload.applied?.length);
+        audioQueueNotice.textContent = "No queued track actions. Finished ones are in the download history.";
+        audioQueueNotice.hidden = Boolean(payload.tracks.length || payload.active);
         audioQueueSort.disabled = !payload.tracks.length;
         audioQueuePayload = payload;
         const snapshot = JSON.stringify(payload);
@@ -3620,6 +3629,7 @@
           (expected && Math.abs(details.seconds - expected) >= 1 ? ` (expected ${trackLength(expected)})` : "")],
         ["Size", details => details.size_bytes && byteSize(details.size_bytes)],
         ["Source", (_, copy) => copy === "candidate" && source],
+        ...(track.found_as ? [["Found as", (_, copy) => copy === "candidate" && track.found_as]] : []),
         ...(track.file || track.original_file
           ? [["File", (_, copy) => copy === "candidate" ? track.original_file : track.file]] : []),
         ["Content up to", details => details.content_up_to_hz && khz(details.content_up_to_hz)],
@@ -3727,6 +3737,7 @@
       else {
         details.push(element("p", track.comparison.state === "checking" ? "Checking audio…" : "Checks unavailable", "muted"));
         if (track.original_file) details.push(element("p", "New file: " + track.original_file, "muted orphan-file"));
+        if (track.found_as) details.push(element("p", "Found as: " + track.found_as, "muted"));
       }
       reviewDetails.replaceChildren(...details);
       showSpectra(track);
@@ -4009,8 +4020,8 @@
         }
         const receivedButFailed = attempt.status === "failed" &&
           attempt.providers.some(provider => provider.outcome === "downloaded");
-        const status = attempt.kind === "upgrade" && receivedButFailed
-          ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
+        const status = attempt.applied_at ? (attempt.kind === "missing" ? "Imported" : "Applied")
+          : attempt.kind === "upgrade" && receivedButFailed ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
         const kind = downloadKinds.get(attempt.kind) ?? "Download";
         const details = element("details", undefined, "download-history-details");
         details.append(element("summary", kind + " · " + status));
@@ -4026,6 +4037,11 @@
           details.append(element("p", reason, "replacement-duration-warning"));
         } else if (attempt.status === "staged" && warning) {
           details.append(durationWarningNotice(warning));
+        }
+        if (attempt.applied_at) {
+          const applied = element("p", attempt.kind === "missing" ? "Imported · " : "Applied · ", "muted");
+          applied.append(downloadAttemptTime({ finished_at: attempt.applied_at }));
+          details.append(applied);
         }
         details.append(downloadProviderResults(attempt.providers));
         row.append(header, details);
@@ -4538,7 +4554,21 @@
                 retry.disabled = false;
               }
             });
-            controls.append(retry, status);
+            controls.append(retry);
+            if (track.names_url) {
+              const names = element("button", "Other names");
+              names.type = "button";
+              names.setAttribute("aria-haspopup", "dialog");
+              names.setAttribute("aria-label", `Other names for ${track.title}`);
+              names.addEventListener("click", () => openTrackNames(track.names_url, () => {
+                if (signal.aborted) return;
+                retry.disabled = true;
+                status.textContent = upgradeQueuedText();
+                refreshAfterRetry();
+              }));
+              controls.append(names);
+            }
+            controls.append(status);
             item.append(controls);
           }
           items.append(item);
@@ -4555,6 +4585,76 @@
         }
       }
     }
+
+    const namesDialog = document.querySelector("#names-dialog");
+    const namesForm = document.querySelector("#names-form");
+    const namesTitle = document.querySelector("#names-title");
+    const namesArtist = document.querySelector("#names-artist");
+    const namesResult = document.querySelector("#names-result");
+    const namesSubmit = namesForm.querySelector("button[type=submit]");
+    let namesRequest;
+
+    function lockTrackNames(locked) {
+      for (const control of [namesTitle, namesArtist, namesSubmit]) control.disabled = locked;
+    }
+
+    async function openTrackNames(url, onQueued) {
+      namesRequest?.controller.abort();
+      const controller = new AbortController();
+      const request = namesRequest = { url, onQueued, controller };
+      namesForm.reset();
+      lockTrackNames(true);
+      document.querySelector("#names-track").textContent = "";
+      document.querySelector("#names-artist-help").textContent = "";
+      namesResult.textContent = "Loading names…";
+      namesDialog.showModal();
+      try {
+        const response = await fetch(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]) });
+        if (response.status === 401) return signInAgain();
+        const saved = await response.json();
+        if (!response.ok) throw new Error(saved.error);
+        if (namesRequest !== request || !namesDialog.open) return;
+        document.querySelector("#names-track").textContent = [saved.title, saved.artist].filter(Boolean).join(" · ");
+        document.querySelector("#names-artist-help").textContent = `The artist name applies to every track by ${saved.artist || "this artist"}.`;
+        namesTitle.value = saved.added_title;
+        namesArtist.value = saved.added_artist;
+        namesResult.textContent = "";
+        lockTrackNames(false);
+        namesTitle.focus();
+      } catch (error) {
+        if (controller.signal.aborted || namesRequest !== request) return;
+        namesResult.textContent = error.name === "Error" ? error.message : "The names are unavailable. Try opening them again.";
+      }
+    }
+
+    namesDialog.addEventListener("close", () => {
+      if (!namesDialog.open) namesRequest?.controller.abort();
+    });
+    namesForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const request = namesRequest;
+      const names = { title: namesTitle.value, artist: namesArtist.value };
+      lockTrackNames(true);
+      namesResult.textContent = "Saving…";
+      try {
+        // Closing the dialog doesn't stop a save that is already on its way.
+        const response = await fetch(request.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: JSON.stringify(names),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.status === 401) return signInAgain();
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        if (result.queued) request.onQueued();
+        if (namesRequest === request) namesResult.textContent = result.queued ? "Saved. " + upgradeQueuedText() : "Other names removed";
+      } catch (error) {
+        if (namesRequest === request) namesResult.textContent = error.name === "Error" ? error.message : "Could not save the names. Try again.";
+      } finally {
+        if (namesRequest === request) lockTrackNames(false);
+      }
+    });
 
     const transcodesDialog = document.querySelector("#transcodes-dialog");
     const transcodesProgress = document.querySelector("#transcodes-progress");

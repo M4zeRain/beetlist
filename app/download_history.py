@@ -106,6 +106,7 @@ def success_entry(kind: str, event_id: str, track: dict, completed_at: str, prov
         "title": track.get("title"),
         "artists": track.get("artists") or [],
         "completed_at": completed_at,
+        **({"track_id": track["spotify_track_id"]} if track.get("spotify_track_id") else {}),
         **({"playlist_ids": playlist_ids} if playlist_ids is not None else {}),
         **({"reviewed": True} if reviewed else {}),
         **({"embedded_artwork": artwork} if artwork is not None else {}),
@@ -161,3 +162,23 @@ def record_audio_successes(entries: list[dict], config_file=CONFIG_FILE, *, seed
                                       "entries": latest})
     except (OSError, KeyError, TypeError, ValueError):
         LOG.warning("Could not save successful audio history.", exc_info=True)
+    mark_applied_attempts(entries)
+
+
+def mark_applied_attempts(entries: list[dict]) -> None:
+    """Note on the download attempt that its file is now in the library."""
+    path = state_store.STATE_DIR / ".download-history.json"
+    try:
+        log = state_store._read_json(path) or {}
+        changed = False
+        for entry in entries:
+            # The latest file is the one in use. Earlier ones were rejected or replaced.
+            attempt = next((row for row in log.get("attempts", []) if entry.get("track_id") and row.get("track_id") == entry["track_id"]
+                            and row.get("kind") == entry["kind"] and row.get("status") in ("staged", "downloaded")), None)
+            if attempt is not None and "applied_at" not in attempt:
+                attempt["applied_at"] = entry["completed_at"]
+                changed = True
+        if changed:
+            state_store._write_json(path, log)
+    except (OSError, AttributeError, TypeError, ValueError):
+        LOG.warning("Could not mark applied downloads in the history.", exc_info=True)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import soulseek_queue
 import state_store
-from download_history import audio_settings_for_history, successful_audio_response
+from download_history import audio_settings_for_history
 from failure_backoff import failure_retry_time, now_utc
 from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requested_source, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
@@ -200,10 +200,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         active = state_store.load_active_audio()
         if active is not None:
             active = {key: active[key] for key in ("kind", "track_id", "title", "artists", "started_at", "batch") if key in active}
-        code, history = successful_audio_response(config)
-        applied = None if code != 200 else [entry for entry in history["entries"]
-                                            if entry["kind"] in ("replacement", "upgrade") or entry.get("reviewed")][:10]
-        return 200, {"tracks": tracks, "active": active, "applied": applied, "providers_paused_until": providers_paused,
+        return 200, {"tracks": tracks, "active": active, "providers_paused_until": providers_paused,
                      "upgrades_checked_at": report.get("generated_at")}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return 503, {"error": "Queued audio work is unavailable."}

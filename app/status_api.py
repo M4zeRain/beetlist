@@ -388,7 +388,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
                 "provider": delivering_provider(saved.get("providers")),
-                **({"original_file": saved["original_file"]} if isinstance(saved.get("original_file"), str) else {}),
+                **{key: saved[key] for key in ("original_file", "found_as") if isinstance(saved.get(key), str)},
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
@@ -416,6 +416,9 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
             marker = upgrade_retry_file(track_id, copy_id)
             row["upgrade_retry_url"] = f"/api/tracks/{track_id}/upgrade-retry/{copy_id}"
             row["upgrade_retry_queued"] = request_pending(marker)
+            # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
+            if is_settings_database(config_file) and soulseek_queue.state_path().is_file():
+                row["names_url"] = f"/api/tracks/{track_id}/names/{copy_id}"
 
 
 def lossy_tracks_response(config_file: Path, playlist_id: str | None = None, *, include_reviews: bool = False) -> tuple[int, dict]:

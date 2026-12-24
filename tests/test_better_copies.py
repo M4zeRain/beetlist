@@ -93,8 +93,11 @@ class BetterCopyTests(unittest.TestCase):
     def attempt(self, now=NOW, **options):
         return self.upgrades.stage_due_upgrade(self.config, now=now, **options)
 
+    def attempts(self):
+        return self.history.download_history_response(self.config)[1]["attempts"]
+
     def outcomes(self):
-        return [row["outcome"] for row in self.history.download_history_response(self.config)[1]["attempts"][0]["providers"]]
+        return [row["outcome"] for row in self.attempts()[0]["providers"]]
 
     # Marks
 
@@ -278,9 +281,12 @@ class BetterCopyTests(unittest.TestCase):
         self.assertEqual(self.current.read_bytes(), candidate)
         self.assertEqual([path.read_bytes() for path in self.archived()], [before])
         self.assertEqual(self.better.saved_marks(self.config), {})
+        self.assertNotIn("applied_at", self.attempts()[0])
         self.upgrades.clean_applied_upgrades(self.config)
         self.assertEqual(self.candidates(), [])
         self.assertEqual(list(self.requests.glob("*.json")), [])
+        archived_at = json.loads((self.review / "retry.json").read_text())["archived_at"]
+        self.assertEqual((self.attempts()[0]["status"], self.attempts()[0]["applied_at"]), ("staged", archived_at))
 
     def test_an_interrupted_approval_finishes_later(self):
         apply = self.library()

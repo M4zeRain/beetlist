@@ -103,7 +103,7 @@ BeetList can look for lossless upgrades on Soulseek through your own [slskd](htt
 
 When the lossless providers can’t deliver an upgrade, or all of them are paused, the track joins a Soulseek queue. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
 
-**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words. Names without extra words come first. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt.
+**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words. Names without extra words come first. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
 
 **What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, decodes the whole file, and compares an embedded ISRC if there is one. It remembers a file that fails and doesn’t download it again. A file that passes waits for your approval, marked **Soulseek**. The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
 
@@ -113,7 +113,9 @@ When the lossless providers can’t deliver an upgrade, or all of them are pause
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
-BeetList searches with the saved title and first artist only. It doesn’t try romanized or alternative names, and it doesn’t use Soulseek for missing tracks or incorrect-track replacements.
+BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for missing tracks or incorrect-track replacements.
+
+**Other names.** People may share a track under a romanized, translated or older name. In **View lossy tracks**, select **Other names** beside a track, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When Spotify’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
 
 ## Review a replacement or upgrade
 
@@ -169,7 +171,7 @@ The **Action** filter narrows either history view to downloads, upgrades, or rep
 
 BeetList can reuse an unambiguous embedded FLAC cover from the same album when downloaded audio has no images, has only images tagged as secondary artwork, or has a YTPTube thumbnail. Existing back covers and booklet art stay embedded. If there is no embedded FLAC cover, it can use a JPEG or PNG registered to one matching beets album and stored in the library. When the incoming track already has a MusicBrainz release ID, the album must have the same ID.
 
-After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. **Recently applied** lists up to ten reviewed changes from successful download history.
+After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. Once a file is in your library, it leaves the queue and its attempt in the download history says **Applied**, or **Imported** for a missing track.
 
 The bell beside **Help** opens the list of tracks waiting for review. Select **Review** to open one track.
 

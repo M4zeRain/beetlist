@@ -932,6 +932,71 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(original.read_bytes(), b"fixture original")
             self.assertEqual(load_playlist_state("first")["resolved"], [saved])
 
+    def test_other_names_are_saved_and_searched(self):
+        import soulseek_queue
+        from playlist_config import import_playlist_settings
+        from snapshot_requests import claim_request_file, request_pending, requested_at, upgrade_retry_file
+        from state_store import _write_json, save_audio_quality_report, save_playlist_state
+        from track_replacements import library_copy_id
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        media, requests = root / "media", root / "requests"
+        requests.mkdir()
+        yaml, config, track_id, path = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22, media / "Song.opus"
+        yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
+        import_playlist_settings(yaml, config)
+        for context in (
+            patch("dashboard_auth.urls.CONFIG_FILE", config), patch("state_store.STATE_DIR", root / "state" / "playlists"),
+            patch("status_api.MEDIA_DIR", media), patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.enterContext(context)
+        save_playlist_state("something", {"resolved": [
+            {"spotify_track_id": track_id, "title": "Название", "artists": ["Группа"], "path": str(path), "duration_ms": 1000}]})
+        save_audio_quality_report({"tracks": [{"path": "Song.opus", "title": "Название", "artist": "Группа", "format": "Opus"}]})
+        copy_id = library_copy_id(path)
+        url = f"/api/tracks/{track_id}/names/{copy_id}"
+
+        def post(body, token, target=url):
+            return self.client.post(target, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        self.assertEqual(self.client.get(url, secure=True).status_code, 401)
+        self.assertEqual(post({"title": "Name", "artist": ""}, token).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        self.assertEqual(self.client.post(url, {}, content_type="application/json", secure=True).status_code, 403)
+        token = csrf_token(self.client.get("/", secure=True))
+        [row] = self.client.get("/api/lossy", secure=True).json()["tracks"]
+        self.assertNotIn("names_url", row)
+        _write_json(soulseek_queue.state_path(), {})
+        [row] = self.client.get("/api/lossy", secure=True).json()["tracks"]
+        self.assertEqual(row["names_url"], url)
+
+        saved = {"title": "Название", "artist": "Группа", "added_title": "", "added_artist": ""}
+        self.assertEqual(self.client.get(url, secure=True).json(), saved)
+        for body in ({"title": "?!", "artist": ""}, {"title": "x" * 201, "artist": ""}, {"title": "Name"}, []):
+            self.assertEqual(post(body, token).status_code, 400)
+        self.assertEqual(self.client.get(url, secure=True).json(), saved)
+        marker = upgrade_retry_file(track_id, copy_id)
+        self.assertEqual(post({"title": "Name", "artist": "Band"}, token).json(), {"queued": True})
+        self.assertTrue(request_pending(marker))
+        self.assertEqual(self.client.get(url, secure=True).json(), {**saved, "added_title": "Name", "added_artist": "Band"})
+        os.utime(marker, (1, 1))
+        self.assertEqual(post({"title": "Better name", "artist": "Band"}, token).json(), {"queued": True})
+        self.assertGreater(requested_at(marker).year, 2000)
+        claimed = claim_request_file(marker)
+        self.assertEqual(post({"title": "Best name", "artist": "Band"}, token).json(), {"queued": True})
+        self.assertTrue(marker.is_file())
+        claimed.unlink()
+        marker.unlink()
+        self.assertEqual(post({"title": "", "artist": ""}, token).json(), {"queued": False})
+        self.assertFalse(request_pending(marker))
+        for wrong in (url[:-1] + ("0" if url[-1] != "0" else "1"), url.replace(track_id, "U" * 22)):
+            self.assertEqual(self.client.get(wrong, secure=True).status_code, 404)
+            self.assertEqual(post({"title": "Name", "artist": ""}, token, wrong).status_code, 404)
+        with patch("dashboard_auth.urls.CONFIG_FILE", yaml):
+            self.assertNotIn("names_url", self.client.get("/api/lossy", secure=True).json()["tracks"][0])
+            self.assertEqual(post({"title": "Name", "artist": ""}, token).status_code, 503)
+
     def test_possible_transcodes_need_sign_in_and_a_csrf_token(self):
         import better_copies
         import library_checks

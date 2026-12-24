@@ -1017,7 +1017,7 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertNotIn("review_file", applied)
         self.assertNotIn("approved_sha256", applied)
         self.assertEqual(history.download_history_response()[1]["attempts"], [
-            {"kind": "replacement", "track_id": TRACK_ID, "status": "staged"}, failed, other,
+            {"kind": "replacement", "track_id": TRACK_ID, "status": "staged", "applied_at": applied["applied_at"]}, failed, other,
         ])
         [completed] = history.successful_audio_response()[1]["entries"]
         self.assertEqual(completed["kind"], "replacement")

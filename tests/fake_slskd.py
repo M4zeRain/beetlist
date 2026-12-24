@@ -22,6 +22,8 @@ class FakeSlskd:
         self.searches: dict[str, dict] = {}
         self.batches: dict[str, dict] = {}
         self.responses: list[dict] = []
+        # Responses for one search text instead.
+        self.answers: dict[str, list[dict]] = {}
         self.search_running = False
         self.status_for: dict[tuple[str, str], int] = {}
         self.offline: set[str] = set()
@@ -121,7 +123,8 @@ class FakeSlskd:
             del self.searches[parts[1]]
             return 204, None
         if parts[2:] == ["responses"]:
-            return 200, [] if "state" in self.searches[parts[1]] else self.responses
+            search = self.searches[parts[1]]
+            return 200, [] if "state" in search else self.answers.get(search["searchText"], self.responses)
         state = "InProgress" if self.search_running else "Completed, TimedOut"
         search = {"state": state, **self.searches[parts[1]]}
         return 200, {**search, "isComplete": "Completed" in search["state"]}

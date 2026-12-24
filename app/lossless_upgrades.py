@@ -316,7 +316,8 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
                 continue
             archive = Path(record["archived_path"])
             if archive.is_relative_to(TRASH_DIR) and record.get("archived_at"):
-                track = {"title": record.get("title") or archive.stem, "artists": [record["artist"]] if record.get("artist") else []}
+                track = {"spotify_track_id": folder.name, "title": record.get("title") or archive.stem,
+                         "artists": [record["artist"]] if record.get("artist") else []}
                 event_id = "superseded_by_upgrade:" + archive.relative_to(TRASH_DIR).as_posix()
                 playlists = success_playlists(config_file, {folder.name}, library_path=record["replacement_path"])[folder.name]
                 entry = success_entry("upgrade", event_id, track, record["archived_at"], record.get("providers") or [],
@@ -717,7 +718,7 @@ def stage_due_upgrade(
 
 def stage_arrived_upgrade(
     config_file: Path, target: tuple[str, str], audio: Path, *, source: str, original_file: str, results: list[dict],
-    started_at: str,
+    started_at: str, found_as: str | None = None,
 ) -> Path | None:
     """Stage a checked download for review, unless the track no longer needs it."""
     with reconciliation_lock():
@@ -738,7 +739,7 @@ def stage_arrived_upgrade(
             **details, "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),
             "next_attempt_at": (now + audio_settings_for_history(config_file).retry_limit).isoformat(),
             "status": "staged", "candidate": candidate.name, "providers": providers, "sources": [source],
-            "original_file": original_file,
+            "original_file": original_file, **({"found_as": found_as} if found_as else {}),
             "duration_warning": None,
         })
         with download_attempt("upgrade", track, config_file=config_file) as history:

@@ -213,6 +213,137 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual(self.outcomes(), ["timed_out"])
         self.settle()
 
+    def add_names(self, title="", artist=""):
+        config = self.root / "settings.sqlite3"
+        if not config.exists():
+            self.config.write_text(self.config.read_text() + "    m3u_name: Example.m3u8\n")
+            importlib.import_module("playlist_config").import_playlist_settings(self.config, config)
+        self.config = config
+        track = self.state_store.load_playlist_state("example")["resolved"][0]
+        importlib.import_module("track_names").save_names(config, track, title=title, artist=artist)
+
+    def answer(self, text, *files, artist="Artist", **changes):
+        self.offer(*(str(number) for number in range(len(files))), **changes)
+        for response, name in zip(self.fake.responses, files):
+            response["files"][0]["filename"] = f"Music\\{artist}\\{name}.flac"
+        self.fake.answers[text], self.fake.responses = self.fake.responses, []
+
+    def searched(self):
+        return [body["searchText"] for body in self.fake.bodies if "searchText" in body]
+
+    def test_an_added_name_finds_a_file_that_spotify_does_not(self):
+        self.add_names("Other", "Someone")
+        self.answer("artist track", "Unrelated")
+        self.answer("someone other", "Other", artist="Someone")
+        for _ in range(3):
+            self.step()
+        self.assertEqual(self.searched(), ["artist track", "someone other"])
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        retry = json.loads((self.review / "retry.json").read_text())
+        self.assertEqual((retry["status"], retry["found_as"]), ("staged", "Other · Someone"))
+        self.assertEqual(FLAC(self.review / "candidate.flac")["title"], ["Track"])
+        status = importlib.import_module("status_api")
+        code, payload = status.review_queue_response(self.config)
+        self.assertEqual((code, payload["tracks"][0]["found_as"]), (200, "Other · Someone"))
+        self.settle()
+
+    def test_reasons_add_up_over_all_names(self):
+        self.add_names("Other")
+        self.answer("artist track", "Unrelated", "Track (Live)")
+        self.answer("artist other", "Unrelated")
+        for _ in range(3):
+            self.step()
+        [attempt] = self.attempts()
+        self.assertEqual(attempt["providers"], [{"provider": SLSKD, "outcome": "no_search_match",
+                                                 "file_reasons": {"different title": 2, "different version": 1}}])
+        self.settle()
+
+    def test_the_next_name_is_tried_after_every_peer_failed(self):
+        self.add_names("Other")
+        self.answer("artist track", "Track")
+        self.answer("artist other", "Other")
+        self.start_download()
+        self.fake.fail()
+        self.step()
+        self.assertEqual(self.searched(), ["artist track", "artist other"])
+        self.step()
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        retry = json.loads((self.review / "retry.json").read_text())
+        self.assertEqual([row["outcome"] for row in retry["providers"]], ["failed", "downloaded"])
+        self.settle()
+
+    def test_a_file_that_failed_is_not_asked_for_again_under_another_name(self):
+        self.save_track(title="First Song")
+        self.add_names("Other Song")
+        for text in ("artist first song", "artist other song"):
+            self.answer(text, "First Song (Other Song)")
+        self.start_download()
+        self.fake.fail()
+        self.step()
+        self.step()
+        self.assertEqual(self.searched(), ["artist first song", "artist other song"])
+        self.assertEqual(len(self.fake.batches), 1)
+        self.assertEqual(self.outcomes(), ["failed"])
+        self.settle()
+
+    def test_one_attempt_asks_a_limited_number_of_peers_over_all_names(self):
+        self.add_names("Other", "Someone")
+        for text, artist, title in (("artist track", "Artist", "Track"), ("someone other", "Someone", "Other"),
+                                    ("artist other", "Artist", "Other"), ("someone track", "Someone", "Track")):
+            self.answer(text, *[title] * 3, artist=artist)
+            for number, response in enumerate(self.fake.answers[text]):
+                response["username"] = f"{text}-{number}"
+        self.start_download()
+        for _ in range(20):
+            if self.queue.load()["job"] is None:
+                break
+            if self.queue.load()["job"]["phase"] == "downloading":
+                self.fake.fail()
+            self.step()
+        self.assertEqual(self.outcomes(), ["failed"] * 6)
+        self.assertEqual(self.searched(), ["artist track", "someone other"])
+
+    def test_a_refused_search_still_tries_the_next_name(self):
+        self.add_names("Other")
+        self.answer("artist other", "Other")
+        self.step()
+        for _ in range(3):
+            for search in self.fake.searches.values():
+                if search["searchText"] == "artist track":
+                    search["state"] = "Completed, Errored"
+            self.step()
+        self.step()
+        self.assertEqual(self.searched(), ["artist track"] * 3 + ["artist other"])
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
+    def test_the_next_name_waits_for_the_search_limit_and_survives_a_restart(self):
+        self.add_names("Other")
+        self.answer("artist track", "Unrelated")
+        self.answer("artist other", "Other")
+        self.step()
+        state = self.queue.load()
+        self.queue.save({**state, "searches": [self.now.isoformat()] * 30})
+        self.step()
+        self.assertEqual(self.searched(), ["artist track"])
+        self.add_names("Changed")
+        self.step(3600)
+        self.step()
+        self.assertEqual(self.searched(), ["artist track", "artist other"])
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
+    def test_a_search_saved_by_an_earlier_version_still_finishes(self):
+        self.step()
+        state = self.queue.load()
+        for key in ("names", "name"):
+            state["job"].pop(key, None)
+        self.queue.save(state)
+        self.step()
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        self.assertNotIn("found_as", json.loads((self.review / "retry.json").read_text()))
+
     def test_a_name_without_letters_is_not_searched(self):
         self.save_track(title="???")
         self.step()

@@ -19,6 +19,7 @@ from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import beets_query
+import download_history
 import replacement_apply
 import state_store
 import sync_playlist
@@ -106,6 +107,20 @@ class SharedReplacementTests(unittest.TestCase):
 
     def test_a_lossy_replacement_made_during_a_pause_queues_its_upgrade(self):
         self.assertTrue(self.apply_with_upgrade_flag(True))
+
+    def test_the_history_marks_the_attempt_that_was_applied(self):
+        path = state_store.STATE_DIR / ".download-history.json"
+        attempt = {"kind": "replacement", "track_id": REPORTED, "status": "staged"}
+        others = [{**attempt, "track_id": OTHER}, {**attempt, "kind": "upgrade"}, {**attempt, "status": "failed"}]
+        state_store._write_json(path, {"attempts": [*others, attempt, {**attempt, "title": "Rejected earlier"}]})
+        self.assertFalse(self.apply_with_upgrade_flag(False))
+        applied = {**attempt, "applied_at": self.job()["applied_at"]}
+        self.assertEqual(json.loads(path.read_text())["attempts"], [*others, applied, {**attempt, "title": "Rejected earlier"}])
+        # An interrupted job can report the same work twice.
+        entry = download_history.success_entry("replacement", "again", self.reported, "2026-12-24T12:00:00+00:00")
+        download_history.record_audio_successes([entry], self.config)
+        self.assertEqual(json.loads(path.read_text())["attempts"][3], applied)
+        self.assertNotIn("applied_at", json.loads(path.read_text())["attempts"][4])
 
     def test_an_ordinary_replacement_does_not_queue_an_upgrade(self):
         self.assertFalse(self.apply_with_upgrade_flag(False))
