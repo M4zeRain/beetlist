@@ -4202,6 +4202,8 @@
     let trackPlaylists = [];
     let trackView = cleanTrackView({});
     let trackReport;
+    // The view that the listed rows were loaded for. It differs from the chosen one while a list loads, or after it failed.
+    let listedView = trackView;
     // The rows on this page by their ID. The selection can also hold rows from other pages.
     const trackRows = new Map();
     const selectedTracks = new Map();
@@ -4349,9 +4351,15 @@
         ? "The library check only suspects these files. A genuine recording can look the same, so listen or check the spectrum first." :
         trackView.show !== "missing" || !playlist ? "" : playlist.enabled === false ? "All playlist actions are paused." :
         playlist.library_only ? "Automatic downloads are paused in library-only mode." : "";
+      const unreadable = trackReport?.unreadable.length
+        ? `BeetList can't read the saved tracks of ${trackReport.unreadable.join(", ")}, so this list is incomplete.` : "";
+      showTrackHint([unreadable, hint].filter(Boolean).join(" "));
+      showMissingControls(playlist);
+    }
+
+    function showTrackHint(hint) {
       tracksHint.hidden = !hint;
       if (tracksHint.textContent !== hint) tracksHint.textContent = hint;
-      showMissingControls(playlist);
     }
 
     function clearTrackFilters() {
@@ -4406,6 +4414,7 @@
         if (report.gone) return goToTracks({ playlist: "" }, { replace: true });
         if (!report.tracks.length && report.total) return goToTracks({ page: Math.ceil(report.total / size) }, { replace: true });
         trackReport = report;
+        listedView = view;
         const spectra = [...trackRows].filter(([, row]) => row.spectrum).map(([id]) => id);
         trackRows.clear();
         for (const track of report.tracks) {
@@ -4415,6 +4424,7 @@
         }
         trackResults.replaceChildren(...[...trackRows.values()].map(row => row.item));
         showTrackCounts(report.counts);
+        showTrackFilters();
         const start = (view.page - 1) * size;
         const end = start + report.tracks.length;
         const total = `${number.format(report.total)} ${report.total === 1 ? "track" : "tracks"}`;
@@ -4461,6 +4471,7 @@
           ? "The library check has no results yet." : "The library check is off. Turn it on under Settings → Automation → Library check.",
         "Show all tracks", clear);
       }
+      if (report.unreadable.length && !searching) return showTracksNotice("This list is unavailable at the moment.");
       if (!report.available && !searching && !show) return showTracksNotice("No saved tracks yet.");
       if (searching || playlist) return showTracksNotice("No tracks match.", "Show all tracks", clear);
       showTracksNotice({
@@ -4752,14 +4763,16 @@
       window.clearTimeout(trackRefreshTimer);
       if (tracksView.hidden || tracksRequest || trackActionPending) return;
       if (document.hidden) return scheduleTrackRefresh();
-      if (!trackRows.size) return loadTracks(false, true);
+      if (!trackRows.size || listedView !== trackView) return loadTracks(false, true);
       trackRefreshRequest?.abort();
       const { signal } = trackRefreshRequest = new AbortController();
       try {
         const report = await fetchTracks(trackView, { ids: [...trackRows.keys()] }, signal);
         if (!report || report.gone || signal.aborted) return;
         for (const track of report.tracks) updateTrackRow(track);
+        trackReport.unreadable = report.unreadable;
         showTrackCounts(report.counts);
+        showTrackFilters();
         showTrackSelection();
       } catch {
         // The rows keep their last state, and the next refresh tries again.
@@ -4823,7 +4836,7 @@
       trackSelectMatching.disabled = true;
       try {
         const report = await fetchTracks(view, { ids_only: 1 }, AbortSignal.timeout(10000));
-        if (!report || report.gone || view !== trackView || !selectedTracks.size) return;
+        if (!report || report.gone || view !== trackView || view !== listedView || !selectedTracks.size) return;
         for (const [id, actions] of Object.entries(report.actions)) selectedTracks.set(id, actions);
         const others = report.total - Object.keys(report.actions).length;
         if (others > 0) showTrackMessage(`${number.format(others)} ${others === 1 ? "track has" : "tracks have"} nothing to do for several at once.`);
@@ -4851,7 +4864,7 @@
 
     // Going down a list is faster than saving, so further actions wait for their turn.
     async function actOnTracks(action, ids) {
-      const wanted = { action, ids, playlist: trackView.playlist };
+      const wanted = { action, ids, playlist: listedView.playlist };
       const same = JSON.stringify(wanted);
       if (trackActions.some(waiting => JSON.stringify(waiting) === same)) return;
       trackActions.push(wanted);
@@ -4907,7 +4920,7 @@
         const result = await response.json();
         if (!response.ok) throw new Error(result.error);
         // The rows of another playlist's view can hold other files.
-        const sameView = playlist === trackView.playlist;
+        const sameView = playlist === listedView.playlist;
         if (sameView) for (const track of result.tracks) updateTrackRow(track, true);
         for (const id of ids) {
           if (!sameView || id in result.skipped) continue;

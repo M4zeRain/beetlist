@@ -21,9 +21,9 @@ from playlist_config import configured_playlist_id, is_settings_database, load_p
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
-from state_store import load_track_file_report
+from state_store import load_playlist_state, load_track_file_report
 from status_api import (
-    TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, optional_playlist_state, positive_int, review_queue_response,
+    TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, positive_int, review_queue_response,
     saved_text, saved_track_rows, search_text, track_identity,
 )
 from track_replacements import has_pending_replacement, library_copy_id, reported_library_copies
@@ -53,15 +53,21 @@ def library_path(path: Path) -> str | None:
     return path.relative_to(MEDIA_DIR).as_posix() if path.is_relative_to(MEDIA_DIR) else None
 
 
-def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[list[dict], bool]:
-    """Return one row for each saved track in scope, and whether any playlist was saved."""
-    rows, available = {}, False
+def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[list[dict], bool, list[str]]:
+    """Return one row for each saved track in scope, whether any playlist was saved, and the playlists that can't be read."""
+    rows, available, unreadable = {}, False, []
     reports = reported_library_copies()
     for entry in load_playlists(config_file):
         identifier = configured_playlist_id(entry)
         if playlist and identifier != playlist:
             continue
-        state = optional_playlist_state(identifier)
+        try:
+            state = load_playlist_state(identifier) or {}
+        except (OSError, ValueError):
+            state = None
+        if not isinstance(state, dict):
+            unreadable.append(entry["name"])
+            continue
         saved = saved_track_rows(state, reports, file_report)
         if saved is None:
             continue
@@ -69,7 +75,8 @@ def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[
         title = state.get("name")
         name = title if isinstance(title, str) and title.strip() else entry["name"]
         paths = defaultdict(list)
-        for track in state.get("resolved") or []:
+        resolved = state.get("resolved")
+        for track in resolved if isinstance(resolved, list) else ():
             if isinstance(track, dict) and isinstance(track.get("title"), str) and isinstance(track.get("path"), str) and track["path"]:
                 paths[track_identity(track)].append(media_path(track["path"]))
         for position, track in enumerate(saved, 1):
@@ -92,7 +99,7 @@ def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[
             row["paths"].extend(path for path in paths.get(identity, ()) if path not in row["paths"])
     for row in rows.values():
         row["flags"].update(name for name, found in (("missing", row["missing_in"]), ("incorrect", row["reported_in"])) if found)
-    return list(rows.values()), available
+    return list(rows.values()), available, unreadable
 
 
 def file_rows(owned: set[Path], inventory: dict, found: dict) -> list[dict]:
@@ -134,8 +141,6 @@ class Library:
         self.report = self.read(library_checks.load_report, {})
         findings = self.read(lambda: listed_findings(config_file), {}, "looking")
         self.found = {row["path"]: (key, row) for key, row in findings.items()}
-        # A track has one search at a time, whichever of its files it is for.
-        self.searched = {row["track_id"]: row["path"] for row in findings.values() if row["status"] == "looking"}
         if not self.report or "looking" in self.unavailable:
             self.unavailable.update(("transcode", "vinyl", "fine"))
         code, reviews = self.read(lambda: review_queue_response(config_file), (503, {}))
@@ -155,6 +160,9 @@ class Library:
         self.known = owners is not None and staged is not None
         self.owners = {media_path(path): users for path, users in (owners or {}).items()}
         self.upgradable = {(media_path(path), track_id) for path, track_id in upgradable or ()}
+        # A track has one search at a time, whichever of its files it is for. One that can't run gives way to another.
+        self.searched = {row["track_id"]: row["path"] for row in findings.values()
+                         if row["status"] == "looking" and (row["path"], row["track_id"]) in self.upgradable}
         self.staged = staged or set()
         self.can_request = self.known and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
@@ -224,7 +232,7 @@ class Library:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
                     if looking or left_over:
                         offered = {"stop"}
-                    elif track_id is None or elsewhere or row["findings"]["look"]:
+                    elif not TRACK_ID.fullmatch(track_id or "") or elsewhere or row["findings"]["look"]:
                         offered = offered - {"look"}
                     for name in offered:
                         row["findings"][name].append(key)
@@ -278,7 +286,9 @@ class Library:
 
 def track_rows(config_file: Path, playlist: str = "") -> tuple[list[dict], Library, bool]:
     library = Library(config_file)
-    rows, available = playlist_rows(config_file, playlist, library.file_report)
+    rows, available, library.unreadable = playlist_rows(config_file, playlist, library.file_report)
+    if library.unreadable:
+        library.unavailable.update(("missing", "incorrect"))
     if not playlist:
         rows.extend(file_rows({path for row in rows for path in row["paths"]}, library.inventory or {}, library.found))
     for row in rows:
@@ -383,7 +393,7 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
         return 200, {
-            "available": available, "total": len(rows), "page_size": int(limit), "counts": counts,
+            "available": available, "unreadable": library.unreadable, "total": len(rows), "page_size": int(limit), "counts": counts,
             "tracks": public_rows(listed, library),
             "library_check": {"enabled": library_checks.is_enabled(config_file), **{
                 name: library.report.get(name) for name in ("checked", "total", "complete")}},

@@ -336,6 +336,22 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual({title: (row["reason"], row["actions"]) for title, row in rows.items()},
                          {"Song A": ("unreadable", ["report"]), "Song B": (None, ["report"])})
 
+    def test_an_unreadable_playlist_is_named_and_not_counted(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.assertEqual(self.ask()["unreadable"], [])
+        state = state_store.state_file_for_playlist("two")
+        for text in ("", '{"resol', "[1]", '"x"'):
+            with self.subTest(text):
+                state.write_text(text)
+                report = self.ask()
+                self.assertEqual((report["unreadable"], report["counts"]["missing"], report["counts"]["incorrect"], report["counts"]["all"]),
+                                 (["Two"], None, None, 1))
+                self.assertEqual(self.ask(playlist="two")["unreadable"], ["Two"])
+                report = self.ask(playlist="one")
+                self.assertEqual((report["unreadable"], report["counts"]["missing"]), ([], 0))
+        state.write_text('{"resolved": 5}')
+        self.assertEqual(self.ask()["counts"]["all"], 1)
+
     def test_the_local_preview_serves_the_list(self):
         self.save("one", self.track("A", "a.flac"))
         application, answers = status_api.create_app(self.config), []
@@ -418,6 +434,37 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual(self.act("again", key)["done"], 1)
         self.assertEqual(self.decided(), ({"a.flac"}, set()))
 
+    def test_a_search_that_cannot_run_does_not_block_another_file(self):
+        for case in ("another file", "paused playlist"):
+            with self.subTest(case):
+                self.save("paused")
+                key = self.two_files()
+                self.act("look", key, playlist="two")
+                self.assertEqual(self.decided()[0], {"b.flac"})
+                self.save("two")
+                if case == "paused playlist":
+                    self.save("paused", self.track("A", "b.flac"))
+                self.assertIn("look", self.ask(playlist="one")["tracks"][0]["actions"])
+                self.assertEqual(self.act("look", key, playlist="one")["done"], 1)
+                self.assertEqual(self.decided()[0], {"a.flac"})
+                self.act("stop", key)
+
+    def test_approving_one_file_keeps_the_search_for_another(self):
+        self.save("one", self.track("A", "a.flac"))
+        self.save("two", self.track("A", "b.mp3"))
+        self.flag("a.flac")
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / track_id("A")
+        folder.mkdir(parents=True)
+        (folder / "candidate.flac").write_bytes(b"fLaC")
+        for current, left in (("b.mp3", {"a.flac"}), ("a.flac", set())):
+            with self.subTest(current), patch("replacement_apply.audio_digest", return_value="0" * 64):
+                better_copies.mark(self.config, track_id("A"), self.media / "a.flac", "flac:a.flac")
+                state_store._write_json(folder / "retry.json", {"status": "staged", "spotify_track_id": track_id("A"),
+                                                                "current_path": str(self.media / current), "candidate": "candidate.flac"})
+                self.assertTrue(upgrade_review.approve_lossless_upgrade(self.config, track_id("A")))
+                self.assertEqual(self.decided()[0], left)
+                upgrade_review.upgrade_approval_path(track_id("A")).unlink()
+
     def test_an_action_stays_within_the_chosen_playlist(self):
         key = self.two_files()
         report = self.act("fine", key, playlist="two")
@@ -445,9 +492,11 @@ class TrackManagerTests(unittest.TestCase):
 
     def test_a_track_with_an_unusual_id_is_not_searched(self):
         self.save("one", self.track("A", "a.mp3", spotify_track_id="short"), self.track("B", "b.mp3"))
+        self.save("two", self.track("C", "c.flac", spotify_track_id="odd"))
         self.lossy("a.mp3")
         self.lossy("b.mp3")
-        self.assertEqual(self.rows()["Song A"]["actions"], [])
+        self.flag("c.flac")
+        self.assertEqual((self.rows()["Song A"]["actions"], self.rows()["Song C"]["actions"]), ([], ["fine"]))
         report = self.act("search", "track:short", f"track:{track_id('B')}")
         self.assertEqual((report["done"], report["skipped"]), (1, {"track:short": "changed"}))
 
