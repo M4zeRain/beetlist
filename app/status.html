@@ -209,7 +209,8 @@
     #download-order h4 { margin: 0 0 .3rem; font-size: 1em; }
     #download-order ol { margin: 0; padding-left: 1.4rem; }
     #download-order li + li { margin-top: .3rem; }
-    #download-order li p { margin: 0; }
+    #download-order p { margin: 0; }
+    #download-order h4 + p { margin-bottom: .3rem; }
     #audio-automation-form fieldset { border: 0; padding: 0; margin: .75rem 0 .3rem; min-width: 0; }
     #audio-automation-form button { margin-top: .65rem; }
     #orphan-settings-form { display: grid; gap: .6rem; margin-top: .65rem; justify-items: start; }
@@ -932,7 +933,7 @@
         <p class="muted" id="bulk-refresh-result" role="status" hidden></p>
         <section class="audio-automation" aria-labelledby="download-order-heading">
           <h3 id="download-order-heading">Download order</h3>
-          <p class="muted">BeetList asks these sources from top to bottom until one has a usable file.</p>
+          <p class="muted">BeetList asks these sources from top to bottom until one has a usable file. If you saved a link for a missing track, it tries that link first. For an incorrect track, your link takes the place of the YTPTube search.</p>
           <div id="download-order"></div>
           <p class="muted" id="download-order-status" role="status">Loading the download order…</p>
         </section>
@@ -2008,11 +2009,11 @@
     const downloadOrderStatus = document.querySelector("#download-order-status");
     const orderHeadings = new Map([["missing", "Missing tracks"], ["upgrade", "Lossless upgrades"], ["incorrect", "Incorrect tracks"]]);
     const orderSources = new Map([["lossless", "Lossless providers"], ["soulseek", "Soulseek"], ["web", "YTPTube"]]);
-    const orderStates = new Map([["not_connected", "Not connected"], ["link", "Search is off. Used only for a link you saved."],
+    const orderStates = new Map([["not_connected", "Not connected"], ["link", "Search is off. Only links you saved are used."],
       ["unknown", "Known after the monitor's next check"]]);
 
     function renderDownloadOrder(order) {
-      downloadOrder.replaceChildren(...order.map(({ kind, steps }) => {
+      downloadOrder.replaceChildren(...order.map(({ kind, steps, only_requested }) => {
         const group = element("section");
         const list = element("ol");
         for (const { source, state, providers } of steps) {
@@ -2026,6 +2027,7 @@
           list.append(step);
         }
         group.append(element("h4", orderHeadings.get(kind)), list);
+        if (only_requested) list.before(element("p", "Only when you ask. Automatic upgrades are off.", "muted"));
         return group;
       }));
     }
@@ -2680,6 +2682,8 @@
             ? "Duration mismatch · expected " + duration.expected_seconds + " s, received " + duration.received_seconds + " s"
             : "";
           if (durationWarning) actions.append(element("span", durationWarning, "replacement-duration-warning"));
+          if (copy.release_warning) details.append(element("p", copy.release_warning, "replacement-duration-warning"));
+          if (copy.other_album) details.append(element("p", "Album: " + otherAlbum(copy), "muted"));
           if (copy.review_available) {
             const review = element("a", "Download", "view-tracks");
             const endpoint = new URL(replacementEndpoint, window.location.origin);
@@ -2690,7 +2694,7 @@
             approve.addEventListener("click", async () => {
               const confirmation = "Apply the reviewed recording to the library? " +
                 (shared || "BeetList will keep the original in its private backup.");
-              if (!window.confirm(durationWarning ? durationWarning + "\n\n" + confirmation : confirmation)) return;
+              if (!window.confirm([durationWarning, copy.release_warning, confirmation].filter(Boolean).join("\n\n"))) return;
               approve.disabled = true;
               try {
                 const result = await postReplacement({ copy_id: copy.copy_id, action: "approve" });
@@ -2837,6 +2841,7 @@
     const rejectedNames = new Map([
       ["rejected_audio", "Downloaded, but the same audio was already turned down"], ["damaged", "Downloaded, but the file is damaged"],
       ["wrong_quality", "Downloaded, but the quality isn't what was offered"], ["wrong_file", "Downloaded, but it isn't the requested file"],
+      ["not_flac", "Downloaded, but it isn't a FLAC file"],
       ["could_not_compare", "Downloaded, but BeetList could not compare it with your copy"],
     ]);
 

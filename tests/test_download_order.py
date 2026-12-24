@@ -44,6 +44,13 @@ class DownloadOrderTests(unittest.TestCase):
         self.order.remember(web=False)
         self.assertEqual(self.states(search=False)["missing"]["web"], "not_connected")
 
+    def test_automatic_upgrades_that_are_off_are_mentioned(self):
+        settings = SimpleNamespace(search_enabled=True, replacement_search_enabled=True)
+        for value in (None, True, False):
+            if value is not None:
+                self.order.remember(automatic_upgrades=value)
+            self.assertEqual([row.get("only_requested") for row in self.order.download_order(settings)], [None, value is False, None])
+
     def test_nothing_is_claimed_before_the_monitor_reported(self):
         for content in (None, "damaged", "[]", '{"soulseek": "yes", "web": 1, "providers": "ext:deezer"}'):
             with self.subTest(content):
@@ -69,9 +76,9 @@ class DownloadOrderTests(unittest.TestCase):
         for environment, expected in (({}, (False, False)), (YTPTUBE, (False, True)), (SLSKD, (True, False))):
             clean = {key: value for key, value in os.environ.items() if not key.startswith(("BEETLIST_YTPTUBE_", "BEETLIST_SLSKD_"))}
             with self.subTest(expected), patch.dict(os.environ, {**clean, **environment}, clear=True):
-                jobs.report_connections()
+                jobs.report_connections(automatic_upgrades=False)
                 saved = json.loads(self.file.read_text())
-                self.assertEqual((saved["soulseek"], saved["web"]), expected)
+                self.assertEqual((saved["soulseek"], saved["web"], saved["automatic_upgrades"]), (*expected, False))
 
     def test_providers_from_a_downloader_are_validated(self):
         outcomes = importlib.import_module("provider_outcomes")

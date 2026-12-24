@@ -20,6 +20,8 @@ ALBUM_VERSIONS = {"live", "remixes", "karaoke", "tribute", "instrumental", "inst
 DISC = re.compile(r"(cd|dis[ck])? ?\d{1,2}")
 EXTRA_WORDS = {"feat", "ft", "featuring", "with", "and", "remaster", "remastered", "explicit", "flac", "album", "version"}
 OTHER_AUDIO = AUDIO_EXTS | {".aif", ".aiff", ".ape", ".m4b", ".mpc", ".wma", ".wv"}
+NOTES = re.compile(r"\s*[(\[].*?[)\]]")
+NAME_PARTS = re.compile(r"\s+[-–—]\s+|_-_")
 SIDE = re.compile(r"([a-d]\d{1,2})(?=[\s._-])", re.IGNORECASE)
 
 
@@ -82,10 +84,10 @@ def own_words(track: dict) -> set[str]:
     return {*words(" ".join([track["title"], *track["artists"], track.get("album") or ""])).split(), *track.get("versions", [])}
 
 
-def other_words(name: str, track: dict, album: str = "") -> list[str] | None:
+def other_words(name: str, track: dict) -> list[str] | None:
     """Return the words beside the title, artists and album, or None without the title."""
     title, rest, found = names(track)[1], words(name).split(), False
-    known = [title, album, *(words(value) for value in (*track["artists"], track.get("album")))]
+    known = [title, *(words(value) for value in (*track["artists"], track.get("album")))]
     # Longer names go first, so "One Republic" doesn't count as the title "One".
     for phrase in sorted(filter(None, known), key=len, reverse=True):
         shorter = without(rest, phrase)
@@ -94,32 +96,64 @@ def other_words(name: str, track: dict, album: str = "") -> list[str] | None:
     return rest if found else None
 
 
-def album_folder(path: str) -> str:
-    return next((part for part in map(words, reversed(path.split("/")[:-1])) if not DISC.fullmatch(part)), "")
+def album_folder(path: str, album: str = "") -> str:
+    """Return the closest folder that isn't just a disc number, unless that number is the album's name."""
+    return next((part for part in map(words, reversed(path.split("/")[:-1])) if part and part == album or not DISC.fullmatch(part)), "")
 
 
-def folder_album(path: str, track: dict) -> str:
-    """Return the album that the file's folder names, which can be another one than Spotify's."""
-    parts = album_folder(path).split()
-    shorter = without(parts, names(track)[0])
+def album_words(text: str, artist: str) -> list[str]:
+    """Leave out the artist, and numbers and notes around the album's name."""
+    parts = words(text).split()
+    shorter = without(parts, artist) if artist else None
     parts = parts if shorter is None else shorter
     while parts and (parts[0].isdigit() or parts[0] in EXTRA_WORDS):
         parts = parts[1:]
     while parts and (parts[-1].isdigit() or parts[-1] in EXTRA_WORDS):
         parts = parts[:-1]
-    return " ".join(parts)
+    return parts
+
+
+def without_album(path: str, name: str, track: dict) -> str:
+    """Leave out the album before the title, as in "Artist - Album - 03 - Title". It can be another one than Spotify's."""
+    artist = names(track)[0]
+    folder = album_words(album_folder(path), artist)
+    *parts, last = NAME_PARTS.split(name)
+    kept = []
+    for part in parts:
+        found = album_words(NOTES.sub("", part), artist)
+        # The folder's name often goes on with an edition or a format.
+        if not found or folder[:len(found)] != found:
+            kept.append(part)
+    return " - ".join([*kept, last])
 
 
 def is_right_album(path: str, name: str, track: dict) -> bool:
-    album = words(re.sub(r"\s*[(\[].*?[)\]]", "", track.get("album") or ""))
+    artist, title = names(track)
+    album = words(NOTES.sub("", track.get("album") or ""))
+    if not album:
+        return False
+    folder = album_folder(path, album)
+    if album in (folder, " ".join(album_words(folder, ""))):
+        # In a self-titled album's folder, the artist has to be named once more to tell it from the artist's folder.
+        others = without(words(path.rpartition("/")[0]).split(), album)
+        if album != artist or others is not None and without(others, artist) is not None:
+            return True
+    rest = words(name).split()
+    while len(rest) > 1 and DISC.fullmatch(rest[0]):
+        rest = rest[1:]
     # The title can contain the album's name, so it doesn't count.
-    rest = without(words(name).split(), names(track)[1])
-    return bool(album) and (contains_name(album_folder(path), album) or rest is not None and without(rest, album) is not None)
+    for parts in (folder.split(), without(rest, title) or []):
+        # The artist's name can contain the album's name too, as in a self-titled album.
+        shorter = without(parts, artist) if contains_name(artist, album) else None
+        parts = parts if shorter is None else shorter
+        if without(parts, album) is not None:
+            return True
+    return False
 
 
-def is_exact(name: str, track: dict, album: str = "") -> bool:
+def is_exact(name: str, track: dict) -> bool:
     title, own = names(track)[1], own_words(track) | EXTRA_WORDS
-    rest = other_words(name, track, album)
+    rest = other_words(name, track)
     # A translation or transcription often follows a title in another script.
     return rest is not None and all(
         word in own or DISC.fullmatch(word) or word.isdigit() or (word.isascii() and not title.isascii()) for word in rest)
@@ -149,7 +183,7 @@ def judge(file: dict, track: dict) -> str:
         return "not FLAC"
     artist, title = names(track)
     path_words, rest = words(path), other_words(name, track) if title else None
-    if rest is None or " " not in title and (track.get("versions") or set(rest).isdisjoint(VERSIONS)) and not is_exact(name, track, folder_album(path, track)):
+    if rest is None or " " not in title and (track.get("versions") or set(rest).isdisjoint(VERSIONS)) and not is_exact(without_album(path, name, track), track):
         return "different title"
     if not artist or not contains_name(path_words, artist):
         return "different artist"
@@ -206,7 +240,7 @@ def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[
                         "key": source_key(username, file["filename"])}
                 path = file["filename"].replace("\\", "/")
                 name = path.rsplit("/", 1)[-1].rpartition(".")[0]
-                exact = is_exact(name, track, folder_album(path, track))
+                exact = is_exact(without_album(path, name, track), track)
                 found.append(((exact, is_right_album(path, name, track), result == "cd", *rank), pick))
     picks = {}
     for _, pick in sorted(found, key=lambda row: row[0], reverse=True):

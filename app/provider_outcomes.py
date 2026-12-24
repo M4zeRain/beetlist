@@ -27,7 +27,7 @@ FILE_REASONS = {
 NOT_BETTER_REASONS = {"same", "transcode", "vinyl", "no_gain", "refused_before"}
 
 # Why a file that arrived can't be used at all.
-REJECTED_REASONS = {"rejected_audio", "damaged", "wrong_quality", "wrong_file", "could_not_compare"}
+REJECTED_REASONS = {"rejected_audio", "damaged", "wrong_quality", "wrong_file", "not_flac", "could_not_compare"}
 
 # What failed before a file arrived.
 FAILED_REASONS = {"not_finished", "search"}

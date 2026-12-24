@@ -139,12 +139,12 @@ def queue_missing_searches(config: Path) -> None:
             LOG.exception("Could not remove the search request for %s", track_id)
 
 
-def report_connections() -> None:
-    download_order.remember(soulseek=slskd_client.configured(), web=ytptube_fallback.configured())
+def report_connections(*, automatic_upgrades: bool) -> None:
+    download_order.remember(soulseek=slskd_client.configured(), web=ytptube_fallback.configured(), automatic_upgrades=automatic_upgrades)
 
 
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
-    report_connections()
+    report_connections(automatic_upgrades=stage_upgrades)
     rejected = False
     try:
         rejected = apply_rejections()

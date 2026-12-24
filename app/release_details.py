@@ -30,6 +30,13 @@ def release_details(track: dict, audio: Path) -> dict:
     return found
 
 
+def isrc_warning(details: dict) -> str | None:
+    if not (isrc := details.get("isrc")):
+        return None
+    return (f"Different recording code (ISRC): the file has {isrc['received']} and Spotify has {isrc['expected']}. "
+            "It can be another release of the same recording, or another recording.")
+
+
 def _file(candidate: Path) -> Path:
     return candidate.with_suffix(".release.json")
 
@@ -39,9 +46,10 @@ def _signature(candidate: Path) -> list[int]:
     return [info.st_size, info.st_mtime_ns]
 
 
-def save(candidate: Path, details: dict) -> None:
+def save(candidate: Path, details: dict, staged: Path | None = None) -> None:
+    """Save the details beside a candidate, or beside the place where the staged file will become one."""
     if details:
-        _write_json(_file(candidate), {"candidate_signature": _signature(candidate), "details": details})
+        _write_json(_file(candidate), {"candidate_signature": _signature(staged or candidate), "details": details})
     else:
         _file(candidate).unlink(missing_ok=True)
 

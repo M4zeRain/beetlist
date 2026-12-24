@@ -173,6 +173,9 @@ def stage_candidate(
         try:
             check_wanted()
             check_candidate(track, audio)
+            if better_than is None and artwork_source is not None and is_same_flac(artwork_source, audio):
+                # The track was reported as incorrect, so this audio can't replace it.
+                raise RejectedAudioError
             if better_than is not None:
                 provider = next((row["provider"] for row in reversed(outcomes) if row["outcome"] == "downloaded"), None)
                 require_better_copy(track, better_than, audio,
@@ -204,6 +207,16 @@ def check_candidate(track: dict, audio: Path) -> None:
         raise UpgradeCandidateError("not_flac", "The lossless downloader did not return FLAC audio.")
 
     refuse_rejected(track, audio)
+
+
+def is_same_flac(current: Path, audio: Path) -> bool:
+    if current.suffix.casefold() != ".flac":
+        return False
+    try:
+        return content_digest(current) == content_digest(audio)
+    except (OSError, ValueError, MutagenError, subprocess.SubprocessError) as error:
+        LOG.warning("Could not compare a new file with the current copy (%s)", type(error).__name__)
+        return False
 
 
 def refuse_rejected(track: dict, audio: Path) -> None:
@@ -276,8 +289,9 @@ def publish_candidate(
         reuse_library_cover(staged)
         if artwork_source is not None:
             keep_existing_front_cover(artwork_source, staged)
+        # Save these first. Once the candidate exists, nothing else shows which release it came from.
+        release_details.save(candidate, details, staged)
         candidate.hardlink_to(staged)
-    release_details.save(candidate, details)
     return candidate
 
 

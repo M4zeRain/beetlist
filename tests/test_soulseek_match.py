@@ -134,6 +134,51 @@ class SoulseekMatchTests(unittest.TestCase):
                 self.assertEqual(judge(path), "different title")
         self.assertEqual(judge("Band\\The Remix EP\\Band - The Remix EP - Arrow.flac"), "different version")
 
+    def test_an_album_in_the_name_is_found_in_folders_with_an_edition_or_format(self):
+        track = {**TRACK, "title": "Arrow", "artists": ["Band"], "album": "First Album"}
+        for folder in ("Greatest Hits (2005) [16bit-44.1kHz]", "Greatest Hits (Deluxe Edition)", "2005 - Greatest Hits [WEB FLAC]",
+                       "Band - Greatest Hits [EAC-FLAC]", "Greatest Hits (Remastered 2010) (Japan)"):
+            with self.subTest(folder):
+                self.assertEqual(self.match.judge(flac(f"Band\\{folder}\\Band - Greatest Hits - 03 - Arrow.flac"), track), "cd")
+
+    def test_an_edition_after_the_right_album_is_no_reason_to_prefer_another_one(self):
+        track = {**TRACK, "title": "Some Song", "artists": ["Band"], "album": "Right"}
+        deluxe = flac("Band\\Right\\Band - Right (Deluxe Edition) - 01 - Some Song.flac")
+        picks, _ = self.match.choose([peer("other", flac("Band\\Hits\\Some Song.flac"), free=True), peer("right", deluxe, queue=9)], track, set())
+        self.assertEqual([pick["username"] for pick in picks], ["right", "other"])
+
+    def test_the_folder_does_not_supply_the_rest_of_another_title(self):
+        for path, title in (("Band\\Broken\\03 Broken Heart.flac", "Heart"), ("Band\\Broken (2005)\\Band - Broken Heart.flac", "Heart"),
+                            ("Band\\Unplugged\\Layla (Unplugged).flac", "Layla"),
+                            ("Band\\BBC Sessions\\Layla - BBC Sessions.flac", "Layla")):
+            with self.subTest(path):
+                track = {**TRACK, "title": title, "artists": ["Band"], "album": "First Album"}
+                self.assertEqual(self.match.judge(flac(path), track), "different title")
+        track = {**TRACK, "title": "All Apologies", "artists": ["Band"], "album": "First Album"}
+        plain, unplugged = flac("Band\\All Apologies.flac"), flac("Band\\Unplugged\\All Apologies (Unplugged).flac")
+        picks, _ = self.match.choose([peer("unplugged", unplugged, free=True), peer("plain", plain, queue=9)], track, set())
+        self.assertEqual([pick["username"] for pick in picks], ["plain", "unplugged"])
+
+    def test_the_right_album_is_told_apart_from_the_artist_and_the_track_number(self):
+        def right(path, artist, album, title="Some Song"):
+            track = {**TRACK, "title": title, "artists": [artist], "album": album}
+            return self.match.is_right_album(path, path.rsplit("/", 1)[-1], track)
+
+        for path, artist, album in (("Weezer/Weezer/04 Some Song", "Weezer", "Weezer"), ("Weezer - Weezer/04 Some Song", "Weezer", "Weezer"),
+                                    ("Weezer/1994 - Weezer/04 Some Song", "Weezer", "Weezer"), ("Ten Years After/1969 - Ten/1 Some Song", "Ten Years After", "Ten"),
+                                    ("Rock/Weezer - Weezer - Some Song", "Weezer", "Weezer (Blue Album)"),
+                                    ("Adele/21/11 Some Song", "Adele", "21"), ("Adele/21/CD1/11 Some Song", "Adele", "21"),
+                                    ("Adele - 21 (2011)/11 Some Song", "Adele", "21"), ("Music/Boston - Boston Live/01 Some Song", "Boston", "Boston Live"),
+                                    ("Boston/1976 - Boston Live/01 Some Song", "Boston", "Boston Live")):
+            with self.subTest(path):
+                self.assertTrue(right(path, artist, album))
+        for path, artist, album in (("Weezer/04 Some Song", "Weezer", "Weezer"), ("Weezer - Greatest Hits/04 Some Song", "Weezer", "Weezer"),
+                                    ("Weezer/Weezer - Greatest Hits/Weezer - Some Song", "Weezer", "Weezer"),
+                                    ("Weezer/1994 - Blue Album/04 Some Song", "Weezer", "Weezer (Blue Album)"),
+                                    ("Adele/Greatest Hits/21 - Some Song", "Adele", "21"), ("Ten Years After/Hits/01 Some Song", "Ten Years After", "Ten")):
+            with self.subTest(path):
+                self.assertFalse(right(path, artist, album))
+
     def test_the_right_album_comes_first_and_another_one_still_counts(self):
         other, right = flac("UPLIFT SPICE\\Best Of\\03 Omega Rhythm.flac"), flac("UPLIFT SPICE\\2010 - Omega\\03 Omega Rhythm.flac")
         named = flac("Music\\UPLIFT SPICE - Omega - Omega Rhythm.flac", bitDepth=24)

@@ -21,6 +21,7 @@ from fallback_settings import load_fallback_settings
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import ProvidersPaused, every_provider_paused
 from rejected_audio import remember_or_warn
+import release_details
 from runtime_paths import MEDIA_DIR, STATE_ROOT
 from snapshot_requests import snapshot_request_file
 from spotiflac_download import DurationMismatch, validate_audio
@@ -186,6 +187,8 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
         waits_for_sync = copy_id not in ready
         if status == "queued" and waits_for_sync:
             status = "waiting_for_sync"
+        candidate = review_candidate_path(job, track_id, copy_id) if status == "staged" else None
+        release = release_details.load(candidate) if candidate is not None else {}
         results.append({
             "copy_id": copy_id,
             "file": path.relative_to(MEDIA_DIR).as_posix(),
@@ -194,7 +197,9 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
             "status": status,
             "waits_for_sync": waits_for_sync,
             "review_file": job.get("review_file") if status == "staged" else None,
-            "review_available": status == "staged" and review_candidate_path(job, track_id, copy_id) is not None,
+            "review_available": candidate is not None,
+            "release_warning": release_details.isrc_warning(release),
+            "other_album": release.get("album"),
             "source_url": job.get("source_url"),
             "source_editable": source_editable(job),
             "provider_retry_at": provider_wait(job),

@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mutagen import MutagenError
-from mutagen.flac import FLAC
+from mutagen.flac import FLAC, FLACNoHeaderError
 
 import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
@@ -456,6 +456,8 @@ def arrived_file(job: dict) -> Path | None:
 
 def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
     """Confirm that a stranger's file is the FLAC they offered and is undamaged."""
+    # A file that can't be opened says nothing about the peer's copy, so this error isn't caught below.
+    audio.open("rb").close()
     try:
         info = FLAC(audio).info
         if quality(info.sample_rate, info.bits_per_sample) not in ("cd", advertised):
@@ -469,7 +471,11 @@ def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
         ).stdout.strip()
     except DurationMismatch:
         raise
+    except FLACNoHeaderError as error:
+        raise UnusableFile("not_flac", "The file is not a FLAC.") from error
     except (MutagenError, RuntimeError, subprocess.CalledProcessError) as error:
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode < 0:
+            raise OSError("FFmpeg was stopped before it finished.") from error
         raise UnusableFile("damaged", "The file can't be decoded.") from error
     # A checksum of zero means that the encoder didn't save one.
     if info.md5_signature and output != f"MD5={info.md5_signature:032x}":

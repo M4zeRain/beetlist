@@ -24,7 +24,7 @@ def _load() -> dict:
         return {}
     if not isinstance(saved, dict):
         return {}
-    known = {name: saved[name] for name in ("soulseek", "web") if isinstance(saved.get(name), bool)}
+    known = {name: saved[name] for name in ("soulseek", "web", "automatic_upgrades") if isinstance(saved.get(name), bool)}
     providers = saved.get("providers")
     if isinstance(providers, list) and all(isinstance(provider, str) for provider in providers):
         known["providers"] = providers
@@ -32,7 +32,7 @@ def _load() -> dict:
 
 
 def remember(**changes) -> None:
-    """Save which sources are connected (soulseek, web) or the lossless providers in their order."""
+    """Save what is connected or turned on (soulseek, web, automatic_upgrades), or the lossless providers in their order."""
     saved = _load()
     if (updated := {**saved, **changes}) == saved:
         return
@@ -57,6 +57,6 @@ def download_order(settings) -> list[dict]:
     soulseek = {"source": "soulseek", "state": connection("soulseek")}
     return [
         {"kind": "missing", "steps": [lossless, soulseek, web(settings.search_enabled)]},
-        {"kind": "upgrade", "steps": [lossless, soulseek]},
+        {"kind": "upgrade", "steps": [lossless, soulseek], "only_requested": saved.get("automatic_upgrades") is False},
         {"kind": "incorrect", "steps": [lossless, web(settings.replacement_search_enabled)]},
     ]

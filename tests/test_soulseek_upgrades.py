@@ -436,7 +436,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
             path.write_bytes(rejected)
             self.rejected.remember("2" * 22, path)
         (self.state_root / "rejected-audio" / f"{'2' * 22}.json").rename(self.state_root / "rejected-audio" / f"{TRACK_ID}.json")
-        cases = {"hires": (hires, "wrong_quality"), "higher": (higher, "wrong_quality"), "mp3": (convert(kind="mp3"), "damaged"),
+        cases = {"hires": (hires, "wrong_quality"), "higher": (higher, "wrong_quality"), "mp3": (convert(kind="mp3"), "not_flac"),
                  "damaged": (bytes(damaged), "damaged"), "rejected": (rejected, "rejected_audio")}
         for name, (data, reason) in cases.items():
             with self.subTest(name=name):
@@ -458,6 +458,27 @@ class SoulseekUpgradeTests(unittest.TestCase):
                 self.assertEqual(self.attempts()[0]["providers"], [
                     {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"refused before": 1}}])
                 self.settle()
+
+    def test_a_file_that_the_monitor_cannot_check_is_not_called_damaged(self):
+        real_open, real_run = Path.open, subprocess.run
+
+        def denied(path, *args, **options):
+            if path.suffix == ".flac":
+                raise PermissionError("not allowed")
+            return real_open(path, *args, **options)
+
+        def killed(command, *args, **options):
+            if "md5" in command and "nice" in command:
+                raise subprocess.CalledProcessError(-9, command)
+            return real_run(command, *args, **options)
+
+        for problem in (patch.object(Path, "open", denied), patch.object(self.soulseek.subprocess, "run", side_effect=killed)):
+            self.start_download()
+            self.fake.deliver(SILENCE_FLAC)
+            with problem, self.assertLogs(self.soulseek.LOG, "WARNING"):
+                self.step()
+            self.assertEqual(self.queue.load()["job"]["results"][-1], {"provider": SLSKD, "outcome": "failed"})
+            self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 0)
 
     def test_a_file_from_another_release_waits_for_review_with_a_warning(self):
         data = tagged(isrc="USXYZ9999999", album="Greatest Hits")
