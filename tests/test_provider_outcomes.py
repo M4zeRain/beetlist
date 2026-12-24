@@ -29,6 +29,18 @@ class FileReasonTests(unittest.TestCase):
             self.assertEqual(outcomes.validated_outcomes([{**row, "reason": reason}]), [row])
         self.assertEqual(outcomes.validated_outcomes([{**row, "outcome": "failed", "reason": "same"}]), [{**row, "outcome": "failed"}])
 
+    def test_only_a_fixed_reason_explains_an_unusable_or_unfinished_file(self):
+        with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
+            outcomes = importlib.import_module("provider_outcomes")
+        known = {"rejected_result": ("rejected_audio", "damaged", "wrong_quality", "wrong_file", "could_not_compare"),
+                 "failed": ("not_finished", "search")}
+        for outcome, reasons in known.items():
+            row = {"provider": "slskd", "outcome": outcome}
+            for reason in reasons:
+                self.assertEqual(outcomes.validated_outcomes([{**row, "reason": reason}]), [{**row, "reason": reason}])
+            for reason in ("Music\\peer", "same", 1, None):
+                self.assertEqual(outcomes.validated_outcomes([{**row, "reason": reason}]), [row])
+
 
 if __name__ == "__main__":
     unittest.main()

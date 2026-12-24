@@ -156,14 +156,23 @@ class LeftoverTests(BetterCopyCase):
         self.assertEqual([row.get("reason") for row in self.attempts()[-1]["providers"]], ["refused_before", "transcode"])
         self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 1)
 
-    def test_a_soulseek_file_of_another_recording_does_not_push_out_a_better_choice(self):
+    def test_other_audio_with_another_recording_code_is_the_last_choice(self):
         foreign = self.audio / "foreign.flac"
         shutil.copyfile(self.audio / "unlike.flac", foreign)
         tags = FLAC(foreign)
         tags["isrc"] = ["GBXYZ0000001"]
         tags.save()
         self.assertEqual(self.offered_from_soulseek("foreign", "other-fake"), ("staged", "transcode"))
-        self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 1)
+
+    def test_other_audio_with_another_recording_code_is_offered_when_nothing_else_is_found(self):
+        foreign = self.audio / "foreign.flac"
+        shutil.copyfile(self.audio / "unlike.flac", foreign)
+        tags = FLAC(foreign)
+        tags["isrc"] = ["GBXYZ0000001"]
+        tags.save()
+        self.assertEqual(self.offered_from_soulseek("foreign"), ("staged", "different"))
+        details = importlib.import_module("release_details").load(self.state_root / "lossless-upgrades" / TRACK_ID / "candidate.flac")
+        self.assertEqual(details["isrc"]["received"], "GBXYZ0000001")
 
     def test_a_file_that_cannot_be_staged_is_given_up(self):
         self.mark()

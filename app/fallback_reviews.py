@@ -20,6 +20,7 @@ from failure_backoff import now_utc
 from library_artwork import embedded_artwork, reuse_library_cover
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from rejected_audio import remember_or_warn
+from release_details import release_details
 from replacement_apply import audio_digest, copy_audio
 from runtime_paths import DOWNLOAD_DIR
 import soulseek_queue
@@ -114,13 +115,15 @@ def stage_soulseek_review(
             return False
         folder = new_staging_directory(DOWNLOAD_DIR, "reviewed-fallback-")
         try:
+            # The new tags name Spotify's release, so look at the file's own ones first.
+            release = release_details(track, audio)
             tagged = folder / f"{track_id}.flac"
             shutil.copyfile(audio, tagged)
             write_track_metadata(tagged, track)
             reuse_library_cover(tagged)
             artwork = embedded_artwork(tagged)
             save_review(track, tagged, "candidate.flac", source=None, duration_warning=None, queue_upgrade=False,
-                        soulseek={"key": key, "original_file": original_file, "found_as": found_as})
+                        soulseek={"key": key, "original_file": original_file, "found_as": found_as, "release": release})
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         with download_attempt("missing", track, config_file=config_file) as attempt:
@@ -321,7 +324,7 @@ def list_reviews(config_file: Path) -> list[dict]:
         soulseek = soulseek_details(record)
         rows.append({
             **{key: record[key] for key in ("title", "artists", "source", "staged_at")},
-            **({"provider": "slskd", **{key: soulseek[key] for key in ("original_file", "found_as") if soulseek.get(key)}}
+            **({"provider": "slskd", **{key: soulseek[key] for key in ("original_file", "found_as", "release") if soulseek.get(key)}}
                if soulseek else {}),
             "track_id": track_id, "playlists": [row["name"] for row in playlists], "decision": decision,
             **({"duration_warning": record["duration_warning"]} if record.get("duration_warning") else {}),

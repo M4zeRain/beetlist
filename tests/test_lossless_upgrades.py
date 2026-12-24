@@ -315,9 +315,6 @@ class LosslessUpgradeTests(unittest.TestCase):
             track = saved["resolved"][0]
             with self.assertRaises(downloader.DurationMismatch):
                 self.upgrades.stage_candidate(track, 217_800, self.review)
-            title, album, isrc = "Track", "Album", "USABC0100002"
-            with self.assertRaisesRegex(self.upgrades.UpgradeCandidateError, "different ISRC"):
-                self.upgrades.stage_candidate(track, 217_800, self.review)
             title, album, isrc = "Track", "Other release", "USABC0100001"
             candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
         self.assertEqual(candidate, self.review / "candidate.flac")
@@ -332,7 +329,32 @@ class LosslessUpgradeTests(unittest.TestCase):
         [review] = response["tracks"]
         self.assertEqual(review["duration_warning"], warning)
         self.assertEqual(review["file"], "track.opus")
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Other release"})
         self.assertEqual(list(self.downloads.iterdir()), [])
+
+    def test_another_recording_code_from_a_provider_is_a_warning(self):
+        def download(*_args, **_kwargs):
+            [audio] = self.fake_download()
+            tags = FLAC(audio)
+            tags["isrc"] = ["USXYZ9900009"]
+            tags.save()
+            return [audio]
+
+        details = importlib.import_module("release_details")
+        expected = {"isrc": {"expected": "USABC0100001", "received": "USXYZ9900009"}}
+        track = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0]
+        with patch.object(self.upgrades, "download_track", side_effect=download):
+            candidate = self.upgrades.stage_due_upgrade(self.config, now=self.started)
+            self.assertEqual(details.load(candidate), expected)
+            self.assertEqual(FLAC(candidate)["isrc"], ["USABC0100001"])
+            replacement = self.state_root / "replacement"
+            replacement.mkdir()
+            candidate = self.upgrades.stage_replacement_candidate(track, replacement, [], original=self.original)
+            self.assertEqual(details.load(candidate), expected)
+        candidate.unlink()
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            candidate = self.upgrades.stage_replacement_candidate(track, replacement, [], original=self.original)
+        self.assertEqual(details.load(candidate), {})
 
     def test_upgrade_reports_validation_failure_after_provider_download(self):
         def mismatched(*_args, provider_outcomes, **_kwargs):

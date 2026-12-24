@@ -2793,8 +2793,19 @@
       ["vinyl", "Downloaded, but it is possibly from vinyl"], ["refused_before", "Downloaded, but the same audio was already turned down"],
     ]);
 
+    const rejectedNames = new Map([
+      ["rejected_audio", "Downloaded, but the same audio was already turned down"], ["damaged", "Downloaded, but the file is damaged"],
+      ["wrong_quality", "Downloaded, but the quality isn't what was offered"], ["wrong_file", "Downloaded, but it isn't the requested file"],
+      ["could_not_compare", "Downloaded, but BeetList could not compare it with your copy"],
+    ]);
+
+    const failedNames = new Map([["not_finished", "The download did not finish"], ["search", "The search failed"]]);
+
+    const outcomeReasonNames = new Map([["not_better", notBetterNames], ["rejected_result", rejectedNames], ["failed", failedNames]]);
+
     function downloadOutcomeName(row) {
-      if (row.outcome === "not_better" && notBetterNames.has(row.reason)) return notBetterNames.get(row.reason);
+      const because = outcomeReasonNames.get(row.outcome)?.get(row.reason);
+      if (because) return because;
       return row.http_status ? "HTTP " + row.http_status : downloadOutcomeNames.get(row.outcome) ?? "Unknown outcome";
     }
 
@@ -3377,6 +3388,7 @@
         ...(track.found_as ? [["Found as", (_, copy) => copy === "candidate" && track.found_as]] : []),
         ...(track.file || track.original_file
           ? [["File", (_, copy) => copy === "candidate" ? track.original_file : track.file]] : []),
+        ...(track.other_album ? [["Album", (_, copy) => copy === "candidate" && otherAlbum(track)]] : []),
         ["Content up to", details => details.content_up_to_hz && khz(details.content_up_to_hz)],
         ["Checks", checks],
       ];
@@ -3405,6 +3417,10 @@
       for (const [name, describe] of rows) addRow(body, name, copies.map(copy => describe(comparison[copy], copy)), "td");
       table.append(head, body);
       return table;
+    }
+
+    function otherAlbum(track) {
+      return `${track.other_album.received} (Spotify: ${track.other_album.expected})`;
     }
 
     function reviewSubject(track) {
@@ -3484,6 +3500,8 @@
         details.push(element("p", track.comparison.state === "checking" ? "Checking audio…" : "Checks unavailable", "muted"));
         if (track.original_file) details.push(element("p", "New file: " + track.original_file, "muted orphan-file"));
         if (track.found_as) details.push(element("p", "Found as: " + track.found_as, "muted"));
+        if (track.other_album) details.push(element("p", "Album: " + otherAlbum(track), "muted"));
+        details.push(...reviewWarnings(track.comparison));
       }
       reviewDetails.replaceChildren(...details);
       showSpectra(track);
