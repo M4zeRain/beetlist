@@ -88,8 +88,11 @@ def save_review(track: dict, audio: Path, name: str, *, soulseek: dict | None = 
     track_id = track["spotify_track_id"]
     folder = review_folder(track_id)
     folder.mkdir(parents=True, exist_ok=True)
-    if any((folder / known).is_symlink() or (folder / known).exists() for known in CANDIDATES):
+    if review_candidate(track_id) is not None or any((folder / name).is_symlink() for name in CANDIDATES):
         raise ValueError("A file is already staged for this track.")
+    for leftover in CANDIDATES:
+        # An older version doesn't know about FLAC files here and leaves them behind, where no review shows them.
+        (folder / leftover).unlink(missing_ok=True)
     digest = audio_digest(audio)
     # Save the record first. Without its file it counts for nothing, so an interrupted attempt can be repeated.
     state_store._write_json(folder / "record.json", {
@@ -164,6 +167,7 @@ def due_lossy_turns(config_file: Path) -> set[str]:
     turns = soulseek_queue.lossy_turns()
     if not turns:
         return turns
+    ready = soulseek_queue.lossy_turns(due_only=True)
     memberships, due, over = missing_playlists(config_file), set(), set()
     for track_id in turns:
         try:
@@ -172,7 +176,7 @@ def due_lossy_turns(config_file: Path) -> set[str]:
             reviewed = linked = True
         if reviewed or not any(row["can_import"] for row in memberships.get(track_id, [])):
             over.add(track_id)
-        elif not linked:
+        elif not linked and track_id in ready:
             due.add(track_id)
     soulseek_queue.end_lossy_turns(over)
     return due
@@ -364,11 +368,12 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     request = review_request(track_id)
     soulseek = soulseek_details(record)
     if reject and soulseek:
+        # Save the turn first. An interrupted rejection is repeated only while the record still has these details.
+        soulseek_queue.give_lossy_turn(track_id)
         remember_or_warn(track_id, folder / "candidate.flac", sources={soulseek["key"]})
         state_store._write_json(folder / "record.json", {
             "rejected": record.get("rejected", []), "rejected_digest": record["sha256"],
         })
-        soulseek_queue.give_lossy_turn(track_id)
     elif reject and record.get("source"):
         source = public_web_url(record["source"])
         # Keep compatibility with existing rejected YouTube video IDs.

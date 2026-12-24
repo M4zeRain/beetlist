@@ -224,6 +224,36 @@ class SoulseekReviewTests(MissingTrackTests):
         self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.opus"])
         self.assertFalse(self.review_folder().exists())
 
+    def test_a_file_that_an_older_version_left_makes_room(self):
+        self.stage()
+        # An older version didn't see the FLAC, staged its own file, and that one was rejected.
+        self.state_store._write_json(self.review_folder() / "record.json", {"rejected": [LOSSY], "rejected_digest": "f" * 64})
+        opus = self.root / "new.opus"
+        opus.write_bytes(SILENCE_OPUS)
+        self.fallback_reviews.stage_review(self.track, opus, LOSSY)
+        self.assertEqual([file.name for file in self.review_folder().glob("candidate.*")], ["candidate.opus"])
+        self.assertEqual(self.fallback_reviews.review_candidate(TRACK_ID).read_bytes(), SILENCE_OPUS)
+        with self.assertRaisesRegex(ValueError, "already staged"):
+            self.fallback_reviews.save_review(self.track, opus.with_name("missing"), "candidate.opus")
+        self.assertEqual(self.fallback_reviews.review_candidate(TRACK_ID).read_bytes(), SILENCE_OPUS)
+
+    def test_an_interrupted_rejection_still_leads_to_the_lossy_search(self):
+        self.stage()
+        self.decide("reject")
+        with patch.object(self.state_store, "_write_json", side_effect=OSError("stopped")), self.assertRaises(OSError):
+            self.fallback_reviews.pending_approvals(self.config)
+        write = self.state_store._write_json
+
+        def stop_after_the_record(path, value):
+            write(path, value)
+            if path.name == "record.json":
+                raise OSError("stopped")
+
+        with patch.object(self.state_store, "_write_json", side_effect=stop_after_the_record), self.assertRaises(OSError):
+            self.fallback_reviews.pending_approvals(self.config)
+        self.audio_pass()
+        self.assertEqual(self.lossy.call_count, 1)
+
     def test_a_track_that_is_no_longer_needed_is_not_staged(self):
         self.save("one")
         self.assertFalse(self.stage()[1])
@@ -370,6 +400,52 @@ class SoulseekTurnTests(MissingTrackTests):
         self.step()
         self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
         self.assert_over(lossy=False)
+
+    def test_a_download_that_went_on_while_the_monitor_was_busy_is_kept(self):
+        def finished():
+            self.fake.deliver(SILENCE_FLAC)
+
+        def moving():
+            self.fake.progress(60)
+
+        for name, before, meanwhile in (("finished", 20, finished), ("finished before the first look", 0, finished),
+                                        ("still moving", 20, moving), ("started moving", 0, moving)):
+            with self.subTest(name):
+                self.setUp()
+                self.start_download()
+                if before:
+                    self.fake.progress(before)
+                    self.step()
+                meanwhile()
+                self.step(3 * 3600)
+                if meanwhile is moving:
+                    self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+                    self.fake.deliver(SILENCE_FLAC)
+                    self.step()
+                self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+                self.assert_over(lossy=False)
+
+    def test_a_finished_download_waits_a_moment_for_slskd_after_a_restart(self):
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        self.fake.status_for = {(method, "/"): 503 for method in ("GET", "POST", "DELETE")}
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step(3 * 3600)
+        self.step(60)
+        self.fake.status_for = {}
+        self.step()
+        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+
+    def test_a_request_that_slskd_never_took_ends_with_the_turn(self):
+        self.step()
+        self.fake.status_for = {("POST", "/transfers"): 503}
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step()
+        for _ in range(3):
+            self.step(3600)
+        self.assertEqual(self.outcomes(), ["timed_out"])
+        self.fake.status_for = {}
+        self.assert_over()
 
     def test_no_other_peer_or_name_starts_after_the_limit(self):
         self.track_names.save_names(self.config, self.track, title="Other", artist="")
@@ -677,6 +753,101 @@ class DownloadOrderTests(MissingTrackTests):
         self.soulseek(1)
         self.assertEqual(self.queue.load()["job"]["names"][1]["title"], "Other")
 
+    def test_a_name_saved_during_a_search_that_just_ended_is_searched(self):
+        self.fake.responses = []
+        self.audio_pass(automatic=True)
+        self.soulseek(1)
+        self.track_names.save_names(self.config, self.track, title="Other", artist="")
+        request = self.snapshot_requests.missing_search_file(TRACK_ID)
+        request.touch()
+        os.utime(request, (self.now.timestamp() + 5,) * 2)
+        # A long audio pass kept the monitor from reading the request before the search ended.
+        self.soulseek(1)
+        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID})
+        self.audio_pass()
+        self.assertEqual((self.lossy.call_count, self.queue.waits(TRACK_ID)), (0, True))
+        self.soulseek(1)
+        self.assertEqual(self.queue.load()["job"]["names"][1]["title"], "Other")
+        self.soulseek()
+        self.audio_pass()
+        self.assertEqual(self.lossy.call_count, 1)
+
+    def often_failed(self):
+        """The next retry after another failure is a week away, so only the saved turn leads to the lossy search."""
+        return {"count": 3, "last_attempt": (NOW - timedelta(days=8)).isoformat(),
+                "next_retry_after": (NOW - timedelta(days=1)).isoformat()}
+
+    def test_an_interrupted_lossy_search_runs_again_later(self):
+        self.fake.responses = []
+        self.save("one", self.track, failures={TRACK_ID: self.often_failed()})
+        self.audio_pass(automatic=True)
+        self.soulseek()
+        self.lossy.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.audio_pass()
+        self.lossy.side_effect = self.lossy_file
+        self.audio_pass()
+        # A search that stops the monitor must not run every few seconds.
+        self.assertEqual(self.lossy.call_count, 1)
+        self.now += timedelta(minutes=31)
+        self.audio_pass()
+        self.assertEqual(self.calls(), (1, 2))
+        self.assertEqual(self.staged_source(), LOSSY)
+        self.assertEqual(self.queue.lossy_turns(), set())
+
+    def test_an_automatic_import_that_failed_is_repeated_later(self):
+        settings = importlib.import_module("fallback_settings")
+        self.fake.responses = []
+        self.save("one", self.track, failures={TRACK_ID: self.often_failed()})
+        self.audio_pass(automatic=True)
+        self.soulseek()
+        with patch.object(self.sync, "load_fallback_settings", return_value=settings.FallbackSettings(auto_import=True)):
+            with patch.object(self.sync, "import_downloads", side_effect=RuntimeError("database is locked")), \
+                    self.assertLogs(self.audio_jobs.LOG, "ERROR"):
+                self.audio_pass()
+            self.audio_pass()
+            self.assertEqual((self.imported, self.lossy.call_count), ([], 1))
+            self.now += timedelta(minutes=31)
+            self.audio_pass()
+        self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.opus"])
+        self.assertEqual(self.queue.lossy_turns(), set())
+
+    def test_two_failed_urls_leave_both_tracks_their_other_searches(self):
+        other = {**self.track, "spotify_track_id": OTHER_ID}
+        for connected in (True, False):
+            with self.subTest(slskd=connected):
+                self.setUp()
+                self.fake.responses = []
+                self.save("one", self.track, other, failures={key: self.often_failed() for key in (TRACK_ID, OTHER_ID)})
+                for track_id in (TRACK_ID, OTHER_ID):
+                    self.fallback_reviews.queue_missing_source(self.config, "one", track_id, LOSSY + track_id)
+                with patch.dict(os.environ, {} if connected else {"BEETLIST_SLSKD_URL": ""}), \
+                        patch.object(self.fallback_reviews, "download_from_source", side_effect=RuntimeError("gone")), \
+                        self.assertLogs(self.fallback_reviews.LOG, "ERROR"):
+                    self.audio_pass(automatic=True)
+                    self.assertEqual(self.lossless.call_count, 1)
+                    self.audio_pass()
+                    self.soulseek(8)
+                    self.audio_pass()
+                self.assertEqual(self.calls(), (2, 2))
+                self.assertEqual(self.saved().get("new_missing_downloads"), None)
+                self.assertEqual(self.queue.state_path().exists(), connected)
+
+    def test_a_url_added_during_the_lossless_search_goes_first(self):
+        def add_url(*_args, provider_outcomes, **_options):
+            self.fallback_reviews.queue_missing_source(self.config, "one", TRACK_ID, LOSSY)
+            return self.not_found(provider_outcomes=provider_outcomes)
+
+        self.save("one", self.track, failures={TRACK_ID: self.often_failed()})
+        self.lossless.side_effect = add_url
+        self.audio_pass(automatic=True)
+        self.assertEqual((self.lossy.call_count, self.queue.waits(TRACK_ID)), (0, False))
+        self.lossless.side_effect = self.not_found
+        with patch.object(self.fallback_reviews, "download_from_source", side_effect=RuntimeError("gone")), \
+                self.assertLogs(self.fallback_reviews.LOG, "ERROR"):
+            self.audio_pass()
+        self.assertTrue(self.queue.waits(TRACK_ID))
+
     def test_a_search_request_for_nothing_is_dropped(self):
         request = self.snapshot_requests.missing_search_file(TRACK_ID)
         request.touch()
@@ -715,7 +886,7 @@ class DownloadOrderTests(MissingTrackTests):
         self.soulseek()
         self.audio_pass()
         state = self.queue.load()
-        self.assertEqual((state["queue"], state["job"], state["lossy"], state["cleanup"]), ([], None, [], []))
+        self.assertEqual((state["queue"], state["job"], state["lossy"], state["cleanup"]), ([], None, {}, []))
         self.assertEqual(self.lossy.call_count, 0)
 
 

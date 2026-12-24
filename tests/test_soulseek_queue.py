@@ -64,7 +64,7 @@ class SoulseekQueueTests(unittest.TestCase):
     def test_a_failed_attempt_waits_longer_each_time_up_to_the_limit(self):
         limit = timedelta(hours=1, minutes=30)
         for wait in (timedelta(minutes=30), timedelta(hours=1), limit, limit):
-            self.queue.finish_attempt(ONE, limit)
+            self.queue.finish_attempt(ONE, limit, None)
             finished = self.now
             self.at(finished + wait - timedelta(seconds=1))
             self.assertFalse(self.queue.add(ONE, COPY, limit))
@@ -73,7 +73,7 @@ class SoulseekQueueTests(unittest.TestCase):
 
     def test_a_newer_manual_request_skips_the_wait_once(self):
         self.queue.add(TWO, COPY, WEEK)
-        self.queue.finish_attempt(ONE, WEEK)
+        self.queue.finish_attempt(ONE, WEEK, None)
         self.assertFalse(self.queue.add(ONE, COPY, WEEK, requested_at=NOW - timedelta(seconds=1)))
         self.assertTrue(self.queue.add(ONE, COPY, WEEK, requested_at=NOW + timedelta(seconds=1)))
         self.assertEqual(self.queued(), ["1", "2"])
@@ -103,7 +103,7 @@ class SoulseekQueueTests(unittest.TestCase):
         self.assertEqual(self.queue.public_progress(self.queue.load())[TWO, None], {"phase": "queued", "percent": None})
 
     def test_a_missing_track_keeps_the_wait_of_its_upgrades(self):
-        self.queue.finish_attempt(ONE, WEEK)
+        self.queue.finish_attempt(ONE, WEEK, None)
         self.assertFalse(self.queue.add(ONE, None, WEEK))
         self.at(NOW + timedelta(minutes=30))
         self.assertTrue(self.queue.add(ONE, None, WEEK))
@@ -112,7 +112,7 @@ class SoulseekQueueTests(unittest.TestCase):
         self.queue.give_lossy_turn(ONE)
         self.queue.give_lossy_turn(ONE)
         self.queue.give_lossy_turn(TWO)
-        self.assertEqual(self.queue.load()["lossy"], [ONE, TWO])
+        self.assertEqual(self.queue.load()["lossy"], {ONE: None, TWO: None})
         saved = self.queue.state_path().stat().st_mtime_ns
         self.queue.end_lossy_turns({THREE})
         self.assertEqual(self.queue.state_path().stat().st_mtime_ns, saved)
@@ -147,7 +147,7 @@ class SoulseekQueueTests(unittest.TestCase):
         for text in ("{", "[]", '{"queue": 3, "job": [], "searches": {}, "cleanup": null}', '{"queue": [{"track_id": 1}, null]}'):
             with self.subTest(text=text):
                 (self.state / ".soulseek.json").write_text(text)
-                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": []})
+                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": {}})
 
 
 if __name__ == "__main__":

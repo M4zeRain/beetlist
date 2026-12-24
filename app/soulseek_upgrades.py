@@ -81,6 +81,7 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
         if not _outage:
             LOG.warning("Soulseek work waits: %s", error)
         _outage = True
+        end_offline_turn(config_file, state)
     return bool(state["job"] or state["queue"] or state["cleanup"])
 
 
@@ -94,21 +95,35 @@ def turn_over(job: dict) -> bool:
 
 
 def end_turns(config_file: Path, state: dict) -> None:
-    """Don't let a missing track wait for Soulseek for too long. This must work while slskd is offline."""
+    """Don't let a missing track wait for Soulseek for too long. This must work while slskd is offline.
+
+    A download may have finished while other work kept the monitor busy, so follow_transfer looks at it first.
+    """
     late = [entry for entry in state["queue"] if turn_over(entry)]
     if late:
         state["queue"] = [entry for entry in state["queue"] if entry not in late]
         for entry in late:
             LOG.info("Soulseek had no time for %s", entry["track_id"])
-            queue.finish_attempt(entry["track_id"], audio_settings_for_history(config_file).retry_limit)
+            queue.finish_attempt(entry["track_id"], audio_settings_for_history(config_file).retry_limit, entry["queued_at"])
             queue.note_lossy_turn(state, entry["track_id"])
         queue.save(state)
     job = state["job"]
-    if job and turn_over(job) and job["phase"] in ("searching", "downloading"):
-        moving = job["phase"] == "downloading" and job["bytes"] and not past(job["moved_at"], STALL_LIMIT)
-        if not moving:
-            discard(state)
-            report(config_file, state, "timed_out")
+    if job and turn_over(job) and job["phase"] == "searching":
+        discard(state)
+        report(config_file, state, "timed_out")
+
+
+def end_offline_turn(config_file: Path, state: dict) -> None:
+    """Give up a missing track's download at the limit if slskd stays offline. After a restart it needs a moment."""
+    job = state["job"]
+    if not job or not queue.is_missing(job) or job["phase"] != "downloading":
+        return
+    if "offline_since" not in job:
+        job["offline_since"] = now_utc().isoformat()
+        queue.save(state)
+    if turn_over(job) and past(job["offline_since"], STALL_LIMIT):
+        discard(state)
+        report(config_file, state, "timed_out")
 
 
 def match_for(config_file: Path, target: dict) -> dict | None:
@@ -299,8 +314,12 @@ def next_peer(config_file: Path, state: dict, track: dict, outcome: str, *, refu
 def follow_transfer(config_file: Path, state: dict, track: dict) -> None:
     job = state["job"]
     current = transfer(job["batch_id"])
+    if job.pop("offline_since", None):
+        queue.save(state)
     if current is None:
-        if not job["requested"]:
+        if turn_over(job):
+            next_peer(config_file, state, track, "timed_out")
+        elif not job["requested"]:
             ask_peer(config_file, state, track)
         elif past(job["since"], REQUEST_LIMIT) or cut_off_transfer(job["batch_id"]):
             next_peer(config_file, state, track, "failed")
@@ -315,7 +334,7 @@ def follow_transfer(config_file: Path, state: dict, track: dict) -> None:
     if current["bytes"] != job["bytes"]:
         job.update(bytes=current["bytes"], moved_at=now_utc().isoformat())
         queue.save(state)
-    elif past(job["moved_at"], STALL_LIMIT) if job["bytes"] else past(job["since"], PEER_QUEUE_LIMIT):
+    elif past(job["moved_at"], STALL_LIMIT) if job["bytes"] else turn_over(job) or past(job["since"], PEER_QUEUE_LIMIT):
         next_peer(config_file, state, track, "timed_out")
 
 
@@ -377,7 +396,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
     LOG.info("Staged a Soulseek file for %s", job["track_id"])
     if queue.is_missing(job):
         # After a rejection, the lossy search has its turn before another search here.
-        queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit)
+        queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit, job["started_at"])
     state["job"] = None
     queue.save(state)
     if not queue.is_missing(job):
@@ -458,7 +477,7 @@ def report(config_file: Path, state: dict, outcome: str | None = None, **details
             history.update(started_at=job["started_at"], providers=job["results"])
     except ReconciliationBusy:
         return
-    queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit)
+    queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit, job["started_at"])
     drop_job(state)
     LOG.info("Soulseek has no usable file for %s", job["track_id"])
 
