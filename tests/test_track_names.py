@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import state_store
 import track_names
 from playlist_config import import_playlist_settings
+from soulseek_match import search_text
 from track_replacements import library_copy_id
 
 
@@ -56,6 +57,23 @@ class TrackNameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "settings database"):
             track_names.save_names(self.yaml, TRACK, title="A", artist="")
         self.assertEqual(track_names.load_names(self.yaml, TRACK), {"title": None, "artist": None})
+
+    def test_invisible_characters_are_left_out(self):
+        self.save("\u200eOmega Rhythm\u200f", "\ufeffUplift Spice")
+        self.assertEqual(self.load(), {"title": "Omega Rhythm", "artist": "Uplift Spice"})
+
+    def test_an_added_title_keeps_the_version_of_the_spotify_title(self):
+        for title, added, versions, text in (
+            ("Название (Remix)", "Nazvanie Song", ["remix"], "band nazvanie song remix"),
+            ("Song Title - Live at Wembley", "Song Titel", ["live"], "band song titel live"),
+            ("Название (Remix)", "Nazvanie Remix", [], "band nazvanie remix"),
+            ("Название", "Nazvanie", [], "band nazvanie"),
+        ):
+            with self.subTest(title=title, added=added):
+                track = {**TRACK, "title": title, "artists": ["Band"]}
+                spotify, row = track_names.search_names(track, {"title": added, "artist": None})
+                self.assertEqual((row.get("versions", []), search_text(row)), (versions, text))
+                self.assertNotIn("versions", spotify)
 
     def test_spotify_goes_first_and_no_search_repeats(self):
         spotify = ("オメガリズム", "アップリフトスパイス", "spotify")

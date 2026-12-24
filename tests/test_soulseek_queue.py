@@ -49,6 +49,18 @@ class SoulseekQueueTests(unittest.TestCase):
         self.assertFalse(self.queue.add(ONE, COPY, WEEK, requested_at=NOW))
         self.assertEqual(self.queued(), [])
 
+    def test_a_request_made_during_the_search_gets_another_one(self):
+        self.queue.add(TWO, COPY, WEEK)
+        state = self.queue.load()
+        state["job"] = {"track_id": ONE, "copy_id": COPY, "started_at": NOW.isoformat()}
+        self.queue.save(state)
+        self.assertFalse(self.queue.add(ONE, COPY, WEEK))
+        self.assertFalse(self.queue.add(ONE, COPY, WEEK, requested_at=NOW - timedelta(seconds=1)))
+        self.assertEqual(self.queued(), ["2"])
+        self.assertTrue(self.queue.add(ONE, COPY, WEEK, requested_at=NOW + timedelta(seconds=1)))
+        self.assertFalse(self.queue.add(ONE, COPY, WEEK, requested_at=NOW + timedelta(seconds=1)))
+        self.assertEqual(self.queued(), ["1", "2"])
+
     def test_a_failed_attempt_waits_longer_each_time_up_to_the_limit(self):
         limit = timedelta(hours=1, minutes=30)
         for wait in (timedelta(minutes=30), timedelta(hours=1), limit, limit):

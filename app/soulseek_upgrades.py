@@ -34,6 +34,8 @@ LOG = logging.getLogger(__name__)
 PROVIDER = "slskd"
 SEARCH_LIMIT = timedelta(minutes=2)
 SEARCH_TRIES = 3
+# A search by several names must not keep the other tracks waiting for hours.
+PEERS_PER_ATTEMPT = 6
 # slskd itself waits up to three minutes for a peer to accept a request.
 REQUEST_LIMIT = timedelta(minutes=4)
 PEER_QUEUE_LIMIT = timedelta(minutes=30)
@@ -114,7 +116,7 @@ def named(job: dict, track: dict) -> dict:
 def search_next_name(state: dict, track: dict) -> bool:
     """Go on with the next name, and return whether there is one."""
     job = state["job"]
-    if job.get("name", 0) + 1 >= len(job.get("names") or []):
+    if job.get("name", 0) + 1 >= len(job.get("names") or []) or len(job.get("tried", [])) >= PEERS_PER_ATTEMPT:
         return False
     for key in ("folder", "batch_id", "pick", "bytes", "moved_at", "requested", "checked"):
         job.pop(key, None)
@@ -176,7 +178,8 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     except SearchFailed:
         discard(state)
         if job.get("tries", 0) >= SEARCH_TRIES:
-            report(config_file, state, "failed")
+            if not search_next_name(state, track):
+                report(config_file, state, "failed")
             return
         job["search_id"] = str(uuid4())
         queue.save(state)
@@ -185,7 +188,9 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         return
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
-    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]))
+    tried = job.setdefault("tried", [])
+    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried))
+    picks = picks[:PEERS_PER_ATTEMPT - len(tried)]
     LOG.info("Soulseek has %d suitable files for %s", len(picks), job["track_id"])
     discard(state)
     job["picks"] = picks
@@ -195,7 +200,10 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     job["reasons"] = reasons = dict(Counter(job.get("reasons") or {}) + Counter(reasons))
     if search_next_name(state, track):
         return
-    if results is None:
+    if job["results"]:
+        # An earlier name did find files, and the history already says why they didn't work out.
+        report(config_file, state)
+    elif results is None:
         report(config_file, state, "timed_out")
     else:
         only_hires = "hires" in reasons and "refused before" not in reasons
@@ -211,6 +219,7 @@ def ask_next_peer(config_file: Path, state: dict, track: dict) -> None:
     now = now_utc().isoformat()
     job.update(phase="downloading", since=now, moved_at=now, pick=job["picks"].pop(0), batch_id=str(uuid4()),
                folder=f"attempt-{uuid4().hex}", bytes=0, requested=False)
+    job.setdefault("tried", []).append(job["pick"]["key"])
     # Save the IDs before asking, so a restart finds this request instead of repeating it.
     queue.save(state)
     ask_peer(config_file, state, track)

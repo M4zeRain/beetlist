@@ -65,12 +65,15 @@ def add(track_id: str, copy_id: str, limit: timedelta, *, requested_at: datetime
         return False
     try:
         state = load()
-        if state["job"] and state["job"]["track_id"] == track_id:
+        started = saved_time(state["job"].get("started_at")) if state["job"] and state["job"]["track_id"] == track_id else None
+        # A request made after the search started can have another name to search for, so it gets a search of its own.
+        repeat = bool(started and requested_at and requested_at > started)
+        if state["job"] and state["job"]["track_id"] == track_id and not repeat:
             return False
         waiting = next((entry for entry in state["queue"] if entry["track_id"] == track_id), None)
         if waiting and (requested_at is None or waiting.get("requested")):
             return False
-        if not waiting and not attempt_due(track_id, limit, requested_at):
+        if not waiting and not repeat and not attempt_due(track_id, limit, requested_at):
             return False
         others = [entry for entry in state["queue"] if entry is not waiting]
         entry = {"track_id": track_id, "copy_id": copy_id, "queued_at": now_utc().isoformat()}

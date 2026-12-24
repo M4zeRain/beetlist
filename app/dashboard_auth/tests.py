@@ -935,7 +935,7 @@ class DashboardAuthTests(TestCase):
     def test_other_names_are_saved_and_searched(self):
         import soulseek_queue
         from playlist_config import import_playlist_settings
-        from snapshot_requests import request_pending, upgrade_retry_file
+        from snapshot_requests import claim_request_file, request_pending, requested_at, upgrade_retry_file
         from state_store import _write_json, save_audio_quality_report, save_playlist_state
         from track_replacements import library_copy_id
 
@@ -980,6 +980,13 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post({"title": "Name", "artist": "Band"}, token).json(), {"queued": True})
         self.assertTrue(request_pending(marker))
         self.assertEqual(self.client.get(url, secure=True).json(), {**saved, "added_title": "Name", "added_artist": "Band"})
+        os.utime(marker, (1, 1))
+        self.assertEqual(post({"title": "Better name", "artist": "Band"}, token).json(), {"queued": True})
+        self.assertGreater(requested_at(marker).year, 2000)
+        claimed = claim_request_file(marker)
+        self.assertEqual(post({"title": "Best name", "artist": "Band"}, token).json(), {"queued": True})
+        self.assertTrue(marker.is_file())
+        claimed.unlink()
         marker.unlink()
         self.assertEqual(post({"title": "", "artist": ""}, token).json(), {"queued": False})
         self.assertFalse(request_pending(marker))

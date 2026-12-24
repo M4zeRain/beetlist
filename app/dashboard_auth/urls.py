@@ -410,8 +410,9 @@ def track_names(request, track_id, copy_id):
         except ValueError as error:
             return JsonResponse({"error": str(error)}, status=400)
         search = bool((title.strip() or artist.strip()) and marker is not None)
-        if search and not request_pending(marker):
-            request_snapshot(marker)
+        if search:
+            # A newer time tells the monitor that a search which already ran didn't know these names.
+            marker.touch()
         return JsonResponse({"queued": search})
     except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
         return JsonResponse({"error": "Could not read or save the names."}, status=503)

@@ -36,6 +36,19 @@ class SoulseekMatchTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(self.judge(f"UPLIFT SPICE\\{name}.flac", title), "cd")
 
+    def test_a_version_that_the_title_leaves_out_is_still_required(self):
+        for version, title, name, result in (
+            ("remix", "Nazvanie Song", "Nazvanie Song (Remix)", "cd"), ("remix", "Nazvanie Song", "Nazvanie Song", "different version"),
+            ("remix", "Nazvanie", "Nazvanie Drugoe (Remix)", "different title"),
+            ("remix", "Nazvanie", "Nazvanie (Remix)", "cd"), ("remix", "Nazvanie", "Nazvanie", "different version"),
+            ("live", "Song Titel", "Song Titel (Live at Wembley)", "cd"), ("live", "Song Titel", "Song Titel (Live Remix)", "different version"),
+        ):
+            with self.subTest(name=name, version=version):
+                track = {**TRACK, "title": title, "versions": [version]}
+                self.assertEqual(self.match.judge(flac(f"UPLIFT SPICE\\{name}.flac"), track), result)
+        live = {**TRACK, "title": "Song Titel", "versions": ["live"]}
+        self.assertEqual(self.match.judge(flac("UPLIFT SPICE\\Live 1999\\Song Titel (Live).flac"), live), "cd")
+
     def test_words_that_start_with_and_are_not_taken_for_and(self):
         for artist, folder in (("Tom & Andy", "Tom & Andy"), ("Tom & Andy", "Tom Andy"), ("Tom & Andy", "TomAndy"),
                                ("Tom Andy", "Tom and Andy"), ("Now And", "Now And")):

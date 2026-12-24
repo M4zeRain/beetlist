@@ -274,6 +274,50 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual([row["outcome"] for row in retry["providers"]], ["failed", "downloaded"])
         self.settle()
 
+    def test_a_file_that_failed_is_not_asked_for_again_under_another_name(self):
+        self.save_track(title="First Song")
+        self.add_names("Other Song")
+        for text in ("artist first song", "artist other song"):
+            self.answer(text, "First Song (Other Song)")
+        self.start_download()
+        self.fake.fail()
+        self.step()
+        self.step()
+        self.assertEqual(self.searched(), ["artist first song", "artist other song"])
+        self.assertEqual(len(self.fake.batches), 1)
+        self.assertEqual(self.outcomes(), ["failed"])
+        self.settle()
+
+    def test_one_attempt_asks_a_limited_number_of_peers_over_all_names(self):
+        self.add_names("Other", "Someone")
+        for text, artist, title in (("artist track", "Artist", "Track"), ("someone other", "Someone", "Other"),
+                                    ("artist other", "Artist", "Other"), ("someone track", "Someone", "Track")):
+            self.answer(text, *[title] * 3, artist=artist)
+            for number, response in enumerate(self.fake.answers[text]):
+                response["username"] = f"{text}-{number}"
+        self.start_download()
+        for _ in range(20):
+            if self.queue.load()["job"] is None:
+                break
+            if self.queue.load()["job"]["phase"] == "downloading":
+                self.fake.fail()
+            self.step()
+        self.assertEqual(self.outcomes(), ["failed"] * 6)
+        self.assertEqual(self.searched(), ["artist track", "someone other"])
+
+    def test_a_refused_search_still_tries_the_next_name(self):
+        self.add_names("Other")
+        self.answer("artist other", "Other")
+        self.step()
+        for _ in range(3):
+            for search in self.fake.searches.values():
+                if search["searchText"] == "artist track":
+                    search["state"] = "Completed, Errored"
+            self.step()
+        self.step()
+        self.assertEqual(self.searched(), ["artist track"] * 3 + ["artist other"])
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
     def test_the_next_name_waits_for_the_search_limit_and_survives_a_restart(self):
         self.add_names("Other")
         self.answer("artist track", "Unrelated")

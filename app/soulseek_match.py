@@ -56,7 +56,7 @@ def without_and(name: str) -> str:
 
 def search_text(track: dict) -> str:
     artist, title = names(track)
-    return f"{without_and(artist)} {without_and(title)}" if artist and title else ""
+    return " ".join([without_and(artist), without_and(title), *track.get("versions", [])]) if artist and title else ""
 
 
 def without(parts: list[str], name: str) -> list[str] | None:
@@ -79,7 +79,7 @@ def contains_name(text: str, name: str) -> bool:
 
 
 def own_words(track: dict) -> set[str]:
-    return set(words(" ".join([track["title"], *track["artists"], track.get("album") or ""])).split())
+    return {*words(" ".join([track["title"], *track["artists"], track.get("album") or ""])).split(), *track.get("versions", [])}
 
 
 def other_words(name: str, track: dict) -> list[str] | None:
@@ -126,13 +126,15 @@ def judge(file: dict, track: dict) -> str:
         return "not FLAC"
     artist, title = names(track)
     path_words, rest = words(path), other_words(name, track) if title else None
-    if rest is None or " " not in title and set(rest).isdisjoint(VERSIONS) and not is_exact(name, track):
+    if rest is None or " " not in title and (track.get("versions") or set(rest).isdisjoint(VERSIONS)) and not is_exact(name, track):
         return "different title"
     if not artist or not contains_name(path_words, artist):
         return "different artist"
     own = own_words(track)
     folder = next((part for part in map(words, reversed(path.split("/")[:-1])) if not DISC.fullmatch(part)), "")
-    if set(rest) & VERSIONS or (set(folder.split()) - own) & ALBUM_VERSIONS:
+    # An added title can leave out that the track is a remix or a live recording. The file still has to say it.
+    required = set(track.get("versions", []))
+    if not required <= set(words(name).split()) or set(rest) & VERSIONS - required or (set(folder.split()) - own) & ALBUM_VERSIONS:
         return "different version"
     side = SIDE.match(base)
     if side and side[1].casefold() not in own or any(

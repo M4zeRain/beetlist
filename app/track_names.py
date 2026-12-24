@@ -1,10 +1,11 @@
 """Keep the other names that an operator knows for a track or artist, for searches by name."""
 
+import unicodedata
 from pathlib import Path
 
 from better_copies import saved_rows
 from playlist_config import configured_playlist_id, is_settings_database, load_enabled_playlists, open_settings
-from soulseek_match import names, search_text, words
+from soulseek_match import VERSIONS, names, search_text, words
 from state_store import load_playlist_state
 from track_replacements import library_copy_id
 
@@ -31,7 +32,8 @@ def load_names(config_file: Path, track: dict) -> dict[str, str | None]:
 def clean_name(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError("A name must be text.")
-    name = " ".join(value.split())
+    # Text copied from a page can carry invisible marks, such as one for the writing direction.
+    name = " ".join("".join(char for char in value if unicodedata.category(char) != "Cf").split())
     if len(name) > NAME_LIMIT:
         raise ValueError(f"A name can have up to {NAME_LIMIT} characters.")
     if name and (not words(name) or not name.isprintable()):
@@ -64,6 +66,9 @@ def search_names(track: dict, added: dict[str, str | None]) -> list[dict]:
         # The other artists stay, because a file can name them too.
         row = {"title": new_title or title, "artists": [new_artist, *artists] if new_artist else artists,
                "kind": "added" if new_title or new_artist else "spotify"}
+        versions = VERSIONS & set(words(title).split()) - set(words(new_title).split()) if new_title else None
+        if versions:
+            row["versions"] = sorted(versions)
         if search_text(row) and names(row) not in known:
             known.add(names(row))
             found.append(row)
