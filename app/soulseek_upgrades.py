@@ -14,7 +14,10 @@ from mutagen.flac import FLAC
 import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
 from failure_backoff import now_utc, saved_time
-from lossless_upgrades import LibraryUnavailable, UpgradeCandidateError, publish_upgrade_queue, stage_arrived_upgrade, upgrade_candidates
+from lossless_upgrades import (
+    LibraryUnavailable, NotBetterError, UpgradeCandidateError, is_better_copy_search, publish_upgrade_queue, require_better_copy,
+    stage_arrived_upgrade, upgrade_candidates,
+)
 from rejected_audio import rejected_sources, remember_values
 from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
@@ -239,6 +242,8 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
         if audio is not None:
             if not job["checked"]:
                 check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                if is_better_copy_search(Path(track["path"])):
+                    require_better_copy(job["track_id"], Path(track["path"]), audio)
                 job["checked"] = True
                 queue.save(state)
             candidate = stage_arrived_upgrade(
@@ -252,6 +257,9 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
     except DurationMismatch as error:
         refuse(config_file, state, "duration_mismatch", expected_seconds=round(error.expected, 1),
                received_seconds=round(error.received, 1))
+        return
+    except NotBetterError as error:
+        refuse(config_file, state, error.outcome)
         return
     except (UpgradeCandidateError, RuntimeError, ValueError, MutagenError, subprocess.SubprocessError) as error:
         # The error can contain the peer's file name, so log only its type.

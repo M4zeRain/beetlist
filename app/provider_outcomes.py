@@ -13,6 +13,7 @@ ARTWORK_STATES = {"front", "other", "thumbnail", "none"}
 OUTCOMES = {
     "downloaded", "not_found", "unavailable", "verification_failed", "verification_paused", "http_error", "failed", "skipped",
     "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "hires_only", "timed_out", "duration_mismatch", "rejected_result",
+    "not_better", "different_audio",
 }
 
 # Why Soulseek files were passed over. Only these fixed names are saved, never anything about a peer.

@@ -2967,6 +2967,7 @@
       ["http_error", "Provider HTTP error"], ["failed", "Failed"], ["skipped", "Skipped"],
       ["not_configured", "Not configured"], ["no_approved_source", "No approved source"], ["no_search_match", "No confident search match"], ["hires_only", "Only copies above 48 kHz found"], ["timed_out", "Timed out"],
       ["duration_mismatch", "Downloaded, but duration differs"], ["rejected_result", "Downloaded, but BeetList rejected the result"],
+      ["not_better", "Downloaded, but no better than your copy"], ["different_audio", "Downloaded, but the audio differs from your copy"],
     ]);
 
     function sharedFileNote(otherTracks) {
@@ -3058,7 +3059,7 @@
         const status = attempt.status === "staged" ? "Ready for review" : "Failed";
         item.append(downloadAttemptTime(attempt), document.createTextNode((attempt.started_at ? " · " : " · Finished · ") + status));
         if (attempt.failure_reason === "rejected_audio") {
-          item.append(element("p", "A source returned audio you already rejected.", "muted"));
+          item.append(element("p", "A source returned audio that was already turned down.", "muted"));
         }
         item.append(downloadProviderResults(attempt.providers));
         list.append(item);
@@ -3980,7 +3981,8 @@
             isrc_mismatch: "The FLAC had a different recording identifier (ISRC).",
             duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
             not_flac: "The provider did not return a FLAC file.",
-            rejected_audio: "A source returned audio you already rejected.",
+            rejected_audio: "A source returned audio that was already turned down.",
+            could_not_compare: "BeetList could not compare the new file with your copy.",
           }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
           details.append(element("p", reason, "replacement-duration-warning"));
         } else if (attempt.status === "staged" && warning) {

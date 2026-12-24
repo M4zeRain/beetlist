@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import state_store
+from better_copies import require_settings_database
 from failure_backoff import now_utc
 from playlist_config import configured_playlist_id, load_playlists
 from runtime_paths import MEDIA_DIR
@@ -111,9 +112,11 @@ def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
         return True
 
 
-def approve_lossless_upgrade(config_file: Path, track_id: str) -> bool:
+def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: bool = False) -> bool:
     from replacement_apply import audio_digest
 
+    if keep_looking:
+        require_settings_database(config_file)
     request = upgrade_approval_path(track_id)
     if request is None:
         raise OSError("The monitor request directory is unavailable.")
@@ -131,5 +134,6 @@ def approve_lossless_upgrade(config_file: Path, track_id: str) -> bool:
             "approved_sha256": audio_digest(candidate),
             "approval_id": uuid4().hex,
             "approved_at": now_utc().isoformat(),
+            **({"keep_looking": True} if keep_looking else {}),
         })
         return True

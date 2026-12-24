@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,6 +18,7 @@ from mutagen import MutagenError
 from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
 
+import better_copies
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
 from beets_query import normalize
@@ -25,7 +27,7 @@ from download_history import audio_settings_for_history, download_attempt, recor
 from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
-from rejected_audio import is_rejected, remember_or_warn
+from rejected_audio import content_digest, is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
 import soulseek_queue
@@ -82,15 +84,23 @@ def indexed_lossy_paths(*, strict: bool = False) -> set[Path]:
         return set()
 
 
-def is_lossy_copy(path: Path, track_id: str, lossy_paths: set[Path]) -> bool:
+def upgrade_reason(path: Path, track_id: str, lossy_paths: set[Path], marks: dict) -> str | None:
+    """Return "lossy" or "marked" for a library file that should be replaced."""
     if not path.is_relative_to(MEDIA_DIR.resolve()):
-        return False
+        return None
     try:
         if path.resolve() != path or not path.is_file():
-            return False
+            return None
     except (OSError, RuntimeError):
-        return False
-    return path in lossy_paths or tagged_fallback(path, track_id)
+        return None
+    if path in lossy_paths or tagged_fallback(path, track_id):
+        return "lossy"
+    return "marked" if better_copies.is_marked(path, marks.get(track_id)) else None
+
+
+def is_better_copy_search(path: Path) -> bool:
+    """Every other upgrade replaces a lossy file."""
+    return path.suffix.casefold() == ".flac"
 
 
 class UpgradeCandidateError(RuntimeError):
@@ -102,6 +112,12 @@ class UpgradeCandidateError(RuntimeError):
 class RejectedAudioError(UpgradeCandidateError):
     def __init__(self):
         super().__init__("rejected_audio", "The provider returned audio that was already rejected.")
+
+
+class NotBetterError(UpgradeCandidateError):
+    def __init__(self, reason: str):
+        self.outcome = "different_audio" if reason == "different" else "not_better"
+        super().__init__(self.outcome, f"The file is not a better copy ({reason}).")
 
 
 def matching_review_tags(track: dict, tags: FLAC) -> bool:
@@ -118,7 +134,7 @@ def matching_review_tags(track: dict, tags: FLAC) -> bool:
 
 def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
-    duration_warning: dict | None = None, artwork_source: Path | None = None,
+    duration_warning: dict | None = None, artwork_source: Path | None = None, better_than: Path | None = None,
 ) -> Path:
     def review_mismatch(path: Path, error: DurationMismatch) -> None:
         if path.suffix.casefold() != ".flac" or not matching_review_tags(track, FLAC(path)):
@@ -141,9 +157,18 @@ def stage_candidate(
             raise refusal from error
         try:
             check_candidate(track, audio)
+            if better_than is not None:
+                require_better_copy(track["spotify_track_id"], better_than, audio)
             return publish_candidate(audio, folder, track, artwork_source=artwork_source)
         except RejectedAudioError as error:
             refusal = error
+        except NotBetterError as error:
+            refusal = error
+            for row in outcomes[reported:]:
+                if row["outcome"] == "downloaded":
+                    provider = row["provider"]
+                    row.clear()
+                    row.update(provider=provider, outcome=error.outcome)
         finally:
             remove_candidate_download(audio, r"attempt-[A-Za-z0-9_]+-ready")
 
@@ -171,6 +196,20 @@ def check_candidate(track: dict, audio: Path) -> None:
 def refuse_rejected(track: dict, audio: Path) -> None:
     if is_rejected(track["spotify_track_id"], audio):
         raise RejectedAudioError
+
+
+def require_better_copy(track_id: str, current: Path, audio: Path) -> None:
+    try:
+        reason = better_copies.compare_copy(current, audio)
+    except better_copies.UNREADABLE as error:
+        raise UpgradeCandidateError("could_not_compare",
+                                    f"The file could not be compared with the current copy ({type(error).__name__}).") from error
+    if reason is None:
+        return
+    # Other audio can be the right recording, and a clean file can suit a later copy. Only bad files are remembered.
+    if reason in ("same", "transcode", "vinyl"):
+        remember_or_warn(track_id, audio)
+    raise NotBetterError(reason)
 
 
 def keep_existing_front_cover(original: Path, staged: Path) -> None:
@@ -347,21 +386,27 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 archive = upgrade_archive_path(original, approval_id)
                 if not archive.exists():
                     review = next(staged_lossless_reviews(config_file, track_id=track_id, enabled_only=True), None)
-                    if review is None or not is_lossy_copy(original, track_id, indexed_lossy_paths()):
-                        raise ValueError("No enabled playlist uses the reviewed lossy copy.")
+                    # A mark can end while its review waits. The file's signature below still protects a changed copy.
+                    if review is None or not (is_better_copy_search(original) and retry.get("original_signature")
+                                              or upgrade_reason(original, track_id, indexed_lossy_paths(), {})):
+                        raise ValueError("No enabled playlist uses the reviewed copy.")
                     if has_pending_replacement(original):
                         raise ValueError("The original has a pending incorrect-track replacement.")
                     signature = retry.get("original_signature")
                     if signature:
                         info = original.stat()
                         if signature != [info.st_ino, info.st_size, info.st_mtime_ns]:
-                            raise ValueError("The lossy copy changed after review was staged.")
+                            raise ValueError("The current copy changed after review was staged.")
 
                 audio = FLAC(candidate)
                 title = next(iter(audio.get("title", [])), original.stem)
                 artists = audio.get("artist", [])
                 with active_audio("applying_upgrade", {"spotify_track_id": track_id, "title": title, "artists": artists}):
                     target = apply_candidate(candidate, original, archive, track_id, approved["approved_sha256"])
+                if approved.get("keep_looking"):
+                    better_copies.mark(config_file, track_id, target, content_digest(target))
+                else:
+                    better_copies.unmark(config_file, track_id)
                 _write_json(retry_path, {
                     **retry, "status": "applied", "archived_at": now_utc().isoformat(),
                     "archive_reason": "superseded_by_upgrade", "archived_path": str(archive),
@@ -439,13 +484,21 @@ def upgrade_record(folder: Path) -> dict:
     return record
 
 
+def keep_applied_record(folder: Path) -> None:
+    """Set an earlier upgrade's record aside before a new attempt, because the trash report needs it."""
+    path = folder / "retry.json"
+    record = _read_json(path) or {}
+    if record.get("status") == "applied":
+        path.rename(folder / f"applied-{sha256(str(record.get('archived_path')).encode()).hexdigest()[:32]}.json")
+
+
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     now = now_utc()
     limit = audio_settings_for_history(config).retry_limit
     rows = {}
     root = STATE_ROOT / "lossless-upgrades"
     with reconciliation_lock():
-        lossy_paths = indexed_lossy_paths()
+        lossy_paths, marks = indexed_lossy_paths(), better_copies.saved_marks(config)
         for playlist in load_enabled_playlists(config):
             identifier = configured_playlist_id(playlist)
             saved = load_playlist_state(identifier) or {}
@@ -464,11 +517,14 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                         rows[key]["playlists"].append(name)
                     continue
                 folder = root / track_id
-                if folder.is_symlink() or not is_lossy_copy(Path(path), track_id, lossy_paths):
+                reason = None if folder.is_symlink() else upgrade_reason(Path(path), track_id, lossy_paths, marks)
+                if reason is None:
                     continue
                 retry = upgrade_record(folder)
                 if retry.get("status") == "applied":
-                    continue
+                    if reason == "lossy":
+                        continue
+                    retry = {}
                 candidate = folder / "candidate.flac"
                 if candidate.is_symlink():
                     continue
@@ -495,7 +551,8 @@ def upgrade_candidates(
 ) -> Iterator[tuple[dict, Path, dict]]:
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
-    lossy_paths = indexed_lossy_paths(strict=strict)
+    lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
+    marked = []
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
         duration = track.get("duration_ms")
@@ -508,8 +565,11 @@ def upgrade_candidates(
         if folder.is_symlink() or candidate.exists() or candidate.is_symlink():
             continue
         retry = upgrade_record(folder)
-        if retry.get("status") == "applied":
-            continue
+        applied = retry.get("status") == "applied"
+        if applied:
+            if track_id not in marks:
+                continue
+            retry = {}
         eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
         if eligible and not bypass_retry and now < eligible:
             continue
@@ -519,8 +579,14 @@ def upgrade_candidates(
         path = Path(saved_path)
         if target is not None and target != (track_id, library_copy_id(path)):
             continue
-        if is_lossy_copy(path, track_id, lossy_paths) and not has_pending_replacement(path):
+        reason = upgrade_reason(path, track_id, lossy_paths, marks)
+        if reason is None or has_pending_replacement(path):
+            continue
+        if reason == "marked":
+            marked.append((track, folder, retry))
+        elif not applied:
             yield track, folder, retry
+    yield from marked
 
 
 def due_upgrades(
@@ -570,6 +636,7 @@ def stage_due_upgrade(
                 "status": "attempted",
             }
             queued = {"queued_at": previous["queued_at"]} if previous.get("status") == "queued" and previous.get("queued_at") else {}
+            keep_applied_record(folder)
             _write_json(retry_file, {**attempt, **queued})
             outcomes = []
             duration_warning = {}
@@ -583,7 +650,8 @@ def stage_due_upgrade(
                     outcomes = history["providers"]
                     try:
                         candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes,
-                                                    duration_warning=duration_warning, artwork_source=original_path)
+                                                    duration_warning=duration_warning, artwork_source=original_path,
+                                                    better_than=original_path if is_better_copy_search(original_path) else None)
                     except UpgradeCandidateError as error:
                         history["failure_reason"] = error.reason
                         raise
@@ -645,6 +713,7 @@ def stage_arrived_upgrade(
         artwork = embedded_artwork(audio)
         providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
         candidate = publish_candidate(audio, folder, track, artwork_source=original_path)
+        keep_applied_record(folder)
         _write_json(folder / "retry.json", {
             "original_signature": [original.st_ino, original.st_size, original.st_mtime_ns],
             "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),
