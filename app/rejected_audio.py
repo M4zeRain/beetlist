@@ -9,6 +9,7 @@ from mutagen import MutagenError
 from mutagen.flac import FLAC
 
 import state_store
+from snapshot_requests import queued_forget_requests
 from state_store import _read_json, _write_json
 
 
@@ -58,6 +59,16 @@ def remember(track_id: str, path: Path, *, sources: set[str] = frozenset()) -> N
     if sources:
         remember_values(track_id, "sources", sorted(sources))
     remember_values(track_id, "digests", [content_digest(path)])
+
+
+def forget_requested() -> None:
+    """Allow the files again that an operator wants to hear after all."""
+    for track_id, request in queued_forget_requests():
+        try:
+            record_path(track_id).unlink(missing_ok=True)
+            request.unlink(missing_ok=True)
+        except OSError:
+            LOG.exception("Could not allow the refused files for %s again", track_id)
 
 
 def is_rejected(track_id: str, path: Path) -> bool:

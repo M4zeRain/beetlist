@@ -12,7 +12,7 @@ from failure_backoff import should_retry
 from fallback_reviews import pending_approvals, stage_requested_source
 import library_checks
 from lossless_upgrades import (
-    apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, publish_upgrade_queue, queue_soulseek_upgrade,
+    apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, offer_leftovers, publish_upgrade_queue, queue_soulseek_upgrade,
     stage_due_upgrade,
 )
 from playlist_config import (
@@ -20,6 +20,7 @@ from playlist_config import (
     playlist_library_only,
 )
 from provider_cooldowns import ProvidersPaused, all_paused_until
+from rejected_audio import forget_requested
 from snapshot_requests import (
     audio_request_file, claim_request_file, queued_upgrade_retries, request_pending, requested_at,
 )
@@ -159,6 +160,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not read fallback review decisions")
 
+    forget_requested()
     requested_upgrade = False
     for track_id, copy_id, marker in queued_upgrade_retries():
         if all_paused_until():
@@ -254,6 +256,12 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except Exception:
             LOG.exception("Could not check for an automatic lossless upgrade")
 
+    offered = False
+    try:
+        offered = offer_leftovers(config)
+    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
+        LOG.exception("Could not offer the refused files for review")
+
     if applied_upgrade or changed_library:
         library_checks.rescan.set()
         try:
@@ -265,7 +273,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except (OSError, sqlite3.Error):
             LOG.exception("Could not refresh the lossy inventory after audio work")
 
-    if automatic or requested_upgrade or applied_upgrade or changed_library or rejected:
+    if automatic or requested_upgrade or applied_upgrade or changed_library or rejected or offered:
         try:
             publish_upgrade_queue(config, stage_upgrades)
         except ReconciliationBusy:

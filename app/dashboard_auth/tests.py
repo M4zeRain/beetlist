@@ -1021,6 +1021,7 @@ class DashboardAuthTests(TestCase):
         key = library_checks.finding_id("Fake.flac", "flac:1")
         (library_checks.checks_root() / f"{key}.png").write_bytes(b"\x89PNG")
         listing, setting, spectrum = "/api/possible-transcodes", "/api/settings/library-check", f"/api/possible-transcodes/{key}/spectrum"
+        judging = "/api/settings/better-copies"
 
         def post(url, body, token):
             return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
@@ -1030,8 +1031,9 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.get(url, secure=True).status_code, 401)
         self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).status_code, 401)
         self.assertEqual(post(setting, {"enabled": True}, token).status_code, 401)
+        self.assertEqual(post(judging, {"review_refused": True}, token).status_code, 401)
         self.assertEqual(self.post_login(self.password).status_code, 302)
-        for url in (listing, setting):
+        for url in (listing, setting, judging):
             self.assertEqual(self.client.post(url, {}, content_type="application/json", secure=True).status_code, 403)
         token = csrf_token(self.client.get("/", secure=True))
 
@@ -1045,6 +1047,10 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post(setting, {"enabled": "yes"}, token).status_code, 400)
         self.assertEqual(post(setting, {"enabled": True}, token).status_code, 200)
         self.assertTrue(self.client.get(listing, secure=True).json()["enabled"])
+        self.assertEqual(post(judging, {"review_refused": 1}, token).status_code, 400)
+        self.assertFalse(self.client.get(listing, secure=True).json()["review_refused"])
+        self.assertEqual(post(judging, {"review_refused": True}, token).json(), {"review_refused": True})
+        self.assertTrue(self.client.get(listing, secure=True).json()["review_refused"])
         for body in ({"action": "delete", "ids": [key]}, {"action": "look", "ids": "all"}, {"action": "look", "ids": [1]}, []):
             self.assertEqual(post(listing, body, token).status_code, 400)
         self.assertEqual(post(listing, {"action": "look", "ids": ["0" * 64]}, token).json(), {"statuses": {}})
@@ -1052,6 +1058,11 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).json(), {"statuses": {key: "looking"}})
         self.assertEqual(list(better_copies.saved_marks(config)), [track_id])
 
+        self.assertTrue(self.client.get(listing, secure=True).json()["tracks"][0]["retry_queued"])
+        for request in requests.iterdir():
+            request.unlink()
+        self.assertEqual(post(listing, {"action": "again", "ids": [key]}, token).json(), {"statuses": {key: "looking"}})
+        self.assertEqual({path.name.rsplit("-", 1)[0] for path in requests.iterdir()}, {"forget-refused", f"retry-lossless-{track_id}"})
         retry = self.client.get(listing, secure=True).json()["tracks"][0]["retry_url"]
         self.assertEqual(post(retry, {}, token).status_code, 202)
         self.assertTrue(self.client.get(listing, secure=True).json()["tracks"][0]["retry_queued"])
@@ -1061,6 +1072,7 @@ class DashboardAuthTests(TestCase):
         with patch("dashboard_auth.urls.CONFIG_FILE", yaml):
             self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).status_code, 503)
             self.assertEqual(post(setting, {"enabled": True}, token).status_code, 503)
+            self.assertEqual(post(judging, {"review_refused": True}, token).status_code, 503)
 
     def test_a_flawed_upgrade_can_be_approved_while_the_search_goes_on(self):
         from better_copies import saved_marks

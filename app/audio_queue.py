@@ -1,14 +1,16 @@
 """Read the monitor's audio work from saved matches and request state."""
 
 import re
+import sqlite3
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
 import soulseek_queue
 import state_store
+from better_copies import mark_times
 from download_history import audio_settings_for_history
-from failure_backoff import failure_retry_time, now_utc
+from failure_backoff import failure_retry_time, now_utc, saved_time
 from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requested_source, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import all_paused_until
@@ -61,6 +63,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         missing_memberships = None
         pending_upgrades = {(track_id, copy_id) for track_id, copy_id, _ in queued_upgrade_retries()}
         playlist_upgrades = set()
+        enabled_playlists = set()
         for playlist in load_playlists(config):
             identifier = configured_playlist_id(playlist)
             if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
@@ -68,6 +71,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             saved = state_store.load_playlist_state(identifier) or {}
             name = saved.get("name") or playlist["name"]
             enabled = playlist.get("enabled", True)
+            if enabled:
+                enabled_playlists.add(identifier)
             synced = enabled and not playlist_library_only(playlist)
             marker = audio_request_file("download", identifier)
             queued = synced and request_pending(marker)
@@ -158,6 +163,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
 
         soulseek = soulseek_queue.public_progress(soulseek_queue.load())
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
+        marks = {(track_id, library_copy_id(path)): marked_at for (track_id, path), marked_at in mark_times(config).items()}
+        reported = set()
         missing_copy_ids = defaultdict(set)
         for track_id, copy_id in copies:
             missing_copy_ids[track_id].add(copy_id)
@@ -168,6 +175,11 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             copy_ids = missing_copy_ids[track_id]
             copy_id = row.get("copy_id") or (next(iter(copy_ids)) if len(copy_ids) == 1 else None)
             key = track_id, copy_id
+            reported.add(key)
+            if status != "staged" and key not in marks and any(
+                Path(track["path"]).suffix.casefold() == ".flac" for track, *_ in copies.get(key, ())
+            ):
+                continue  # The search for a better copy was stopped after the monitor's last report.
             if status in {"next_pass", "retry_wait", "manual_only"} and (
                 key in pending_upgrades or any(ref["id"] in playlist_upgrades for ref in row["playlist_refs"])
             ):
@@ -191,6 +203,15 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             if key in soulseek and status in ("next_pass", "retry_wait", "manual_only", "queued"):
                 approval_state["soulseek"] = soulseek[key]
             tracks.append({**row, "status": status, "retry_at": retry, **approval_state})
+        reported_at = saved_time(report.get("generated_at"))
+        for key, marked_at in marks.items():
+            # The monitor leaves out marks that no longer fit, so only a newer one is missing from its report.
+            playlists = {identifier: name for _, identifier, name, _ in copies.get(key, ()) if identifier in enabled_playlists}
+            if key in reported or key in pending_upgrades or not playlists or (reported_at and marked_at < reported_at):
+                continue
+            tracks.append({**describe_work(copies[key][0][0], "upgrade", playlists, "next_pass", providers_paused), "copy_id": key[1],
+                           **({"waits_for_providers": True} if providers_paused else {}),
+                           **({"soulseek": soulseek[key]} if key in soulseek else {})})
         for key in sorted(pending_upgrades):
             matches = copies.get(key)
             if matches:
@@ -202,5 +223,5 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             active = {key: active[key] for key in ("kind", "track_id", "title", "artists", "started_at", "batch") if key in active}
         return 200, {"tracks": tracks, "active": active, "providers_paused_until": providers_paused,
                      "upgrades_checked_at": report.get("generated_at")}
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error):
         return 503, {"error": "Queued audio work is unavailable."}

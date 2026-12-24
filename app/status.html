@@ -868,6 +868,17 @@
           <p class="muted" id="library-check-help">BeetList measures one FLAC at a time and never changes your files. The first pass can take a few hours. Findings are listed in Activity.</p>
           <p class="muted" id="library-check-status" role="status">Loading the library check…</p>
         </section>
+        <section class="audio-automation" aria-labelledby="better-copies-heading">
+          <h3 id="better-copies-heading">Better copies</h3>
+          <label class="muted">When no clearly better copy is found
+            <select id="better-copies-refused" aria-describedby="better-copies-help" disabled>
+              <option value="keep">Keep my copy</option>
+              <option value="decide">Let me decide</option>
+            </select>
+          </label>
+          <p class="muted" id="better-copies-help">This applies to FLACs that you chose to replace. With <strong>Let me decide</strong>, BeetList tries every source first. If no file is clearly better, the most promising one waits for your review, such as a clean file whose audio differs from your copy.</p>
+          <p class="muted" id="better-copies-status" role="status"></p>
+        </section>
         <section class="audio-automation" aria-labelledby="orphan-settings-heading">
           <h3 id="orphan-settings-heading">Orphans and trash</h3>
           <p class="muted" id="orphan-settings-help">Confirmed orphaned tracks move to recoverable trash after the grace period.</p>
@@ -998,8 +1009,9 @@
           <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. If people share a track under another name, open <strong>View lossy tracks</strong> and select <strong>Other names</strong>. Files on Soulseek come from other people, so check the warnings and listen before you approve one.</p>
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
-          <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags mention vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
-          <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Activity → View possible transcodes</strong>. Select <strong>Look for a better copy</strong> to search for a replacement after the lossy tracks, or <strong>This copy is fine</strong> to leave the file alone. A new file reaches your review only if it is the same recording and has no transcode or vinyl warning. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
+          <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags say that it comes from vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
+          <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Activity → View possible transcodes</strong>. Select <strong>Look for a better copy</strong> to queue a search for that track, or <strong>This copy is fine</strong> to leave the file alone. <strong>Look for all</strong> searches one track per automatic check, after the lossy tracks. Follow the searches in <strong>Activity → View queued track actions</strong>. A new file normally reaches your review only if it is the same recording and has no transcode or vinyl warning. Otherwise the download history says <strong>No better copy found</strong> and gives a reason for each file.</p>
+          <p>To judge such files yourself, set <strong>Settings → Automation → Better copies</strong> to <strong>Let me decide</strong>. If no source has a clearly better file, the most promising one waits for your review, and the review says why it was held back. For a track that BeetList is still looking for, <strong>Allow refused files again</strong> in the possible transcodes list forgets the files turned down so far, including those you rejected, and searches again. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting or applying. Once it is applied, it leaves the queue and its attempt in <strong>View download history</strong> says <strong>Applied</strong>, or <strong>Imported</strong> for a missing track. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
@@ -3517,6 +3529,17 @@
       return pendingReviews?.tracks.find(track => track.id === openReviewId);
     }
 
+    const offeredReasons = {
+      different: "It has no warnings, but it doesn't sound like your copy. Listen to both, because either one can be the wrong recording.",
+      transcode: "It is a possible transcode too, but it reaches higher frequencies than your copy.",
+      vinyl: "It is possibly from vinyl, but it reaches higher frequencies than your copy.",
+    };
+    function offeredNote(track) {
+      return element("p", ["BeetList found no clearly better copy. This is the most promising file that it found.",
+        track.offered_because === "different" && track.comparison.warnings.length > 1
+          ? "It doesn't sound like your copy and has other warnings too." : offeredReasons[track.offered_because]].filter(Boolean).join(" "), "notice");
+    }
+
     const playbackUnavailable = "Playback is unavailable. Use Download to listen.";
     function selectReviewCopy(track, copy) {
       reviewCopy.setAttribute("aria-checked", String(copy === "candidate"));
@@ -3736,6 +3759,7 @@
       reviewTitle.textContent = [track.title || "Unknown track", ...track.artists].join(" · ");
       reviewSubtitle.textContent = reviewSubject(track);
       const details = [];
+      if (track.offered_because) details.push(offeredNote(track));
       // The comparison lists the library path when it has a column for the current copy.
       if (track.file && !track.comparison.current) details.push(element("p", "Current file: " + track.file, "muted orphan-file"));
       if (track.duration_warning) details.push(durationWarningNotice(track.duration_warning));
@@ -4674,8 +4698,11 @@
     const transcodesFineList = document.querySelector("#transcodes-fine-list");
     const libraryCheckEnabled = document.querySelector("#library-check-enabled");
     const libraryCheckStatus = document.querySelector("#library-check-status");
+    const betterCopiesRefused = document.querySelector("#better-copies-refused");
+    const betterCopiesStatus = document.querySelector("#better-copies-status");
     let transcodeRows = [];
     let transcodesEditable = false;
+    let transcodesDecide = false;
     let transcodesSaving = false;
     let transcodesRequest;
 
@@ -4709,7 +4736,7 @@
 
     const transcodeStatuses = {
       looking: "Looking for a better copy",
-      review: "A better copy is ready for review",
+      review: "A new file is ready for review",
       fine: "Marked as fine",
       stopped: "Stopped looking",
     };
@@ -4773,6 +4800,12 @@
           retry.disabled = track.retry_queued;
           actions.push(retry);
         }
+        if (track.status === "looking" && track.retry_url && transcodesDecide) {
+          const again = button("Allow refused files again", () => decide("again"));
+          again.title = "BeetList forgets which files it or you turned down for this track, and searches again.";
+          again.disabled = track.retry_queued;
+          actions.push(again);
+        }
         if (track.spectrum_url) {
           const toggle = button(spectrum.childElementCount ? "Hide spectrum" : "Show spectrum", () => {
             const open = !spectrum.childElementCount;
@@ -4807,8 +4840,12 @@
           if (!statuses) return;
           if (statuses[track.id]) {
             track.status = statuses[track.id];
-            // A new mark gets its retry link when the list is opened again.
             track.retry_url = null;
+            if (track.status === "looking") {
+              // The search is saved. Its links only add buttons, so a failure here changes nothing.
+              const report = await fetchTranscodes().catch(() => null);
+              Object.assign(track, report?.tracks.find(row => row.id === track.id));
+            }
           } else message = "This file changed since the check. Open the list again.";
         } catch {
           message = "Could not save the change. Try again.";
@@ -4836,6 +4873,7 @@
         const report = await fetchTranscodes(signal);
         if (!report || signal.aborted || !transcodesDialog.open) return;
         transcodesEditable = report.editable;
+        transcodesDecide = report.review_refused;
         transcodesProgress.textContent = libraryCheckProgress(report);
         transcodeRows = report.tracks.map(transcodeRow);
         const fine = transcodeRows.filter(row => row.track.status === "fine");
@@ -4896,7 +4934,11 @@
         libraryCheckEnabled.checked = report.enabled;
         libraryCheckEnabled.disabled = !report.editable;
         libraryCheckStatus.textContent = libraryCheckProgress(report);
+        betterCopiesRefused.value = report.review_refused ? "decide" : "keep";
+        betterCopiesRefused.disabled = !report.editable;
+        betterCopiesStatus.textContent = report.editable ? "" : "Better copies require SQLite settings.";
       } catch {
+        betterCopiesStatus.textContent = "This setting is unavailable. Reopen Settings to retry.";
         libraryCheckStatus.textContent = "The library check is unavailable. Reopen Settings to retry.";
       } finally {
         libraryCheckLoading = false;
@@ -4916,6 +4958,22 @@
         libraryCheckEnabled.checked = !enabled;
         libraryCheckEnabled.disabled = false;
         libraryCheckStatus.textContent = error.message;
+      }
+    });
+
+    betterCopiesRefused.addEventListener("change", async () => {
+      const decide = betterCopiesRefused.value === "decide";
+      betterCopiesRefused.disabled = true;
+      betterCopiesStatus.textContent = "Saving…";
+      try {
+        await saveSettings("/api/settings/better-copies", { review_refused: decide });
+        betterCopiesStatus.textContent = "Saved";
+      } catch (error) {
+        betterCopiesRefused.value = decide ? "keep" : "decide";
+        betterCopiesStatus.textContent = error.message;
+      } finally {
+        betterCopiesRefused.disabled = false;
+        betterCopiesRefused.focus({ preventScroll: true });
       }
     });
 

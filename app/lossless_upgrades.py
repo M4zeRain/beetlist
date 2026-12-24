@@ -19,6 +19,7 @@ from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
 
 import better_copies
+import leftovers
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
 from beets_query import normalize
@@ -32,7 +33,7 @@ from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from spotiflac_download import DurationMismatch, download_track
 import soulseek_queue
 import state_store
-from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
+from state_store import ReconciliationBusy, _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 from tag_writer import write_track_metadata
 from track_replacements import has_pending_replacement, library_copy_id
 from snapshot_requests import snapshot_request_file
@@ -115,7 +116,9 @@ class RejectedAudioError(UpgradeCandidateError):
 
 
 class NotBetterError(UpgradeCandidateError):
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, *, kept: bool = False):
+        # The operator still decides about a kept file, so it isn't remembered as refused.
+        self.kept = kept
         self.outcome = "different_audio" if reason == "different" else "not_better"
         self.details = {} if reason == "different" else {"reason": reason}
         super().__init__(self.outcome, f"The file is not a better copy ({reason}).")
@@ -136,6 +139,7 @@ def matching_review_tags(track: dict, tags: FLAC) -> bool:
 def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
     duration_warning: dict | None = None, artwork_source: Path | None = None, better_than: Path | None = None,
+    leftover: dict | None = None,
 ) -> Path:
     def review_mismatch(path: Path, error: DurationMismatch) -> None:
         if path.suffix.casefold() != ".flac" or not matching_review_tags(track, FLAC(path)):
@@ -159,7 +163,9 @@ def stage_candidate(
         try:
             check_candidate(track, audio)
             if better_than is not None:
-                require_better_copy(track["spotify_track_id"], better_than, audio)
+                provider = next((row["provider"] for row in reversed(outcomes) if row["outcome"] == "downloaded"), None)
+                require_better_copy(track["spotify_track_id"], better_than, audio,
+                                    leftover=None if leftover is None else {**leftover, "provider": provider})
             return publish_candidate(audio, folder, track, artwork_source=artwork_source)
         except (RejectedAudioError, NotBetterError) as error:
             # A file that was no better last time is remembered, so it comes back as rejected audio.
@@ -198,14 +204,19 @@ def refuse_rejected(track: dict, audio: Path) -> None:
         raise RejectedAudioError
 
 
-def require_better_copy(track_id: str, current: Path, audio: Path, *, from_soulseek: bool = False) -> None:
+def require_better_copy(track_id: str, current: Path, audio: Path, *, from_soulseek: bool = False,
+                        leftover: dict | None = None) -> None:
+    """Refuse a file that isn't better. With details for a leftover, the best refused file is kept for the operator."""
     try:
-        reason = better_copies.compare_copy(current, audio, from_soulseek=from_soulseek)
+        reason, rank = better_copies.compare_copy(current, audio, from_soulseek=from_soulseek)
     except better_copies.UNREADABLE as error:
         raise UpgradeCandidateError("could_not_compare",
                                     f"The file could not be compared with the current copy ({type(error).__name__}).") from error
     if reason is None:
         return
+    if leftover is not None and rank is not None:
+        leftovers.keep(track_id, audio, rank, {**leftover, "reason": reason})
+        raise NotBetterError(reason, kept=True)
     # Other audio can be the right recording, and a clean file can suit a later copy. Only bad files are remembered.
     if reason in ("same", "transcode", "vinyl"):
         remember_or_warn(track_id, audio)
@@ -636,6 +647,40 @@ def queue_soulseek_upgrade(config_file: Path, *, queued_only: bool = False) -> b
                for track, _, _ in matches)
 
 
+def leftover_details(config_file: Path, current: Path, started: datetime) -> dict | None:
+    if not is_better_copy_search(current) or not better_copies.review_refused(config_file):
+        return None
+    return {"copy_id": library_copy_id(current), "started_at": started.isoformat()}
+
+
+def offer_leftovers(config_file: Path) -> bool:
+    """Let the operator judge the best refused file once every source had its turn."""
+    kept = leftovers.kept()
+    if not kept:
+        return False
+    enabled, offered, waiting = better_copies.review_refused(config_file), False, set()
+    if soulseek_queue.configured():
+        state = soulseek_queue.load()
+        waiting = {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else []))}
+    for track_id in kept:
+        if enabled and track_id in waiting:
+            continue
+        record = leftovers.load(track_id) if enabled else None
+        if record is not None:
+            try:
+                offered = stage_arrived_upgrade(
+                    config_file, (track_id, record["copy_id"]), leftovers.upgrades_root() / track_id / leftovers.AUDIO,
+                    source=record.get("source"), original_file=record.get("original_file"),
+                    results=[{"provider": record["provider"], "outcome": "downloaded"}], started_at=record["started_at"],
+                    found_as=record.get("found_as"), offered_because=record["reason"]) is not None or offered
+            except (ReconciliationBusy, LibraryUnavailable):
+                continue
+            except (OSError, RuntimeError, KeyError, ValueError, MutagenError, subprocess.SubprocessError) as error:
+                LOG.warning("Could not offer the refused file for %s (%s)", track_id, type(error).__name__)
+        leftovers.drop(track_id)
+    return offered
+
+
 def stage_due_upgrade(
     config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
     bypass_retry: bool = False, target: tuple[str, str] | None = None, queued_only: bool = False,
@@ -673,7 +718,8 @@ def stage_due_upgrade(
                     try:
                         candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes,
                                                     duration_warning=duration_warning, artwork_source=original_path,
-                                                    better_than=original_path if is_better_copy_search(original_path) else None)
+                                                    better_than=original_path if is_better_copy_search(original_path) else None,
+                                                    leftover=leftover_details(config_file, original_path, started))
                     except UpgradeCandidateError as error:
                         history["failure_reason"] = error.reason
                         raise
@@ -718,8 +764,8 @@ def stage_due_upgrade(
 
 
 def stage_arrived_upgrade(
-    config_file: Path, target: tuple[str, str], audio: Path, *, source: str, original_file: str, results: list[dict],
-    started_at: str, found_as: str | None = None,
+    config_file: Path, target: tuple[str, str], audio: Path, *, source: str | None, original_file: str | None, results: list[dict],
+    started_at: str, found_as: str | None = None, offered_because: str | None = None,
 ) -> Path | None:
     """Stage a checked download for review, unless the track no longer needs it."""
     with reconciliation_lock():
@@ -739,8 +785,9 @@ def stage_arrived_upgrade(
         _write_json(folder / "retry.json", {
             **details, "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),
             "next_attempt_at": (now + audio_settings_for_history(config_file).retry_limit).isoformat(),
-            "status": "staged", "candidate": candidate.name, "providers": providers, "sources": [source],
-            "original_file": original_file, **({"found_as": found_as} if found_as else {}),
+            "status": "staged", "candidate": candidate.name, "providers": providers,
+            **({"sources": [source]} if source else {}), **({"original_file": original_file} if original_file else {}),
+            **({"found_as": found_as} if found_as else {}), **({"offered_because": offered_because} if offered_because else {}),
             "duration_warning": None,
         })
         with download_attempt("upgrade", track, config_file=config_file) as history:

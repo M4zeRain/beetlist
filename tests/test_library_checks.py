@@ -352,6 +352,90 @@ class LibraryCheckTests(unittest.TestCase):
         self.queue("a.flac")
         self.assertEqual(len(self.listed()["tracks"]), 1)
 
+    def requested(self):
+        return sorted(path.name for path in self.requests.glob("retry-lossless-*"))
+
+    def test_looking_for_one_file_starts_its_search_and_stopping_takes_it_back(self):
+        self.flag("a.flac", "b.flac")
+        self.run_all()
+        copy_id = importlib.import_module("track_replacements").library_copy_id(self.media / "a.flac")
+        for action in ("reset", "fine"):
+            with self.subTest(action):
+                self.decide("look", "a.flac")
+                self.assertEqual(self.requested(), [f"retry-lossless-{'A' * 22}-{copy_id}"])
+                self.assertTrue(self.rows()["a.flac"]["retry_queued"])
+                self.decide(action, "a.flac")
+                self.assertEqual(self.requested(), [])
+
+    def test_looking_for_several_files_leaves_them_to_the_automatic_checks(self):
+        self.flag("a.flac", "b.flac")
+        self.run_all()
+        self.decide("look", "a.flac", "b.flac")
+        self.assertEqual((len(better_copies.saved_marks(self.config)), self.requested()), (2, []))
+
+    def test_a_mark_is_saved_even_when_requests_are_unavailable(self):
+        self.flag("a.flac")
+        self.run_all()
+        with patch.dict(os.environ):
+            del os.environ["BEETLIST_SNAPSHOT_REQUEST_DIR"]
+            self.decide("look", "a.flac")
+        self.assertEqual(list(better_copies.saved_marks(self.config)), ["A" * 22])
+
+    def test_allowing_refused_files_again_also_starts_a_search(self):
+        self.flag("a.flac", "b.flac")
+        self.run_all()
+        self.assertFalse(self.listed()["review_refused"])
+        better_copies.save_review_refused(self.config, True)
+        self.assertTrue(self.listed()["review_refused"])
+        self.decide("look", "a.flac", "b.flac")
+        self.decide("again", "a.flac")
+        self.assertEqual([name[:37] for name in self.requested()], ["retry-lossless-" + "A" * 22])
+        self.assertTrue((self.requests / f"forget-refused-{'A' * 22}").is_file())
+        self.decide("reset", "b.flac")
+        self.decide("again", "b.flac")
+        self.assertFalse((self.requests / f"forget-refused-{'B' * 22}").exists())
+
+    def audio_queue(self):
+        code, report = importlib.import_module("audio_queue").audio_queue_response(self.config)
+        self.assertEqual(code, 200)
+        return {row["title"]: row["status"] for row in report["tracks"]}
+
+    def test_the_queue_follows_marks_before_the_monitor_reports_them(self):
+        self.flag("a.flac", "b.flac")
+        self.run_all()
+        self.save_playlist("paused", "a.flac", "c.flac")
+        upgrades = importlib.import_module("lossless_upgrades")
+        better_copies.mark(self.config, TRACKS["c.flac"], self.media / "c.flac", "flac:3")
+        self.save_playlist("one", "a.flac", "b.flac")
+        self.decide("look", "a.flac", "b.flac")
+        self.assertEqual(self.audio_queue(), {"a.flac": "next_pass", "b.flac": "next_pass"})
+        self.decide("reset", "b.flac")
+        self.decide("look", "b.flac")
+        self.assertEqual(self.audio_queue(), {"a.flac": "next_pass", "b.flac": "queued"})
+        with patch.multiple(upgrades, MEDIA_DIR=self.media, STATE_ROOT=self.root / "state"):
+            upgrades.publish_upgrade_queue(self.config, True)
+        self.assertEqual(self.audio_queue(), {"a.flac": "next_pass", "b.flac": "queued"})
+        self.decide("reset", "a.flac", "b.flac")
+        self.assertEqual(self.audio_queue(), {})
+
+    def test_the_queue_leaves_an_old_mark_to_the_monitor(self):
+        # Only the monitor can see that the file changed after it was marked.
+        better_copies.mark(self.config, TRACKS["a.flac"], self.media / "a.flac", "flac:99")
+        with patch.multiple(importlib.import_module("lossless_upgrades"), MEDIA_DIR=self.media, STATE_ROOT=self.root / "state"):
+            importlib.import_module("lossless_upgrades").publish_upgrade_queue(self.config, True)
+        self.assertEqual(self.audio_queue(), {})
+
+    def test_the_queue_keeps_a_review_whose_mark_ended(self):
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / ("A" * 22)
+        folder.mkdir(parents=True)
+        self.queue("a.flac")
+        path = state_store.STATE_DIR / ".audio-upgrade-queue.json"
+        report = json.loads(path.read_text())
+        for status, expected in (("staged", {"A": "staged"}), ("retry_wait", {})):
+            report["tracks"][0].update(status=status, playlist_refs=[], kind="upgrade")
+            path.write_text(json.dumps(report))
+            self.assertEqual(self.audio_queue(), expected)
+
     def test_two_playlists_with_one_track_give_one_mark(self):
         self.flag("a.flac")
         self.save_playlist("two", "a.flac")
