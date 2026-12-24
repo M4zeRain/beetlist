@@ -9,12 +9,12 @@ from requests import HTTPError
 
 from beets_import import import_downloads
 from beets_query import build_library_index
-from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
+from download_history import LosslessSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
 from failure_backoff import should_retry, record_search, register_failure, now_utc, search_due, wait_for_provider
 from fallback_settings import load_fallback_settings
 from fallback_reviews import (
-    TRACK_ID, approved_for_import, approved_import, decision_for, defer_approval, rejected_sources, remove_review,
-    review_candidate, review_folder, review_record, stage_review,
+    TRACK_ID, approved_for_import, approved_import, decision_for, defer_approval, link_queued, rejected_sources, remove_review,
+    review_candidate, review_folder, review_record, soulseek_details, stage_review,
 )
 from local_playlist_tracks import configured_local_entries, export_tracks, local_export_state
 from lyrics_sidecar import process_resolved_tracks as process_lyrics_for_tracks
@@ -24,6 +24,7 @@ from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_dat
 from playlist_cover_cache import refresh_spotify_cover
 from playlist_writer import write_m3u8
 from provider_cooldowns import ProvidersPaused, every_provider_paused
+import soulseek_queue
 import state_store
 from state_store import (
     ReconciliationBusy,
@@ -224,6 +225,7 @@ def sync_playlist(
     config_file: Path | None = None,
     bypass_retry: bool = False,
     download_ids: set[str] | None = None,
+    lossy_ids: set[str] = frozenset(),
 ) -> None:
     library_only = library_only or configured_library_only
     if cached_only:
@@ -254,6 +256,7 @@ def sync_playlist(
                 config_file=config_file or CONFIG_FILE,
                 bypass_retry=bypass_retry,
                 download_ids=download_ids,
+                lossy_ids=lossy_ids,
                 audio_activity=audio_activity,
             )
         except KeyboardInterrupt:
@@ -270,6 +273,13 @@ def sync_playlist(
             raise
         else:
             finish_run_status(status, "completed", resolved=resolved, missing=missing)
+
+
+def url_queued(track_id: str) -> bool:
+    try:
+        return bool(TRACK_ID.fullmatch(track_id)) and link_queued(track_id)
+    except (OSError, ValueError):
+        return False  # A damaged request can't be tried, so it must not hold up the track.
 
 
 def remove_resolved_fallback_reviews(resolved: list[dict]) -> None:
@@ -305,6 +315,7 @@ def _reconcile_playlist(
     config_file: Path,
     bypass_retry: bool,
     download_ids: set[str] | None,
+    lossy_ids: set[str],
     audio_activity: ExitStack,
 ) -> tuple[int, int]:
     source_url = "https://open.spotify.com/playlist/" + quote(playlist_id, safe="")
@@ -446,6 +457,8 @@ def _reconcile_playlist(
 
     approved_reviews = set()
     awaiting_review = set()
+    url_first = set()
+    lossy_turns_used = set()
     seen = set()
     for track in missing:
         track_id = track["spotify_track_id"]
@@ -458,7 +471,11 @@ def _reconcile_playlist(
             else:
                 awaiting_review.add(track_id)
         if track_id in approved_reviews or track_id in queued_ids or bypass_retry or should_retry(track, failures, retry_limit):
-            download_candidates.append(track)
+            if url_queued(track_id):
+                # The next audio pass tries the operator's URL. If that fails, the other searches are next.
+                url_first.add(track_id)
+            else:
+                download_candidates.append(track)
         else:
             skipped_due_to_backoff.append(track)
 
@@ -493,7 +510,8 @@ def _reconcile_playlist(
                 wants_upgrade.add(track_id)
             imported_attempts[track_id] = (track, {
                 "finished_at": staged["staged_at"],
-                "providers": [{"provider": fallback_provider(staged["source"]), "outcome": "downloaded"}],
+                "providers": [{"provider": "slskd" if soulseek_details(staged) else fallback_provider(staged["source"]),
+                               "outcome": "downloaded"}],
             })
             continue
         transfer = {
@@ -505,9 +523,13 @@ def _reconcile_playlist(
         }
         primary_failures = None
         paused_until = None
+        only_lossy = track_id in lossy_ids
+        providers_paused = only_lossy and bool((failures.get(track_id) or {}).get("waiting_for_provider"))
         try:
             with download_attempt("missing", track, config_file=config_file) as attempt:
                 try:
+                    if only_lossy:
+                        raise LosslessSkipped("Soulseek had no usable file")
                     new_files = download_track(
                         track["spotify_track_id"],
                         duration_ms=track.get("duration_ms"),
@@ -518,7 +540,20 @@ def _reconcile_playlist(
                     primary_failures = list(attempt["providers"])
                     if isinstance(lossless_error, ProvidersPaused):
                         paused_until = lossless_error.until
-                    if track_id in awaiting_review or not fallback_settings.search_enabled:
+                    providers_paused = providers_paused or every_provider_paused(primary_failures)
+                    if track_id in awaiting_review:
+                        raise
+                    if url_queued(track_id):
+                        url_first.add(track_id)
+                        raise
+                    # Only the monitor's downloads have a worker that asks Soulseek.
+                    if cached_only:
+                        if not only_lossy and soulseek_queue.takes_turn(track, retry_limit):
+                            print(f"  waiting for Soulseek: {track['title']}")
+                            raise
+                        soulseek_queue.postpone_lossy_turn(track_id)
+                        lossy_turns_used.add(track_id)
+                    if not fallback_settings.search_enabled:
                         raise
                     if paused_until is not None and not requested and not search_due(failures.get(track_id) or {}, retry_limit):
                         raise
@@ -537,12 +572,12 @@ def _reconcile_playlist(
                         raise
                     audio, source = fallback
                     if not fallback_settings.auto_import:
-                        stage_review(track, audio, source, queue_upgrade=every_provider_paused(primary_failures))
+                        stage_review(track, audio, source, queue_upgrade=providers_paused)
                         attempt["status"] = "staged"
                         print(f"  staged fallback for listening review: {track['title']}")
                         continue
                     new_files = [audio]
-                    if every_provider_paused(primary_failures):
+                    if providers_paused:
                         wants_upgrade.add(track_id)
                     print(f"  staged for lossless upgrade: {audio.name}")
                 else:
@@ -559,7 +594,7 @@ def _reconcile_playlist(
         except Exception as exc:
             if paused_until is not None:
                 wait_for_provider(track, failures, paused_until)
-            else:
+            elif not only_lossy:
                 register_failure(track, failures, str(exc), provider_outcomes=primary_failures, limit=retry_limit)
             print(f"  DOWNLOAD FAILED: {', '.join(track['artists'])} - {track['title']}")
             print(f"    Error: {exc}")
@@ -642,6 +677,8 @@ def _reconcile_playlist(
         print(f"  STILL MISSING: {label}" + (f" ({error})" if error else ""))
 
     missing_ids = state_store.playlist_track_ids(missing)
+    # A track that had its lossless search in its lossy turn doesn't need another one after the URL.
+    queued_ids |= url_first - lossy_ids
     save_playlist_state(playlist_id, {
         "playlist_id": meta["id"],
         "name": meta["name"],
@@ -658,6 +695,8 @@ def _reconcile_playlist(
         **total_state,
         "failures": {key: value for key, value in failures.items() if key in missing_ids},
     }, previous=old_state, remember_paths=True)
+    if lossy_turns_used:
+        soulseek_queue.end_lossy_turns(lossy_turns_used)
     resolved_ids = state_store.playlist_track_ids(resolved)
     completed_at = now_utc().isoformat()
     imported_playlists = success_playlists(config_file, imported_attempts.keys() & resolved_ids)

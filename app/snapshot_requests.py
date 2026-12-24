@@ -9,6 +9,8 @@ from pathlib import Path
 
 UPGRADE_RETRY_NAME = re.compile(r"retry-lossless-([A-Za-z0-9]{22})-([a-f0-9]{64})")
 
+MISSING_SEARCH_NAME = re.compile(r"search-missing-([A-Za-z0-9]{22})")
+
 FORGET_REFUSED_NAME = re.compile(r"forget-refused-([A-Za-z0-9]{22})")
 
 
@@ -44,6 +46,17 @@ def audio_request_file(action: str, playlist_id: str) -> Path | None:
 def upgrade_retry_file(track_id: str, copy_id: str) -> Path | None:
     name = f"retry-lossless-{track_id}-{copy_id}"
     return _request_file(name, None) if UPGRADE_RETRY_NAME.fullmatch(name) else None
+
+
+def missing_search_file(track_id: str) -> Path | None:
+    name = f"search-missing-{track_id}"
+    return _request_file(name, None) if MISSING_SEARCH_NAME.fullmatch(name) else None
+
+
+def queued_missing_searches() -> list[tuple[str, Path]]:
+    request = snapshot_request_file()
+    paths = sorted(request.parent.glob("search-missing-*")) if request is not None else []
+    return [(match[1], path) for path in paths if path.is_file() and (match := MISSING_SEARCH_NAME.fullmatch(path.name))]
 
 
 def forget_refused_file(track_id: str) -> Path | None:

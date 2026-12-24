@@ -267,6 +267,109 @@ class SharedReplacementTests(unittest.TestCase):
         [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
         self.assertEqual(copy["other_tracks"], 0)
 
+    def damaged_requests(self):
+        """Put a request that can't be used ahead of the usable one, in each way a file can be damaged."""
+        damaged = self.requests / ("replacement-" + "0" * 64 + ".json")
+        for content in (b"", b'{"status": "que', b"\xff\xfe", b"[1]"):
+            damaged.write_bytes(content)
+            track_replacements._unreadable.clear()
+            yield damaged
+            self.assertEqual(damaged.read_bytes(), content)
+
+    def test_a_damaged_request_does_not_hold_up_the_next_download(self):
+        for _ in self.damaged_requests():
+            self.request.write_text(json.dumps({"track_id": REPORTED, "status": "queued"}))
+            with patch.object(track_replacements, "finish_replacement", return_value=True) as finish, \
+                    self.assertLogs(track_replacements.LOG, "WARNING"):
+                track_replacements.stage_queued_replacement(self.config)
+            self.assertEqual([call.args[1] for call in finish.call_args_list], [self.request])
+
+    def test_a_damaged_request_does_not_hold_up_an_approved_or_rejected_one(self):
+        reviewed = self.stage()
+        next(self.damaged_requests())
+        with self.assertLogs(track_replacements.LOG, "WARNING"):
+            self.approve_and_apply()
+        self.assert_split(reviewed)
+        self.request.write_text(json.dumps({"track_id": REPORTED, "status": "rejected"}))
+        self.assertTrue(track_replacements.apply_rejected_replacements())
+        self.assertEqual(self.job()["status"], "failed")
+
+    def test_a_damaged_request_does_not_stop_the_history_limit(self):
+        attempts = [{"status": "staged"}, {"status": "failed"}]
+        for _ in self.damaged_requests():
+            self.request.write_text(json.dumps({"track_id": REPORTED, "status": "failed", "attempts": attempts}))
+            track_replacements.trim_replacement_history(1)
+            self.assertEqual(self.job()["attempts"], attempts[:1])
+
+    def test_a_damaged_request_does_not_hide_the_other_reviews(self):
+        import audio_check_worker
+        import audio_queue
+        import orphan_status
+        import status_api
+
+        self.stage()
+        review = f"replacement:{REPORTED}:{self.copy_id}"
+        with patch.object(status_api, "MEDIA_DIR", self.media):
+            for _ in self.damaged_requests():
+                code, payload = status_api.review_queue_response(self.config)
+                self.assertEqual((code, [row["id"] for row in payload.get("tracks", [])]), (200, [review]))
+                self.assertEqual([row.id for row in audio_check_worker.staged_replacements(self.config)], [review])
+                self.assertEqual(orphan_status.replacement_receipts(), {})
+                self.assertEqual(track_replacements.reported_library_copies(), {REPORTED: {self.copy_id}})
+                self.assertEqual(audio_queue.audio_queue_response(self.config)[0], 200)
+
+    def test_a_damaged_request_is_logged_once_until_it_is_readable_again(self):
+        damaged = next(self.damaged_requests())
+        with self.assertLogs(track_replacements.LOG, "WARNING") as logged:
+            track_replacements.stage_queued_replacement(self.config)
+            track_replacements.stage_queued_replacement(self.config)
+            self.assertEqual(len(logged.output), 1)
+            self.assertIn(damaged.name, logged.output[0])
+            damaged.write_text("{}")
+            track_replacements.stage_queued_replacement(self.config)
+            damaged.write_text("")
+            track_replacements.stage_queued_replacement(self.config)
+        self.assertEqual(len(logged.output), 2)
+
+    def test_a_file_can_be_reported_again_when_its_request_is_damaged(self):
+        self.request.write_text("")
+        [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
+        self.assertEqual(copy["status"], "available")
+        # Until then it may still be a known wrong recording, so it isn't upgraded.
+        self.assertTrue(track_replacements.has_pending_replacement(self.original))
+        self.assertEqual(track_replacements.approve_replacement(self.config, REPORTED, self.copy_id, None), "stale")
+        self.assertEqual(track_replacements.queue_replacement(self.config, REPORTED, self.copy_id, None), "queued")
+        self.assertEqual((self.job()["track_id"], self.job()["status"]), (REPORTED, "queued"))
+        # The damaged request may have been a rejection, so the file stays protected if nothing better is found.
+        self.request.write_text(json.dumps({**self.job(), "status": "failed"}))
+        self.assertTrue(track_replacements.has_pending_replacement(self.original))
+        self.assertEqual(track_replacements.queue_replacement(self.config, REPORTED, self.copy_id, None), "queued")
+        self.assertTrue(self.job()["rejected"])
+
+    def test_a_request_that_is_not_an_object_still_protects_its_file(self):
+        self.assertFalse(track_replacements.has_pending_replacement(self.original))
+        for content in ("[]", "false", "0", '""', "[1]", ""):
+            self.request.write_text(content)
+            self.assertTrue(track_replacements.has_pending_replacement(self.original), content)
+
+    def test_a_request_that_cannot_be_opened_is_logged_once(self):
+        def read(path):
+            if path == self.request and blocked:
+                raise PermissionError(path)
+            return json.loads(path.read_text())
+
+        blocked = True
+        self.request.write_text(json.dumps({"track_id": REPORTED, "status": "queued"}))
+        with patch.object(track_replacements, "_read_json", side_effect=read), \
+                self.assertLogs(track_replacements.LOG, "WARNING") as logged:
+            self.assertEqual([list(track_replacements.saved_requests()) for _ in range(3)], [[], [], []])
+            self.assertEqual(len(logged.output), 1)
+            blocked = False
+            self.assertEqual(len(list(track_replacements.saved_requests())), 1)
+            blocked = True
+            self.assertEqual(list(track_replacements.saved_requests()), [])
+        self.assertEqual(len(logged.output), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -87,7 +87,7 @@ docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beet
 
 ### Connect slskd
 
-BeetList can look for [lossless upgrades on Soulseek](downloads-and-review.md#optional-soulseek-upgrades) through an slskd that you already run.
+BeetList can look for [missing tracks and lossless upgrades on Soulseek](downloads-and-review.md#optional-soulseek-downloads) through an slskd that you already run.
 
 1. In slskd, create an API key with the `readwrite` role. Limit its `cidr` to the Docker network that the monitor and slskd share. Save the key alone in a file that only the monitor’s user can read.
 2. Create a `beetlist` folder inside slskd’s download directory. The monitor’s user must own it, because BeetList deletes finished downloads there. BeetList creates a subfolder for each download that only its own user and root can write to, so run slskd as root or as the monitor’s user.
@@ -186,5 +186,5 @@ Include the relevant overlays after the base Compose file.
 | Listen to and download candidates for review | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, `fallback-reviews`, and `audio-checks` from the monitor’s state directory. Create them before applying the overlay. The user the monitor runs as must own them, or the audio checks can’t be saved. |
 | Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |
 | Apply reviewed lossless upgrades | Add [compose.lossless-approval.yaml](../compose.lossless-approval.yaml) after the report overlay. First create a writable `upgraded-lossy/` directory inside `BEETLIST_TRASH_HOST_DIR`. |
-| Look for lossless upgrades on Soulseek | [compose.soulseek.yaml](../compose.soulseek.yaml) connects the monitor to your slskd. See [Connect slskd](#connect-slskd). |
+| Look for missing tracks and lossless upgrades on Soulseek | [compose.soulseek.yaml](../compose.soulseek.yaml) connects the monitor to your slskd. See [Connect slskd](#connect-slskd). |
 | Enable automatic orphan moves and archive expiry | Add [compose.trash-maintenance.yaml](../compose.trash-maintenance.yaml) after the report overlay. First create a writable `orphaned/` directory inside `BEETLIST_TRASH_HOST_DIR`. See [retention rules](playlists-and-library.md#orphans-and-retention). |

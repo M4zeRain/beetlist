@@ -420,7 +420,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual([row["completed_at"] for row in result["earlier_changes"]], [cutoff["completed_at"]])
 
     def test_fallback_review_and_settings_require_sign_in_and_csrf(self):
-        from fallback_reviews import pending_approvals, rejected_sources, review_candidate, stage_review
+        from fallback_reviews import pending_approvals, rejected_sources, review_candidate, stage_review, stage_soulseek_review
         from playlist_config import import_playlist_settings
         from state_store import save_playlist_state
 
@@ -490,6 +490,24 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(pending_approvals(config), {})
             self.assertIsNone(review_candidate(track_id))
             self.assertEqual(rejected_sources(track_id), {"abcdefghijk"})
+
+            # A file from Soulseek for the same track is a FLAC.
+            save_playlist_state("something", {"missing": [{**track, "duration_ms": 60}]})
+            flac = root / "download.flac"
+            # The smallest header that counts as FLAC: 44.1 kHz, stereo, 16 bits and no samples.
+            flac.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34, 16, 0, 16, 0, *bytes(6), 0x0A, 0xC4, 0x42, 0xF0, *bytes(20)]))
+            with patch("fallback_reviews.DOWNLOAD_DIR", root / "downloads"):
+                self.assertTrue(stage_soulseek_review(
+                    config, track_id, flac, key="peer-key", original_file="peer / Title.flac", found_as=None,
+                    results=[{"provider": "slskd", "outcome": "downloaded"}], started_at="2026-12-24T20:00:00+00:00"))
+            item, = self.client.get("/api/review-queue", secure=True).json()["tracks"]
+            self.assertEqual((item["source"], item["provider"], item["original_file"]), (None, "slskd", "peer / Title.flac"))
+            response = self.client.get(endpoint, secure=True)
+            self.assertEqual(response["Content-Type"], "audio/flac")
+            self.assertIn(f'filename="{track_id}.flac"', response["Content-Disposition"])
+            self.assertEqual(b"".join(response.streaming_content), review_candidate(track_id).read_bytes())
+            self.assertEqual(post(endpoint, {"decision": "approve"}).status_code, 202)
+            self.assertEqual({key: set(ids) for key, ids in pending_approvals(config).items()}, {"something": {track_id}})
 
     def test_lossless_upgrade_candidate_download_is_authenticated_and_matches_the_lossy_copy(self):
         from state_store import save_audio_quality_report, save_playlist_state
@@ -931,6 +949,44 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.post(retry, secure=True, **headers).json(), {"queued": 0})
             self.assertEqual(original.read_bytes(), b"fixture original")
             self.assertEqual(load_playlist_state("first")["resolved"], [saved])
+
+    def test_other_names_for_a_missing_track(self):
+        from playlist_config import import_playlist_settings
+        from snapshot_requests import missing_search_file
+        from state_store import save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        requests = root / "requests"
+        requests.mkdir()
+        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22
+        yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
+        import_playlist_settings(yaml, config)
+        for context in (
+            patch("dashboard_auth.urls.CONFIG_FILE", config), patch("state_store.STATE_DIR", root / "state" / "playlists"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.enterContext(context)
+        save_playlist_state("something", {"missing": [
+            {"spotify_track_id": track_id, "title": "Название", "artists": ["Группа"], "duration_ms": 1000}]})
+        url = f"/api/tracks/{track_id}/names"
+        self.assertEqual(self.client.get(url, secure=True).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        headers = {"HTTP_X_CSRFTOKEN": csrf_token(self.client.get("/", secure=True))}
+
+        def post(**names):
+            return self.client.post(url, names, content_type="application/json", secure=True, **headers)
+
+        saved = {"title": "Название", "artist": "Группа", "added_title": "", "added_artist": ""}
+        self.assertEqual(self.client.get(url, secure=True).json(), saved)
+        self.assertEqual(post(title="Name", artist="").json(), {"queued": True})
+        self.assertTrue(missing_search_file(track_id).is_file())
+        self.assertEqual(self.client.get(url, secure=True).json(), {**saved, "added_title": "Name"})
+        missing_search_file(track_id).unlink()
+        self.assertEqual(post(title="", artist="").json(), {"queued": False})
+        self.assertFalse(missing_search_file(track_id).exists())
+        save_playlist_state("something", {"missing": []})
+        self.assertEqual(self.client.get(url, secure=True).status_code, 404)
+        self.assertEqual(post(title="Name", artist="").status_code, 404)
 
     def test_other_names_are_saved_and_searched(self):
         import soulseek_queue

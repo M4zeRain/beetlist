@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import better_copies
 import library_checks
 import possible_transcodes
+import soulseek_queue
 import state_store
 import status_api
 import track_manager
@@ -139,6 +140,23 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual((row["status"], [file["library_path"] for file in row["files"]]), ("mixed", ["a.flac"]))
         self.assertEqual(self.titles(show="missing", playlist="one"), [])
         self.assertEqual(self.titles(show="missing", playlist="two"), ["Song A"])
+
+    def test_a_missing_track_takes_other_names_once_soulseek_is_used(self):
+        def offered(playlist=""):
+            [row] = self.ask(show="missing", playlist=playlist)["tracks"]
+            return "names" in row["actions"], row.get("names_url")
+
+        self.save("one", missing=[self.track("A")])
+        self.assertEqual(offered(), (False, None))
+        state_store._write_json(soulseek_queue.state_path(), {"queue": [{"track_id": track_id("A"), "kind": "missing"}]})
+        self.assertEqual(offered(), (True, f"/api/tracks/{track_id('A')}/names"))
+        [row] = self.ask(show="missing")["tracks"]
+        self.assertEqual(row["work"]["soulseek"], {"phase": "queued", "percent": None})
+        self.save("one", missing=[self.track("A", duration_ms=None)])
+        self.assertEqual(offered(), (False, None))
+        self.save("one")
+        self.save("paused", missing=[self.track("A")])
+        self.assertEqual(offered(), (False, None))
 
     def test_a_missing_track_shows_its_next_retry(self):
         failure = {"count": 3, "last_attempt": "2026-01-01T00:00:00+00:00"}

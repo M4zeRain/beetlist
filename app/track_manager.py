@@ -350,6 +350,9 @@ def add_missing_details(config_file: Path, rows: list[dict]) -> None:
             if "fallback_source" in track and "fallback_source" not in row:
                 row.update(fallback_source=track["fallback_source"], fallback_playlist_id=playlist)
                 row["actions"].add("source")
+            if "names_url" in track and "names_url" not in row:
+                row["names_url"] = track["names_url"]
+                row["actions"].add("names")
 
 
 def public_rows(rows: list[dict], library: Library) -> list[dict]:

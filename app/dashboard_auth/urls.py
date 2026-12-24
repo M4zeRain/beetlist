@@ -22,7 +22,7 @@ from audio_queue import audio_queue_response
 from dashboard_auth.ranged_files import ranged_file
 from dashboard_auth.service_events import dashboard_log_directory
 from audio_settings import load_audio_settings, save_audio_settings
-from fallback_reviews import list_reviews, queue_decision, queue_missing_source, review_candidate
+from fallback_reviews import list_reviews, missing_track, queue_decision, queue_missing_source, review_candidate
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from download_history import download_history_response, successful_audio_response
 from library_checks import save_enabled, spectrum_file
@@ -42,7 +42,7 @@ from playlist_cover_cache import cover_details, local_cover_status
 from playlist_writer import PLAYLIST_DIR
 from service_logs import service_logs_response
 from snapshot_requests import (
-    audio_request_file, cover_delete_request_file, full_refresh_request_file, request_pending, request_snapshot,
+    audio_request_file, cover_delete_request_file, full_refresh_request_file, missing_search_file, request_pending, request_snapshot,
     snapshot_request_file, upgrade_retry_file,
 )
 from status_api import (
@@ -389,20 +389,21 @@ def queue_upgrade_retry(request, track_id, copy_id):
 
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
-def track_names(request, track_id, copy_id):
+def track_names(request, track_id, copy_id=None):
+    """Read or save the other names of a library copy, or of a missing track without one."""
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
     if not is_settings_database(CONFIG_FILE):
         return JsonResponse({"error": "Other names require SQLite settings."}, status=503)
     try:
-        track = saved_track(CONFIG_FILE, track_id, copy_id)
+        track = saved_track(CONFIG_FILE, track_id, copy_id) if copy_id else missing_track(CONFIG_FILE, track_id)
         if track is None:
-            return JsonResponse({"error": "No enabled playlist uses this copy."}, status=404)
+            return JsonResponse({"error": "No enabled playlist uses this copy." if copy_id else "This track is no longer missing."}, status=404)
         if request.method != "POST":
             added = load_names(CONFIG_FILE, track)
             return JsonResponse({"title": track.get("title") or "", "artist": (track.get("artists") or [""])[0],
                                  "added_title": added["title"] or "", "added_artist": added["artist"] or ""})
-        marker = upgrade_retry_file(track_id, copy_id)
+        marker = upgrade_retry_file(track_id, copy_id) if copy_id else missing_search_file(track_id)
         try:
             body = json.loads(request.body)
             title, artist = body["title"], body["artist"]
@@ -628,7 +629,7 @@ def fallback_review(request, track_id):
             candidate = review_candidate(track_id)
             if candidate is None:
                 return JsonResponse({"error": "No fallback copy is ready for review."}, status=404)
-            return ranged_file(request, candidate, content_type="audio/ogg", filename=f"{track_id}.opus",
+            return ranged_file(request, candidate, content_type=CHECK_FILE_TYPES[candidate.suffix], filename=track_id + candidate.suffix,
                                attachment=request.GET.get("preview") != "1")
         try:
             values = json.loads(request.body)
@@ -799,6 +800,7 @@ urlpatterns = [
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-retry/(?P<copy_id>[a-f0-9]{64})$",
             queue_upgrade_retry, name="upgrade-retry"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/names/(?P<copy_id>[a-f0-9]{64})$", track_names, name="track-names"),
+    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/names$", track_names, name="missing-track-names"),
     path("api/lossy", lossy_tracks, name="lossy-tracks"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/lossy$", lossy_tracks, name="playlist-lossy"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing$", missing_tracks, name="missing-tracks"),

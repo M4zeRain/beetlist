@@ -64,7 +64,7 @@ class SoulseekQueueTests(unittest.TestCase):
     def test_a_failed_attempt_waits_longer_each_time_up_to_the_limit(self):
         limit = timedelta(hours=1, minutes=30)
         for wait in (timedelta(minutes=30), timedelta(hours=1), limit, limit):
-            self.queue.finish_attempt(ONE, limit)
+            self.queue.finish_attempt(ONE, limit, None)
             finished = self.now
             self.at(finished + wait - timedelta(seconds=1))
             self.assertFalse(self.queue.add(ONE, COPY, limit))
@@ -73,7 +73,7 @@ class SoulseekQueueTests(unittest.TestCase):
 
     def test_a_newer_manual_request_skips_the_wait_once(self):
         self.queue.add(TWO, COPY, WEEK)
-        self.queue.finish_attempt(ONE, WEEK)
+        self.queue.finish_attempt(ONE, WEEK, None)
         self.assertFalse(self.queue.add(ONE, COPY, WEEK, requested_at=NOW - timedelta(seconds=1)))
         self.assertTrue(self.queue.add(ONE, COPY, WEEK, requested_at=NOW + timedelta(seconds=1)))
         self.assertEqual(self.queued(), ["1", "2"])
@@ -84,6 +84,43 @@ class SoulseekQueueTests(unittest.TestCase):
         self.assertTrue(self.queue.add(THREE, COPY, WEEK, requested_at=NOW))
         self.assertFalse(self.queue.add(THREE, COPY, WEEK, requested_at=NOW))
         self.assertEqual(self.queued(), ["3", "1", "2"])
+
+    def test_missing_tracks_wait_behind_requests_and_before_upgrades(self):
+        four, five = "4" * 22, "5" * 22
+        self.queue.add(ONE, COPY, WEEK)
+        self.assertTrue(self.queue.add(TWO, None, WEEK))
+        self.assertTrue(self.queue.add(THREE, None, WEEK))
+        self.assertFalse(self.queue.add(THREE, None, WEEK))
+        self.queue.add(four, COPY, WEEK)
+        self.queue.add(five, COPY, WEEK, requested_at=NOW)
+        self.assertEqual(self.queued(), ["5", "2", "3", "1", "4"])
+        self.assertTrue(self.queue.add(THREE, None, WEEK, requested_at=NOW))
+        self.assertEqual(self.queued(), ["3", "5", "2", "1", "4"])
+        self.assertTrue(self.queue.waits(TWO))
+        self.assertFalse(self.queue.waits(ONE))
+        # A version that doesn't know missing tracks drops entries without a copy.
+        self.assertEqual([entry["track_id"][0] for entry in self.queue.load()["queue"] if "copy_id" in entry], ["5", "1", "4"])
+        self.assertEqual(self.queue.public_progress(self.queue.load())[TWO, None], {"phase": "queued", "percent": None})
+
+    def test_a_missing_track_keeps_the_wait_of_its_upgrades(self):
+        self.queue.finish_attempt(ONE, WEEK, None)
+        self.assertFalse(self.queue.add(ONE, None, WEEK))
+        self.at(NOW + timedelta(minutes=30))
+        self.assertTrue(self.queue.add(ONE, None, WEEK))
+
+    def test_a_new_turn_for_soulseek_takes_the_lossy_one_back(self):
+        self.queue.give_lossy_turn(ONE)
+        self.queue.give_lossy_turn(ONE)
+        self.queue.give_lossy_turn(TWO)
+        self.assertEqual(self.queue.load()["lossy"], {ONE: None, TWO: None})
+        saved = self.queue.state_path().stat().st_mtime_ns
+        self.queue.end_lossy_turns({THREE})
+        self.assertEqual(self.queue.state_path().stat().st_mtime_ns, saved)
+        self.queue.add(ONE, None, WEEK, requested_at=NOW)
+        self.assertEqual(self.queue.lossy_turns(), {TWO})
+        self.queue.end_lossy_turns({TWO})
+        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queued(), ["1"])
 
     def test_searches_are_spaced_and_limited(self):
         state = self.queue.load()
@@ -110,7 +147,7 @@ class SoulseekQueueTests(unittest.TestCase):
         for text in ("{", "[]", '{"queue": 3, "job": [], "searches": {}, "cleanup": null}', '{"queue": [{"track_id": 1}, null]}'):
             with self.subTest(text=text):
                 (self.state / ".soulseek.json").write_text(text)
-                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": []})
+                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": {}})
 
 
 if __name__ == "__main__":

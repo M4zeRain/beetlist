@@ -591,7 +591,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
             self.assertEqual(queued(), ["1"])
             soulseek.save({**soulseek.load(), "queue": []})
-            soulseek.finish_attempt(TRACK_ID, timedelta(days=7))
+            soulseek.finish_attempt(TRACK_ID, timedelta(days=7), None)
             jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
             self.assertEqual(queued(), [])
             self.assertTrue(requests.request_pending(marker))
