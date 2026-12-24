@@ -661,6 +661,53 @@ class DownloadOrderTests(MissingTrackTests):
             self.audio_pass()
         self.assertEqual(self.lossy.call_count, 1)
 
+    def test_a_saved_name_is_searched_first_and_once(self):
+        self.fake.responses = []
+        self.audio_pass(automatic=True)
+        self.soulseek()
+        self.queue.add(OTHER_ID, "a" * 64, WEEK)
+        self.track_names.save_names(self.config, self.track, title="Other", artist="")
+        request = self.snapshot_requests.missing_search_file(TRACK_ID)
+        request.touch()
+        os.utime(request, (self.now.timestamp() + 1,) * 2)
+        self.audio_pass()
+        # The new search goes before the lossy one, which Soulseek had already left to the next pass.
+        self.assertEqual((self.lossy.call_count, request.exists()), (0, False))
+        self.assertEqual([entry["track_id"] for entry in self.queue.load()["queue"]], [TRACK_ID, OTHER_ID])
+        self.soulseek(1)
+        self.assertEqual(self.queue.load()["job"]["names"][1]["title"], "Other")
+
+    def test_a_search_request_for_nothing_is_dropped(self):
+        request = self.snapshot_requests.missing_search_file(TRACK_ID)
+        request.touch()
+        with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
+            self.audio_pass()
+        self.assertFalse(request.exists())
+        self.assertIsNone(self.snapshot_requests.missing_search_file("short"))
+
+    def test_the_queue_shows_the_soulseek_progress(self):
+        def shown():
+            [row] = self.audio_queue.audio_queue_response(self.config)[1]["tracks"]
+            return row["kind"], row.get("soulseek")
+
+        self.assertEqual(shown(), ("missing", None))
+        request = self.snapshot_requests.missing_search_file(TRACK_ID)
+        request.touch()
+        self.assertEqual(self.audio_queue.audio_queue_response(self.config)[1]["tracks"][0]["status"], "queued")
+        request.unlink()
+        self.audio_pass(automatic=True)
+        self.assertEqual(shown(), ("missing", {"phase": "queued", "percent": None}))
+        self.soulseek(1)
+        self.assertEqual(shown(), ("missing", {"phase": "searching", "percent": None}))
+        self.soulseek(1)
+        self.fake.progress(len(SILENCE_FLAC) // 2)
+        self.soulseek(1)
+        self.assertEqual(shown()[1]["phase"], "downloading")
+        self.assertIn(shown()[1]["percent"], (49, 50))
+        self.fake.deliver(SILENCE_FLAC)
+        self.soulseek(1)
+        self.assertEqual(shown(), ("missing", None))
+
     def test_a_track_that_left_every_playlist_leaves_nothing_behind(self):
         self.audio_pass(automatic=True)
         self.soulseek(2)

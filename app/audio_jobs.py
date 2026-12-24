@@ -22,7 +22,7 @@ from playlist_config import (
 from provider_cooldowns import ProvidersPaused, all_paused_until
 from rejected_audio import forget_requested
 from snapshot_requests import (
-    audio_request_file, claim_request_file, queued_upgrade_retries, request_pending, requested_at,
+    audio_request_file, claim_request_file, queued_missing_searches, queued_upgrade_retries, request_pending, requested_at,
 )
 import soulseek_queue
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
@@ -126,6 +126,16 @@ def apply_rejections() -> bool:
         return apply_rejected_replacements() or rejected_upgrade
 
 
+def queue_missing_searches(config: Path) -> None:
+    """Search Soulseek again for the missing tracks that got another name."""
+    for track_id, request in queued_missing_searches():
+        soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request))
+        try:
+            request.unlink(missing_ok=True)
+        except OSError:
+            LOG.exception("Could not remove the search request for %s", track_id)
+
+
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
     rejected = False
     try:
@@ -151,6 +161,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not process approved FLAC upgrades")
 
+    queue_missing_searches(config)
     approvals, lossy = {}, set()
     try:
         with reconciliation_lock():

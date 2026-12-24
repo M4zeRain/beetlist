@@ -11,10 +11,10 @@ import state_store
 from better_copies import mark_times
 from download_history import audio_settings_for_history
 from failure_backoff import failure_retry_time, now_utc, saved_time
-from fallback_reviews import TRACK_ID, decision_for, missing_playlists, requested_source, review_candidate, review_record
+from fallback_reviews import TRACK_ID, decision_for, link_queued, missing_playlists, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import all_paused_until
-from snapshot_requests import audio_request_file, queued_upgrade_retries, request_pending
+from snapshot_requests import audio_request_file, missing_search_file, queued_upgrade_retries, request_pending
 from track_replacements import library_copy_id, saved_requests
 from upgrade_review import upgrade_approval_path
 
@@ -58,6 +58,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         all_paused = all_paused_until(now)
         providers_paused = all_paused.isoformat() if all_paused else None
         retry_limit = audio_settings_for_history(config).retry_limit
+        soulseek = soulseek_queue.public_progress(soulseek_queue.load())
         tracks = []
         copies = defaultdict(list)
         missing_memberships = None
@@ -107,7 +108,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                 elif not synced:
                     status = "requires_sync"
                 elif queued or track_id in saved.get("new_missing_downloads", []) or (
-                    TRACK_ID.fullmatch(track_id) and requested_source(track_id).get("status") == "queued"
+                    TRACK_ID.fullmatch(track_id) and (link_queued(track_id) or request_pending(missing_search_file(track_id)))
                 ):
                     status = "queued"
                 else:
@@ -117,6 +118,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                                **({"provider_outage": True} if status == "retry_wait" and failure.get("provider_failures") else {}),
                                **({"waits_for_providers": True}
                                   if status == "retry_wait" and failure.get("waiting_for_provider") else {}),
+                               **({"soulseek": soulseek[track_id, None]}
+                                  if (track_id, None) in soulseek and status in ("queued", "next_pass", "retry_wait") else {}),
                                **approval_state})
             for track in saved.get("resolved", []):
                 path = track.get("path")
@@ -155,7 +158,6 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             playlists = {identifier: name for _, identifier, name, _ in matches}
             tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 
-        soulseek = soulseek_queue.public_progress(soulseek_queue.load())
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
         marks = {(track_id, library_copy_id(path)): marked_at for (track_id, path), marked_at in mark_times(config).items()}
         reported = set()

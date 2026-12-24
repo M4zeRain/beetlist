@@ -664,6 +664,11 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
                     row["fallback_source"] = missing_fallback_status(track_id)
                 except (OSError, ValueError):
                     pass
+                else:
+                    # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
+                    if (row["fallback_source"]["status"] != "staged" and positive_int(track.get("duration_ms"))
+                            and is_settings_database(config_file) and soulseek_queue.state_path().is_file()):
+                        row["names_url"] = f"/api/tracks/{track_id}/names"
         tracks.append(row)
     result = {"library_only": library_only, "tracks": tracks}
     if not playlist.get("enabled", True):

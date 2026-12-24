@@ -950,6 +950,44 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(original.read_bytes(), b"fixture original")
             self.assertEqual(load_playlist_state("first")["resolved"], [saved])
 
+    def test_other_names_for_a_missing_track(self):
+        from playlist_config import import_playlist_settings
+        from snapshot_requests import missing_search_file
+        from state_store import save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        requests = root / "requests"
+        requests.mkdir()
+        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22
+        yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
+        import_playlist_settings(yaml, config)
+        for context in (
+            patch("dashboard_auth.urls.CONFIG_FILE", config), patch("state_store.STATE_DIR", root / "state" / "playlists"),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+        ):
+            self.enterContext(context)
+        save_playlist_state("something", {"missing": [
+            {"spotify_track_id": track_id, "title": "Название", "artists": ["Группа"], "duration_ms": 1000}]})
+        url = f"/api/tracks/{track_id}/names"
+        self.assertEqual(self.client.get(url, secure=True).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        headers = {"HTTP_X_CSRFTOKEN": csrf_token(self.client.get("/", secure=True))}
+
+        def post(**names):
+            return self.client.post(url, names, content_type="application/json", secure=True, **headers)
+
+        saved = {"title": "Название", "artist": "Группа", "added_title": "", "added_artist": ""}
+        self.assertEqual(self.client.get(url, secure=True).json(), saved)
+        self.assertEqual(post(title="Name", artist="").json(), {"queued": True})
+        self.assertTrue(missing_search_file(track_id).is_file())
+        self.assertEqual(self.client.get(url, secure=True).json(), {**saved, "added_title": "Name"})
+        missing_search_file(track_id).unlink()
+        self.assertEqual(post(title="", artist="").json(), {"queued": False})
+        self.assertFalse(missing_search_file(track_id).exists())
+        save_playlist_state("something", {"missing": []})
+        self.assertEqual(self.client.get(url, secure=True).status_code, 404)
+        self.assertEqual(post(title="Name", artist="").status_code, 404)
+
     def test_other_names_are_saved_and_searched(self):
         import soulseek_queue
         from playlist_config import import_playlist_settings
