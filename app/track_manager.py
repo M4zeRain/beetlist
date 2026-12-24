@@ -34,6 +34,9 @@ FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "re
 SORTS = ("title", "artist", "quality", "playlist")
 ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
+BULK_ACTIONS = ("look", "fine", "stop", "search")
+# The monitor calls the last step of a job something else.
+APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
 # Manual searches go ahead of the automatic ones, so a long list would hold up the downloads.
 MAX_SEARCHES = 10
 UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
@@ -102,10 +105,19 @@ def file_rows(owned: set[Path], inventory: dict, found: dict) -> list[dict]:
         if path in owned or file is None:
             continue
         rows.append({
-            "id": "file:" + sha256(file.encode()).hexdigest(), "track_id": None, "title": names["title"] or path.stem,
+            "id": "file:" + sha256(file.encode()).hexdigest()[:24], "track_id": None, "title": names["title"] or path.stem,
             "artists": [names["artist"]] if names["artist"] else [], "album": "", "position": None, "status": "library", "playlists": [],
             "missing_in": [], "reported_in": [], "paths": [path], "flags": set()})
     return rows
+
+
+def active_tracks(active: object) -> dict[str, str]:
+    """Return what the monitor does now for each track. It can download several at once."""
+    if not isinstance(active, dict) or not isinstance(active.get("kind"), str):
+        return {}
+    batch = active.get("batch")
+    return {track["track_id"]: active["kind"] for track in (batch if isinstance(batch, list) else [active])
+            if isinstance(track, dict) and isinstance(track.get("track_id"), str)}
 
 
 class Library:
@@ -137,7 +149,7 @@ class Library:
         if code != 200:
             self.unavailable.add("review")
         code, queue = audio_queue_response(config_file)
-        self.work, self.active = defaultdict(list), queue.get("active") or {}
+        self.work, self.active = defaultdict(list), active_tracks(queue.get("active"))
         for row in queue["tracks"] if code == 200 else ():
             self.work[row["track_id"]].append(row)
         _, upgradable = track_owners(config_file)
@@ -232,12 +244,14 @@ class Library:
         scope = {playlist["id"] for playlist in row["playlists"]}
         jobs = [job for job in self.work.get(row["track_id"], ()) if row["track_id"]
                 and (job["kind"] == "upgrade" or scope & {ref["id"] for ref in job["playlist_refs"]})]
-        active = self.active.get("kind") if self.active.get("track_id") == row["track_id"] and row["track_id"] else None
+        activity = self.active.get(row["track_id"])
+        if activity:
+            return {"kind": APPLYING.get(activity, activity), "status": "active", "activity": activity}
         if not jobs:
-            return {"kind": active, "status": "active"} if active else None
+            return None
         order = {status: number for number, status in enumerate(WORK_ORDER)}
-        job = min(jobs, key=lambda job: (job["kind"] != active, "soulseek" not in job, order.get(job["status"], len(order))))
-        return {**{name: job[name] for name in WORK_FIELDS if name in job}, **({"status": "active"} if job["kind"] == active else {})}
+        job = min(jobs, key=lambda job: ("soulseek" not in job, order.get(job["status"], len(order))))
+        return {name: job[name] for name in WORK_FIELDS if name in job}
 
 
 def track_rows(config_file: Path, playlist: str = "") -> tuple[list[dict], Library, bool]:
@@ -337,7 +351,8 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         rows = sorted((row for row in rows if not show or show in row["flags"]),
                       key=sort_key("title" if sort == "playlist" and not playlist else sort, library))
         if params.get("ids_only") == "1":
-            return 200, {"ids": [row["id"] for row in rows], "total": len(rows)}
+            offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
+            return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows)}
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
@@ -361,13 +376,14 @@ def manager_action(config_file: Path, action: object, ids: object) -> tuple[int,
     try:
         ids = list(dict.fromkeys(ids))
         known = {row["id"]: row for row in track_rows(config_file)[0]}
-        fitting, skipped = [], defaultdict(int)
+        fitting, skipped = [], {}
         for key in ids:
             row = known.get(key)
             if row is not None and action in row["actions"]:
                 fitting.append(row)
                 continue
-            skipped["changed" if row is None else row["reason"] or ("review" if row["review_ids"] else "queued" if row["queued"] else "changed")] += 1
+            skipped[key] = "changed" if row is None else row["reason"] or (
+                "review" if row["review_ids"] else "queued" if row["queued"] else "changed")
         if action == "search":
             for row in fitting:
                 for request in row["searches"]:
@@ -376,7 +392,7 @@ def manager_action(config_file: Path, action: object, ids: object) -> tuple[int,
             decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"]])
         rows, library, _ = track_rows(config_file)
         known = {row["id"]: row for row in rows}
-        return 200, {"done": len(fitting), "skipped": dict(skipped),
+        return 200, {"done": len(fitting), "skipped": skipped,
                      "tracks": public_rows([known[key] for key in ids if key in known], library)}
     except UNREADABLE:
         return 503, {"error": "Could not save the change."}

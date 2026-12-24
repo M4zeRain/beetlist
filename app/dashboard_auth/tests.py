@@ -1064,7 +1064,8 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post(acting, {"action": "fine", "ids": [report["tracks"][0]["id"]]}, "").status_code, 403)
         for body in ([], {"action": []}, {"action": [], "ids": ["x"]}, {"action": "fine", "ids": "all"}):
             self.assertEqual(post(acting, body, token).status_code, 400)
-        self.assertEqual(post(acting, {"action": "stop", "ids": [report["tracks"][0]["id"]]}, token).json()["skipped"], {"changed": 1})
+        self.assertEqual(post(acting, {"action": "stop", "ids": [report["tracks"][0]["id"]]}, token).json()["skipped"],
+                         {report["tracks"][0]["id"]: "changed"})
         self.assertEqual(better_copies.saved_marks(config), {})
         self.assertEqual(post(listing, {"action": "look", "ids": [key]}, token).json(), {"statuses": {key: "looking"}})
         self.assertEqual(list(better_copies.saved_marks(config)), [track_id])

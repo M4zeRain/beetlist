@@ -51,7 +51,7 @@
     .heading {
       display: grid;
       grid-template-areas: "title controls";
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(min-content, 1fr) auto;
       align-items: end;
       gap: 1.25rem;
     }
@@ -201,15 +201,6 @@
     }
     .dashboard-nav a[aria-current="page"] { color: var(--text); border-color: var(--accent); }
     .dashboard-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-    .activity-review {
-      margin-top: 1.5rem;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-      gap: .75rem;
-    }
-    .activity-review .dashboard-panel { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: .45rem; }
-    .activity-review h2 { margin: 0; }
-    .activity-review button { grid-row: 3; justify-self: stretch; margin: 0; }
     .activity-runs { margin-top: 1.5rem; }
     .audio-automation { margin-top: 1.05rem; padding-top: .9rem; border-top: 1px solid var(--line); }
     .audio-automation h3 { margin: 0 0 .45rem; }
@@ -414,7 +405,7 @@
       max-height: min(85dvh, calc(100% - 2rem));
     }
     .scrolling-dialog[open] { display: flex; flex-direction: column; }
-    #tracks-dialog, #track-file-dialog, #review-dialog {
+    #track-file-dialog, #review-dialog {
       inset-block: 1rem auto;
       margin-block: 0;
       max-height: calc(100dvh - 2rem);
@@ -456,10 +447,6 @@
       background: var(--background);
       font: inherit;
     }
-    .track-search-filters { flex: 1 0 100%; }
-    .track-search-filters summary { cursor: pointer; }
-    .track-filter-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; margin-block-start: .45rem; }
-    .track-filter-fields label[hidden] { display: none; }
     #track-file-copy-label { display: grid; gap: .25rem; margin-block: .65rem; }
     #track-file-copy-label[hidden] { display: none; }
     #track-file-copy { max-inline-size: 100%; }
@@ -472,13 +459,12 @@
     .track-file-details dt { color: var(--muted); }
     .track-file-details dd { margin: 0; overflow-wrap: anywhere; }
     .track-pagination[hidden] { display: none; }
-    #track-results-scroll, #track-file-content {
+    #track-file-content {
       padding-inline: .25rem .8rem;
       padding-block-end: .25rem;
       scrollbar-gutter: stable;
     }
     .track-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .4rem 1rem; }
-    #track-results > .track-row { padding-block: .55rem; }
     .track-row > div { min-inline-size: 0; }
     .track-title-line { display: flex; align-items: baseline; line-height: 1.4; gap: .15rem .65rem; }
     .track-title-line:has(> :nth-child(3)) { flex-wrap: wrap; }
@@ -487,7 +473,6 @@
     .track-row-actions { display: grid; align-content: start; gap: .35rem; }
     .track-row-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem .45rem; }
     .track-row-controls:empty { display: none; }
-    #track-results .track-row-controls .muted { margin: 0; }
     .track-status {
       --status-color: var(--muted);
       display: inline-flex;
@@ -532,10 +517,6 @@
       background: color-mix(in srgb, var(--surface) 94%, var(--danger));
     }
     .track-row-controls .report-incorrect:hover { border-color: var(--danger); }
-    .track-file-paths { margin-block-start: .35rem; }
-    .track-file-paths summary { cursor: pointer; }
-    .track-file-paths li { margin-block: .35rem; overflow-wrap: anywhere; }
-    .track-file-paths button { margin-inline-start: .4rem; }
     .track-path-fallback { display: block; inline-size: 100%; margin-block-start: .3rem; }
     @media (max-width: 40rem) {
       .track-row { grid-template-columns: minmax(0, 1fr); }
@@ -569,9 +550,7 @@
     .replacement-source-editor { margin-block: .4rem; }
     .replacement-source-editor input { width: 100%; }
     .track-pagination button:disabled { opacity: .5; cursor: default; }
-    #tracks-summary { margin-block-start: .65rem; }
-    #tracks-summary[hidden] { display: none; }
-    #browse-tracks { margin-block-start: .75rem; }
+    #browse-tracks, #activity-view > .header-actions { margin-block-start: .75rem; }
     .help-content { margin-top: .75rem; padding-inline-end: .65rem; line-height: 1.55; }
     .help-content ul { padding-inline-start: 1.3rem; }
     .help-content li + li, .help-content p + p { margin-top: .35rem; }
@@ -581,8 +560,6 @@
     .missing-tracks { margin: .85rem 0 0; padding: 0; list-style: none; }
     .missing-tracks > li { padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
     .missing-tracks .muted { margin-top: .2rem; }
-    #transcodes-dialog .track-review-line { margin-block-start: .35rem; }
-    .track-review-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
     #playlist-recent-changes { margin-top: .9rem; }
     #playlist-recent-changes summary { cursor: pointer; }
     #playlist-recent-changes .playlist-browse-action:has(#open-earlier-changes[hidden]) { display: none; }
@@ -590,7 +567,7 @@
     #playlist-recent-notice { margin-top: .45rem; }
     #playlist-recent-list { margin-top: .4rem; }
     .missing-policy { margin-top: .85rem; }
-    .retry-pending, .orphan-waiting, .value.incorrect, .track-incorrect { color: var(--warning); }
+    .retry-pending, .orphan-waiting, .value.incorrect { color: var(--warning); }
     .orphan-eligible { color: var(--danger); }
     .orphan-file { font-size: .75rem; }
     .trash-section { margin-top: 1.25rem; }
@@ -623,6 +600,89 @@
         var(--accent) 0 var(--resolved-share),
         var(--warning) var(--resolved-share) var(--matched-share),
         var(--missing-fill) var(--matched-share) 100%);
+    }
+    #tracks-view { margin-top: 1.25rem; }
+    #tracks-form > .track-toolbar { margin-block-start: .6rem; }
+    #track-filters-toggle { min-inline-size: 6.5rem; }
+    .track-toolbar label.track-sort { flex: 0 1 14rem; }
+    .track-shows { display: flex; flex-wrap: wrap; gap: .4rem; margin-block-start: .75rem; }
+    .track-shows button, .track-filter-bar button, .track-dock button, #tracks-view > .playlist-actions button, #tracks-notice button {
+      font: inherit;
+      font-size: .875rem;
+      min-block-size: 2rem;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .45rem;
+      padding: .25rem .6rem;
+      cursor: pointer;
+    }
+    .track-shows button { font-variant-numeric: tabular-nums; }
+    .track-shows button span { color: var(--muted); }
+    .track-shows button[aria-pressed="true"] { border-color: var(--accent); background: var(--code-surface); }
+    .track-shows button:hover, .track-filter-bar button:hover, .track-dock button:hover:not(:disabled) { border-color: var(--muted); }
+    .track-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block-start: .6rem; min-inline-size: 0; }
+    .track-filter-bar button { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .track-filter-bar:empty { display: none; }
+    #track-filter-fields[hidden] { display: none; }
+    .track-list-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; margin-block-start: 1rem; min-block-size: 2rem; }
+    .track-list-heading label { display: inline-flex; align-items: center; gap: .55rem; cursor: pointer; }
+    .track-list-heading label[hidden], #tracks-notice[hidden] { display: none; }
+    #tracks-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-block-start: 1rem; }
+    #tracks-view input[type="checkbox"] { inline-size: 1.05rem; block-size: 1.05rem; margin: 0; accent-color: var(--accent); cursor: pointer; }
+    #track-results { margin-block-start: .4rem; }
+    #track-results[aria-busy="true"] { opacity: .6; }
+    #track-results:focus { outline: none; }
+    #track-results > .track-row { padding-block: .65rem; }
+    .selectable > .track-row { grid-template-columns: 1.05rem minmax(0, 1fr) max-content; }
+    :not(.selectable) > .track-row > .track-check { display: none; }
+    .track-check { display: grid; place-items: start; margin: -.4rem; padding: .55rem .4rem; cursor: pointer; }
+    .track-extra { grid-column: 1 / -1; min-inline-size: 0; }
+    .selectable > .track-row > .track-extra { grid-column: 2 / -1; }
+    .track-extra:empty { display: none; }
+    .track-row .review-warning { font-size: .875rem; margin-block-start: .2rem; }
+    .track-more { position: relative; }
+    .track-more > summary {
+      display: grid; place-items: center; min-block-size: 1.75rem; padding: .2rem .55rem; border: 1px solid var(--line); border-radius: .4rem;
+      font-size: .8125rem; line-height: 1.2; list-style: none; cursor: pointer;
+    }
+    .track-more > summary::-webkit-details-marker { display: none; }
+    .track-more > summary:hover, .track-more[open] > summary { border-color: var(--muted); }
+    .track-more > summary:focus-visible, .track-toolbar :is(input, select):focus-visible, #tracks-view input[type="checkbox"]:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 2px;
+    }
+    .track-more-panel {
+      position: absolute; z-index: 3; inset: calc(100% + .3rem) 0 auto auto; display: grid; inline-size: max-content;
+      max-inline-size: min(22rem, calc(100vw - 2rem)); padding: .3rem; border: 1px solid var(--muted); border-radius: .5rem;
+      background: var(--surface); box-shadow: 0 .25rem 1rem rgb(0 0 0 / 50%);
+    }
+    .track-more-panel.above { inset-block: auto calc(100% + .3rem); }
+    .track-more-panel button, .track-more-panel .report-incorrect { border-color: transparent; background: none; text-align: start; overflow-wrap: anywhere; }
+    .track-more-panel button:is(:hover, :focus-visible) { background: var(--code-surface); }
+    .track-dock { position: sticky; z-index: 2; bottom: 0; margin-block-start: 1rem; }
+    .track-dock .toast { right: 0; bottom: calc(100% + .5rem); max-width: 100%; }
+    #track-selection {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; padding: .6rem .75rem;
+      background: var(--surface); border: 1px solid var(--muted); border-radius: .75rem .75rem 0 0; box-shadow: 0 -.25rem 1rem rgb(0 0 0 / 35%);
+    }
+    #track-selection[hidden] { display: none; }
+    #track-selected { font-weight: 650; font-variant-numeric: tabular-nums; }
+    #track-select-clear { margin-inline-end: auto; }
+    #track-search-limit { flex: 1 0 100%; }
+    #track-search-limit[hidden] { display: none; }
+    .track-dock button:disabled { opacity: .5; cursor: default; }
+    @media (max-width: 40rem) {
+      .selectable > .track-row { grid-template-columns: 1.05rem minmax(0, 1fr); }
+      .selectable > .track-row > .track-row-actions { grid-column: 2; }
+      .track-more > summary { min-block-size: 2rem; }
+      .track-more-panel { inset-inline: 0 auto; }
+      .track-more-panel button { min-block-size: 2.4rem; }
+      #track-selection { margin-inline: -1rem; border-inline: 0; border-radius: 0; }
+      #track-select-clear { margin-inline: auto 0; }
+      #track-selected { flex: 1 0 60%; }
+      .track-dock [data-bulk][data-count="0"] { display: none; }
+      #track-results .track-row-actions { display: flex; flex-wrap: wrap; align-items: center; }
+      #track-results .track-row-controls { display: contents; }
     }
     .live-transfer {
       position: absolute;
@@ -666,7 +726,6 @@
     }
     .playlist-action-groups:not([hidden]) { display: grid; gap: .6rem; }
     .playlist-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
-    #library-quality-count { margin: 0; }
     .playlist-actions[hidden] { display: none; }
     .playlist-settings-button { padding: .18rem .48rem; font-size: 1.05rem; line-height: 1.2; }
     .playlist-mode { display: flex; flex-wrap: wrap; column-gap: .4rem; }
@@ -716,6 +775,7 @@
     </header>
     <nav class="dashboard-nav" aria-label="BeetList">
       <a href="#playlists" id="nav-playlists" aria-current="page">Playlists</a>
+      <a href="#tracks" id="nav-tracks">Tracks</a>
       <a href="#activity" id="nav-activity">Activity</a>
       <a href="#logs" id="nav-logs" hidden>Logs</a>
       <a href="#settings" id="nav-settings">Settings</a>
@@ -723,43 +783,88 @@
     <p class="notice" id="notice" role="status">Loading BeetList status…</p>
     <div id="playlist-view">
       <div class="header-actions" id="browse-tracks">
-        <button id="open-track-search" type="button" aria-haspopup="dialog">Search tracks</button>
+        <button id="open-track-search" type="button">Search tracks</button>
         <button id="open-add-playlist" type="button" aria-haspopup="dialog" hidden>Add playlist</button>
       </div>
       <p id="add-playlist-feedback" class="muted" role="status"></p>
       <p class="muted playlists" id="playlist-empty" hidden>No playlists configured.</p>
       <ul class="playlists" id="playlist-list" aria-label="Playlists"></ul>
     </div>
+    <section id="tracks-view" aria-label="Tracks" hidden>
+      <form id="tracks-form" role="search" aria-label="Search saved tracks">
+        <div class="track-toolbar">
+          <label class="muted">Title, artist or album <input type="search" name="q" maxlength="160"></label>
+          <label class="muted track-sort">Sort by
+            <select name="sort">
+              <option value="title">Title</option>
+              <option value="artist">Artist</option>
+              <option value="quality">Worst quality first</option>
+              <option value="playlist" hidden disabled>Playlist order</option>
+            </select>
+          </label>
+          <button type="button" id="track-filters-toggle" aria-expanded="false" aria-controls="track-filter-fields">Filters</button>
+        </div>
+        <div class="track-shows" id="track-shows" role="group" aria-label="Show"></div>
+        <div class="track-filter-bar" id="track-filter-chips"></div>
+        <div class="track-toolbar" id="track-filter-fields" hidden>
+          <label class="muted">Playlist <select name="playlist"></select></label>
+          <label class="muted">Artist <input type="search" name="artist" maxlength="160"></label>
+          <label class="muted">Album <input type="search" name="album" maxlength="160"></label>
+          <label class="muted">File format
+            <input type="text" name="format" list="track-format-options" maxlength="16">
+            <datalist id="track-format-options">
+              <option value="FLAC"></option><option value="MP3"></option><option value="OPUS"></option>
+              <option value="M4A"></option><option value="AAC"></option><option value="OGG"></option><option value="WAV"></option>
+            </datalist>
+          </label>
+        </div>
+      </form>
+      <p class="muted missing-policy" id="tracks-hint" hidden></p>
+      <div class="playlist-actions missing-policy" id="missing-actions" hidden>
+        <button type="button" id="missing-retry">Retry missing downloads</button>
+      </div>
+      <p class="muted missing-policy" id="missing-retry-result" role="status"></p>
+      <div class="missing-policy" id="missing-download-status" hidden>
+        <p id="missing-download-phase" class="transfer-track" role="status"></p>
+        <p id="missing-download-progress" class="muted transfer-detail" hidden></p>
+      </div>
+      <div class="track-list-heading">
+        <label id="track-select-page-label" hidden><input type="checkbox" id="track-select-page"> Select all</label>
+        <p class="muted" id="tracks-summary" role="status"></p>
+      </div>
+      <div id="tracks-notice" hidden><p id="tracks-notice-text" role="status"></p><button type="button" id="tracks-recover" hidden></button></div>
+      <ul class="missing-tracks" id="track-results" aria-label="Tracks" tabindex="-1"></ul>
+      <div class="track-pagination" id="track-pagination" hidden>
+        <button type="button" id="tracks-previous">Previous</button>
+        <button type="button" id="tracks-next">Next</button>
+        <span class="muted" id="tracks-page"></span>
+      </div>
+      <div class="track-dock">
+        <p class="toast" id="tracks-toast" role="status"></p>
+        <div id="track-selection" role="group" aria-label="Selected tracks" hidden>
+          <span id="track-selected" role="status"></span>
+          <button type="button" id="track-select-clear">Clear</button>
+          <button type="button" id="track-select-matching" hidden></button>
+          <button type="button" data-bulk="look"></button>
+          <button type="button" data-bulk="fine"></button>
+          <button type="button" data-bulk="stop"></button>
+          <button type="button" data-bulk="search"></button>
+          <p class="muted" id="track-search-limit" hidden></p>
+        </div>
+      </div>
+    </section>
     <div id="activity-view" hidden>
       <div class="header-actions">
         <button id="open-audio-queue" type="button" aria-haspopup="dialog">View queued track actions</button>
         <button id="open-activity-reviews" type="button" aria-haspopup="dialog" hidden>Review tracks</button>
         <button id="open-download-history" type="button" aria-haspopup="dialog">View download history</button>
+        <button id="open-orphans" type="button" aria-haspopup="dialog">View orphans and trash</button>
       </div>
       <section class="activity-runs" aria-labelledby="activity-runs-heading">
         <h2 id="activity-runs-heading">Latest playlist runs</h2>
         <p class="muted activity-empty" id="activity-runs-empty" hidden>No playlist runs recorded yet.</p>
         <ol class="activity-run-list" id="activity-runs-list" hidden></ol>
       </section>
-      <div class="activity-review">
-        <section class="dashboard-panel">
-          <h2>Orphans and trash</h2>
-          <button id="open-orphans" type="button">View orphans and trash</button>
-        </section>
-        <section class="dashboard-panel">
-          <h2>Missing and incorrect tracks</h2>
-          <button id="open-track-issues" type="button" aria-haspopup="dialog">View missing and incorrect tracks</button>
-        </section>
-        <section class="dashboard-panel">
-          <h2>Lossy tracks</h2>
-          <button id="library-quality" type="button">View lossy tracks</button>
-          <p class="muted" id="library-quality-count" hidden></p>
-        </section>
-        <section class="dashboard-panel">
-          <h2>Possible transcodes</h2>
-          <button id="open-transcodes" type="button" aria-haspopup="dialog">View possible transcodes</button>
-        </section>
-      </div>
     </div>
     <section id="logs-view" aria-label="Service logs" hidden>
       <div class="track-toolbar">
@@ -868,7 +973,7 @@
         <section class="audio-automation" aria-labelledby="library-check-heading">
           <h3 id="library-check-heading">Library check</h3>
           <p><label><input type="checkbox" id="library-check-enabled" aria-describedby="library-check-help" disabled> Check library for possible transcodes</label></p>
-          <p class="muted" id="library-check-help">BeetList measures one FLAC at a time and never changes your files. The first pass can take a few hours. Findings are listed in Activity.</p>
+          <p class="muted" id="library-check-help">BeetList measures one FLAC at a time and never changes your files. The first pass can take a few hours. Findings are listed under <a class="playlist-link" href="#tracks?show=transcode">Tracks → Possible transcodes</a>.</p>
           <p class="muted" id="library-check-status" role="status">Loading the library check…</p>
         </section>
         <section class="audio-automation" aria-labelledby="better-copies-heading">
@@ -959,7 +1064,7 @@
           <ul>
             <li><a href="#help-modes">Playlist modes</a></li>
             <li><a href="#help-metadata">Metadata refresh</a></li>
-            <li><a href="#help-tracks">Browse and search tracks</a></li>
+            <li><a href="#help-tracks">Tracks</a></li>
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
             <li><a href="#help-trash">Orphans and trash</a></li>
             <li><a href="#help-service-logs">Service logs</a></li>
@@ -987,41 +1092,49 @@
         </section>
 
         <section>
-          <h3 id="help-tracks" tabindex="-1">Browse and search tracks</h3>
-          <p>Open a playlist’s pencil menu and select <strong>Browse tracks</strong> to see its saved tracks in playlist order, including tracks that are missing from your library. Use <strong>Search tracks</strong> on the Playlists tab to find songs by title, artist, or album across saved playlists. Live previews show up to 10 tracks. Press Enter or select <strong>Search</strong> for the full results. Expand <strong>Filters</strong> to narrow results by artist, album, playlist, or file format. Filters combine with the search text. A file-format filter includes only saved copies in that format.</p>
-          <p>The track status shows whether BeetList resolved the track, found a lossy copy, or still needs a download or correction.</p>
-          <p>Beside the track title you’ll see the saved file format and any lyrics files found beside the audio. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar.</p>
-          <p>Select <strong>File details</strong> beside the track status for a saved copy to see its audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. It also shows the full title, artists, album, and playlists when they are shortened in the list. BeetList refreshes the details when the library file changes.</p>
-          <p>Select <strong>Copy file path</strong> to copy the path from the music library’s root. Expand <strong>File paths</strong> to choose a copy when a track has several matches. If your browser blocks clipboard access, BeetList selects the path for you to copy manually.</p>
-          <p>Search results show which playlists contain a track. Both views use saved data, so you can use them during a metadata API cooldown. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
-          <p>Use the <strong>Incorrect</strong> count on a playlist card to see reports for that playlist, or <strong>Activity → View missing and incorrect tracks</strong> and choose Incorrect tracks to see reports across playlists. The playlist counts and bar show these separately from resolved and missing tracks. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
-          <p>For a resolved track that contains the wrong audio, select <strong>Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it if the lossless providers fail. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Reopen the report and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
+          <h3 id="help-tracks" tabindex="-1">Tracks</h3>
+          <p><strong>Tracks</strong> lists every track in your saved playlists. Files outside playlists are listed too if they are lossy or if the library check has a warning about them. To see one playlist in its own order, select <strong>Browse tracks</strong> in its pencil menu. <strong>View tracks</strong> under a count on a playlist card opens the same page with that filter. The page uses saved data, so it works during a metadata API cooldown.</p>
+          <p>Search by title, artist, or album. Select a button below the search field to narrow the list. Its number says how many tracks you will see with your current search and filters. A dash means that BeetList has no report to count from.</p>
+          <ul>
+            <li><strong>Missing</strong> and <strong>Incorrect</strong>: missing from a playlist, or reported as the wrong recording in at least one.</li>
+            <li><strong>Lossy</strong>: an MP3, AAC, Opus, or other lossy copy.</li>
+            <li><strong>Possible transcodes</strong> and <strong>Possible vinyl</strong>: the library check has a warning about the file.</li>
+            <li><strong>Looking</strong>: FLACs that you chose to replace. Lossy tracks are looked for anyway, so they aren’t counted here.</li>
+            <li><strong>To review</strong>: a new file waits for your decision.</li>
+            <li><strong>Marked as fine</strong>: files that you accepted despite a warning. Select <strong>Undo marked as fine</strong> to change your mind.</li>
+          </ul>
+          <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
+          <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
+          <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
+          <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
+          <p>The playlist counts and bar show incorrect tracks separately from resolved and missing ones. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
+          <p>For a resolved track that contains the wrong audio, select <strong>More → Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it if the lossless providers fail. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Select <strong>View report</strong> and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
         </section>
 
         <section>
           <h3 id="help-downloads" tabindex="-1">Downloads and lossless upgrades</h3>
           <p>Audio jobs use saved playlist data, so they can run during a metadata API cooldown. Scheduled audio checks run every 30 minutes by default. Change the interval, the longest wait between retries, and the history limits under <strong>Settings → Automation → Audio jobs</strong>. Manually queued actions can run sooner when the monitor is free. Changing to <strong>Sync enabled</strong> makes waiting work eligible, and any job already running can finish first.</p>
           <ol>
-            <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The retry button is available in playlist settings and in the missing-track list. Manual download and upgrade requests survive a monitor restart. The first two track-specific failures leave a missing track eligible for the next audio pass. From the third failure onward it waits for the <strong>Longest wait between retries</strong> set in <strong>Settings → Automation → Audio jobs</strong>, seven days by default. A manual retry skips BeetList’s wait and still counts toward the next retry interval. When the lossless providers report only temporary failures and no fallback succeeds, BeetList starts with a 30-minute wait, doubles it after another temporary failure up to the same limit, and honors longer reported provider waits. If another enabled playlist resolves the same track, BeetList checks the local library for a match, including for playlists in <strong>Library only</strong> mode or tracks waiting to retry.</li>
+            <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The retry button is available in playlist settings and on <strong>Tracks</strong> when you choose <strong>Missing</strong> and a playlist. Manual download and upgrade requests survive a monitor restart. The first two track-specific failures leave a missing track eligible for the next audio pass. From the third failure onward it waits for the <strong>Longest wait between retries</strong> set in <strong>Settings → Automation → Audio jobs</strong>, seven days by default. A manual retry skips BeetList’s wait and still counts toward the next retry interval. When the lossless providers report only temporary failures and no fallback succeeds, BeetList starts with a 30-minute wait, doubles it after another temporary failure up to the same limit, and honors longer reported provider waits. If another enabled playlist resolves the same track, BeetList checks the local library for a match, including for playlists in <strong>Library only</strong> mode or tracks waiting to retry.</li>
             <li><strong>Incorrect-track replacements.</strong> The monitor attempts one eligible queued replacement per audio pass. Staging and applying a replacement require at least one <strong>Sync enabled</strong> playlist using that copy for the same track. Approved replacements wait if all such playlists are <strong>Library only</strong> or <strong>Disabled</strong>. If BeetList has already archived the original, it finishes applying the replacement even when sync is paused.</li>
-            <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures wait for the <strong>Longest wait between retries</strong>. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Retry lossless upgrade</strong> in <strong>Lossy tracks</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt.</li>
+            <li><strong>Automatic lossless upgrades.</strong> When enabled, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures wait for the <strong>Longest wait between retries</strong>. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Search now</strong> beside it under <strong>Tracks → Lossy</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt.</li>
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>When a lossless provider asks BeetList to wait, BeetList skips it until the pause ends. The header shows when it returns. While every lossless provider is paused, missing tracks go straight to the YTPTube search if it is on, and BeetList queues a lossless upgrade for each lossy copy it imports. A search that finds nothing is repeated after 30 minutes at first, and less often each time after that. Upgrades and replacements without a source URL wait for the first provider to return. To skip the wait for a replacement, open its report and select <strong>Add source URL</strong>. These waits do not count as failures.</p>
-          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open the missing-track list or use <strong>Activity → View missing and incorrect tracks</strong>. Select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless files.</p>
-          <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. If people share a track under another name, open <strong>View lossy tracks</strong> and select <strong>Other names</strong>. Files on Soulseek come from other people, so check the warnings and listen before you approve one.</p>
+          <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList searches Bandcamp, SoundCloud, then YouTube. To use a specific link, open <strong>Tracks → Missing</strong> and select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless files.</p>
+          <p>If your installation connects to slskd, BeetList looks for an upgrade on Soulseek when the lossless providers can’t deliver one. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. If people share a track under another name, find it under <strong>Tracks → Lossy</strong> and select <strong>More → Other names</strong>. Files on Soulseek come from other people, so check the warnings and listen before you approve one.</p>
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
           <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of staged fallback downloads, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags say that it comes from vinyl, and when its audio differs from your current copy. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
-          <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Activity → View possible transcodes</strong>. Select <strong>Look for a better copy</strong> to queue a search for that track, or <strong>This copy is fine</strong> to leave the file alone. <strong>Look for all</strong> searches one track per automatic check, after the lossy tracks. Follow the searches in <strong>Activity → View queued track actions</strong>. A new file normally reaches your review only if it is the same recording and has no transcode or vinyl warning. Otherwise the download history says <strong>No better copy found</strong> and gives a reason for each file.</p>
-          <p>To judge such files yourself, set <strong>Settings → Automation → Better copies</strong> to <strong>Let me decide</strong>. If no source has a clearly better file, the most promising one waits for your review, and the review says why it was held back. For a track that BeetList is still looking for, <strong>Allow refused files again</strong> in the possible transcodes list forgets the files turned down so far, including those you rejected, and searches again. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
+          <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Tracks → Possible transcodes</strong>. Select <strong>Look for a better copy</strong> to queue a search for that track, or <strong>This copy is fine</strong> to leave the file alone. If you select several tracks, BeetList searches for one per automatic check, after the lossy tracks. Follow the searches on their rows or under <strong>Looking</strong>. A new file normally reaches your review only if it is the same recording and has no transcode or vinyl warning. Otherwise the download history says <strong>No better copy found</strong> and gives a reason for each file.</p>
+          <p>To judge such files yourself, set <strong>Settings → Automation → Better copies</strong> to <strong>Let me decide</strong>. If no source has a clearly better file, the most promising one waits for your review, and the review says why it was held back. For a track that BeetList is still looking for, <strong>More → Allow refused files again</strong> on its row forgets the files turned down so far, including those you rejected, and searches again. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
           <p>Select <strong>Reject</strong> to discard the new file and keep your current copy. For upgrades and replacements, BeetList remembers the audio and won’t offer it again for that track. A rejected upgrade follows the normal retry schedule. A rejected replacement leaves the report open until you retry it or add another link. For fallback downloads, BeetList skips the rejected source in future searches.</p>
           <p>After approval, follow the track in <strong>Activity → View queued track actions</strong>. BeetList shows when an approved track is waiting or applying. Once it is applied, it leaves the queue and its attempt in <strong>View download history</strong> says <strong>Applied</strong>, or <strong>Imported</strong> for a missing track. If applying fails, the queue shows the reason and the retry time when the track can run. Approved downloads and replacements wait for Sync enabled when no playlist using that track or copy has full sync enabled. Use <strong>Retry incorrect tracks</strong> beside a playlist name to requeue its eligible incorrect tracks or retry applying its approved replacements.</p>
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
-          <p>In a playlist’s missing-track list, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist you opened. Leave the list open to follow the download check. When it finishes, the dialog shows the outcome and how many tracks are still missing. If the list cannot refresh, it keeps the last loaded result and tries again while the dialog is open.</p>
+          <p>Under <strong>Tracks → Missing</strong>, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist that tries next, or to the one you chose under <strong>Filters</strong>. With a playlist chosen, the page also follows its download check and then shows the outcome and how many tracks are still missing.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate. <strong>Imported</strong> or <strong>Applied</strong> replaces them once the file is in your library.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Completed</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
-          <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. For a lossless upgrade, open <strong>View lossy tracks</strong> and select <strong>Download</strong> beside <strong>Upgrade ready for review</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve upgrade</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. For an incorrect-track candidate, reopen <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
+          <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. Open them from <strong>Tracks → To review</strong>, the bell, or <strong>Activity → Review tracks</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. You can also open an incorrect-track candidate with <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
         </section>
 
         <section>
@@ -1048,54 +1161,6 @@
         <button type="submit" value="cancel" autofocus>Cancel</button>
         <button type="submit" value="refresh">Queue full refresh</button>
       </form>
-    </dialog>
-    <dialog class="scrolling-dialog" id="tracks-dialog" aria-labelledby="tracks-heading">
-      <header class="dialog-heading">
-        <div>
-          <h2 id="tracks-heading">Search tracks</h2>
-          <p class="muted" id="tracks-scope"></p>
-        </div>
-        <form method="dialog"><button>Close</button></form>
-      </header>
-      <form class="track-toolbar" id="tracks-form" role="search" aria-label="Search saved tracks">
-        <label class="muted">Title, artist, or album
-          <input type="search" name="query" maxlength="160" autofocus>
-        </label>
-        <button type="submit">Search</button>
-        <details class="track-search-filters" id="track-search-filters">
-          <summary>Filters</summary>
-          <div class="track-filter-fields">
-            <label class="muted">Artist <input type="search" name="artist" maxlength="160"></label>
-            <label class="muted">Album <input type="search" name="album" maxlength="160"></label>
-            <label class="muted" id="track-playlist-filter">Playlist
-              <select name="playlist"><option value="">All playlists</option></select>
-            </label>
-            <label class="muted">File format
-              <input type="text" name="format" list="track-format-options" maxlength="17">
-              <datalist id="track-format-options">
-                <option value="FLAC"></option><option value="MP3"></option><option value="OPUS"></option>
-                <option value="M4A"></option><option value="AAC"></option><option value="OGG"></option><option value="WAV"></option>
-              </datalist>
-            </label>
-            <button type="button" id="clear-track-filters">Clear filters</button>
-          </div>
-        </details>
-      </form>
-      <p class="muted" id="tracks-summary" role="status" hidden></p>
-      <p class="muted" id="track-copy-status" role="status"></p>
-      <label id="track-issue-filter" hidden>Show
-        <select id="track-issue-status">
-          <option value="missing">Missing tracks</option>
-          <option value="incorrect">Incorrect tracks</option>
-        </select>
-      </label>
-      <div class="scrolling-tracks" id="track-results-scroll" hidden>
-        <ul class="missing-tracks" id="track-results" aria-label="Saved track results" tabindex="0" hidden></ul>
-      </div>
-      <div class="track-pagination" id="track-pagination" hidden>
-        <button type="button" id="tracks-previous">Previous</button>
-        <button type="button" id="tracks-next">Next</button>
-      </div>
     </dialog>
     <dialog class="scrolling-dialog" id="track-file-dialog" aria-labelledby="track-file-heading">
       <header class="dialog-heading">
@@ -1180,26 +1245,6 @@
         </div>
       </form>
     </dialog>
-    <dialog id="missing-dialog" aria-labelledby="missing-heading">
-      <header class="dialog-heading">
-        <div>
-          <h2 id="missing-heading">Missing tracks</h2>
-          <p id="missing-playlist" class="muted"></p>
-        </div>
-        <form method="dialog"><button autofocus>Close</button></form>
-      </header>
-      <p class="muted missing-policy" id="missing-policy" hidden>Automatic downloads are paused in library-only mode.</p>
-      <p class="notice" id="missing-notice" role="status" hidden></p>
-      <div class="playlist-actions missing-policy" id="missing-actions" hidden>
-        <button type="button" id="missing-retry">Retry missing downloads</button>
-      </div>
-      <p class="muted" id="missing-retry-result" role="status"></p>
-      <div class="missing-policy" id="missing-download-status" hidden>
-        <p id="missing-download-phase" class="transfer-track" role="status"></p>
-        <p id="missing-download-progress" class="muted transfer-detail" hidden></p>
-      </div>
-      <ul class="missing-tracks" id="missing-tracks"></ul>
-    </dialog>
     <dialog id="missing-source-dialog" aria-labelledby="missing-source-heading">
       <header class="dialog-heading">
         <div>
@@ -1228,17 +1273,6 @@
       <p class="notice" id="orphan-notice" role="status" hidden></p>
       <div class="scrolling-tracks" id="orphan-tracks" role="region" aria-labelledby="orphan-heading" tabindex="0" hidden></div>
     </dialog>
-    <dialog class="scrolling-dialog" id="lossy-dialog" aria-labelledby="lossy-heading">
-      <header class="dialog-heading">
-        <div>
-          <h2 id="lossy-heading">Lossy tracks in library</h2>
-          <p id="lossy-scope" class="muted"></p>
-        </div>
-        <form method="dialog"><button autofocus>Close</button></form>
-      </header>
-      <p class="notice" id="lossy-notice" role="status" hidden></p>
-      <ul class="missing-tracks scrolling-tracks" id="lossy-tracks" aria-label="Lossy tracks" tabindex="0" hidden></ul>
-    </dialog>
     <dialog id="names-dialog" aria-labelledby="names-heading">
       <header class="dialog-heading">
         <div>
@@ -1257,27 +1291,6 @@
         <div class="playlist-actions"><button type="submit">Save and search</button></div>
         <p id="names-result" class="muted" role="status"></p>
       </form>
-    </dialog>
-    <dialog class="scrolling-dialog" id="transcodes-dialog" aria-labelledby="transcodes-heading">
-      <header class="dialog-heading">
-        <div>
-          <h2 id="transcodes-heading">Possible transcodes</h2>
-          <p class="muted" id="transcodes-progress"></p>
-        </div>
-        <form method="dialog"><button autofocus>Close</button></form>
-      </header>
-      <p class="muted missing-policy" id="transcodes-help">These FLACs may have been made from a lossy file. A genuine recording can look the same, so listen or check the spectrum first.</p>
-      <div class="playlist-actions">
-        <button type="button" id="transcodes-look-all" hidden></button>
-      </div>
-      <p class="notice" id="transcodes-notice" role="status" hidden></p>
-      <div class="scrolling-tracks" id="transcodes-content" role="region" aria-labelledby="transcodes-heading" tabindex="0" hidden>
-        <ul class="missing-tracks" id="transcodes-list" aria-label="Possible transcodes"></ul>
-        <details id="transcodes-fine" hidden>
-          <summary></summary>
-          <ul class="missing-tracks" id="transcodes-fine-list" aria-label="Copies marked as fine"></ul>
-        </details>
-      </div>
     </dialog>
     <dialog id="add-playlist-dialog" aria-labelledby="add-playlist-heading">
       <header class="dialog-heading">
@@ -1314,7 +1327,7 @@
       </header>
       <p class="muted" id="settings-schedule"></p>
       <div class="playlist-browse-action">
-        <button type="button" id="browse-playlist-tracks" aria-haspopup="dialog">Browse tracks</button>
+        <button type="button" id="browse-playlist-tracks">Browse tracks</button>
       </div>
       <form id="playlist-interval-form" hidden>
         <div class="playlist-alias-row">
@@ -1441,13 +1454,15 @@
     const activityRunsEmpty = document.querySelector("#activity-runs-empty");
     const dashboardViews = [
       { hash: "#playlists", view: "#playlist-view", link: "#nav-playlists", title: "Playlist status" },
+      { hash: "#tracks", view: "#tracks-view", link: "#nav-tracks", title: "Tracks" },
       { hash: "#activity", view: "#activity-view", link: "#nav-activity", title: "Activity" },
       { hash: "#settings", view: "#settings-view", link: "#nav-settings", title: "Settings" },
       ...(document.querySelector(".logout") ? [{ hash: "#logs", view: "#logs-view", link: "#nav-logs", title: "Logs" }] : []),
     ];
 
     function showDashboardView() {
-      const selected = dashboardViews.find(entry => entry.hash === window.location.hash) ?? dashboardViews[0];
+      const selected = dashboardViews.find(entry => entry.hash === window.location.hash.split("?")[0]) ?? dashboardViews[0];
+      const moved = document.querySelector(selected.view).hidden;
       for (const entry of dashboardViews) {
         const current = entry === selected;
         document.querySelector(entry.view).hidden = !current;
@@ -1458,26 +1473,21 @@
       }
       dashboardHeading.textContent = selected.title;
       document.title = selected.title + " · BeetList";
+      return moved;
     }
 
     showDashboardView();
     window.addEventListener("hashchange", () => {
-      showDashboardView();
+      const moved = showDashboardView();
       if (logsView.hidden) serviceLogRequest?.abort();
       else loadServiceLogs();
-      dashboardHeading.focus();
+      if (moved) dashboardHeading.focus();
+      openTracksAddress();
     });
     const notice = document.querySelector("#notice");
     const updated = document.querySelector("#updated");
-    const libraryQuality = document.querySelector("#library-quality");
-    const libraryQualityCount = document.querySelector("#library-quality-count");
     const spotifyRequests = document.querySelector("#spotify-requests");
     const spotifyCooldown = document.querySelector("#spotify-backoff");
-    const lossyDialog = document.querySelector("#lossy-dialog");
-    const lossyScope = document.querySelector("#lossy-scope");
-    const lossyNotice = document.querySelector("#lossy-notice");
-    const lossyTracksList = document.querySelector("#lossy-tracks");
-    libraryQuality.addEventListener("click", () => openLossyTracks(null, libraryQuality));
     const actionsEnabled = Boolean(document.querySelector("#playlist-actions-enabled"));
     const settingsDialog = document.querySelector("#playlist-settings");
     const settingsActions = document.querySelector("#playlist-actions");
@@ -2324,19 +2334,22 @@
     }
 
     const settingsToast = document.querySelector("#settings-toast");
-    let settingsToastTimer;
 
-    function showSettingsToast(message, { error = false, stays = error } = {}) {
-      clearTimeout(settingsToastTimer);
-      settingsToast.toggleAttribute("data-faded", false);
-      settingsToast.toggleAttribute("data-error", error);
-      settingsToast.textContent = message;
-      if (stays || !message) return;
-      settingsToastTimer = setTimeout(() => {
-        settingsToast.toggleAttribute("data-faded", true);
-        settingsToastTimer = setTimeout(() => showSettingsToast(""), 500);
-      }, 8000);
+    function toaster(node) {
+      let timer;
+      return function show(message, { error = false, stays = error } = {}) {
+        clearTimeout(timer);
+        node.toggleAttribute("data-faded", false);
+        node.toggleAttribute("data-error", error);
+        node.textContent = message;
+        if (stays || !message) return;
+        timer = setTimeout(() => {
+          node.toggleAttribute("data-faded", true);
+          timer = setTimeout(() => show(""), 500);
+        }, 8000);
+      };
     }
+    const showSettingsToast = toaster(settingsToast);
 
     settingsActions.addEventListener("click", async (event) => {
       const button = event.target.closest("button[data-action]");
@@ -2395,10 +2408,6 @@
     const orphanRetentionSummary = document.querySelector("#orphan-retention-summary");
     const orphanTracks = document.querySelector("#orphan-tracks");
     document.querySelector("#open-orphans").addEventListener("click", openTrashView);
-    const missingDialog = document.querySelector("#missing-dialog");
-    const missingPlaylist = document.querySelector("#missing-playlist");
-    const missingNotice = document.querySelector("#missing-notice");
-    const missingPolicy = document.querySelector("#missing-policy");
     const missingActions = document.querySelector("#missing-actions");
     const missingRetry = document.querySelector("#missing-retry");
     const missingRetryResult = document.querySelector("#missing-retry-result");
@@ -2409,15 +2418,6 @@
     let missingPlaylistId;
     let missingRunAtOpen;
     let missingDownloadOutcome;
-    const missingTracks = document.querySelector("#missing-tracks");
-    const tracksDialog = document.querySelector("#tracks-dialog");
-    const tracksForm = document.querySelector("#tracks-form");
-    const trackSearchFilters = document.querySelector("#track-search-filters");
-    const trackPlaylistFilter = document.querySelector("#track-playlist-filter");
-    const clearTrackFilters = document.querySelector("#clear-track-filters");
-    const trackFilterNames = ["artist", "album", "playlist", "format"];
-    const tracksSummary = document.querySelector("#tracks-summary");
-    const trackResults = document.querySelector("#track-results");
     const trackPageSizeSelect = document.querySelector("#track-page-size");
     try {
       const saved = localStorage.getItem("beetlist-track-page-size");
@@ -2435,9 +2435,6 @@
         // The current page still uses the selected page size.
       }
     });
-    const trackPagination = document.querySelector("#track-pagination");
-    const tracksPrevious = document.querySelector("#tracks-previous");
-    const tracksNext = document.querySelector("#tracks-next");
     const replacementSourceHelp = document.querySelector("#replacement-source-help");
     if (document.querySelector("#manual-web-urls-enabled")) {
       replacementSourceHelp.textContent = "Paste a public HTTP or HTTPS link to one recording. BeetList uses it if the lossless providers fail.";
@@ -2452,262 +2449,10 @@
     const replacementSubmit = document.querySelector("#replacement-submit");
     let replacementRequest;
     let replacementEndpoint;
-    let replacementChanged = false;
-    const trackOutcome = {
-      resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect",
-      lossy: "Resolved · lossy", unknown: "No saved match result", mixed: "Results vary by playlist",
-    };
-    let tracksPlaylist;
-    let tracksTrigger;
-    let trackRequest;
-    let trackSearchParams = new URLSearchParams();
-    let trackPreview = false;
-    let trackSearchPlaylists = [];
-    let trackSearchTimer;
-    let trackFilter;
-    let trackOffset;
-    let trackPageSize;
-    const trackResultsScroll = document.querySelector("#track-results-scroll");
-    const trackIssueFilter = document.querySelector("#track-issue-filter");
-    const trackIssueStatus = document.querySelector("#track-issue-status");
-
-    document.querySelector("#open-track-search").addEventListener("click", event => openTracks(null, event.currentTarget));
-    document.querySelector("#open-track-issues").addEventListener("click",
-      event => openTracks(null, event.currentTarget, "missing", true));
-    trackIssueStatus.addEventListener("change", () => {
-      trackFilter = trackIssueStatus.value;
-      searchTracks();
-    });
-    browsePlaylistTracks.addEventListener("click", event => openTracks(settingsPlaylist, event.currentTarget));
-    tracksForm.addEventListener("submit", event => {
-      event.preventDefault();
-      searchTracks();
-    });
-    tracksForm.addEventListener("input", event => {
-      if (!event.isComposing) queueTrackSearch();
-    });
-    tracksForm.addEventListener("compositionend", queueTrackSearch);
-    tracksForm.elements.playlist.addEventListener("change", () => searchTracks(true));
-    clearTrackFilters.addEventListener("click", () => {
-      for (const name of trackFilterNames) tracksForm.elements[name].value = "";
-      tracksForm.elements.artist.focus();
-      searchTracks(true);
-    });
-    tracksPrevious.addEventListener("click", () => loadTracks(Math.max(0, trackOffset - trackPageSize), true));
-    tracksNext.addEventListener("click", () => loadTracks(trackOffset + trackPageSize, true));
-    tracksDialog.addEventListener("close", () => {
-      if (tracksDialog.open) return;
-      cancelTrackSearch();
-      trackRequest?.abort();
-      const trigger = tracksTrigger?.isConnected ? tracksTrigger :
-        findPlaylistControl(tracksPlaylist?.playlist_id, "incorrect");
-      trigger?.focus({ preventScroll: true });
-    });
-
     function shortLine(tag, text, className = "") {
       const line = element(tag, text, `${className} track-line`.trim());
       line.title = text;
       return line;
-    }
-
-    function cancelTrackSearch() {
-      window.clearTimeout(trackSearchTimer);
-      trackSearchTimer = undefined;
-    }
-
-    function readTrackSearch() {
-      const params = new URLSearchParams();
-      const query = tracksForm.elements.query.value.trim();
-      if (query) params.set("q", query);
-      let filterCount = 0;
-      if (!trackSearchFilters.hidden) {
-        for (const name of trackFilterNames) {
-          const field = tracksForm.elements[name];
-          const value = field.value.trim();
-          if (!field.disabled && value) {
-            params.set(name, value);
-            filterCount++;
-          }
-        }
-      }
-      trackSearchFilters.querySelector("summary").textContent = filterCount ? `Filters (${filterCount})` : "Filters";
-      clearTrackFilters.disabled = filterCount === 0;
-      return params;
-    }
-
-    function searchTracks(preview = false) {
-      cancelTrackSearch();
-      trackSearchParams = readTrackSearch();
-      trackPreview = preview && trackSearchParams.size > 0;
-      loadTracks(0);
-    }
-
-    function queueTrackSearch() {
-      if (trackSearchTimer === undefined && trackSearchParams.toString() === readTrackSearch().toString()) return;
-      cancelTrackSearch();
-      trackRequest?.abort();
-      trackPagination.hidden = true;
-      trackResultsScroll.hidden = true;
-      tracksSummary.hidden = true;
-      document.querySelector("#track-copy-status").textContent = "";
-      trackSearchTimer = window.setTimeout(() => searchTracks(true), 250);
-    }
-
-    function openTracks(playlist, trigger, filter = "", showIssues = false) {
-      cancelTrackSearch();
-      tracksPlaylist = playlist;
-      tracksTrigger = trigger;
-      trackFilter = filter;
-      tracksForm.reset();
-      trackSearchFilters.open = false;
-      trackSearchFilters.hidden = Boolean(filter || showIssues);
-      trackPlaylistFilter.hidden = Boolean(playlist);
-      const playlistSelect = tracksForm.elements.playlist;
-      playlistSelect.disabled = Boolean(playlist);
-      playlistSelect.replaceChildren(new Option("All playlists", ""), ...trackSearchPlaylists.map(row =>
-        new Option(row.display_name ?? row.name, row.playlist_id)));
-      trackIssueFilter.hidden = !showIssues;
-      trackIssueStatus.value = filter || "missing";
-      document.querySelector("#tracks-heading").textContent = showIssues ? "Missing and incorrect tracks" : filter === "incorrect" ? "Reported incorrect tracks" :
-        playlist ? "Playlist tracks" : "Search tracks";
-      document.querySelector("#tracks-scope").textContent = playlist ? playlist.display_name ?? playlist.name : "";
-      tracksDialog.showModal();
-      searchTracks();
-    }
-
-    async function loadTracks(offset, focusResults = false) {
-      if (trackSearchTimer !== undefined || !tracksDialog.open) return;
-      trackOffset = offset;
-      trackRequest?.abort();
-      trackRequest = new AbortController();
-      const { signal } = trackRequest;
-      const path = tracksPlaylist ? `/api/playlists/${encodeURIComponent(tracksPlaylist.playlist_id)}/tracks` : "/api/tracks";
-      const params = new URLSearchParams(trackSearchParams);
-      params.set("offset", offset);
-      params.set("limit", trackPreview ? "10" : trackPageSizeSelect.value);
-      if (trackFilter) params.set("status", trackFilter);
-      trackPagination.hidden = true;
-      trackResults.hidden = true;
-      trackResults.replaceChildren();
-      document.querySelector("#track-copy-status").textContent = "";
-      trackResultsScroll.hidden = true;
-      tracksSummary.hidden = false;
-      tracksSummary.textContent = "Loading saved tracks…";
-      try {
-        const response = await fetch(`${path}?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-        if (signal.aborted || !tracksDialog.open) return;
-        if (response.status === 401) {
-          signInAgain();
-          return;
-        }
-        if (!response.ok) throw new Error("Track request failed");
-        const report = await response.json();
-        if (signal.aborted || !tracksDialog.open) return;
-        if (offset > 0 && offset >= report.total) {
-          loadTracks(0, focusResults);
-          return;
-        }
-        trackPageSize = report.page_size;
-        if (!report.tracks.length) {
-          tracksSummary.textContent = !report.available ? "No saved tracks yet." :
-            trackSearchParams.size ? "No tracks match this search." :
-            trackFilter === "incorrect" ? "No tracks reported incorrect." :
-            trackFilter === "missing" ? "No missing tracks in the saved playlists." :
-            tracksPlaylist ? "No tracks in this saved playlist." : "No saved playlists contain tracks.";
-          return;
-        }
-
-        for (const track of report.tracks) {
-          const item = element("li", undefined, "track-row");
-          const details = element("div");
-          const actions = element("div", undefined, "track-row-actions");
-          const statusActions = element("div", undefined, "track-row-controls");
-          const secondaryActions = element("div", undefined, "track-row-controls");
-          actions.append(statusActions, secondaryActions);
-          const title = track.position ? `${number.format(track.position)}. ${track.title}` : track.title;
-          const titleLine = element("div", undefined, "track-title-line");
-          titleLine.append(shortLine("strong", title));
-          const files = track.files ?? [];
-          const formats = new Set();
-          for (const file of files) {
-            const key = JSON.stringify([file.format, file.lyrics]);
-            if (formats.has(key)) continue;
-            formats.add(key);
-            const info = element("span", `${file.format} · Lyrics: `, "muted");
-            if (!file.lyrics.length) info.append("No sidecar");
-            for (const [index, format] of file.lyrics.entries()) {
-              if (index) info.append(", ");
-              info.append(element("code", format, "lyrics-extension"));
-            }
-            titleLine.append(info);
-          }
-          details.append(titleLine);
-          const release = [...track.artists, track.album].filter(Boolean).join(" · ");
-          if (release) details.append(shortLine("p", release, "muted"));
-          const playlistNames = (track.playlists ?? []).map(playlist => playlist.name).join(", ");
-          if (playlistNames) details.append(shortLine("p", "Playlists: " + playlistNames, "muted"));
-          const incorrect = track.status === "incorrect";
-          if (track.reported_in?.length && track.reported_in.length < track.playlists.length) {
-            const reportedNames = track.playlists.filter(playlist => track.reported_in.includes(playlist.id))
-              .map(playlist => playlist.name);
-            details.append(element("p", "Reported in: " + reportedNames.join(", "), "muted"));
-          }
-          const lossy = track.status === "resolved" && files.some(file => file.lossy);
-          const outcome = lossy ? "lossy" : track.status;
-          const label = lossy && files.some(file => !file.lossy) ? "Resolved · lossy copy" : trackOutcome[outcome];
-          const badge = element("span", label, "track-status");
-          badge.dataset.outcome = outcome;
-          statusActions.append(badge);
-          const paths = [...new Set(files.map(file => file.library_path).filter(Boolean))];
-          if (csrfInput && paths.length) {
-            const fileDetails = element("button", "File details");
-            fileDetails.type = "button";
-            fileDetails.setAttribute("aria-label", `File details for ${track.title}`);
-            fileDetails.addEventListener("click", () => openTrackFileDetails(track, paths, fileDetails));
-            statusActions.append(fileDetails);
-          }
-          if (paths.length === 1) secondaryActions.append(copyTrackPathButton(paths[0], details, track.title));
-          if (paths.length > 1) {
-            const copies = element("details", undefined, "track-file-paths");
-            const list = element("ul");
-            for (const path of paths) {
-              const copy = element("li");
-              copy.append(element("code", path), copyTrackPathButton(path, copy, path));
-              list.append(copy);
-            }
-            copies.append(element("summary", "File paths"), list);
-            details.append(copies);
-          }
-          if (actionsEnabled && tracksPlaylist?.enabled !== false && /^[A-Za-z0-9]{22}$/.test(track.track_id ?? "") &&
-              (incorrect || track.status === "resolved" || track.status === "mixed")) {
-            const action = incorrect ? "View report" : "Report incorrect track";
-            const report = element("button", action, incorrect ? undefined : "report-incorrect");
-            report.type = "button";
-            report.setAttribute("aria-label", `${action}: ${track.title}`);
-            report.addEventListener("click", () => openReplacement(track));
-            secondaryActions.append(report);
-          }
-          if (actionsEnabled && csrfInput && track.fallback_source) {
-            addMissingSourceControl(track, secondaryActions, track.fallback_playlist_id);
-          }
-          item.append(details, actions);
-          trackResults.append(item);
-        }
-
-        const end = offset + report.tracks.length;
-        tracksSummary.textContent = trackPreview && end < report.total
-          ? `${number.format(end)} of ${number.format(report.total)} tracks · Select Search to see all matches.`
-          : `${number.format(offset + 1)}–${number.format(end)} of ${number.format(report.total)} tracks`;
-        trackResults.hidden = false;
-        trackResultsScroll.hidden = false;
-        trackResultsScroll.scrollTop = 0;
-        tracksPrevious.disabled = offset === 0;
-        tracksNext.disabled = end >= report.total;
-        trackPagination.hidden = trackPreview || (tracksPrevious.disabled && tracksNext.disabled);
-        if (focusResults) trackResults.focus({ preventScroll: true });
-      } catch {
-        if (!signal.aborted && tracksDialog.open) tracksSummary.textContent = "Could not load saved tracks. Try again.";
-      }
     }
 
     const trackFileDialog = document.querySelector("#track-file-dialog");
@@ -2717,17 +2462,15 @@
     let trackFileTrack;
     const trackFileArtwork = document.querySelector("#track-file-artwork");
     let trackFileRequest;
-    let trackFileTrigger;
 
     trackFileCopy.addEventListener("change", loadTrackFileDetails);
     trackFileDialog.addEventListener("close", () => {
       if (trackFileDialog.open) return;
       trackFileRequest?.abort();
-      (trackFileTrigger?.isConnected ? trackFileTrigger : tracksForm.elements.query).focus({ preventScroll: true });
+      returnToTrack();
     });
 
-    function openTrackFileDetails(track, paths, trigger) {
-      trackFileTrigger = trigger;
+    function openTrackFileDetails(track, paths) {
       trackFileTrack = track;
       document.querySelector("#track-file-title").textContent = track.title;
       document.querySelector("#track-file-copy-label").hidden = paths.length === 1;
@@ -2809,42 +2552,10 @@
       }
     }
 
-    function copyTrackPathButton(path, fallbackContainer, name) {
-      const button = element("button", "Copy file path", "view-tracks");
-      button.type = "button";
-      button.setAttribute("aria-label", `Copy file path for ${name}`);
-      let fallback;
-      button.addEventListener("click", async () => {
-        const status = document.querySelector("#track-copy-status");
-        try {
-          await navigator.clipboard.writeText(path);
-          if (!button.isConnected) return;
-          fallback?.remove();
-          fallback = null;
-          status.textContent = "File path copied.";
-        } catch {
-          if (!button.isConnected || !tracksDialog.open) return;
-          if (!fallback) {
-            fallback = element("textarea", undefined, "track-path-fallback");
-            fallback.readOnly = true;
-            fallback.rows = 2;
-            fallback.value = path;
-            fallback.setAttribute("aria-label", "File path relative to the music library");
-            fallbackContainer.append(fallback);
-          }
-          fallback.focus();
-          fallback.select();
-          status.textContent = "Copy the selected file path manually.";
-        }
-      });
-      return button;
-    }
-
     replacementDialog.addEventListener("close", () => {
       if (replacementDialog.open) return;
       replacementRequest?.abort();
-      if (replacementChanged && tracksDialog.open) loadTracks(trackOffset, true);
-      replacementChanged = false;
+      returnToTrack();
     });
     function selectReplacementCopy() {
       const choice = replacementOptions.querySelector("input:checked:not(:disabled)");
@@ -2859,7 +2570,7 @@
 
     function openReplacement(track) {
       const params = new URLSearchParams();
-      if (tracksPlaylist) params.set("playlist", tracksPlaylist.playlist_id);
+      if (trackView.playlist) params.set("playlist", trackView.playlist);
       replacementEndpoint = `/api/tracks/${encodeURIComponent(track.track_id)}/replacement?${params}`;
       document.querySelector("#replacement-title").textContent = [track.title, ...track.artists].join(" · ");
       replacementDialog.showModal();
@@ -3509,6 +3220,7 @@
         else {
           reviewDialog.close();
           reviewQueueNotice.textContent = "That track is no longer waiting for review.";
+          showTrackMessage("That track is no longer waiting for review.");
         }
       }
     }
@@ -3883,6 +3595,7 @@
 
     function openReviewQueue(event) {
       reviewTrigger = event.currentTarget;
+      trackReturn = undefined;
       reviewApprovalActions.hidden = true;
       reviewQueueDialog.showModal();
       if (pendingReviews) renderPendingReviews();
@@ -3896,12 +3609,14 @@
       activityReviews.addEventListener("click", openReviewQueue);
       reviewQueueDialog.addEventListener("close", () => {
         reviewTrigger?.focus({ preventScroll: true });
+        refreshTrackRows();
       });
       reviewDialog.addEventListener("close", () => {
         const id = openReviewId;
         clearReviewPlayer();
         openReviewId = undefined;
         if (reviewQueueDialog.open) focusReviewRow(id, true);
+        else returnToTrack();
       });
       refreshPendingReviews();
       window.setInterval(refreshPendingReviews, 8000);
@@ -4099,7 +3814,6 @@
       const result = await response.json();
       if (signal.aborted) return;
       if (!response.ok) throw new Error(result.error);
-      replacementChanged = true;
       return result;
     }
 
@@ -4145,7 +3859,6 @@
     ]);
     let lastStatus = "";
     let lastTrackCounts;
-    let lastLibraryLossy;
     let orphanRequest;
     let orphanTimer;
 
@@ -4154,36 +3867,6 @@
       orphanRequest?.abort();
       window.clearTimeout(orphanTimer);
     });
-    let lossyRequest;
-    let lossyTrigger;
-    let lossyPlaylist;
-    lossyDialog.addEventListener("close", () => {
-      if (lossyDialog.open) return;
-      lossyRequest?.abort();
-      if (lossyTrigger && !lossyTrigger.isConnected) {
-        const replacement = findPlaylistControl(lossyTrigger.dataset.playlistId, "lossy");
-        (replacement ?? dashboardHeading).focus({ preventScroll: true });
-      }
-      lossyTrigger = null;
-      lossyPlaylist = null;
-    });
-    let missingRequest;
-    let missingTrigger;
-    let missingRefreshTimer;
-    let missingListLoaded = false;
-
-    missingDialog.addEventListener("close", () => {
-      if (missingDialog.open) return;
-      missingRequest?.abort();
-      window.clearTimeout(missingRefreshTimer);
-      if (missingTrigger && !missingTrigger.isConnected) {
-        const control = findPlaylistControl(missingPlaylistId, "missing") ?? dashboardHeading;
-        control.focus({ preventScroll: true });
-      }
-      missingTrigger = null;
-      missingPlaylistId = null;
-    });
-
     function element(tag, text = "", className = "") {
       const node = document.createElement(tag);
       node.textContent = text;
@@ -4219,19 +3902,17 @@
       activityRuns.hidden = true;
       activityRunsEmpty.hidden = true;
       updated.textContent = "";
-      libraryQualityCount.hidden = true;
       playlistEmpty.hidden = true;
       spotifyRequests.hidden = true;
       spotifyCooldown.hidden = true;
-      if (missingDialog.open) missingDialog.close();
       if (orphanDialog.open) orphanDialog.close();
-      if (lossyDialog.open) lossyDialog.close();
-      if (transcodesDialog.open) transcodesDialog.close();
       if (replacementDialog.open) replacementDialog.close();
       if (reviewQueueDialog.open) reviewQueueDialog.close();
       if (downloadHistoryDialog.open) downloadHistoryDialog.close();
       if (audioQueueDialog.open) audioQueueDialog.close();
-      if (tracksDialog.open) tracksDialog.close();
+      trackRows.clear();
+      trackResults.replaceChildren();
+      for (const dialog of [reviewDialog, trackFileDialog, namesDialog, missingSourceDialog]) dialog.close();
       if (discardPlaylistDialog.open) discardPlaylistDialog.close();
       serviceLogRequest?.abort();
       serviceLogList.replaceChildren();
@@ -4240,11 +3921,6 @@
       if (settingsDialog.open) settingsDialog.close();
       showNotice("Your session expired. Sign in again to view playlist status.");
       window.location.replace("/login/");
-    }
-
-    function showMissingNotice(message) {
-      if (missingNotice.textContent !== message) missingNotice.textContent = message;
-      missingNotice.hidden = !message;
     }
 
     const archiveStatuses = new Map([
@@ -4472,157 +4148,794 @@
       }
     }
 
-    async function openLossyTracks(playlist, trigger, reload = false) {
-      lossyRequest?.abort();
-      lossyRequest = new AbortController();
-      const { signal } = lossyRequest;
-      lossyTrigger = trigger;
-      lossyPlaylist = playlist;
-      if (!reload) {
-        lossyScope.textContent = playlist ? (playlist.display_name ?? playlist.name) : "Beets library";
-        lossyTracksList.replaceChildren();
-        lossyTracksList.hidden = true;
-        lossyNotice.textContent = "Loading lossy tracks…";
-        lossyNotice.hidden = false;
-        lossyDialog.showModal();
+    const tracksView = document.querySelector("#tracks-view");
+    const tracksForm = document.querySelector("#tracks-form");
+    const trackShows = document.querySelector("#track-shows");
+    const trackFiltersToggle = document.querySelector("#track-filters-toggle");
+    const trackFilterFields = document.querySelector("#track-filter-fields");
+    const trackFilterChips = document.querySelector("#track-filter-chips");
+    const tracksHint = document.querySelector("#tracks-hint");
+    const tracksSummary = document.querySelector("#tracks-summary");
+    const tracksNotice = document.querySelector("#tracks-notice");
+    const tracksNoticeText = document.querySelector("#tracks-notice-text");
+    const tracksRecover = document.querySelector("#tracks-recover");
+    const trackResults = document.querySelector("#track-results");
+    const trackPagination = document.querySelector("#track-pagination");
+    const tracksPrevious = document.querySelector("#tracks-previous");
+    const tracksNext = document.querySelector("#tracks-next");
+    const trackSelectPage = document.querySelector("#track-select-page");
+    const trackSelection = document.querySelector("#track-selection");
+    const trackSelectMatching = document.querySelector("#track-select-matching");
+    const trackBulkButtons = [...trackSelection.querySelectorAll("[data-bulk]")];
+    const showTrackMessage = toaster(document.querySelector("#tracks-toast"));
+
+    const trackShowNames = new Map([
+      ["", "All"], ["missing", "Missing"], ["incorrect", "Incorrect"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"],
+      ["vinyl", "Possible vinyl"], ["looking", "Looking"], ["review", "To review"], ["fine", "Marked as fine"],
+    ]);
+    const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"]]);
+    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now" };
+    const trackWindows = new Set(["review", "source", "report", "details", "names"]);
+    const maxTrackSearches = 10;
+    const trackOutcomes = {
+      resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect", lossy: "Resolved · lossy",
+      unknown: "No saved match result", mixed: "Results vary by playlist", library: "Not in a playlist",
+    };
+    const trackReasons = {
+      no_playlist: "BeetList can only look for tracks in an enabled playlist.",
+      shared_file: "More than one track uses this file, so BeetList can't replace it.",
+      replacement: "This file is already reported as an incorrect track.",
+    };
+    const trackSkipReasons = {
+      no_playlist: "not in an enabled playlist", shared_file: "more than one track uses the file", replacement: "reported as incorrect",
+      review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
+    };
+    const trackDone = {
+      look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
+      search: "Search queued", again: "Refused files are allowed again",
+    };
+    let trackPlaylists = [];
+    let trackView = cleanTrackView({});
+    let trackReport;
+    // The rows on this page by their ID. The selection can also hold rows from other pages.
+    const trackRows = new Map();
+    const selectedTracks = new Map();
+    let tracksRequest;
+    let trackSearchTimer;
+    let trackRefreshRequest;
+    let trackRefreshTimer;
+    let trackActionPending = false;
+    let trackReturn;
+    let focusTrackSearch = false;
+
+    for (const [show, label] of trackShowNames) {
+      const button = element("button", label + " ");
+      button.type = "button";
+      button.dataset.show = show;
+      button.append(element("span"));
+      button.addEventListener("click", () => goToTracks({ show }));
+      trackShows.append(button);
+    }
+
+    // The address holds the filters, so Back, reload and bookmarks keep them.
+    function cleanTrackView(values) {
+      const text = (name, length = 160) => [...String(values[name] ?? "").trim()].slice(0, length).join("");
+      const playlist = /^[A-Za-z0-9_-]+$/.test(values.playlist ?? "") ? values.playlist : "";
+      const page = Number(values.page);
+      const view = {
+        show: trackShowNames.has(values.show) ? values.show : "", q: text("q"), playlist, artist: text("artist"), album: text("album"),
+        format: text("format", 16).replace(/[^\p{L}\p{N}]/gu, ""),
+        sort: ["title", "artist", "quality", "playlist"].includes(values.sort) ? values.sort : "",
+        page: Number.isSafeInteger(page) && page > 0 && page < 1e6 ? page : 1,
+      };
+      if (view.sort === defaultTrackSort(view) || (view.sort === "playlist" && !playlist)) view.sort = "";
+      return view;
+    }
+
+    function defaultTrackSort(view) {
+      return view.playlist ? "playlist" : "title";
+    }
+
+    function tracksAddress(view) {
+      const params = new URLSearchParams();
+      for (const [name, value] of Object.entries(cleanTrackView(view))) {
+        if (value && !(name === "page" && value === 1)) params.set(name, value);
       }
+      return "#tracks" + (params.size ? "?" + params : "");
+    }
 
-      const path = playlist ? `/api/playlists/${encodeURIComponent(playlist.playlist_id)}/lossy` : "/api/lossy";
+    function trackTexts() {
+      return Object.fromEntries(["q", "artist", "album", "format"].map(name => [name, tracksForm.elements[name].value]));
+    }
+
+    function goToTracks(change = {}, { replace = false, focusList = false } = {}) {
+      window.clearTimeout(trackSearchTimer);
+      const view = cleanTrackView({ ...trackView, ...trackTexts(), page: 1, ...change });
+      const address = tracksAddress(view);
+      if (address !== window.location.hash) window.history[replace ? "replaceState" : "pushState"](null, "", address);
+      showTracks(view, focusList);
+    }
+
+    function openTracksAddress() {
+      if (tracksView.hidden) {
+        tracksRequest?.abort();
+        trackRefreshRequest?.abort();
+        window.clearTimeout(trackSearchTimer);
+        window.clearTimeout(trackRefreshTimer);
+        return;
+      }
+      window.clearTimeout(trackSearchTimer);
+      const query = window.location.hash.split("?").slice(1).join("?");
+      showTracks(cleanTrackView(Object.fromEntries(new URLSearchParams(query))));
+      if (focusTrackSearch) tracksForm.elements.q.focus();
+      focusTrackSearch = false;
+    }
+
+    function showTracks(view, focusList = false) {
+      const scope = ({ page, sort, ...rest }) => JSON.stringify(rest);
+      const missingScope = ({ show, playlist }) => show === "missing" ? playlist : "";
+      if (scope(view) !== scope(trackView)) clearTrackSelection();
+      const missingChanged = missingScope(view) !== missingScope(trackView);
+      trackView = view;
+      showTrackMessage("");
+      if (missingChanged) startMissingScope();
+      showTrackControls();
+      loadTracks(focusList);
+    }
+
+    function trackPlaylistName(id) {
+      const playlist = trackPlaylists.find(row => row.playlist_id === id);
+      return playlist ? playlist.display_name ?? playlist.name : id;
+    }
+
+    function showTrackControls() {
+      const { elements } = tracksForm;
+      for (const name of ["q", "artist", "album", "format"]) {
+        if (elements[name].value.trim() !== trackView[name]) elements[name].value = trackView[name];
+      }
+      for (const button of trackShows.children) button.setAttribute("aria-pressed", String(button.dataset.show === trackView.show));
+      showTrackFilters();
+    }
+
+    // This also runs when the playlists change, so it leaves the text fields alone.
+    function showTrackFilters() {
+      const { elements } = tracksForm;
+      const order = elements.sort.querySelector("[value=playlist]");
+      order.hidden = order.disabled = !trackView.playlist;
+      elements.sort.value = trackView.sort || defaultTrackSort(trackView);
+      const options = [["", "All playlists"], ...trackPlaylists.map(row => [row.playlist_id, row.display_name ?? row.name])];
+      if (trackView.playlist && !options.some(([id]) => id === trackView.playlist)) options.push([trackView.playlist, trackView.playlist]);
+      const listed = JSON.stringify(options);
+      if (elements.playlist.dataset.options !== listed) {
+        elements.playlist.dataset.options = listed;
+        elements.playlist.replaceChildren(...options.map(([id, name]) => new Option(name, id)));
+      }
+      elements.playlist.value = trackView.playlist;
+
+      const active = [...trackFilterNames].filter(([name]) => trackView[name]);
+      trackFiltersToggle.textContent = active.length ? `Filters (${active.length})` : "Filters";
+      const focused = trackFilterChips.contains(document.activeElement);
+      const chips = active.map(([name, label]) => {
+        const value = name === "playlist" ? trackPlaylistName(trackView.playlist) : trackView[name];
+        const chip = element("button", `${label}: ${value} ×`);
+        chip.type = "button";
+        chip.setAttribute("aria-label", `Remove filter ${label}: ${value}`);
+        chip.addEventListener("click", () => {
+          if (name !== "playlist") elements[name].value = "";
+          goToTracks({ [name]: "" });
+        });
+        return chip;
+      });
+      if (active.length > 1) {
+        const clear = element("button", "Clear filters");
+        clear.type = "button";
+        clear.addEventListener("click", clearTrackFilters);
+        chips.push(clear);
+      }
+      const labels = chips.map(chip => chip.textContent).join("\n");
+      if (trackFilterChips.dataset.labels !== labels) {
+        trackFilterChips.dataset.labels = labels;
+        trackFilterChips.replaceChildren(...chips);
+        if (focused) (trackFilterChips.querySelector("button") ?? trackFiltersToggle).focus({ preventScroll: true });
+      }
+      const playlist = trackPlaylists.find(row => row.playlist_id === trackView.playlist);
+      const hint = ["transcode", "vinyl"].includes(trackView.show)
+        ? "The library check only suspects these files. A genuine recording can look the same, so listen or check the spectrum first." :
+        trackView.show !== "missing" || !playlist ? "" : playlist.enabled === false ? "All playlist actions are paused." :
+        playlist.library_only ? "Automatic downloads are paused in library-only mode." : "";
+      tracksHint.hidden = !hint;
+      if (tracksHint.textContent !== hint) tracksHint.textContent = hint;
+      showMissingControls(playlist);
+    }
+
+    function clearTrackFilters() {
+      const cleared = Object.fromEntries([...trackFilterNames.keys()].map(name => [name, ""]));
+      goToTracks(cleared);
+    }
+
+    function showTrackCounts(counts) {
+      for (const button of trackShows.children) {
+        const count = counts[button.dataset.show || "all"];
+        const text = count === null ? "–" : number.format(count);
+        button.querySelector("span").textContent = text;
+        button.title = count === null ? "This count is unavailable at the moment." : "";
+      }
+    }
+
+    async function fetchTracks(view, options, signal) {
+      const params = new URLSearchParams();
+      for (const name of ["show", "q", "artist", "album", "playlist", "format"]) if (view[name]) params.set(name, view[name]);
+      params.set("sort", view.sort || defaultTrackSort(view));
+      for (const [name, value] of Object.entries(options)) if (name !== "ids") params.set(name, value);
+      // A page of IDs would get too long for the server with every separator escaped.
+      const ids = options.ids ? "&ids=" + options.ids.join(",") : "";
+      const response = await fetch(`/api/manager/tracks?${params}${ids}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
+      if (response.status === 401) { signInAgain(); return null; }
+      if (response.status === 404 && view.playlist) return { gone: true };
+      if (!response.ok) throw new Error("Track request failed");
+      return response.json();
+    }
+
+    function showTracksNotice(text, recovery, recover) {
+      tracksNotice.hidden = !text;
+      tracksNoticeText.textContent = text;
+      tracksRecover.hidden = !recovery;
+      tracksRecover.textContent = recovery ?? "";
+      tracksRecover.onclick = recover ?? null;
+    }
+
+    async function loadTracks(focusList = false) {
+      tracksRequest?.abort();
+      trackRefreshRequest?.abort();
+      window.clearTimeout(trackRefreshTimer);
+      const request = tracksRequest = new AbortController();
+      const { signal } = request;
+      const view = trackView;
+      const size = Number(trackPageSizeSelect.value);
+      trackResults.setAttribute("aria-busy", "true");
+      if (!trackRows.size) tracksSummary.textContent = "Loading saved tracks…";
       try {
-        const response = await fetch(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-        if (signal.aborted || !lossyDialog.open) return;
-        if (response.status === 401) {
-          signInAgain();
-          return;
-        }
-        if (response.status === 404) {
-          lossyNotice.textContent = "No saved lossy-track list is available.";
-          return;
-        }
-        if (!response.ok) throw new Error("Lossy-track request failed");
-        const report = await response.json();
-        if (signal.aborted || !lossyDialog.open) return;
-
-        let retryRefreshScheduled = false;
-        function refreshAfterRetry() {
-          if (retryRefreshScheduled) return;
-          retryRefreshScheduled = true;
-          window.setTimeout(() => {
-            if (!signal.aborted && lossyDialog.open) openLossyTracks(playlist, trigger, true);
-          }, 5000);
-        }
-
-        const items = document.createDocumentFragment();
+        const report = await fetchTracks(view, { offset: (view.page - 1) * size, limit: size }, signal);
+        if (!report || signal.aborted) return;
+        if (report.gone) return goToTracks({ playlist: "" }, { replace: true });
+        if (!report.tracks.length && report.total) return goToTracks({ page: Math.ceil(report.total / size) }, { replace: true });
+        trackReport = report;
+        const spectra = [...trackRows].filter(([, row]) => row.spectrum).map(([id]) => id);
+        trackRows.clear();
         for (const track of report.tracks) {
-          const item = element("li");
-          item.append(element("strong", track.title));
-          const bits = track.bit_depth ? `${number.format(track.bit_depth)}-bit` : "";
-          const rate = track.sample_rate_hz ? `${number.format(track.sample_rate_hz / 1000)} kHz` : "";
-          const details = [track.artist, track.format, bits, rate].filter(Boolean).join(" · ");
-          if (details) item.append(element("p", details, "muted"));
-          if (track.upgrade_review_url) {
-            const review = element("p", "", "muted track-review-line");
-            const download = element("a", "Download");
-            download.href = track.upgrade_review_url;
-            download.setAttribute("aria-label", `Download lossless upgrade for ${track.title}`);
-            const state = element("span", {
-              approved: "Approved · waiting to apply",
-              apply_wait: "Apply failed · will retry",
-            }[track.upgrade_status] ?? "Upgrade ready for review", "upgrade-review-status");
-            state.setAttribute("role", "status");
-            review.append(state, download);
-            if (track.upgrade_approve_url) {
-              const approve = element("button", "Approve upgrade");
-              approve.type = "button";
-              approve.addEventListener("click", async () => {
-                const warning = durationWarningText(track.duration_warning);
-                const message = `Apply the reviewed FLAC for ${track.title}? BeetList will move the original into recoverable trash.`;
-                if (!window.confirm(warning ? message + "\n\n" + warning : message)) return;
-                approve.disabled = true;
-                try {
-                  const response = await fetch(track.upgrade_approve_url, {
-                    method: "POST",
-                    headers: { "X-CSRFToken": csrfInput.value },
-                    signal: AbortSignal.timeout(6000),
-                  });
-                  if (response.status === 401) {
-                    signInAgain();
-                    return;
-                  }
-                  if (!response.ok) throw new Error((await response.json()).error);
-                  state.textContent = "Approved · waiting to apply";
-                  approve.remove();
-                  refreshPendingReviews();
-                } catch (error) {
-                  state.textContent = error.name === "Error" && error.message
-                    ? error.message : "Could not approve this upgrade. Try again.";
-                  approve.disabled = false;
-                }
-              });
-              review.append(approve);
-            }
-            if (track.duration_warning) item.append(durationWarningNotice(track.duration_warning));
-            item.append(review);
-          } else if (track.upgrade_retry_url) {
-            const controls = element("div", "", "track-review-line");
-            const retry = element("button", "Retry lossless upgrade");
-            retry.type = "button";
-            retry.setAttribute("aria-label", `Retry lossless upgrade for ${track.title}`);
-            retry.disabled = track.upgrade_retry_queued;
-            const status = element("span", retry.disabled ? upgradeQueuedText() : "", "muted");
-            status.setAttribute("role", "status");
-            if (retry.disabled) refreshAfterRetry();
-            retry.addEventListener("click", async () => {
-              retry.disabled = true;
-              status.textContent = "Queuing upgrade…";
-              try {
-                const response = await fetch(track.upgrade_retry_url, {
-                  method: "POST",
-                  headers: { "X-CSRFToken": csrfInput.value },
-                  signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
-                });
-                if (signal.aborted) return;
-                if (response.status === 401) return signInAgain();
-                if (!response.ok) throw new Error((await response.json()).error);
-                status.textContent = upgradeQueuedText();
-                refreshAfterRetry();
-              } catch (error) {
-                if (signal.aborted) return;
-                status.textContent = error.name === "Error" ? error.message : "Could not queue the upgrade. Try again.";
-                retry.disabled = false;
-              }
-            });
-            controls.append(retry);
-            if (track.names_url) {
-              const names = element("button", "Other names");
-              names.type = "button";
-              names.setAttribute("aria-haspopup", "dialog");
-              names.setAttribute("aria-label", `Other names for ${track.title}`);
-              names.addEventListener("click", () => openTrackNames(track.names_url, () => {
-                if (signal.aborted) return;
-                retry.disabled = true;
-                status.textContent = upgradeQueuedText();
-                refreshAfterRetry();
-              }));
-              controls.append(names);
-            }
-            controls.append(status);
-            item.append(controls);
-          }
-          items.append(item);
+          const row = { track, item: element("li"), extra: element("div", undefined, "track-extra"), spectrum: spectra.includes(track.id) };
+          trackRows.set(track.id, row);
+          renderTrackRow(row);
         }
-        const restoreFocus = lossyTracksList.contains(document.activeElement);
-        lossyTracksList.replaceChildren(items);
-        lossyTracksList.hidden = report.tracks.length === 0;
-        lossyNotice.hidden = report.tracks.length > 0;
-        lossyNotice.textContent = report.generated_at ? "No lossy tracks in the saved inventory." : "No audio inventory has been published.";
-        if (restoreFocus) lossyDialog.querySelector(".dialog-heading button").focus({ preventScroll: true });
+        trackResults.replaceChildren(...[...trackRows.values()].map(row => row.item));
+        showTrackCounts(report.counts);
+        const start = (view.page - 1) * size;
+        const end = start + report.tracks.length;
+        const total = `${number.format(report.total)} ${report.total === 1 ? "track" : "tracks"}`;
+        const { library_check: check } = report;
+        const checking = ["transcode", "vinyl", "fine"].includes(view.show) && check.total && !check.complete
+          ? ` · ${number.format(check.checked)} of ${number.format(check.total)} files checked` : "";
+        tracksSummary.textContent = (report.total > size ? `${number.format(start + 1)}–${number.format(end)} of ${total}` : total) + checking;
+        tracksPrevious.disabled = view.page === 1;
+        tracksNext.disabled = end >= report.total;
+        trackPagination.hidden = report.total <= size;
+        document.querySelector("#tracks-page").textContent = `Page ${number.format(view.page)} of ${number.format(Math.max(1, Math.ceil(report.total / size)))}`;
+        showEmptyTracks(report);
+        trackResults.classList.toggle("selectable", selectableTracks().length > 0);
+        showTrackSelection();
+        if (focusList) {
+          trackResults.focus({ preventScroll: true });
+          tracksForm.scrollIntoView({ block: "start" });
+        }
       } catch {
-        if (!signal.aborted && lossyDialog.open) {
-          lossyNotice.textContent = "The lossy-track list is unavailable. Try opening it again.";
+        if (signal.aborted) return;
+        if (!trackRows.size) tracksSummary.textContent = "";
+        showTracksNotice(trackRows.size ? "Could not load these tracks. The list still shows the previous ones." : "Could not load the tracks.",
+          "Try again", () => loadTracks());
+      } finally {
+        if (tracksRequest === request) {
+          trackResults.setAttribute("aria-busy", "false");
+          tracksRequest = undefined;
+          scheduleTrackRefresh();
         }
       }
     }
+
+    function showEmptyTracks(report) {
+      if (report.tracks.length) return showTracksNotice("");
+      const { show, playlist, ...rest } = trackView;
+      const searching = rest.q || rest.artist || rest.album || rest.format;
+      const clear = () => {
+        for (const name of ["q", "artist", "album", "format"]) tracksForm.elements[name].value = "";
+        goToTracks({ show: "", playlist: "" });
+      };
+      if (show && report.counts[show] === null) {
+        const checked = ["transcode", "vinyl", "fine"].includes(show);
+        return showTracksNotice(!checked ? "This list is unavailable at the moment." : report.library_check.enabled
+          ? "The library check has no results yet." : "The library check is off. Turn it on under Settings → Automation → Library check.",
+        "Show all tracks", clear);
+      }
+      if (!report.available && !searching && !show) return showTracksNotice("No saved tracks yet.");
+      if (searching || playlist) return showTracksNotice("No tracks match.", "Show all tracks", clear);
+      showTracksNotice({
+        missing: "No missing tracks.", incorrect: "No tracks reported incorrect.", lossy: "No lossy tracks.",
+        transcode: report.library_check.complete ? "No possible transcodes." : "No possible transcodes found so far.",
+        vinyl: report.library_check.complete ? "No possible vinyl recordings." : "No possible vinyl recordings found so far.",
+        looking: "BeetList isn't looking for a better copy of any FLAC.", review: "No new files wait for your review.",
+        fine: "No files marked as fine.",
+      }[show] ?? "No tracks.");
+    }
+
+    // Rows
+
+    function trackName(track) {
+      return [track.title, ...track.artists].join(" · ");
+    }
+
+    function trackWork({ work, flags, missing }) {
+      const looking = flags.includes("looking") ? "Looking for a better copy" : "";
+      if (!work) return looking;
+      if (missing?.retry && ["retry_wait", "next_pass"].includes(work.status)) return "";
+      const kind = { replacement: "Replacement", upgrade: looking || "Lossless upgrade" }[work.kind];
+      const retry = work.retry_at && Number.isFinite(Date.parse(work.retry_at)) ? shortTime.format(new Date(work.retry_at)) : "";
+      const state = work.status === "active" ? audioOperationLabels.get(work.activity) ?? "In progress" :
+        work.soulseek ? soulseekStatus(work.soulseek) :
+        work.waits_for_sync ? "Approved · waiting for Sync enabled" :
+        work.apply_error ? "Could not apply the new file. " + applyFailureReason(work.apply_error) + (retry ? ` Next try after ${retry}.` : "") :
+        work.waits_for_providers && work.retry_at ? "Waiting for providers until " + returnTime(work.retry_at) :
+        work.status === "retry_wait" && retry ? (work.provider_outage ? "Provider failure · next try after " : "Next try after ") + retry :
+        audioQueueStatuses.get(work.status) ?? "Status unavailable";
+      return [kind, state].filter(Boolean).join(" · ");
+    }
+
+    function trackIsBusy({ work, fallback_source: source, actions, flags }) {
+      return Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
+        (flags.includes("looking") && !actions.includes("search"));
+    }
+
+    function trackControls(row) {
+      const { track } = row;
+      const offered = new Set(csrfInput ? track.actions : []);
+      const paths = [...new Set(track.files.map(file => file.library_path).filter(Boolean))];
+      const spectra = track.files.map(file => file.spectrum_url).filter(Boolean);
+      const main = [];
+      const other = [];
+      const act = name => () => actOnTracks(name, [track.id]);
+      if (csrfInput && track.review_ids.length) main.push(["review", "Review", () => openTrackReview(track)]);
+      if (actionsEnabled && offered.has("source") && track.fallback_source.status !== "staged") {
+        const label = { queued: "Fallback download queued", failed: "Edit or retry fallback URL" }[track.fallback_source.status] ?? "Add fallback URL";
+        main.push(["source", label, () => openMissingSource(track, track.fallback_playlist_id)]);
+      }
+      const reported = track.flags.includes("incorrect");
+      const paused = trackPlaylists.find(row => row.playlist_id === trackView.playlist)?.enabled === false;
+      const report = ["report", reported ? "View report" : "Report incorrect track", () => openReplacement(track)];
+      const canReport = actionsEnabled && offered.has("report") && !paused;
+      if (canReport && reported) main.push(report);
+      for (const name of ["look", "fine", "stop"]) if (offered.has(name)) main.push([name, trackBulkNames[name], act(name)]);
+      if (offered.has("search")) main.push(["search", trackBulkNames.search, act("search")]);
+      if (offered.has("undo")) main.push(["undo", "Undo marked as fine", act("undo")]);
+      (main.length ? other : main).push(...(csrfInput && paths.length ? [["details", "File details", () => openTrackFileDetails(track, paths)]] : []));
+      if (spectra.length) other.push(["spectrum", row.spectrum ? "Hide spectrum" : "Show spectrum", () => {
+        row.spectrum = !row.spectrum;
+        renderTrackRow(row);
+      }]);
+      if (offered.has("names")) other.push(["names", "Other names", () => openTrackNames(track.names_url, refreshTrackRows)]);
+      if (offered.has("again")) other.push(["again", "Allow refused files again", act("again"),
+        "BeetList forgets which files it or you turned down for this track, and searches again."]);
+      for (const path of paths) other.push(["copy", paths.length > 1 ? "Copy path: " + path : "Copy file path", () => copyTrackPath(row, path)]);
+      if (canReport && !reported) other.push(report);
+      return { primary: main.slice(0, 2), more: [...main.slice(2), ...other] };
+    }
+
+    function renderTrackRow(row) {
+      const { track, item, extra } = row;
+      const focused = item.contains(document.activeElement) ? document.activeElement.dataset.control ?? "more" : null;
+      const attemptsOpen = Boolean(item.querySelector(".attempt-history[open]"));
+      row.shown = JSON.stringify(track);
+      item.className = "track-row";
+      const name = trackName(track);
+      const details = element("div");
+      const titleLine = element("div", undefined, "track-title-line");
+      titleLine.append(shortLine("strong", track.position ? `${number.format(track.position)}. ${track.title}` : track.title));
+      const formats = new Set();
+      for (const file of track.files) {
+        const rate = file.lossy && file.bitrate_bps ? ` · ${number.format(Math.round(file.bitrate_bps / 1000))} kbps` : "";
+        const key = JSON.stringify([file.format, rate, file.lyrics]);
+        if (formats.has(key)) continue;
+        formats.add(key);
+        const info = element("span", file.format + rate, "muted");
+        if (file.lyrics) {
+          info.append(" · Lyrics: ", ...(file.lyrics.length ? [] : ["No sidecar"]));
+          for (const [index, format] of file.lyrics.entries()) info.append(index ? ", " : "", element("code", format, "lyrics-extension"));
+        }
+        titleLine.append(info);
+      }
+      details.append(titleLine);
+      const release = [...track.artists, track.album].filter(Boolean).join(" · ");
+      if (release) details.append(shortLine("p", release, "muted"));
+      const playlistNames = track.playlists.map(playlist => playlist.name).join(", ");
+      if (playlistNames && !trackView.playlist) details.append(shortLine("p", "Playlists: " + playlistNames, "muted"));
+      if (track.reported_in.length && track.reported_in.length < track.playlists.length) {
+        const names = track.playlists.filter(playlist => track.reported_in.includes(playlist.id)).map(playlist => playlist.name);
+        details.append(element("p", "Reported in: " + names.join(", "), "muted"));
+      }
+      const fine = track.flags.includes("fine");
+      for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
+      const reason = trackReasons[track.reason];
+      const state = [fine ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
+      if (state) details.append(element("p", state, "muted track-work"));
+      if (reason) details.append(element("p", reason, "muted"));
+      if (track.missing) {
+        appendRetry(track.missing, track.missing.paused, details);
+        const attempt = track.missing.download_attempt;
+        if (attempt) {
+          const history = element("details", undefined, "attempt-history");
+          const summary = element("summary", "Latest recorded download · " + downloadStatuses.get(attempt.status));
+          summary.dataset.control = "attempts";
+          const time = element("p", undefined, "muted");
+          time.append(downloadAttemptTime(attempt));
+          history.append(summary, time, downloadProviderResults(attempt.providers));
+          history.open = attemptsOpen;
+          details.append(history);
+        }
+        if (track.fallback_source?.status === "failed") details.append(element("p", "Manual URL yt-dlp download failed.", "muted"));
+      }
+
+      const lossy = track.flags.includes("lossy");
+      const outcome = lossy && track.status === "resolved" ? "lossy" : track.status;
+      const badge = element("span", outcome === "lossy" && track.files.some(file => !file.lossy) ? "Resolved · lossy copy" : trackOutcomes[outcome], "track-status");
+      badge.dataset.outcome = outcome;
+      const status = element("div", undefined, "track-row-controls");
+      status.append(badge);
+      const buttons = element("div", undefined, "track-row-controls");
+      const { primary, more } = trackControls(row);
+      const button = ([control, label, run, title]) => {
+        const node = element("button", label, control === "report" && label !== "View report" ? "report-incorrect" : "");
+        node.type = "button";
+        node.dataset.control = control;
+        node.setAttribute("aria-label", `${label}: ${name}`);
+        if (title) node.title = title;
+        node.addEventListener("click", () => {
+          const menu = node.closest(".track-more");
+          if (menu) {
+            menu.open = false;
+            menu.querySelector("summary").focus({ preventScroll: true });
+          }
+          trackReturn = trackWindows.has(control) ? { id: track.id, control: menu ? "more" : control } : undefined;
+          run();
+        });
+        return node;
+      };
+      buttons.append(...primary.map(button));
+      if (more.length) {
+        const menu = element("details", undefined, "track-more");
+        const summary = element("summary", "More");
+        summary.dataset.control = "more";
+        summary.setAttribute("aria-label", "More actions: " + name);
+        const panel = element("div", undefined, "track-more-panel");
+        panel.append(...more.map(button));
+        menu.append(summary, panel);
+        menu.addEventListener("toggle", () => {
+          panel.classList.remove("above");
+          panel.style.translate = "";
+          if (!menu.open) return;
+          closeTrackMenus(menu);
+          const box = panel.getBoundingClientRect();
+          const outside = box.right + 8 - document.documentElement.clientWidth;
+          if (outside > 0) panel.style.translate = `${-outside}px`;
+          const bottom = trackSelection.hidden ? window.innerHeight : trackSelection.getBoundingClientRect().top;
+          if (box.bottom > bottom && summary.getBoundingClientRect().top > box.height) panel.classList.add("above");
+        });
+        buttons.append(menu);
+      }
+      const actions = element("div", undefined, "track-row-actions");
+      actions.append(status, buttons);
+      const cells = [details, actions, extra];
+      if (csrfInput) {
+        const check = element("label", undefined, "track-check");
+        const bulk = track.actions.filter(action => action in trackBulkNames);
+        if (bulk.length) {
+          const box = element("input");
+          box.type = "checkbox";
+          box.checked = selectedTracks.has(track.id);
+          box.dataset.control = "check";
+          box.setAttribute("aria-label", "Select " + name);
+          box.addEventListener("change", () => {
+            if (box.checked) selectedTracks.set(track.id, bulk);
+            else selectedTracks.delete(track.id);
+            showTrackSelection();
+          });
+          check.append(box);
+        }
+        cells.unshift(check);
+      }
+      showTrackSpectra(row);
+      item.replaceChildren(...cells);
+      if (focused) focusTrackRow(row, focused);
+    }
+
+    function showTrackSpectra(row) {
+      const urls = row.spectrum ? row.track.files.map(file => file.spectrum_url).filter(Boolean) : [];
+      const shown = JSON.stringify(urls);
+      if ((row.extra.dataset.spectra ?? "[]") === shown) return;
+      row.extra.dataset.spectra = shown;
+      row.extra.querySelectorAll(".review-spectrum").forEach(figure => figure.remove());
+      for (const url of urls) {
+        const figure = element("figure", undefined, "review-spectrum");
+        const image = element("img");
+        image.alt = `Spectrogram of ${trackName(row.track)}.`;
+        image.addEventListener("error", () => image.replaceWith(element("p", "The spectrogram is unavailable.", "muted")), { once: true });
+        image.src = url;
+        figure.append(image);
+        row.extra.append(figure);
+      }
+    }
+
+    function focusTrackRow(row, control) {
+      const target = row.item.querySelector(`[data-control="${control}"]`);
+      const visible = target && (control === "more" || !target.closest(".track-more")) ? target : null;
+      (visible ?? row.item.querySelector(".track-row-controls :is(button, summary)") ?? trackResults).focus({ preventScroll: true });
+    }
+
+    function closeTrackMenus(except) {
+      for (const menu of trackResults.querySelectorAll(".track-more[open]")) if (menu !== except) menu.open = false;
+    }
+
+    async function copyTrackPath(row, path) {
+      row.extra.querySelector(".track-path-fallback")?.remove();
+      try {
+        await navigator.clipboard.writeText(path);
+        showTrackMessage("File path copied.");
+      } catch {
+        if (!row.item.isConnected) return;
+        const fallback = element("textarea", undefined, "track-path-fallback");
+        fallback.readOnly = true;
+        fallback.rows = 2;
+        fallback.value = path;
+        fallback.dataset.control = "path";
+        fallback.setAttribute("aria-label", "File path relative to the music library");
+        row.extra.prepend(fallback);
+        fallback.focus();
+        fallback.select();
+        showTrackMessage("Copy the selected file path manually.");
+      }
+    }
+
+    async function openTrackReview(track) {
+      const waiting = () => track.review_ids.find(id => pendingReviews?.tracks.some(review => review.id === id));
+      if (!waiting()) await refreshPendingReviews();
+      if (tracksView.hidden) return;
+      const id = waiting();
+      if (id) return openReview(id);
+      showTrackMessage("That track is no longer waiting for review.");
+      refreshTrackRows();
+    }
+
+    // Every window that a row opens gives the focus back to the row, which may have been drawn again.
+    function returnToTrack() {
+      if (tracksView.hidden || document.querySelector("dialog[open]")) return;
+      const row = trackRows.get(trackReturn?.id);
+      if (row) focusTrackRow(row, trackReturn.control);
+      trackReturn = undefined;
+      refreshTrackRows();
+    }
+
+    // Live updates
+
+    function updateTrackRow(track, force = false) {
+      const row = trackRows.get(track.id);
+      if (!row || row.shown === JSON.stringify(track) || (!force && row.item.querySelector(".track-more[open]"))) return;
+      row.track = track;
+      if (selectedTracks.has(track.id)) {
+        const bulk = track.actions.filter(action => action in trackBulkNames);
+        if (bulk.length) selectedTracks.set(track.id, bulk);
+        else selectedTracks.delete(track.id);
+      }
+      renderTrackRow(row);
+    }
+
+    function scheduleTrackRefresh() {
+      window.clearTimeout(trackRefreshTimer);
+      if (tracksView.hidden || !trackRows.size) return;
+      const busy = [...trackRows.values()].some(row => trackIsBusy(row.track));
+      trackRefreshTimer = window.setTimeout(refreshTrackRows, busy ? 10000 : 60000);
+    }
+
+    // Update the listed rows where they are. A row that no longer fits the filter leaves with the next search or page.
+    async function refreshTrackRows() {
+      window.clearTimeout(trackRefreshTimer);
+      if (tracksView.hidden || !trackRows.size || tracksRequest || trackActionPending) return;
+      if (document.hidden) return scheduleTrackRefresh();
+      trackRefreshRequest?.abort();
+      const { signal } = trackRefreshRequest = new AbortController();
+      try {
+        const report = await fetchTracks(trackView, { ids: [...trackRows.keys()] }, signal);
+        if (!report || report.gone || signal.aborted) return;
+        for (const track of report.tracks) updateTrackRow(track);
+        showTrackCounts(report.counts);
+        showTrackSelection();
+      } catch {
+        // The rows keep their last state, and the next refresh tries again.
+      } finally {
+        if (!signal.aborted) scheduleTrackRefresh();
+      }
+    }
+
+    // Several rows
+
+    function clearTrackSelection() {
+      selectedTracks.clear();
+      for (const box of trackResults.querySelectorAll("[data-control=check]")) box.checked = false;
+      showTrackSelection();
+    }
+
+    function selectableTracks() {
+      return [...trackRows.values()].filter(row => row.item.querySelector("[data-control=check]"));
+    }
+
+    function showTrackSelection() {
+      const rows = selectableTracks();
+      const chosen = rows.filter(row => selectedTracks.has(row.track.id)).length;
+      document.querySelector("#track-select-page-label").hidden = !rows.length;
+      trackSelectPage.checked = rows.length > 0 && chosen === rows.length;
+      trackSelectPage.indeterminate = chosen > 0 && chosen < rows.length;
+      const focused = trackSelection.contains(document.activeElement);
+      trackSelection.hidden = !selectedTracks.size;
+      document.querySelector("#track-selected").textContent = `${number.format(selectedTracks.size)} selected`;
+      const total = trackReport?.total ?? 0;
+      trackSelectMatching.hidden = !(trackSelectPage.checked && total > trackRows.size && selectedTracks.size <= trackRows.size);
+      trackSelectMatching.textContent = `Select all ${number.format(total)}`;
+      for (const button of trackBulkButtons) {
+        const action = button.dataset.bulk;
+        const count = [...selectedTracks.values()].filter(actions => actions.includes(action)).length;
+        const tooMany = action === "search" && count > maxTrackSearches;
+        button.textContent = `${trackBulkNames[action]} (${number.format(count)})`;
+        button.dataset.count = count;
+        button.disabled = !count || tooMany || trackActionPending;
+        button.title = tooMany ? `Select up to ${maxTrackSearches} tracks. These searches go ahead of the automatic ones.` : "";
+      }
+      const tooMany = trackBulkButtons.find(button => button.dataset.bulk === "search").title;
+      document.querySelector("#track-search-limit").textContent = tooMany;
+      document.querySelector("#track-search-limit").hidden = !tooMany;
+      if (focused && (trackSelection.hidden || document.activeElement.disabled || document.activeElement === document.body)) {
+        (trackSelection.hidden ? trackResults : document.querySelector("#track-select-clear")).focus({ preventScroll: true });
+      }
+    }
+
+    trackSelectPage.addEventListener("change", () => {
+      for (const { track, item } of selectableTracks()) {
+        if (trackSelectPage.checked) selectedTracks.set(track.id, track.actions.filter(action => action in trackBulkNames));
+        else selectedTracks.delete(track.id);
+        item.querySelector("[data-control=check]").checked = trackSelectPage.checked;
+      }
+      showTrackSelection();
+    });
+
+    trackSelectMatching.addEventListener("click", async () => {
+      const view = trackView;
+      trackSelectMatching.disabled = true;
+      try {
+        const report = await fetchTracks(view, { ids_only: 1 }, AbortSignal.timeout(10000));
+        if (!report || report.gone || view !== trackView || !selectedTracks.size) return;
+        for (const [id, actions] of Object.entries(report.actions)) selectedTracks.set(id, actions);
+        const others = report.total - Object.keys(report.actions).length;
+        if (others > 0) showTrackMessage(`${number.format(others)} ${others === 1 ? "track has" : "tracks have"} nothing to do for several at once.`);
+      } catch {
+        showTrackMessage("Could not select every track. Try again.", { error: true });
+      } finally {
+        trackSelectMatching.disabled = false;
+        showTrackSelection();
+      }
+    });
+    document.querySelector("#track-select-clear").addEventListener("click", clearTrackSelection);
+    for (const button of trackBulkButtons) {
+      button.addEventListener("click", () => {
+        const action = button.dataset.bulk;
+        const ids = [...selectedTracks].filter(([, actions]) => actions.includes(action)).map(([id]) => id);
+        const count = `${number.format(ids.length)} tracks`;
+        const question = {
+          look: `Look for a better copy of ${count}? BeetList tries one track at a time, and every new file waits for your review.`,
+          fine: `Mark the copies of ${count} as fine?`,
+        }[action];
+        if (question && ids.length > maxTrackSearches && !window.confirm(question)) return;
+        actOnTracks(action, ids);
+      });
+    }
+
+    async function actOnTracks(action, ids) {
+      if (trackActionPending) return;
+      trackActionPending = true;
+      trackRefreshRequest?.abort();
+      showTrackSelection();
+      showTrackMessage("Saving…", { stays: true });
+      try {
+        const response = await fetch("/api/manager/actions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: JSON.stringify({ action, ids }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (response.status === 401) return signInAgain();
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        for (const track of result.tracks) updateTrackRow(track, true);
+        for (const id of ids) {
+          if (id in result.skipped) continue;
+          selectedTracks.delete(id);
+          const box = trackRows.get(id)?.item.querySelector("[data-control=check]");
+          if (box) box.checked = false;
+        }
+        const reasons = new Map();
+        for (const reason of Object.values(result.skipped)) reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+        const skipped = [...reasons].map(([reason, count]) => `${number.format(count)} skipped: ${trackSkipReasons[reason] ?? reason}`);
+        const wait = action === "search" || action === "again" || (action === "look" && result.done === 1) ? providerWait() : "";
+        const done = !result.done ? "" : ids.length === 1 ? trackDone[action] + (wait ? ". " + wait : "") :
+          `${trackDone[action]}: ${number.format(result.done)} ${result.done === 1 ? "track" : "tracks"}${wait ? ". " + wait : ""}`;
+        showTrackMessage([done, ...skipped].filter(Boolean).join(" · "));
+      } catch (error) {
+        showTrackMessage(error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.", { error: true });
+      } finally {
+        trackActionPending = false;
+        showTrackSelection();
+        refreshTrackRows();
+      }
+    }
+
+    // Controls
+
+    tracksForm.addEventListener("submit", event => {
+      event.preventDefault();
+      goToTracks({}, { replace: true });
+    });
+    function queueTrackSearch() {
+      window.clearTimeout(trackSearchTimer);
+      if (tracksAddress({ ...trackView, ...trackTexts() }) === tracksAddress(trackView)) return;
+      trackSearchTimer = window.setTimeout(() => goToTracks({}, { replace: true }), 250);
+    }
+    tracksForm.addEventListener("input", event => {
+      if (!event.isComposing && event.target.matches("input")) queueTrackSearch();
+    });
+    tracksForm.addEventListener("compositionend", queueTrackSearch);
+    tracksForm.elements.sort.addEventListener("change", event => goToTracks({ sort: event.target.value }));
+    tracksForm.elements.playlist.addEventListener("change", event => goToTracks({ playlist: event.target.value }));
+    trackFiltersToggle.addEventListener("click", () => {
+      trackFilterFields.hidden = !trackFilterFields.hidden;
+      trackFiltersToggle.setAttribute("aria-expanded", String(!trackFilterFields.hidden));
+    });
+    tracksPrevious.addEventListener("click", () => goToTracks({ page: trackView.page - 1 }, { focusList: true }));
+    tracksNext.addEventListener("click", () => goToTracks({ page: trackView.page + 1 }, { focusList: true }));
+    document.addEventListener("click", event => closeTrackMenus(event.target.closest(".track-more")));
+    trackResults.addEventListener("keydown", event => {
+      const menu = event.target.closest(".track-more[open]");
+      if (event.key !== "Escape" || !menu) return;
+      menu.open = false;
+      menu.querySelector("summary").focus({ preventScroll: true });
+    });
+    trackResults.addEventListener("focusout", event => {
+      const menu = event.target.closest(".track-more[open]");
+      if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshTrackRows();
+    });
+    document.querySelector("#open-track-search").addEventListener("click", () => {
+      focusTrackSearch = true;
+      window.location.hash = "tracks";
+    });
+    // The settings can hold unsaved changes, so the page opens once their window has closed.
+    let browseAfterSettings = "";
+    browsePlaylistTracks.addEventListener("click", () => {
+      if (playlistIntervalSaving) return;
+      browseAfterSettings = tracksAddress({ playlist: settingsPlaylist.playlist_id });
+      requestPlaylistSettingsClose();
+    });
+    settingsDialog.addEventListener("close", () => {
+      if (browseAfterSettings) window.location.hash = browseAfterSettings;
+      browseAfterSettings = "";
+    });
+    discardPlaylistDialog.addEventListener("close", () => {
+      if (discardPlaylistDialog.returnValue !== "discard") browseAfterSettings = "";
+    });
 
     const namesDialog = document.querySelector("#names-dialog");
     const namesForm = document.querySelector("#names-form");
@@ -4666,7 +4979,9 @@
     }
 
     namesDialog.addEventListener("close", () => {
-      if (!namesDialog.open) namesRequest?.controller.abort();
+      if (namesDialog.open) return;
+      namesRequest?.controller.abort();
+      returnToTrack();
     });
     namesForm.addEventListener("submit", async event => {
       event.preventDefault();
@@ -4694,24 +5009,10 @@
       }
     });
 
-    const transcodesDialog = document.querySelector("#transcodes-dialog");
-    const transcodesProgress = document.querySelector("#transcodes-progress");
-    const transcodesLookAll = document.querySelector("#transcodes-look-all");
-    const transcodesNotice = document.querySelector("#transcodes-notice");
-    const transcodesContent = document.querySelector("#transcodes-content");
-    const transcodesList = document.querySelector("#transcodes-list");
-    const transcodesFine = document.querySelector("#transcodes-fine");
-    const transcodesFineList = document.querySelector("#transcodes-fine-list");
     const libraryCheckEnabled = document.querySelector("#library-check-enabled");
     const libraryCheckStatus = document.querySelector("#library-check-status");
     const betterCopiesRefused = document.querySelector("#better-copies-refused");
     const betterCopiesStatus = document.querySelector("#better-copies-status");
-    let transcodeRows = [];
-    let transcodesEditable = false;
-    let transcodesDecide = false;
-    let transcodesSaving = false;
-    let transcodesRequest;
-
     function libraryCheckProgress(report) {
       if (!report.editable) return "The library check requires SQLite settings.";
       const counted = `${number.format(report.checked)} of ${number.format(report.total)} files checked`;
@@ -4727,208 +5028,6 @@
       if (!response.ok) throw new Error();
       return response.json();
     }
-
-    async function decideTranscodes(action, tracks) {
-      const response = await fetch("/api/possible-transcodes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-        body: JSON.stringify({ action, ids: tracks.map(track => track.id) }),
-        signal: AbortSignal.timeout(20000),
-      });
-      if (response.status === 401) { signInAgain(); return null; }
-      if (!response.ok) throw new Error();
-      return (await response.json()).statuses;
-    }
-
-    const transcodeStatuses = {
-      looking: "Looking for a better copy",
-      review: "A new file is ready for review",
-      fine: "Marked as fine",
-      stopped: "Stopped looking",
-    };
-    const transcodeReasons = {
-      no_playlist: "BeetList can only look for tracks in an enabled playlist.",
-      shared_file: "More than one track uses this file, so BeetList can't replace it.",
-      replacement: "This file is already reported as an incorrect track.",
-    };
-
-    function showLookAll() {
-      const open = transcodeRows.filter(row => row.track.status === "open");
-      // Keep the button's place after the last file is handled, so the list below doesn't move.
-      if (open.length && transcodesEditable) transcodesLookAll.hidden = false;
-      transcodesLookAll.disabled = !open.length || transcodesSaving;
-      transcodesLookAll.textContent = `Look for all (${number.format(open.length)})`;
-    }
-
-    function transcodeRow(track) {
-      const item = element("li");
-      const name = [track.title, track.artist].filter(Boolean).join(" · ");
-      const spectrum = element("div");
-      const controls = element("div", "", "track-review-line");
-      const status = element("p", "", "muted");
-      status.setAttribute("role", "status");
-      item.append(element("strong", name), element("p", track.file, "muted orphan-file"),
-        ...track.warnings.map(text => element("p", text, "review-warning")), status, controls, spectrum);
-
-      const button = (label, onClick) => {
-        const node = element("button", label);
-        node.type = "button";
-        node.setAttribute("aria-label", `${label}: ${name}`);
-        node.addEventListener("click", onClick);
-        return node;
-      };
-      const show = (message = "") => {
-        const focused = controls.contains(document.activeElement);
-        const actions = [];
-        if (transcodesEditable) {
-          const change = (label, action) => actions.push(button(label, () => decide(action)));
-          if (track.status === "open") change("Look for a better copy", "look");
-          if (track.status === "open" || track.status === "unavailable") change("This copy is fine", "fine");
-          if (track.status === "looking") change("Stop looking", "reset");
-          if (track.status === "fine") change("Undo", "reset");
-        }
-        if (track.status === "looking" && track.retry_url) {
-          const retry = button("Search now", async () => {
-            retry.disabled = true;
-            try {
-              const response = await fetch(track.retry_url, {
-                method: "POST", headers: { "X-CSRFToken": csrfInput.value }, signal: AbortSignal.timeout(6000),
-              });
-              if (response.status === 401) return signInAgain();
-              if (!response.ok) throw new Error();
-              track.retry_queued = true;
-              status.textContent = "Search queued";
-            } catch {
-              status.textContent = "Could not queue the search. Try again.";
-              retry.disabled = false;
-            }
-          });
-          retry.disabled = track.retry_queued;
-          actions.push(retry);
-        }
-        if (track.status === "looking" && track.retry_url && transcodesDecide) {
-          const again = button("Allow refused files again", () => decide("again"));
-          again.title = "BeetList forgets which files it or you turned down for this track, and searches again.";
-          again.disabled = track.retry_queued;
-          actions.push(again);
-        }
-        if (track.spectrum_url) {
-          const toggle = button(spectrum.childElementCount ? "Hide spectrum" : "Show spectrum", () => {
-            const open = !spectrum.childElementCount;
-            toggle.textContent = open ? "Hide spectrum" : "Show spectrum";
-            toggle.setAttribute("aria-label", `${toggle.textContent}: ${name}`);
-            toggle.setAttribute("aria-expanded", String(open));
-            if (!open) return spectrum.replaceChildren();
-            const figure = element("figure", undefined, "review-spectrum");
-            const image = element("img");
-            image.alt = `Spectrogram of ${name}.`;
-            image.addEventListener("error", () => image.replaceWith(element("p", "The spectrogram is unavailable.", "muted")), { once: true });
-            image.src = track.spectrum_url;
-            figure.append(image);
-            spectrum.replaceChildren(figure);
-          });
-          toggle.setAttribute("aria-expanded", String(Boolean(spectrum.childElementCount)));
-          actions.push(toggle);
-        }
-        status.textContent = message || (track.status === "looking" && track.retry_queued ? "Search queued" :
-          transcodeStatuses[track.status] ?? transcodeReasons[track.reason] ?? "Not decided");
-        controls.replaceChildren(...actions);
-        if (focused) (controls.querySelector("button:not(:disabled)") ?? transcodesContent).focus({ preventScroll: true });
-      };
-      const decide = async action => {
-        if (transcodesSaving) return;
-        transcodesSaving = true;
-        showLookAll();
-        status.textContent = "Saving…";
-        let message = "";
-        try {
-          const statuses = await decideTranscodes(action, [track]);
-          if (!statuses) return;
-          if (statuses[track.id]) {
-            track.status = statuses[track.id];
-            track.retry_url = null;
-            if (track.status === "looking") {
-              // The search is saved. Its links only add buttons, so a failure here changes nothing.
-              const report = await fetchTranscodes().catch(() => null);
-              Object.assign(track, report?.tracks.find(row => row.id === track.id));
-            }
-          } else message = "This file changed since the check. Open the list again.";
-        } catch {
-          message = "Could not save the change. Try again.";
-        } finally {
-          transcodesSaving = false;
-          show(message);
-          showLookAll();
-        }
-      };
-      show();
-      return { track, item, show };
-    }
-
-    async function openTranscodes() {
-      transcodesRequest?.abort();
-      transcodesRequest = new AbortController();
-      const { signal } = transcodesRequest;
-      transcodesProgress.textContent = "";
-      transcodesLookAll.hidden = true;
-      transcodesContent.hidden = true;
-      transcodesNotice.textContent = "Loading possible transcodes…";
-      transcodesNotice.hidden = false;
-      if (!transcodesDialog.open) transcodesDialog.showModal();
-      try {
-        const report = await fetchTranscodes(signal);
-        if (!report || signal.aborted || !transcodesDialog.open) return;
-        transcodesEditable = report.editable;
-        transcodesDecide = report.review_refused;
-        transcodesProgress.textContent = libraryCheckProgress(report);
-        transcodeRows = report.tracks.map(transcodeRow);
-        const fine = transcodeRows.filter(row => row.track.status === "fine");
-        const listed = transcodeRows.filter(row => row.track.status !== "fine");
-        transcodesList.replaceChildren(...listed.map(row => row.item));
-        transcodesList.hidden = !listed.length;
-        transcodesFineList.replaceChildren(...fine.map(row => row.item));
-        transcodesFine.hidden = !fine.length;
-        transcodesFine.open = false;
-        transcodesFine.querySelector("summary").textContent = `Marked as fine (${number.format(fine.length)})`;
-        transcodesContent.hidden = !transcodeRows.length;
-        transcodesNotice.hidden = listed.length > 0;
-        transcodesNotice.textContent = !report.enabled && !report.total && report.editable
-          ? "The library check is off. Turn it on under Settings → Automation → Library check."
-          : report.complete ? "No possible transcodes to decide on." : "No possible transcodes found so far.";
-        showLookAll();
-      } catch {
-        if (!signal.aborted && transcodesDialog.open) transcodesNotice.textContent = "The list is unavailable. Try opening it again.";
-      }
-    }
-
-    document.querySelector("#open-transcodes").addEventListener("click", openTranscodes);
-    transcodesDialog.addEventListener("close", () => {
-      if (!transcodesDialog.open) transcodesRequest?.abort();
-    });
-    transcodesLookAll.addEventListener("click", async () => {
-      const rows = transcodeRows.filter(row => row.track.status === "open");
-      if (transcodesSaving || !rows.length) return;
-      const count = `${number.format(rows.length)} ${rows.length === 1 ? "track" : "tracks"}`;
-      if (!window.confirm(`Look for a better copy of ${count}? BeetList tries one track at a time, and every new file waits for your review.`)) return;
-      transcodesSaving = true;
-      showLookAll();
-      transcodesNotice.hidden = true;
-      try {
-        const statuses = await decideTranscodes("look", rows.map(row => row.track));
-        if (!statuses) return;
-        for (const row of rows) {
-          const saved = statuses[row.track.id];
-          if (saved) row.track.status = saved;
-          row.show(saved ? "" : "This file changed since the check. Open the list again.");
-        }
-      } catch {
-        transcodesNotice.textContent = "Could not save every change. Open the list again to see what was saved.";
-        transcodesNotice.hidden = false;
-      } finally {
-        transcodesSaving = false;
-        showLookAll();
-      }
-    });
 
     let libraryCheckLoading = false;
     async function loadLibraryCheck() {
@@ -4983,33 +5082,16 @@
       }
     });
 
-    function refreshTrackViews(playlists, libraryLossy) {
-      const current = new Map(playlists.map(playlist => {
-        const counts = playlist.track_counts ?? playlist.saved_result ?? playlist.latest_run;
-        return [playlist.playlist_id, {
-          lossy: playlist.lossy_tracks,
-          counts: JSON.stringify([counts?.resolved, counts?.missing, playlist.incorrect_tracks, playlist.lossy_tracks]),
-          missing: JSON.stringify([counts?.missing, playlist.latest_run?.finished_at, playlist.enabled, playlist.library_only]),
-        }];
+    function refreshTrackViews(playlists) {
+      const counts = JSON.stringify(playlists.map(playlist => {
+        const saved = playlist.track_counts ?? playlist.saved_result ?? playlist.latest_run;
+        return [playlist.playlist_id, saved?.resolved, saved?.missing, playlist.incorrect_tracks, playlist.lossy_tracks,
+          playlist.latest_run?.finished_at, playlist.enabled, playlist.library_only];
       }));
-      if (lastTrackCounts) {
-        if (missingDialog.open && current.get(missingPlaylistId)?.missing !== lastTrackCounts.get(missingPlaylistId)?.missing) {
-          loadMissingTracks(missingPlaylistId);
-        }
-        if (lossyDialog.open) {
-          const id = lossyPlaylist?.playlist_id;
-          const changed = id ? current.get(id)?.lossy !== lastTrackCounts.get(id)?.lossy : libraryLossy !== lastLibraryLossy;
-          if (changed) openLossyTracks(lossyPlaylist, lossyTrigger, true);
-        }
-        if (tracksDialog.open && !replacementDialog.open) {
-          const id = tracksPlaylist?.playlist_id;
-          const changed = id ? current.get(id)?.counts !== lastTrackCounts.get(id)?.counts :
-            playlists.some(playlist => current.get(playlist.playlist_id)?.counts !== lastTrackCounts.get(playlist.playlist_id)?.counts);
-          if (changed) loadTracks(trackOffset, trackResults.contains(document.activeElement));
-        }
-      }
-      lastTrackCounts = current;
-      lastLibraryLossy = libraryLossy;
+      if (lastTrackCounts !== undefined && counts !== lastTrackCounts) refreshTrackRows();
+      lastTrackCounts = counts;
+      trackPlaylists = playlists;
+      if (!tracksView.hidden) showTrackFilters();
     }
 
     function appendRetry(track, libraryOnly, item) {
@@ -5037,18 +5119,16 @@
       try {
         const response = await requestPlaylistAction(id, "download");
         if (response.status === 401) { signInAgain(); return; }
-        if (!missingDialog.open || missingPlaylistId !== id) return;
+        if (missingPlaylistId !== id) return;
         if (response.status === 404 || response.status === 409) {
-          if (document.activeElement === missingRetry) missingDialog.querySelector(".dialog-heading button").focus();
-          missingActions.hidden = true;
-          missingRetryResult.textContent = "Missing downloads are unavailable for this playlist. Reopen the list to check its current settings.";
+          missingRetryResult.textContent = "Missing downloads are unavailable for this playlist. Check its settings.";
         } else if (response.ok) {
           missingRetryResult.textContent = "Retry requested. BeetList will skip the current wait for eligible tracks.";
         } else {
           throw new Error();
         }
       } catch {
-        if (missingDialog.open && missingPlaylistId === id) {
+        if (missingPlaylistId === id) {
           missingRetryResult.textContent = "Could not queue missing downloads. Try again.";
         }
       } finally {
@@ -5057,71 +5137,26 @@
       }
     });
 
-    function openMissingTracks(playlist, trigger) {
-      missingTrigger = trigger;
-      missingPlaylistId = playlist.playlist_id;
-      const run = playlist.latest_run;
-      missingRunAtOpen = run?.status === "running" ? null : missingRunKey(run);
+    // The retry and its progress belong to one playlist, so they show with the Missing filter and a playlist.
+    function startMissingScope() {
+      missingPlaylistId = trackView.show === "missing" ? trackView.playlist : "";
+      missingRunAtOpen = undefined;
       missingDownloadOutcome = null;
-      missingActions.hidden = true;
-      const retryPending = pendingMissingRetries.has(missingPlaylistId);
-      missingRetry.setAttribute("aria-disabled", retryPending);
-      missingRetryResult.textContent = retryPending ? "Queuing missing downloads…" : "";
-      missingPlaylist.textContent = playlist.display_name ?? playlist.name;
-      missingTracks.replaceChildren();
-      missingListLoaded = false;
-      missingPolicy.hidden = true;
-      showMissingDownloadStatus(playlist);
-      showMissingNotice("Loading the last saved result…");
-      missingDialog.showModal();
-      loadMissingTracks(missingPlaylistId);
+      const pending = pendingMissingRetries.has(missingPlaylistId);
+      missingRetry.setAttribute("aria-disabled", String(pending));
+      missingRetryResult.textContent = pending ? "Queuing missing downloads…" : "";
     }
 
-    async function loadMissingTracks(playlistId) {
-      window.clearTimeout(missingRefreshTimer);
-      missingRequest?.abort();
-      missingRequest = new AbortController();
-      const { signal } = missingRequest;
-      try {
-        const response = await fetch(`/api/playlists/${encodeURIComponent(playlistId)}/missing`,
-          { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-        if (signal.aborted || !missingDialog.open) return;
-        if (response.status === 401) {
-          signInAgain();
-          return;
-        }
-        if (response.status === 404) {
-          missingListLoaded = false;
-          missingActions.hidden = true;
-          replaceMissingTracks([]);
-          showMissingNotice("No saved missing-track list is available.");
-          return;
-        }
-        if (!response.ok) throw new Error("Missing-track request failed");
-        const { tracks, library_only: libraryOnly, disabled } = await response.json();
-        if (signal.aborted) return;
-        missingPolicy.hidden = !libraryOnly && !disabled;
-        const hideActions = !actionsEnabled || !csrfInput || !tracks.length || libraryOnly || disabled;
-        if (hideActions && document.activeElement === missingRetry) missingDialog.querySelector(".dialog-heading button").focus();
-        missingActions.hidden = hideActions;
-        missingPolicy.textContent = disabled ? "All playlist actions are paused." :
-          "Automatic downloads are paused in library-only mode.";
-        showMissingNotice(tracks.length ? "" : "No missing tracks in the last saved result.");
-        replaceMissingTracks(tracks, libraryOnly || disabled);
-        missingListLoaded = true;
-        if (tracks.some(track => track.fallback_source?.status === "queued")) {
-          missingRefreshTimer = window.setTimeout(() => {
-            if (!signal.aborted && missingDialog.open) loadMissingTracks(playlistId);
-          }, 5000);
-        }
-      } catch {
-        if (signal.aborted || !missingDialog.open) return;
-        showMissingNotice(missingListLoaded ? "Showing the last loaded result. Refresh will retry automatically." :
-          "The missing-track list is temporarily unavailable. Retrying…");
-        missingRefreshTimer = window.setTimeout(() => {
-          if (!signal.aborted && missingDialog.open) loadMissingTracks(playlistId);
-        }, 8000);
+    function showMissingControls(playlist) {
+      if (!missingPlaylistId) playlist = undefined;
+      const missing = (playlist?.track_counts ?? playlist?.saved_result ?? playlist?.latest_run)?.missing;
+      const hide = !missing || !actionsEnabled || !csrfInput || playlist.library_only || playlist.enabled === false;
+      if (hide && document.activeElement === missingRetry) trackResults.focus({ preventScroll: true });
+      missingActions.hidden = hide;
+      if (playlist && missingRunAtOpen === undefined) {
+        missingRunAtOpen = playlist.latest_run?.status === "running" ? null : missingRunKey(playlist.latest_run);
       }
+      showMissingDownloadStatus(playlist);
     }
 
     const missingSourceDialog = document.querySelector("#missing-source-dialog");
@@ -5153,11 +5188,6 @@
       if (track.fallback_source.status === "queued") refreshMissingSource(selection);
     }
 
-    function refreshMissingSourceParent(selection) {
-      if (missingDialog.open && missingPlaylistId === selection.playlist) loadMissingTracks(selection.playlist);
-      if (tracksDialog.open && trackFilter === "missing") loadTracks(trackOffset);
-    }
-
     function refreshMissingSource(selection) {
       missingSourceTimer = window.setTimeout(async () => {
         if (!missingSourceDialog.open || missingSourceSelection !== selection) return;
@@ -5172,7 +5202,7 @@
           const status = track ? track.fallback_source?.status : "resolved";
           displayMissingSourceStatus(status);
           if (status !== "queued") {
-            refreshMissingSourceParent(selection);
+            refreshTrackRows();
             return;
           }
         } catch {
@@ -5184,7 +5214,9 @@
     }
 
     missingSourceDialog.addEventListener("close", () => {
-      if (!missingSourceDialog.open) window.clearTimeout(missingSourceTimer);
+      if (missingSourceDialog.open) return;
+      window.clearTimeout(missingSourceTimer);
+      returnToTrack();
     });
 
     missingSourceForm.addEventListener("submit", async event => {
@@ -5208,7 +5240,7 @@
           displayMissingSourceStatus("queued");
           refreshMissingSource(selection);
         }
-        refreshMissingSourceParent(selection);
+        refreshTrackRows();
       } catch (error) {
         if (missingSourceDialog.open && missingSourceSelection === selection) {
           missingSourceSubmit.disabled = false;
@@ -5216,59 +5248,6 @@
         }
       }
     });
-
-    function addMissingSourceControl(track, row, playlistId) {
-      const status = track.fallback_source.status;
-      if (status === "staged") {
-        row.append(element("p", "Fallback ready for review in Activity", "muted"));
-        return;
-      }
-      const labels = { queued: "Fallback download queued", failed: "Edit or retry fallback URL" };
-      const source = element("button", labels[status] ?? "Add fallback URL", "view-tracks");
-      source.type = "button";
-      source.setAttribute("aria-label", `${source.textContent} for ${track.title}`);
-      source.addEventListener("click", () => openMissingSource(track, playlistId));
-      row.append(source);
-      if (status === "failed") row.append(element("p", "Manual URL yt-dlp download failed.", "muted"));
-    }
-
-    function replaceMissingTracks(tracks, paused) {
-      const focused = missingTracks.contains(document.activeElement)
-        ? document.activeElement.closest("[data-missing-key]")?.dataset.missingKey : null;
-      const expanded = new Set([...missingTracks.querySelectorAll("details[open]")].map(
-        details => details.closest("[data-missing-key]").dataset.missingKey));
-      const occurrences = new Map();
-      const items = [];
-      let focusTarget;
-      for (const track of tracks) {
-        const identity = track.track_id ?? [track.title, track.artists, track.album];
-        const identityKey = JSON.stringify(identity);
-        const instance = (occurrences.get(identityKey) ?? 0) + 1;
-        occurrences.set(identityKey, instance);
-        const key = JSON.stringify([identity, instance]);
-        const item = element("li");
-        item.dataset.missingKey = key;
-        item.append(element("strong", track.title));
-        const release = [...track.artists, track.album].filter(Boolean).join(" · ");
-        if (release) item.append(element("p", release, "muted"));
-        appendRetry(track, paused, item);
-        if (track.download_attempt) {
-          const attempt = track.download_attempt;
-          const details = element("details", undefined, "attempt-history");
-          const summary = element("summary", "Latest recorded download · " + downloadStatuses.get(attempt.status));
-          const timestamp = element("p", undefined, "muted");
-          timestamp.append(downloadAttemptTime(attempt));
-          details.append(summary, timestamp, downloadProviderResults(attempt.providers));
-          details.open = expanded.has(key);
-          item.append(details);
-          if (focused === key) focusTarget = summary;
-        }
-        if (!paused && track.fallback_source && csrfInput) addMissingSourceControl(track, item, missingPlaylistId);
-        items.push(item);
-      }
-      missingTracks.replaceChildren(...items);
-      if (focused) (focusTarget ?? missingDialog.querySelector(".dialog-heading button")).focus({ preventScroll: true });
-    }
 
     function trackBalance(counts) {
       const { resolved, missing, incorrect = 0 } = counts ?? {};
@@ -5745,39 +5724,24 @@
       if (run?.dry_run) runCell.append(element("span", "Dry run", "muted"));
       if (run?.error?.http_status) runCell.append(element("span", `HTTP ${run.error.http_status}`, "muted"));
 
-      const missingMetric = metric("Missing", counts?.missing, "missing");
-      if (counts?.missing > 0) {
-        const view = element("button", "View tracks", "view-tracks");
-        view.type = "button";
-        view.dataset.playlistId = playlist.playlist_id;
-        view.dataset.trackKind = "missing";
-        view.setAttribute("aria-label", `View missing tracks for ${displayName}`);
-        view.addEventListener("click", () => openMissingTracks(playlist, view));
-        missingMetric.append(view);
-      }
-      const incorrectMetric = metric("Incorrect", playlist.incorrect_tracks, "incorrect");
-      if (playlist.incorrect_tracks > 0) {
-        const view = element("button", "View tracks", "view-tracks");
-        view.type = "button";
-        view.dataset.playlistId = playlist.playlist_id;
-        view.dataset.trackKind = "incorrect";
-        view.setAttribute("aria-label", `View reported incorrect tracks for ${displayName}`);
-        view.addEventListener("click", () => openTracks(playlist, view, "incorrect"));
-        incorrectMetric.append(view);
-      }
-      const lossyMetric = metric("Lossy", playlist.lossy_tracks, "lossy");
-      if (playlist.lossy_tracks > 0) {
-        const view = element("button", "View tracks", "view-tracks");
-        view.type = "button";
-        view.dataset.playlistId = playlist.playlist_id;
-        view.dataset.trackKind = "lossy";
-        view.setAttribute("aria-label", `View lossy tracks for ${displayName}`);
-        view.addEventListener("click", () => openLossyTracks(playlist, view));
-        lossyMetric.append(view);
-      }
+      const trackMetric = (label, count, show, name) => {
+        const cell = metric(label, count, show);
+        if (count > 0) {
+          const view = element("a", "View tracks", "view-tracks");
+          view.href = tracksAddress({ show, playlist: playlist.playlist_id });
+          view.dataset.playlistId = playlist.playlist_id;
+          view.dataset.trackKind = show;
+          view.setAttribute("aria-label", `View ${name} tracks for ${displayName}`);
+          cell.append(view);
+        }
+        return cell;
+      };
       const identity = element("div", "", "playlist-identity");
       identity.append(playlistCover(playlist, link.href), name);
-      row.append(identity, runCell, metric("Resolved", counts?.resolved, "resolved"), missingMetric, incorrectMetric, lossyMetric, actions);
+      row.append(identity, runCell, metric("Resolved", counts?.resolved, "resolved"),
+        trackMetric("Missing", counts?.missing, "missing", "missing"),
+        trackMetric("Incorrect", playlist.incorrect_tracks, "incorrect", "reported incorrect"),
+        trackMetric("Lossy", playlist.lossy_tracks, "lossy", "lossy"), actions);
       card.append(row);
       const balance = trackBalance(counts);
       if (balance) card.append(balance);
@@ -5795,9 +5759,8 @@
         if (!response.ok) throw new Error("Status request failed");
         const payload = await response.json();
         const {
-          playlists, lossy_tracks: lossyTracks, spotify_backoff: spotifyBackoff, spotify_request_usage: spotifyUsage,
+          playlists, spotify_backoff: spotifyBackoff, spotify_request_usage: spotifyUsage,
         } = payload;
-        trackSearchPlaylists = playlists;
         scheduleEditable = Boolean(csrfInput) && payload.spotify_schedule_editable === true;
         intervalForm.hidden = !scheduleEditable;
         addPlaylistButton.hidden = !scheduleEditable;
@@ -5807,17 +5770,11 @@
         showProviderPauses(payload.provider_cooldowns);
         bulkRefreshPlaylists = playlists.filter(playlist => playlist.enabled !== false);
         bulkRefreshButton.disabled = bulkRefreshPending || bulkRefreshPlaylists.length === 0;
-        libraryQualityCount.hidden = !Number.isSafeInteger(lossyTracks) || lossyTracks < 0;
-        if (!libraryQualityCount.hidden) {
-          libraryQualityCount.textContent = `${number.format(lossyTracks)} lossy ${lossyTracks === 1 ? "track" : "tracks"} in beets`;
-        }
         playlistEmpty.hidden = playlists.length > 0;
-        refreshTrackViews(playlists, lossyTracks);
+        refreshTrackViews(playlists);
         lastActiveAudio = payload.active_audio;
         showActiveTransfer(playlists, lastActiveAudio, payload.soulseek);
-        if (missingDialog.open) {
-          showMissingDownloadStatus(playlists.find(playlist => playlist.playlist_id === missingPlaylistId));
-        }
+        if (!tracksView.hidden) showMissingControls(playlists.find(playlist => playlist.playlist_id === missingPlaylistId));
         if (settingsDialog.open && settingsPlaylist && !coverDeleteSaving) {
           const saved = playlists.find(playlist => playlist.playlist_id === settingsPlaylist.playlist_id);
           if (saved) showPlaylistCoverActions(saved.local_cover);
@@ -5846,7 +5803,7 @@
           soulseekDetail.hidden = false;
           soulseekDetail.textContent = "Showing the last transfer update";
         }
-        if (missingDialog.open && ["queued", "running"].includes(missingDownloadPhase.dataset.state)) {
+        if (!missingDownloadStatus.hidden && ["queued", "running"].includes(missingDownloadPhase.dataset.state)) {
           missingDownloadProgress.hidden = false;
           missingDownloadProgress.textContent = "Showing the last download update.";
         }
@@ -5858,6 +5815,7 @@
       }
     }
 
+    openTracksAddress();
     refresh();
   </script>
 </body>

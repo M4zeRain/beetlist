@@ -109,7 +109,7 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual(set(rows), {"Song A", "b", "c"})
         for title, file, flags, actions in (("b", "Loose/b.flac", ["transcode"], ["fine"]), ("c", "Loose/c.mp3", ["lossy"], [])):
             row = rows[title]
-            self.assertEqual(row["id"], "file:" + sha256(file.encode()).hexdigest())
+            self.assertEqual(row["id"], "file:" + sha256(file.encode()).hexdigest()[:24])
             self.assertEqual((row["playlists"], row["flags"], row["actions"], row["reason"]), ([], flags, actions, "no_playlist"))
         self.assertEqual(self.titles(playlist="one"), ["Song A"])
 
@@ -225,8 +225,28 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual(([row["title"] for row in page["tracks"]], page["total"]), (["Song K", "Song L"], 12))
         self.assertEqual(self.ask(limit="10", offset="50")["tracks"], [])
         report = self.ask(ids_only="1", q="song k")
-        self.assertEqual(report["ids"], [f"track:{track_id('K')}"])
+        self.assertEqual((report["actions"], report["total"]), ({}, 1))
         self.assertNotIn("tracks", report)
+
+    def test_every_matching_row_says_what_several_rows_can_do(self):
+        self.save("one", self.track("A", "a.flac"), self.track("B", "b.mp3"), self.track("C", "c.flac"))
+        self.flag("a.flac")
+        self.lossy("b.mp3")
+        self.assertEqual(self.ask(ids_only="1")["actions"], {f"track:{track_id('A')}": ["look", "fine"], f"track:{track_id('B')}": ["search"]})
+        self.assertEqual(list(self.ask(ids_only="1", show="lossy")["actions"]), [f"track:{track_id('B')}"])
+
+    def test_the_track_that_is_being_worked_on(self):
+        self.save("one", self.track("A", "a.mp3"), self.track("B", "b.mp3"), missing=[self.track("C")])
+        self.lossy("a.mp3")
+        for active, expected in (
+            ({"kind": "applying_upgrade", "track_id": track_id("A")}, {"Song A": "applying_upgrade"}),
+            ({"kind": "missing", "batch": [{"track_id": track_id("C")}, {"track_id": track_id("B")}]}, {"Song B": "missing", "Song C": "missing"}),
+            ({"kind": "missing", "track_id": 7, "batch": "x"}, {}),
+        ):
+            with self.subTest(active), patch.object(state_store, "load_active_audio", return_value=active):
+                rows = self.rows()
+                self.assertEqual({title: row["work"]["activity"] for title, row in rows.items() if row["work"] and row["work"]["status"] == "active"},
+                                 expected)
 
     def test_ids_return_rows_that_left_the_filter(self):
         self.library()
@@ -287,7 +307,7 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual(self.queued(), ["retry-lossless-A"])
         self.assertEqual(self.act("stop", *(f"track:{track_id(letter)}" for letter in "AB"))["done"], 2)
         self.assertEqual((self.queued(), set(better_copies.saved_marks(self.config))), ([], {track_id("C")}))
-        self.assertEqual(self.act("fine", f"track:{track_id('C')}")["skipped"], {"changed": 1})
+        self.assertEqual(self.act("fine", f"track:{track_id('C')}")["skipped"], {f"track:{track_id('C')}": "changed"})
         self.act("stop", f"track:{track_id('C')}")
         self.assertEqual(self.act("fine", f"track:{track_id('C')}")["tracks"][0]["flags"], ["fine"])
         self.assertEqual(self.act("undo", f"track:{track_id('C')}")["tracks"][0]["flags"], ["transcode"])
@@ -299,7 +319,7 @@ class TrackManagerTests(unittest.TestCase):
         self.flag("c.flac")
         better_copies.mark(self.config, track_id("B"), self.media / "b.flac", "flac:b.flac")
         report = self.act("search", *(f"track:{track_id(letter)}" for letter in "ABC"))
-        self.assertEqual((report["done"], report["skipped"]), (2, {"changed": 1}))
+        self.assertEqual((report["done"], report["skipped"]), (2, {f"track:{track_id('C')}": "changed"}))
         self.assertEqual(self.queued(), ["retry-lossless-A", "retry-lossless-B"])
         self.assertEqual(self.act("search", f"track:{track_id('A')}")["done"], 0)
 
@@ -317,9 +337,9 @@ class TrackManagerTests(unittest.TestCase):
         self.flag("a.flac")
         self.flag("b.flac")
         self.flag("loose.flac")
-        ids = [f"track:{track_id(letter)}" for letter in "ABC"] + ["track:gone", "file:" + sha256(b"loose.flac").hexdigest()]
+        ids = [f"track:{track_id(letter)}" for letter in "ABC"] + ["track:gone", "file:" + sha256(b"loose.flac").hexdigest()[:24]]
         report = self.act("look", *ids, ids[0])
-        self.assertEqual((report["done"], report["skipped"]), (1, {"shared_file": 2, "changed": 1, "no_playlist": 1}))
+        self.assertEqual((report["done"], report["skipped"]), (1, {ids[1]: "shared_file", ids[2]: "shared_file", ids[3]: "changed", ids[4]: "no_playlist"}))
         self.assertEqual([row["id"] for row in report["tracks"]], [ids[0], ids[1], ids[2], ids[4]])
 
     def test_wrong_actions_are_refused(self):
