@@ -149,8 +149,11 @@ def missing_track(config_file: Path, track_id: str) -> dict | None:
 
 def needs_soulseek(config_file: Path, track_id: str) -> dict | None:
     """Return a missing track that Soulseek may still look for. Without a length, a wrong file couldn't be recognized."""
-    if review_candidate(track_id) is not None or requested_source(track_id).get("status") == "queued":
-        return None
+    try:
+        if review_candidate(track_id) is not None or requested_source(track_id).get("status") == "queued":
+            return None
+    except ValueError:
+        return None  # A damaged review must not hold up the tracks behind this one.
     track = missing_track(config_file, track_id)
     return track if track and type(track.get("duration_ms")) is int and track["duration_ms"] > 0 else None
 

@@ -233,5 +233,245 @@ class SoulseekReviewTests(MissingTrackTests):
         self.assertFalse(self.stage()[1])
 
 
+class SoulseekTurnTests(MissingTrackTests):
+    """What the Soulseek worker does with a missing track."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(self.queue.add(TRACK_ID, None, WEEK))
+
+    def step(self, seconds=15):
+        self.now += timedelta(seconds=seconds)
+        return self.upgrades.step(self.config, automatic_upgrades=False)
+
+    def start_download(self):
+        self.step()
+        self.step()
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
+    def assert_over(self, *, lossy=True):
+        """Soulseek is done with the track, and nothing of it is left."""
+        for _ in range(3):
+            work = self.step()
+        state = self.queue.load()
+        self.assertEqual((work, state["job"], state["queue"], state["cleanup"]), (False, None, [], []))
+        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID} if lossy else set())
+        self.assertEqual(list(self.fake.downloads.iterdir()), [])
+        self.assertEqual(self.fake.searches, {})
+        self.assertTrue(all(row["removed"] for batch in self.fake.batches.values() for row in batch["transfers"]))
+
+    def outcomes(self):
+        [attempt] = self.attempts()
+        self.assertEqual((attempt["kind"], attempt["status"]), ("missing", "failed"))
+        return [row["outcome"] for row in attempt["providers"]]
+
+    def test_an_arrived_file_waits_for_review(self):
+        self.step()
+        self.assertEqual(self.queue.public_job(self.queue.load())["title"], "Track")
+        self.step()
+        self.fake.progress(20)
+        self.step()
+        self.assertEqual(self.queue.public_progress(self.queue.load())[TRACK_ID, None]["phase"], "downloading")
+        self.assertNotIn("copy_id", self.queue.load()["job"])
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        self.assertEqual(FLAC(self.fallback_reviews.review_candidate(TRACK_ID))["title"], ["Track"])
+        [review] = self.fallback_reviews.list_reviews(self.config)
+        self.assertEqual((review["provider"], review["original_file"]), ("slskd", "one / Track.flac"))
+        self.assertEqual([(row["kind"], row["status"]) for row in self.attempts()], [("missing", "staged")])
+        self.assert_over(lossy=False)
+        self.assertFalse(self.queue.add(TRACK_ID, None, WEEK))
+
+    def test_without_a_file_the_lossy_search_is_next(self):
+        self.fake.responses = []
+        self.step()
+        self.step()
+        self.assertEqual(self.outcomes(), ["no_search_match"])
+        self.assert_over()
+        self.assertFalse(self.queue.add(TRACK_ID, None, WEEK))
+
+    def test_a_damaged_or_different_file_is_refused_and_the_next_peer_asked(self):
+        self.save("one", {**self.track, "isrc": "USABC0100001"})
+        self.start_download()
+        self.fake.deliver(b"x" * len(SILENCE_FLAC))
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step()
+        other = FLAC(self.fake.deliver(SILENCE_FLAC))
+        other["isrc"] = ["USXYZ9900009"]
+        other.save()
+        size = Path(other.filename).stat().st_size
+        state = self.queue.load()
+        state["job"]["pick"]["size"] = size
+        self.queue.save(state)
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step()
+        self.assertEqual(len(self.rejected_audio.rejected_sources(TRACK_ID)), 2)
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+        self.assert_over(lossy=False)
+
+    def test_audio_that_was_rejected_before_is_refused(self):
+        audio, _ = self.stage()
+        self.decide("reject")
+        self.fallback_reviews.pending_approvals(self.config)
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step()
+        self.assertIsNone(self.fallback_reviews.review_candidate(TRACK_ID))
+
+    def test_the_turn_ends_while_other_work_goes_first(self):
+        self.queue.add(OTHER_ID, None, WEEK)
+        self.save("one", self.track, {**self.track, "spotify_track_id": OTHER_ID})
+        self.enterContext(patch.object(self.queue, "search_allowed", return_value=False))
+        self.step(2 * 3600)
+        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertTrue(self.queue.waits(TRACK_ID) and self.queue.waits(OTHER_ID))
+        self.step(1)
+        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID, OTHER_ID})
+        self.assertFalse(self.queue.waits(OTHER_ID) or self.queue.waits(TRACK_ID))
+        # A turn that never came counts as an attempt too. Otherwise each retry would wait for two hours.
+        self.assertFalse(self.queue.add(OTHER_ID, None, WEEK) or self.queue.add(TRACK_ID, None, WEEK))
+
+    def test_the_turn_ends_while_slskd_is_offline(self):
+        self.fake.status_for = {(method, "/"): 503 for method in ("GET", "POST", "DELETE")}
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step()
+        self.step(2 * 3600 - 30)
+        self.assertEqual(self.queue.lossy_turns(), set())
+        self.step(16)
+        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID})
+        self.assertIsNone(self.queue.load()["job"])
+        self.fake.status_for = {}
+        self.assert_over()
+
+    def test_the_turn_ends_when_slskd_goes_offline_during_a_download(self):
+        self.start_download()
+        self.fake.progress(20)
+        self.step()
+        self.fake.status_for = {(method, "/"): 503 for method in ("GET", "POST", "DELETE")}
+        with self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.step()
+        self.step(2 * 3600)
+        self.assertEqual(self.outcomes(), ["timed_out"])
+        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID})
+        self.fake.status_for = {}
+        self.assert_over()
+
+    def test_a_moving_download_may_finish_after_the_limit(self):
+        self.start_download()
+        for amount in range(1, 31):
+            self.fake.progress(amount)
+            self.step(285)
+        self.assertGreater(self.now - NOW, timedelta(hours=2))
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+        self.assert_over(lossy=False)
+
+    def test_no_other_peer_or_name_starts_after_the_limit(self):
+        self.track_names.save_names(self.config, self.track, title="Other", artist="")
+        self.start_download()
+        for amount in range(1, 31):
+            self.fake.progress(amount)
+            self.step(285)
+        self.fake.fail()
+        self.step()
+        self.assertEqual((len(self.fake.batches), self.fake.posts("/searches")), (1, 1))
+        self.assertEqual(self.outcomes(), ["failed"])
+        self.assert_over()
+
+    def test_a_peer_that_keeps_us_waiting_ends_the_turn(self):
+        self.start_download()
+        state = self.queue.load()
+        state["job"]["queued_at"] = (self.now - timedelta(hours=2)).isoformat()
+        self.queue.save(state)
+        self.step()
+        self.assertEqual(self.outcomes(), ["timed_out"])
+        self.assert_over()
+
+    def test_the_search_ends_when_the_track_is_not_needed(self):
+        def disabled():
+            self.set_playlist("one", enabled=False)
+
+        def library_only():
+            self.set_playlist("one", library_only=True)
+
+        changes = {"found or removed": lambda: self.save("one"), "disabled": disabled, "library only": library_only,
+                   "reviewed": self.stage, "fallback URL": lambda: self.fallback_reviews.queue_missing_source(
+                       self.config, "one", TRACK_ID, LOSSY)}
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.setUp()
+                self.start_download()
+                change()
+                self.step()
+                self.assertIsNone(self.queue.load()["job"])
+                # The note stays only until the next audio pass looks at it.
+                self.assert_over()
+
+    def set_playlist(self, identifier, **changes):
+        settings = importlib.import_module("playlist_config")
+        with settings.open_settings(self.config, mode="rw") as db, db:
+            for column, value in changes.items():
+                db.execute("UPDATE playlists SET config = json_set(config, ?, json(?)) WHERE spotify_id = ?",
+                           (f"$.{column}", json.dumps(value), identifier))
+
+    def test_a_restart_continues_the_same_work(self):
+        self.step()
+        for _ in range(3):
+            self.assertEqual(json.loads(json.dumps(self.queue.load())), self.queue.load())
+        self.step()
+        with patch.object(self.fallback_reviews, "save_review", side_effect=OSError("stopped")):
+            self.fake.deliver(SILENCE_FLAC)
+            state = json.dumps(self.queue.load())
+        self.queue.save(json.loads(state))
+        self.step()
+        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+        self.assertEqual((len(self.fake.batches), self.fake.posts("/searches")), (1, 1))
+        self.assert_over(lossy=False)
+
+    def test_a_busy_monitor_keeps_the_file_and_the_report(self):
+        self.start_download()
+        self.fake.deliver(SILENCE_FLAC)
+        with self.state_store.reconciliation_lock():
+            self.step()
+        self.step()
+        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+
+    def test_disconnecting_slskd_leaves_the_track_to_the_lossy_search(self):
+        self.start_download()
+        self.queue.add(OTHER_ID, None, WEEK)
+        with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
+            self.assertFalse(self.step())
+        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID, OTHER_ID})
+
+    def test_a_search_for_a_new_name_keeps_the_lossy_one_waiting(self):
+        self.fake.responses = []
+        self.step()
+        self.assertTrue(self.queue.add(TRACK_ID, None, WEEK, requested_at=self.now + timedelta(seconds=1)))
+        self.step()
+        self.assertTrue(self.queue.waits(TRACK_ID))
+        self.assertEqual(self.queue.lossy_turns(), set())
+        self.step()
+        self.step()
+        self.assert_over()
+
+    def test_an_added_name_finds_the_file(self):
+        self.track_names.save_names(self.config, self.track, title="Other", artist="")
+        self.fake.answers = {"artist track": []}
+        self.offer("one", filename="Music\\Artist\\one\\Other.flac")
+        self.step()
+        self.step()
+        self.step()
+        self.step()
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        [review] = self.fallback_reviews.list_reviews(self.config)
+        self.assertEqual(review["found_as"], "Other · Artist")
+
+
 if __name__ == "__main__":
     unittest.main()

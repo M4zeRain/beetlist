@@ -1,4 +1,4 @@
-"""Remember which upgrades wait for Soulseek, the current download and the search limits."""
+"""Remember which tracks wait for Soulseek, the current download and the search limits."""
 
 import logging
 import re
@@ -12,6 +12,7 @@ from state_store import _read_json, _write_json
 
 
 LOG = logging.getLogger(__name__)
+TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 # The Soulseek server bans accounts that search too quickly.
 SEARCH_SPACING = timedelta(seconds=10)
 SEARCHES_PER_HOUR = 30
@@ -25,9 +26,17 @@ def attempt_path(track_id: str) -> Path:
     return state_store.STATE_DIR.parent / "lossless-upgrades" / track_id / "soulseek.json"
 
 
+def is_missing(entry: dict) -> bool:
+    """A missing track has no library copy. Versions that don't know this kind drop it."""
+    return entry.get("kind") == "missing"
+
+
+def _valid_id(track_id: object) -> bool:
+    return isinstance(track_id, str) and TRACK_ID.fullmatch(track_id) is not None
+
+
 def _valid_target(entry: object) -> bool:
-    return (isinstance(entry, dict) and isinstance(entry.get("copy_id"), str)
-            and isinstance(entry.get("track_id"), str) and re.fullmatch(r"[A-Za-z0-9]{22}", entry["track_id"]) is not None)
+    return isinstance(entry, dict) and _valid_id(entry.get("track_id")) and (is_missing(entry) or isinstance(entry.get("copy_id"), str))
 
 
 def load() -> dict:
@@ -37,12 +46,14 @@ def load() -> dict:
         LOG.warning("The saved Soulseek queue can't be read, so it starts empty.")
         saved = None
     saved = saved if isinstance(saved, dict) else {}
-    rows = {key: saved[key] if isinstance(saved.get(key), list) else [] for key in ("queue", "searches", "cleanup")}
+    rows = {key: saved[key] if isinstance(saved.get(key), list) else [] for key in ("queue", "searches", "cleanup", "lossy")}
     return {
         "queue": [entry for entry in rows["queue"] if _valid_target(entry)],
         "job": saved["job"] if _valid_target(saved.get("job")) else None,
         "searches": [value for value in rows["searches"] if saved_time(value)],
         "cleanup": [entry for entry in rows["cleanup"] if isinstance(entry, dict)],
+        # Missing tracks that Soulseek had its turn for, so the lossy search is next.
+        "lossy": [track_id for track_id in rows["lossy"] if _valid_id(track_id)],
     }
 
 
@@ -59,8 +70,11 @@ def attempt_due(track_id: str, limit: timedelta, requested_at: datetime | None) 
         return True
 
 
-def add(track_id: str, copy_id: str, limit: timedelta, *, requested_at: datetime | None = None) -> bool:
-    """Let a track wait for Soulseek. An operator's request goes first and skips one saved wait."""
+def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: datetime | None = None) -> bool:
+    """Let a library copy, or a missing track without one, wait for Soulseek.
+
+    An operator's request goes first and skips one saved wait. Missing tracks go before upgrades.
+    """
     if not configured():
         return False
     try:
@@ -76,26 +90,58 @@ def add(track_id: str, copy_id: str, limit: timedelta, *, requested_at: datetime
         if not waiting and not repeat and not attempt_due(track_id, limit, requested_at):
             return False
         others = [entry for entry in state["queue"] if entry is not waiting]
-        entry = {"track_id": track_id, "copy_id": copy_id, "queued_at": now_utc().isoformat()}
+        entry = {"track_id": track_id, **({"kind": "missing"} if copy_id is None else {"copy_id": copy_id}), "queued_at": now_utc().isoformat()}
+        place = len(others)
         if requested_at is not None:
-            save({**state, "queue": [{**entry, "requested": True}, *others]})
-        else:
-            save({**state, "queue": [*others, entry]})
+            entry["requested"], place = True, 0
+        elif copy_id is None:
+            place = sum(1 for other in others if other.get("requested") or is_missing(other))
+        if copy_id is None:
+            state["lossy"] = [other for other in state["lossy"] if other != track_id]
+        save({**state, "queue": [*others[:place], entry, *others[place:]]})
         return True
     except OSError:
         LOG.warning("Could not queue %s for Soulseek.", track_id, exc_info=True)
         return False
 
 
-def public_progress(state: dict) -> dict[tuple[str, str], dict]:
-    """Describe the waiting and current upgrades, without anything about the peers."""
-    rows = {(entry["track_id"], entry["copy_id"]): {"phase": "queued", "percent": None} for entry in state["queue"]}
+def waits(track_id: str) -> bool:
+    """Return whether Soulseek still has its turn for this missing track."""
+    state = load()
+    return any(is_missing(entry) and entry["track_id"] == track_id for entry in (*state["queue"], *([state["job"]] if state["job"] else [])))
+
+
+def note_lossy_turn(state: dict, track_id: str) -> None:
+    """Let the lossy search go next, unless the operator asked for another search here."""
+    queued = any(is_missing(entry) and entry["track_id"] == track_id for entry in state["queue"])
+    if not queued and track_id not in state["lossy"]:
+        state["lossy"].append(track_id)
+
+
+def give_lossy_turn(track_id: str) -> None:
+    state = load()
+    note_lossy_turn(state, track_id)
+    save(state)
+
+
+def lossy_turns() -> set[str]:
+    return set(load()["lossy"])
+
+
+def end_lossy_turns(track_ids: set[str]) -> None:
+    state = load()
+    save({**state, "lossy": [track_id for track_id in state["lossy"] if track_id not in track_ids]})
+
+
+def public_progress(state: dict) -> dict[tuple[str, str | None], dict]:
+    """Describe the waiting and current tracks, without anything about the peers. A missing track has no copy ID."""
+    rows = {(entry["track_id"], entry.get("copy_id")): {"phase": "queued", "percent": None} for entry in state["queue"]}
     job = state["job"]
     phase = {"searching": "searching", "downloading": "downloading", "arrived": "downloading"}.get(job and job.get("phase"))
     if phase:
         done, size = job.get("bytes"), (job.get("pick") or {}).get("size")
         percent = min(100, round(100 * done / size)) if phase == "downloading" and done and size else None
-        rows[job["track_id"], job["copy_id"]] = {"phase": phase, "percent": percent}
+        rows[job["track_id"], job.get("copy_id")] = {"phase": phase, "percent": percent}
     return rows
 
 
