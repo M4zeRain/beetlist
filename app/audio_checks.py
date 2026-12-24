@@ -31,7 +31,7 @@ LOSSLESS_CODECS = {"FLAC", "ALAC", "WAVE", "AIFF"}
 MUSIC_TAGS = re.compile(r"(?:title|artist|album|albumartist|performer|composer|lyricist|author|work)s?(?:sort)?(?:order)?"
                         r"|(?:unsynced|synced)?lyrics"
                         # A label can be called Cooking Vinyl.
-                        r"|(?:record)?labels?(?:no|number)?|organi[sz]ation|publisher|copyright(?:message|url)?|license")
+                        r"|(?:record)?labels?(?:no|number)?|organi[sz]ation|publisher|copyright(?:message|url)?|cprt|license")
 # These describe a release. A downloader copies them from any edition of the recording.
 RELEASE_FORMAT_TAGS = re.compile(r"(?:source)?media(?:type)?|musicbrainz.*|releasecomment|disambiguation|albumdisambig")
 

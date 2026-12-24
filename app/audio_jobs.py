@@ -259,7 +259,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     offered = False
     try:
         offered = offer_leftovers(config)
-    except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
+    except Exception:
         LOG.exception("Could not offer the refused files for review")
 
     if applied_upgrade or changed_library:

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from mutagen.flac import FLAC
+from mutagen.mp4 import MP4
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
@@ -128,6 +129,16 @@ class MeasuredAudioTests(unittest.TestCase):
         tags["comment"] = ["12\" VINYL rip"]
         tags.save()
         self.assertEqual(audio_checks.measure(path)["vinyl_tag"], "12\" VINYL rip")
+
+    def test_an_m4a_copyright_never_counts_as_vinyl(self):
+        path = self.generate("tagged.m4a", "sine=f=440:d=2:r=44100")
+        for name, expected in (("cprt", None), ("\xa9cmt", "(P) 2012 Cooking Vinyl Ltd")):
+            with self.subTest(name):
+                tags = MP4(path)
+                tags.delete()
+                tags[name] = ["(P) 2012 Cooking Vinyl Ltd"]
+                tags.save()
+                self.assertEqual(audio_checks.vinyl_tag(path, release_format=True), expected)
 
     def test_labels_never_count_as_vinyl_and_release_formats_only_on_request(self):
         path = self.generate("tagged.flac", "sine=f=440:d=2:r=44100")

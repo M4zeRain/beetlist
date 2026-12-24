@@ -16,7 +16,7 @@ import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
 from failure_backoff import now_utc, saved_time
 from lossless_upgrades import (
-    LibraryUnavailable, NotBetterError, UpgradeCandidateError, is_better_copy_search, leftover_details, offer_leftovers,
+    LibraryUnavailable, NotBetterError, RejectedAudioError, UpgradeCandidateError, check_candidate, is_better_copy_search, leftover_details, offer_leftovers,
     publish_upgrade_queue, require_better_copy, stage_arrived_upgrade, upgrade_candidates,
 )
 from rejected_audio import rejected_sources, remember_values
@@ -282,6 +282,8 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
             if not job["checked"]:
                 check_file(audio, job["pick"]["quality"], track["duration_ms"])
                 if is_better_copy_search(Path(track["path"])):
+                    # Only a file that can be offered may take the place of another one.
+                    check_candidate(track, audio)
                     details = leftover_details(config_file, Path(track["path"]), saved_time(job["started_at"]) or now_utc())
                     require_better_copy(job["track_id"], Path(track["path"]), audio, from_soulseek=True, leftover=details and {
                         **details, "provider": PROVIDER, "source": job["pick"]["key"], "found_as": found_as(job),
@@ -305,6 +307,9 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
         (next_peer if error.kept else refuse)(config_file, state, track, error.outcome, **error.details)
         return
     except (UpgradeCandidateError, RuntimeError, ValueError, MutagenError, subprocess.SubprocessError) as error:
+        if isinstance(error, RejectedAudioError) and is_better_copy_search(Path(track["path"])):
+            refuse(config_file, state, track, "not_better", reason="refused_before")
+            return
         # The error can contain the peer's file name, so log only its type.
         LOG.warning("The Soulseek file for %s is not usable (%s)", job["track_id"], type(error).__name__)
         refuse(config_file, state, track, "rejected_result")

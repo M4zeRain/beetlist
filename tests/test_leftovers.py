@@ -4,6 +4,9 @@ import os
 import shutil
 from unittest.mock import patch
 
+from mediafile import UnreadableFileError
+from mutagen.flac import FLAC
+
 from better_copy_case import LOSSY_ID, TRACK_ID, BetterCopyCase
 
 
@@ -132,6 +135,99 @@ class LeftoverTests(BetterCopyCase):
         with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}), self.state.reconciliation_lock():
             self.assertTrue(self.upgrades.apply_rejected_upgrades())
         self.assertEqual((len(self.rejected.rejected_sources(TRACK_ID)), len(self.rejected.rejected_digests(TRACK_ID))), (1, 1))
+
+    def offered_from_soulseek(self, *names):
+        """Let the peers deliver these files one after the other, then say which one waits for review."""
+        self.mark()
+        self.decide_myself()
+        self.soulseek(*names)
+        self.step()
+        self.step()
+        for data in self.files:
+            self.fake.deliver(data)
+            self.step()
+        self.step()
+        return self.staged()["status"], self.staged().get("offered_because")
+
+    def test_audio_that_was_turned_down_does_not_push_out_another_soulseek_file(self):
+        # Another peer can have the same audio, so its source isn't known yet.
+        self.rejected.remember(TRACK_ID, self.audio / "unlike.flac")
+        self.assertEqual(self.offered_from_soulseek("unlike", "other-fake"), ("staged", "transcode"))
+        self.assertEqual([row.get("reason") for row in self.attempts()[-1]["providers"]], ["refused_before", "transcode"])
+        self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 1)
+
+    def test_a_soulseek_file_of_another_recording_does_not_push_out_a_better_choice(self):
+        foreign = self.audio / "foreign.flac"
+        shutil.copyfile(self.audio / "unlike.flac", foreign)
+        tags = FLAC(foreign)
+        tags["isrc"] = ["GBXYZ0000001"]
+        tags.save()
+        self.assertEqual(self.offered_from_soulseek("foreign", "other-fake"), ("staged", "transcode"))
+        self.assertEqual(len(self.rejected.rejected_sources(TRACK_ID)), 1)
+
+    def test_a_file_that_cannot_be_staged_is_given_up(self):
+        self.mark()
+        self.decide_myself()
+        with self.providers("unlike"), self.assertLogs(self.upgrades.LOG, "WARNING"):
+            self.attempt()
+        # A full disk can fail like this while the cover is saved.
+        with (patch.object(self.upgrades, "publish_candidate", side_effect=UnreadableFileError("track.flac", "full")),
+              self.assertLogs(self.upgrades.LOG, "WARNING")):
+            self.assertFalse(self.offer())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_stopping_during_a_search_ends_it_without_a_review(self):
+        self.decide_myself()
+        for names in (("genuine",), ("unlike", "genuine")):
+            with self.subTest(names):
+                self.mark()
+                with self.providers(*names) as download:
+                    answer = download.side_effect
+
+                    def stop(*args, **options):
+                        self.better.unmark(self.config, TRACK_ID)
+                        return answer(*args, **options)
+
+                    download.side_effect = stop
+                    self.assertIsNone(self.attempt(bypass_retry=True))
+                self.assertEqual(self.asked, [names[0]])
+                self.assertEqual((self.attempts()[0]["status"], self.attempts()[0]["failure_reason"]), ("failed", "stopped"))
+                self.assertFalse(self.offer())
+                self.assertEqual((self.leftovers(), (self.review / "candidate.flac").exists()), ([], False))
+                # A new mark starts from the beginning.
+                self.assertFalse((self.review / "retry.json").exists())
+
+    def test_stopping_while_a_file_is_measured_ends_the_search(self):
+        self.mark()
+        compare = self.better.compare_copy
+
+        def stop(*args, **options):
+            self.better.unmark(self.config, TRACK_ID)
+            return compare(*args, **options)
+
+        with self.providers("genuine"), patch.object(self.better, "compare_copy", side_effect=stop):
+            self.assertIsNone(self.attempt())
+        self.assertFalse((self.review / "candidate.flac").exists())
+
+    def test_one_pass_forgets_searches_and_offers(self):
+        jobs, tracks = importlib.import_module("audio_jobs"), importlib.import_module("track_replacements")
+        requests = self.root / "requests"
+        requests.mkdir()
+        self.rejected.remember(TRACK_ID, self.audio / "unlike.flac")
+        self.mark()
+        self.decide_myself()
+        (requests / f"forget-refused-{TRACK_ID}").touch()
+        (requests / f"retry-lossless-{TRACK_ID}-{tracks.library_copy_id(self.current)}").touch()
+        with (patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}), self.providers("unlike"),
+              self.assertLogs(self.upgrades.LOG, "WARNING")):
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
+        self.assertEqual(self.staged()["offered_because"], "different")
+        self.assertEqual([path.name for path in requests.iterdir() if path.name.startswith(("forget", "retry"))], [])
+
+    def test_a_failed_offer_does_not_stop_the_monitor(self):
+        jobs = importlib.import_module("audio_jobs")
+        with patch.object(jobs, "offer_leftovers", side_effect=UnreadableFileError("track.flac", "full")), self.assertLogs(jobs.LOG, "ERROR"):
+            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=True)
 
     def test_refused_files_can_be_allowed_again(self):
         requests = self.root / "requests"

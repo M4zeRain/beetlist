@@ -165,6 +165,11 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         report = state_store._read_json(state_store.STATE_DIR / ".audio-upgrade-queue.json") or {}
         marks = {(track_id, library_copy_id(path)): marked_at for (track_id, path), marked_at in mark_times(config).items()}
         reported = set()
+
+        def stopped(key: tuple) -> bool:
+            """Only a marked FLAC is looked for. A request that already runs stays until its search notices."""
+            return key not in marks and any(Path(track["path"]).suffix.casefold() == ".flac" for track, *_ in copies.get(key, ()))
+
         missing_copy_ids = defaultdict(set)
         for track_id, copy_id in copies:
             missing_copy_ids[track_id].add(copy_id)
@@ -176,10 +181,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             copy_id = row.get("copy_id") or (next(iter(copy_ids)) if len(copy_ids) == 1 else None)
             key = track_id, copy_id
             reported.add(key)
-            if status != "staged" and key not in marks and any(
-                Path(track["path"]).suffix.casefold() == ".flac" for track, *_ in copies.get(key, ())
-            ):
-                continue  # The search for a better copy was stopped after the monitor's last report.
+            if status != "staged" and stopped(key):
+                continue  # The search ended after the monitor's last report.
             if status in {"next_pass", "retry_wait", "manual_only"} and (
                 key in pending_upgrades or any(ref["id"] in playlist_upgrades for ref in row["playlist_refs"])
             ):
@@ -214,7 +217,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                            **({"soulseek": soulseek[key]} if key in soulseek else {})})
         for key in sorted(pending_upgrades):
             matches = copies.get(key)
-            if matches:
+            if matches and not stopped(key):
                 playlists = {identifier: name for _, identifier, name, _ in matches}
                 tracks.append({**describe_work(matches[0][0], "upgrade", playlists, "queued", providers_paused),
                                **({"waits_for_providers": True} if providers_paused else {})})

@@ -418,6 +418,23 @@ class LibraryCheckTests(unittest.TestCase):
         self.decide("reset", "a.flac", "b.flac")
         self.assertEqual(self.audio_queue(), {})
 
+    def test_a_running_search_leaves_the_queue_when_it_is_stopped(self):
+        self.flag("a.flac")
+        self.run_all()
+        upgrades = importlib.import_module("lossless_upgrades")
+        for reported in (False, True):
+            with self.subTest(reported=reported):
+                self.decide("look", "a.flac")
+                [name] = self.requested()
+                (self.requests / name).rename(self.requests / f"{name}.running")
+                if reported:
+                    with patch.multiple(upgrades, MEDIA_DIR=self.media, STATE_ROOT=self.root / "state"):
+                        upgrades.publish_upgrade_queue(self.config, True)
+                self.assertEqual(self.audio_queue(), {"a.flac": "queued"})
+                self.decide("reset", "a.flac")
+                self.assertEqual(self.audio_queue(), {})
+                (self.requests / f"{name}.running").unlink()
+
     def test_the_queue_leaves_an_old_mark_to_the_monitor(self):
         # Only the monitor can see that the file changed after it was marked.
         better_copies.mark(self.config, TRACKS["a.flac"], self.media / "a.flac", "flac:99")

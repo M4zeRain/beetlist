@@ -3530,7 +3530,7 @@
     }
 
     const offeredReasons = {
-      different: "It has no warnings, but it doesn't sound like your copy. Listen to both, because either one can be the wrong recording.",
+      different: "It has no transcode or vinyl warning, but it doesn't sound like your copy. Listen to both, because either one can be the wrong recording.",
       transcode: "It is a possible transcode too, but it reaches higher frequencies than your copy.",
       vinyl: "It is possibly from vinyl, but it reaches higher frequencies than your copy.",
     };
@@ -4052,6 +4052,7 @@
           attempt.providers.some(provider => provider.outcome === "downloaded");
         const noneBetter = attempt.providers.some(provider => ["not_better", "different_audio"].includes(provider.outcome));
         const status = attempt.applied_at ? (attempt.kind === "missing" ? "Imported" : "Applied")
+          : attempt.failure_reason === "stopped" ? "Search stopped"
           : attempt.status === "failed" && noneBetter ? "No better copy found"
           : attempt.kind === "upgrade" && receivedButFailed ? "Staging failed" : downloadStatuses.get(attempt.status) ?? "Outcome unknown";
         const kind = downloadKinds.get(attempt.kind) ?? "Download";
@@ -4064,6 +4065,7 @@
             duration_mismatch: warning ? `Duration mismatch · expected ${warning.expected_seconds} s, received ${warning.received_seconds} s` : "The duration did not match.",
             not_flac: "The provider did not return a FLAC file.",
             rejected_audio: "A source returned audio that was already turned down.",
+            stopped: "You stopped this search before the file was used.",
             could_not_compare: "BeetList could not compare the new file with your copy.",
           }[attempt.failure_reason] ?? "The provider reported a download. BeetList could not prepare it for review.";
           details.append(element("p", reason, "replacement-duration-warning"));

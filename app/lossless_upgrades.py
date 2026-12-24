@@ -7,7 +7,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -115,6 +115,11 @@ class RejectedAudioError(UpgradeCandidateError):
         super().__init__("rejected_audio", "The provider returned audio that was already rejected.")
 
 
+class SearchStopped(UpgradeCandidateError):
+    def __init__(self):
+        super().__init__("stopped", "The operator stopped this search.")
+
+
 class NotBetterError(UpgradeCandidateError):
     def __init__(self, reason: str, *, kept: bool = False):
         # The operator still decides about a kept file, so it isn't remembered as refused.
@@ -139,8 +144,12 @@ def matching_review_tags(track: dict, tags: FLAC) -> bool:
 def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
     duration_warning: dict | None = None, artwork_source: Path | None = None, better_than: Path | None = None,
-    leftover: dict | None = None,
+    leftover: dict | None = None, still_wanted: Callable[[], bool] = lambda: True,
 ) -> Path:
+    def check_wanted() -> None:
+        if not still_wanted():
+            raise SearchStopped
+
     def review_mismatch(path: Path, error: DurationMismatch) -> None:
         if path.suffix.casefold() != ".flac" or not matching_review_tags(track, FLAC(path)):
             raise error
@@ -161,11 +170,13 @@ def stage_candidate(
                 raise
             raise refusal from error
         try:
+            check_wanted()
             check_candidate(track, audio)
             if better_than is not None:
                 provider = next((row["provider"] for row in reversed(outcomes) if row["outcome"] == "downloaded"), None)
                 require_better_copy(track["spotify_track_id"], better_than, audio,
                                     leftover=None if leftover is None else {**leftover, "provider": provider})
+                check_wanted()  # Measuring takes a while.
             return publish_candidate(audio, folder, track, artwork_source=artwork_source)
         except (RejectedAudioError, NotBetterError) as error:
             # A file that was no better last time is remembered, so it comes back as rejected audio.
@@ -675,7 +686,7 @@ def offer_leftovers(config_file: Path) -> bool:
                     found_as=record.get("found_as"), offered_because=record["reason"]) is not None or offered
             except (ReconciliationBusy, LibraryUnavailable):
                 continue
-            except (OSError, RuntimeError, KeyError, ValueError, MutagenError, subprocess.SubprocessError) as error:
+            except (*better_copies.UNREADABLE, RuntimeError, KeyError) as error:
                 LOG.warning("Could not offer the refused file for %s (%s)", track_id, type(error).__name__)
         leftovers.drop(track_id)
     return offered
@@ -712,6 +723,17 @@ def stage_due_upgrade(
                 soulseek_queue.add(track_id, library_copy_id(original_path), limit,
                                    requested_at=started if bypass_retry else None)
 
+            def marked() -> bool:
+                return better_copies.is_marked(original_path, better_copies.saved_marks(config_file).get(track_id))
+
+            started_marked = marked()  # A lossy file is looked for without a mark.
+
+            def restore_previous() -> None:
+                if previous:
+                    _write_json(retry_file, previous)
+                else:
+                    retry_file.unlink(missing_ok=True)
+
             try:
                 with download_attempt("upgrade", track, config_file=config_file) as history:
                     outcomes = history["providers"]
@@ -719,7 +741,8 @@ def stage_due_upgrade(
                         candidate = stage_candidate(track, track["duration_ms"], folder, provider_outcomes=outcomes,
                                                     duration_warning=duration_warning, artwork_source=original_path,
                                                     better_than=original_path if is_better_copy_search(original_path) else None,
-                                                    leftover=leftover_details(config_file, original_path, started))
+                                                    leftover=leftover_details(config_file, original_path, started),
+                                                    still_wanted=lambda: not started_marked or marked())
                     except UpgradeCandidateError as error:
                         history["failure_reason"] = error.reason
                         raise
@@ -736,12 +759,13 @@ def stage_due_upgrade(
                     if duration_warning:
                         history["duration_warning"] = duration_warning
             except ProvidersPaused:
-                if previous:
-                    _write_json(retry_file, previous)
-                else:
-                    retry_file.unlink(missing_ok=True)
+                restore_previous()
                 ask_soulseek()
                 raise
+            except SearchStopped:
+                LOG.info("The search for a better copy of %s was stopped", track_id)
+                restore_previous()
+                return None
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
                 previous_copy = previous if previous.get("original_signature") == attempt["original_signature"] else {}
                 provider_retry = temporary_provider_retry(outcomes, previous_copy, limit)
