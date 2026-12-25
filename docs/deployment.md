@@ -11,6 +11,17 @@ Use the [Compose starter](getting-started.md) for a one-time export. This guide 
 | Lossless files where Soulseek has them, without Mornye | [compose.downloads.yaml](../compose.downloads.yaml) | [slskd](#connect-slskd), and [YTPTube](#connect-ytptube) for the rest |
 | Lossless files from the Mornye providers | [compose.full-example.yaml](../compose.full-example.yaml), or [compose.deploy.yaml](../compose.deploy.yaml) if you run the dashboard separately | Optionally [slskd](#connect-slskd) and [YTPTube](#connect-ytptube) |
 
+Allow about this much disk space for the images on AMD64. The sizes are from December 2026 and count shared layers once. Your music, and the build cache if you build from source, come on top.
+
+| Images | Size |
+| --- | --- |
+| Monitor and dashboard | 1.1 GB |
+| With the ready-made YTPTube | 2.7 GB |
+| With the Mornye downloader | 3.7 GB |
+| With both | 5.4 GB |
+
+slskd adds about 0.4 GB, and a Gluetun VPN container about 0.1 GB.
+
 You can add a source later. Then choose which sources BeetList uses, and in which order, under **Settings → Automation → Downloads** in the dashboard. **Start from** on that form fills in the usual choices: **Any quality** for a plain copy of your playlists, **Lossless library** for the best files, or **Quick copy first** to play something soon and replace it later.
 
 Keep the Compose files of a release together in one folder, because some of them build on others. For example, `compose.deploy.yaml` needs `compose.downloads.yaml` beside it.
@@ -128,9 +139,9 @@ docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beet
 
 ### Choose the Mornye version
 
-BeetList builds the downloader from the Mornye version that it was tested with. When a provider changes, a newer Mornye can fix it before the next BeetList version. [compose.mornye-version.yaml](../compose.mornye-version.yaml) builds the downloader on your machine from the version that you choose. You need the source of your BeetList release.
+BeetList builds the downloader from the Mornye version that it was tested with, currently 2.3.7. When a provider changes, a newer Mornye can fix it before the next BeetList version. [compose.mornye-version.yaml](../compose.mornye-version.yaml) builds the downloader on your machine from the version that you choose. You need the source of your BeetList release.
 
-1. Set `BEETLIST_MORNYE_IMAGE` in `deploy.env`. `ghcr.io/mornyeapp/mornye-python:latest` is the newest one. For a fixed version, use the tag with the first seven characters of its commit, such as `sha-0c31287` for Mornye 2.3.7. [Mornye images](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+1. Set `BEETLIST_MORNYE_IMAGE` in `deploy.env`. `ghcr.io/mornyeapp/mornye-python:latest` is the newest one. For a fixed version, use the tag with the first seven characters of its commit, such as `sha-0c31287`, which is Mornye 2.3.7. [Mornye images](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
 2. Add the file after the base file, build the downloader, and start it. Keep your other overlays.
 
    ```bash
