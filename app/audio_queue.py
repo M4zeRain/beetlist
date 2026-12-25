@@ -163,6 +163,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             ):
                 retry = provider_retry
                 approval_state["waits_for_providers"] = True
+            if status == "queued" and (job["track_id"], copy_id) in soulseek:
+                approval_state["soulseek"] = soulseek[job["track_id"], copy_id]
             playlists = {identifier: name for _, identifier, name, _ in matches}
             tracks.append({**describe_work(matches[0][0], "replacement", playlists, status, retry), **approval_state})
 

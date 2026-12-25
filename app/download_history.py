@@ -47,6 +47,10 @@ class SourcesSkipped(RuntimeError):
     """No source failed. The attempt is worth saving only if one of them searched."""
 
 
+def tried_a_source(attempt: dict) -> bool:
+    return any(row["outcome"] not in ("provider_cooldown", "not_configured", "no_approved_source") for row in attempt["providers"])
+
+
 @contextmanager
 def download_attempt(kind: str, track: dict, *, config_file=CONFIG_FILE):
     attempt = {"started_at": datetime.now(timezone.utc).isoformat(), "status": "failed", "providers": []}
@@ -56,8 +60,7 @@ def download_attempt(kind: str, track: dict, *, config_file=CONFIG_FILE):
             yield attempt
     except (ProvidersPaused, SourcesSkipped):
         # Nothing was tried unless a fallback search ran.
-        skipped = {"provider_cooldown", "not_configured", "no_approved_source"}
-        record = any(row["outcome"] not in skipped for row in attempt["providers"])
+        record = tried_a_source(attempt)
         raise
     finally:
         if record:

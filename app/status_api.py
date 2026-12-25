@@ -380,6 +380,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                     "approval": {"action": "approve", "copy_id": copy_id},
                     "provider": next((delivering_provider(attempt["providers"]) for attempt in copy["attempts"]
                                       if attempt["status"] == "staged"), None),
+                    **{key: value for key, value in (job.get("soulseek_file") or {}).items() if key in ("original_file", "found_as")},
                     "reject_url": url, "rejection": {"action": "reject", "copy_id": copy_id},
                 })
 

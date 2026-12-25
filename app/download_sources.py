@@ -12,7 +12,7 @@ from playlist_config import is_settings_database, open_settings
 
 
 # Both upgrade sources have lossless files, but Soulseek can take hours, so that order is fixed.
-SOURCES = {"missing": ("lossless", "soulseek", "web"), "upgrade": ("lossless", "soulseek"), "incorrect": ("lossless", "web")}
+SOURCES = {"missing": ("lossless", "soulseek", "web"), "upgrade": ("lossless", "soulseek"), "incorrect": ("lossless", "soulseek", "web")}
 KIND_NAMES = {"missing": "missing tracks", "upgrade": "lossless upgrades", "incorrect": "incorrect tracks"}
 FIXED_ORDER = {"upgrade"}
 UPGRADE_MODES = ("automatic", "ask", "never")
@@ -64,8 +64,13 @@ def load_settings(config_file: Path, *, automatic: bool | None = None) -> Downlo
                 reviews = next((tuple(map(bool, row)) for row in db.execute("SELECT missing, upgrades FROM soulseek_review WHERE id=1")), reviews)
     steps = {}
     for kind, sources in SOURCES.items():
-        known = {source for source, _ in saved[kind]}
-        steps[kind] = (*saved[kind], *((source, default.get(kind, {}).get(source, True)) for source in sources if source not in known))
+        order = [source for source, _ in saved[kind]]
+        enabled = {**{source: default.get(kind, {}).get(source, True) for source in sources}, **dict(saved[kind])}
+        for number, source in enumerate(sources):
+            if source not in order:
+                # A source that is new in this version comes after the one that it follows by default.
+                order.insert(order.index(sources[number - 1]) + 1 if saved[kind] and number else len(order), source)
+        steps[kind] = tuple((source, enabled[source]) for source in order)
     return DownloadSettings(steps, mode if mode in UPGRADE_MODES else "automatic" if automatic else "ask",
                             older.auto_import and dict(steps["missing"])["web"], *reviews)
 

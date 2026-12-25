@@ -39,7 +39,7 @@ class DownloadOrderTests(unittest.TestCase):
 
     def test_sources_that_are_not_connected_are_left_out(self):
         self.choose()
-        everything = {"missing": ("lossless", "soulseek", "web"), "upgrade": ("lossless", "soulseek"), "incorrect": ("lossless", "web")}
+        everything = {"missing": ("lossless", "soulseek", "web"), "upgrade": ("lossless", "soulseek"), "incorrect": ("lossless", "soulseek", "web")}
         self.assertEqual(self.usable(), everything)  # The monitor didn't report yet.
         self.order.remember(lossless=False, soulseek=True, web=True)
         self.assertEqual(self.usable(), {kind: sources[1:] for kind, sources in everything.items()})

@@ -25,7 +25,9 @@ from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
 from beets_query import normalize
 from failure_backoff import now_utc, retry_time, temporary_provider_retry
-from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
+from download_history import (
+    SourcesSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
+)
 from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
@@ -305,14 +307,30 @@ def remove_candidate_download(audio: Path, directory_pattern: str) -> None:
             LOG.warning("Could not remove temporary candidate download %s", ready_dir)
 
 
+class SoulseekTurn(SourcesSkipped):
+    """The other sources wait, because Soulseek takes its time. It says what happened until then."""
+
+    def __init__(self, asked: tuple[str, ...], paused: ProvidersPaused | None, errors: list[Exception]):
+        self.asked, self.paused, self.errors = asked, paused, errors
+        super().__init__("Soulseek has its turn")
+
+
 def stage_replacement_candidate(
     track: dict, folder: Path, provider_outcomes: list[dict], *, order: tuple[str, ...] = ("lossless", "web"),
     source_url: str | None = None, search_replacement: bool = False, search_while_paused: bool = True, original: Path | None = None,
+    ask_soulseek: Callable[[], bool] = lambda: False, paused: ProvidersPaused | None = None,
 ) -> Path:
-    """Stage the first file that a source has. Without a search, YTPTube still gets a link or a mapped source."""
-    errors, paused = [], None
+    """Stage the first file that a source has. Without a search, YTPTube still gets a link or a mapped source.
+
+    A round that Soulseek interrupted continues with the sources that are left, and with the pause from its first part.
+    """
+    errors = []
     for number, source in enumerate(order):
         try:
+            if source == "soulseek":
+                if ask_soulseek():
+                    raise SoulseekTurn(order[:number + 1], paused, errors)
+                continue
             if source == "lossless":
                 return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes, artwork_source=original)
             waits = paused is not None or "lossless" in order[number + 1:]
@@ -322,6 +340,8 @@ def stage_replacement_candidate(
                                             search_replacement=search_replacement, original=original)
             if candidate is not None:
                 return candidate
+        except SoulseekTurn:
+            raise
         except ProvidersPaused as error:
             paused = error
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
@@ -334,7 +354,7 @@ def stage_replacement_candidate(
     if paused is not None:
         errors.append(paused)
     if not errors:
-        reason = "no_file" if "lossless" in order or search_replacement else "no_source"
+        reason = "no_file" if search_replacement or {"lossless", "soulseek"} & set(order) else "no_source"
         raise UpgradeCandidateError(reason, "No source had a file." if reason == "no_file" else "No source is turned on for incorrect tracks.")
     if len(errors) == 1:
         raise errors[0]
@@ -730,7 +750,7 @@ def offer_leftovers(config_file: Path) -> bool:
     enabled, offered, waiting = better_copies.review_refused(config_file), False, set()
     if soulseek_queue.configured():
         state = soulseek_queue.load()
-        waiting = {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else []))}
+        waiting = {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else [])) if soulseek_queue.is_upgrade(entry)}
     for track_id in kept:
         if enabled and track_id in waiting:
             continue

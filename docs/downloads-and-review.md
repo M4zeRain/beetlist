@@ -18,13 +18,13 @@ Open **Settings → Automation → Downloads** in the dashboard. Changing these 
 
   | Setup | Missing tracks | Lossless upgrades | Incorrect tracks |
   | --- | --- | --- | --- |
-  | **Lossless library** | Lossless providers, Soulseek, YTPTube. Files from Soulseek and YTPTube wait for your review. | Automatically | Lossless providers, YTPTube |
+  | **Lossless library** | Lossless providers, Soulseek, YTPTube. Files from Soulseek and YTPTube wait for your review. | Automatically | Lossless providers, Soulseek, YTPTube |
   | **Any quality** | Only YTPTube, imported without review | Never | Only YTPTube |
-  | **Quick copy first** | YTPTube without review, then lossless providers, then Soulseek with review | Automatically | Lossless providers, YTPTube |
+  | **Quick copy first** | YTPTube without review, then lossless providers, then Soulseek with review | Automatically | Lossless providers, Soulseek, YTPTube |
 
 - **Missing tracks.** BeetList asks the ticked sources from top to bottom until one has a usable file. Move a source with **↑** and **↓**. A link that you saved for a track comes before all of them.
 - **Lossless upgrades.** With **Automatically**, BeetList looks for a FLAC for your lossy files. With **Only when I ask**, it looks only for files that you pick with **Look for a better copy** or **Search now**, or when you select **Check lossless upgrades** for a playlist. **Never** turns these searches off and hides them. The lossless providers always come before Soulseek here, because a search on Soulseek can take hours.
-- **Incorrect tracks.** A new file always waits for your review. A link that you saved takes the place of the YTPTube search.
+- **Incorrect tracks.** BeetList asks the ticked sources in your order, as for missing tracks. A new file always waits for your review. A link that you saved takes the place of the YTPTube search and doesn’t wait for Soulseek.
 - **Review.** Clear **Review YTPTube files before importing them** to import those files right away. Soulseek has [its own boxes](#use-soulseek-files-without-review).
 
 A source that isn’t connected says **Not connected**. You can tick it anyway, and BeetList uses it once it is connected. If nothing is ticked or connected for missing tracks, they say **No download source is turned on**. Links that you add still work if YTPTube is connected.
@@ -130,11 +130,13 @@ When a supplied recording has a different duration, BeetList stages it with a wa
 
 ## Optional Soulseek downloads
 
-BeetList can look for missing tracks and lossless upgrades on Soulseek through your own [slskd](https://github.com/slskd/slskd). It was built against slskd 0.26.2 and is off until you [connect slskd](deployment.md#connect-slskd).
+BeetList can look for missing tracks, incorrect tracks and lossless upgrades on Soulseek through your own [slskd](https://github.com/slskd/slskd). It was built against slskd 0.26.2 and is off until you [connect slskd](deployment.md#connect-slskd).
 
-When it is Soulseek’s turn for a missing track or an upgrade, the track joins a queue. By default that is after the lossless providers had no file, or while all of them are paused. Tracks that you asked for go first, then missing tracks, then upgrades. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
+When it is Soulseek’s turn for a track, the track joins a queue. By default that is after the lossless providers had no file, or while all of them are paused. Tracks that you asked for go first, then missing tracks, incorrect tracks and upgrades. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
 
 **Missing tracks.** By default, Soulseek comes before the search on Bandcamp, SoundCloud and YouTube, so you can get a FLAC with one review. The row under **Tracks → Missing** shows **Waiting for Soulseek**, **Searching Soulseek** or **Downloading from Soulseek**. If there is no usable file, BeetList asks the sources after Soulseek in the next audio pass. That also happens 2 hours after the track joined the queue, for example when slskd is offline, but a download that is still moving may finish. BeetList stops looking when the track turns up in the library, leaves every synced playlist, or gets a fallback URL from you. A track without a saved duration skips Soulseek. Files from Soulseek wait for your review by default. If you reject one, BeetList doesn’t offer the same audio again, and the sources after Soulseek come next.
+
+**Incorrect tracks.** Soulseek comes after the lossless providers by default, and the same 2-hour limit applies. The report and **View queued track actions** show the search. BeetList refuses a file with the same recording as the copy that you reported, even in another encoding. Any other file waits in the usual replacement review, where you can switch between both copies. If you reject it, BeetList asks the sources after Soulseek. A new report skips an earlier wait. To use a link instead, open the report and select **Add source URL**.
 
 **How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words, except the name of its album folder in front of the title, as in “Artist - Album - 03 - Title”. The album can be another one than Spotify’s. Names without extra words come first, then files from the right album. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
 
@@ -146,7 +148,7 @@ When it is Soulseek’s turn for a missing track or an upgrade, the track joins 
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
-BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for incorrect-track replacements, or for downloads that you start with `sync_playlist.py` on the command line.
+BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for downloads that you start with `sync_playlist.py` on the command line.
 
 ### Use Soulseek files without review
 
@@ -204,7 +206,8 @@ While every lossless provider is paused:
 
 - A missing track goes to your other [sources](#choose-your-sources), in their order. When you import a lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades. It doesn’t with upgrades set to **Only when I ask** or **Never**.
 - A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
-- Upgrades and replacements wait. If Soulseek is ticked for upgrades, each audio pass sends one due upgrade there instead. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
+- Upgrades wait. If Soulseek is ticked for them, each audio pass sends one due upgrade there instead.
+- Replacements ask their other sources once and then wait. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
 
 BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
 
