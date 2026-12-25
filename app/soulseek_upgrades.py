@@ -30,10 +30,11 @@ from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, remove_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
-from soulseek_match import choose, has_exact_name, original_name, quality, search_text
+from soulseek_match import choose, has_plain_name, original_name, quality, search_text
 from spotiflac_download import DurationMismatch, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
 from track_names import load_names, search_names
+from upgrade_review import file_signature
 from track_replacements import (
     add_replacement_attempt, refuse_same_recording, replacement_in_turn, stage_soulseek_replacement,
 )
@@ -403,6 +404,12 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
     try:
         audio = arrived_file(job)
         if audio is not None:
+            copy = None if queue.is_missing(job) else file_signature(Path(track["path"]))
+            if job.get("compared_with", copy) != copy:
+                # Another file took the place of the copy while the staging had to wait.
+                job["checked"] = False
+                job.pop("review", None)
+            job["compared_with"] = copy
             if not job["checked"]:
                 check_file(audio, job["pick"]["quality"], track["duration_ms"])
                 if replaces_flac(job, track):
@@ -487,7 +494,7 @@ def review_details(config_file: Path, job: dict, track: dict, audio: Path) -> di
     if settings.review_soulseek if missing else settings.review_soulseek_upgrades:
         return {}
     doubt = automatic_reviews.needs_review(
-        track, audio, exact_name=has_exact_name(job["pick"]["filename"], named(job, track)), found_as=found_as(job),
+        track, audio, plain_name=has_plain_name(job["pick"]["filename"], named(job, track)), found_as=found_as(job),
         current=None if missing else Path(track["path"]))
     return {"waits_because": doubt} if doubt else {"without_review": True}
 

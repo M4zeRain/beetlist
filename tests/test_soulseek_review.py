@@ -121,11 +121,11 @@ class MissingWithoutReviewTests(test_soulseek_missing.MissingTrackTests):
         for name, stand_in in (("failed", {"side_effect": ValueError("no report")}),
                                ("too short", {"side_effect": lambda *a, **k: {**measure(*a, **k), "bands": None}})):
             with self.subTest(name), patch.object(self.automatic, "measure", **stand_in):
-                reason = self.automatic.needs_review(self.track, self.audio / "genuine.flac", exact_name=True, found_as=None)
+                reason = self.automatic.needs_review(self.track, self.audio / "genuine.flac", plain_name=True, found_as=None)
                 self.assertIn("check", reason)
 
     def test_an_added_name_keeps_the_file_for_review(self):
-        reason = self.automatic.needs_review(self.track, self.audio / "genuine.flac", exact_name=True, found_as="Other · Artist")
+        reason = self.automatic.needs_review(self.track, self.audio / "genuine.flac", plain_name=True, found_as="Other · Artist")
         self.assertIn("name that you added", reason)
 
     def test_with_review_every_file_waits_without_a_doubt(self):
@@ -167,16 +167,64 @@ class MissingWithoutReviewTests(test_soulseek_missing.MissingTrackTests):
         self.automatic.settle(self.config)
         self.assertEqual(self.fallback_reviews.decision_for(TRACK_ID)["decision"], "approve")
 
-    def test_a_failed_import_keeps_the_file(self):
+    def test_a_failed_import_leaves_an_ordinary_review(self):
         self.arrive()
         with patch.object(self.sync, "import_downloads", side_effect=RuntimeError("beets failed")), \
                 self.assertLogs(self.audio_jobs.LOG, "ERROR"):
             self.audio_pass()
-        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
-        self.assertEqual(self.fallback_reviews.decision_for(TRACK_ID)["apply_error"], "library_import")
+        self.audio_pass()
+        [row] = self.waiting()
+        self.assertIn("didn't work", row["waits_because"])
+        self.assertEqual((self.imported, self.fallback_reviews.decision_for(TRACK_ID)), ([], {}))
+        self.decide("reject")
+        self.audio_pass()
+        self.assertNotIn("slskd", [row.get("provider") for row in self.waiting()])
+
+    def test_a_failed_import_that_the_operator_approved_is_repeated(self):
+        self.review(True)
+        self.arrive()
+        self.decide("approve")
+        with patch.object(self.sync, "import_downloads", side_effect=RuntimeError("beets failed")), \
+                self.assertLogs(self.audio_jobs.LOG, "ERROR"):
+            self.audio_pass()
+        self.review(False)
+        self.automatic.settle(self.config)
+        self.assertEqual(self.fallback_reviews.decision_for(TRACK_ID)["decision"], "approve")
+
+    def test_other_versions_wait(self):
+        for title, file, tags in (
+            ("残酷な天使のテーゼ", "残酷な天使のテーゼ (off vocal)", {}),
+            ("Søvn", "Søvn (Club Dub)", {}),
+            ("Track", "Track 2", {}),
+            ("Long Track", "Long Track", {"title": "Long Track (Live)"}),
+            ("Long Track", "Long Track", {"title": "Another Song"}),
+            ("Long Track", "Long Track", {"artist": "Somebody Else"}),
+        ):
+            with self.subTest(file=file, **tags):
+                self.track = {**self.track, "title": title}
+                self.save("one", self.track)
+                self.arrive("genuine", f"{file}.flac", **{"title": title, "isrc": "", **tags})
+                self.audio_pass()
+                self.assertEqual((self.imported, len(self.waiting())), ([], 1))
+                self.fallback_reviews.remove_review(TRACK_ID)
+                self.attempt_file().unlink()
+                self.fake.batches.clear()
+
+    def test_a_sync_asks_for_the_current_choice_itself(self):
+        self.arrive()
+        self.review(True)
+        with patch.object(self.automatic, "settle", side_effect=self.state_store.ReconciliationBusy("busy")):
+            self.audio_pass()
+        self.assertEqual(self.imported, [])
+
+    def test_the_operators_approval_takes_over_an_automatic_one(self):
+        self.arrive()
+        self.decide("approve")
         self.review(True)
         self.audio_pass()
-        self.assertEqual(len(self.waiting()), 1)
+        self.assertEqual(len(self.imported), 1)
+        [entry] = self.successes()
+        self.assertEqual((entry.get("reviewed"), entry.get("without_review")), (True, None))
 
 
 class UpgradeWithoutReviewTests(better_copy_case.BetterCopyCase):
@@ -297,6 +345,67 @@ class UpgradeWithoutReviewTests(better_copy_case.BetterCopyCase):
         self.review_upgrades(True)
         self.automatic.settle(self.config)
         self.assertIsNotNone(self.request())
+
+    def fail_to_apply(self):
+        with patch.object(importlib.import_module("replacement_apply"), "apply_candidate", side_effect=ValueError("Not possible")), \
+                self.assertLogs(self.upgrades.LOG, "ERROR"):
+            self.upgrades.apply_queued_upgrade(self.config)
+
+    def test_a_failed_upgrade_leaves_an_ordinary_review(self):
+        self.lossy()
+        self.fetch()
+        self.fail_to_apply()
+        self.automatic.settle(self.config)
+        self.assertIsNone(self.request())
+        self.assertIn("didn't work", self.waits_because())
+        self.automatic.settle(self.config)
+        self.assertIsNone(self.request())
+        self.assertTrue(importlib.import_module("upgrade_review").reject_lossless_upgrade(self.config, TRACK_ID))
+
+    def test_a_failed_upgrade_that_already_started_is_repeated(self):
+        self.lossy()
+        self.fetch()
+        self.fail_to_apply()
+        archive = self.upgrades.upgrade_archive_path(self.current, self.request()["approval_id"])
+        archive.write_bytes(self.current.read_bytes())
+        self.automatic.settle(self.config)
+        self.assertIsNotNone(self.request())
+
+    def test_a_copy_that_another_track_uses_too_waits(self):
+        self.lossy()
+        self.save_tracks(self.track(), self.track(better_copy_case.LOSSY_ID))
+        self.fetch()
+        self.assertIsNone(self.request())
+        self.assertIn("another track", self.waits_because())
+
+    def test_applying_asks_for_the_current_choice_itself(self):
+        self.lossy()
+        self.fetch()
+        self.review_upgrades(True)
+        with patch.object(importlib.import_module("replacement_apply"), "apply_candidate") as apply:
+            self.assertFalse(self.upgrades.apply_queued_upgrade(self.config))
+        apply.assert_not_called()
+
+    def test_the_operators_approval_takes_over_an_automatic_one(self):
+        self.lossy()
+        self.fetch()
+        approval = self.request()["approval_id"]
+        self.assertTrue(importlib.import_module("upgrade_review").approve_lossless_upgrade(self.config, TRACK_ID))
+        self.assertEqual((self.request()["approval_id"], self.request().get("automatic")), (approval, None))
+        self.review_upgrades(True)
+        self.automatic.settle(self.config)
+        self.assertIsNotNone(self.request())
+        self.assertNotIn("without_review", self.applied_entry())
+
+    def test_a_copy_that_changed_before_the_staging_is_compared_again(self):
+        self.lossy()
+        busy = self.state.ReconciliationBusy
+        with patch.object(importlib.import_module("soulseek_upgrades"), "stage_arrived_upgrade", side_effect=busy("busy")):
+            self.fetch()
+        ffmpeg("-i", self.audio / "unlike.flac", "-b:a", "192k", self.current)
+        self.step()
+        self.assertIsNone(self.request())
+        self.assertIn("sound like", self.waits_because())
 
     def test_a_file_from_a_provider_still_waits(self):
         self.lossy()

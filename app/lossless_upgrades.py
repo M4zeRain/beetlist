@@ -453,6 +453,10 @@ def apply_queued_upgrade(config_file: Path) -> bool:
             approved = _read_json(request) or {}
             if not approved or pending_retry(approved.get("apply_retry_at"), now_utc()):
                 continue
+            # The operator can have turned their review on again since.
+            if (approved.get("automatic") and download_sources.load_settings(config_file).review_soulseek_upgrades
+                    and not upgrade_started(approved)):
+                continue
             folder = STATE_ROOT / "lossless-upgrades" / track_id
             candidate = folder / "candidate.flac"
             retry_path = folder / "retry.json"

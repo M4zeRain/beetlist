@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+from mediafile import MediaFile
 from mutagen import MutagenError
 
 from audio_checks import SIMILARITY_WARNING, fingerprint, similarity
@@ -26,7 +27,7 @@ import release_details
 from runtime_paths import MEDIA_DIR, STATE_ROOT
 from snapshot_requests import snapshot_request_file
 import soulseek_queue
-from spotiflac_download import DurationMismatch, validate_audio
+from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 
 
@@ -646,11 +647,16 @@ def replacement_in_turn(config: Path, track_id: str, copy_id: str) -> dict | Non
 
 
 def refuse_same_recording(current: Path, audio: Path) -> None:
-    """Refuse the recording that was reported, also in another encoding. The operator decides if the two can't be compared."""
+    """Refuse the recording that was reported, also in another encoding.
+
+    The operator decides if the two can't be compared, or if the lengths differ: the reported copy can be cut off or another edit.
+    """
     from better_copies import UNREADABLE
     from lossless_upgrades import UpgradeCandidateError, is_same_flac
 
     try:
+        if not duration_matches(*(MediaFile(path).length or 0 for path in (audio, current))):
+            return
         alike = similarity(fingerprint(current), fingerprint(audio))
     except UNREADABLE as error:
         LOG.warning("Could not compare a new file with the reported copy (%s)", type(error).__name__)

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_upgrade_sources
-from better_copy_case import LOSSY_ID, TRACK_ID
+from better_copy_case import LOSSY_ID, NOISE, TRACK_ID, ffmpeg
 
 
 WEEK = timedelta(days=7)
@@ -121,6 +121,27 @@ class IncorrectTrackTests(test_upgrade_sources.ReplacementSourceCase):
         self.assertEqual(self.finish()["status"], "staged")
         first, second = self.job()["attempts"][0]["providers"]
         self.assertEqual((first["outcome"], first["reason"], second["outcome"]), ("rejected_result", "same_recording", "downloaded"))
+
+    def test_the_right_length_of_a_cut_off_copy_is_offered(self):
+        whole = self.root / "whole.flac"
+        ffmpeg("-f", "lavfi", "-i", NOISE.format(7).replace("d=15", "d=40"), whole)
+        ffmpeg("-i", whole, "-t", "20", "-b:a", "96k", self.lossy)
+        self.save_tracks(self.track(), {**self.track(LOSSY_ID, self.lossy), "duration_ms": 40000})
+        self.offer("genuine")
+        self.files = [whole.read_bytes()]
+        self.fake.responses[0]["files"][0].update(size=len(self.files[0]), length=40)
+        self.replace()
+        self.assertEqual(self.finish()["status"], "staged")
+
+    def test_a_copy_that_changed_before_the_staging_is_compared_again(self):
+        self.offer("unlike")
+        self.replace()
+        with patch.object(self.steps, "stage_soulseek_replacement", side_effect=self.state.ReconciliationBusy("busy")), \
+                self.assertRaises(AssertionError):
+            self.turn()
+        ffmpeg("-i", self.audio / "unlike.flac", "-b:a", "96k", self.lossy)
+        self.assertEqual(self.finish()["status"], "failed")
+        self.assertEqual(self.job()["attempts"][1]["providers"][0]["reason"], "same_recording")
 
     def test_a_file_that_cannot_be_compared_is_offered(self):
         self.offer("genuine")

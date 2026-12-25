@@ -459,7 +459,7 @@ def _reconcile_playlist(
     if not cached_only:
         # Only the monitor's downloads have a worker that asks Soulseek.
         sources = tuple(source for source in sources if source != "soulseek")
-    askable = askable_tracks(missing, sources, continued_ids)
+    askable = askable_tracks(config_file, missing, sources, continued_ids)
     # A manual retry of the playlist skips Soulseek's own wait only if there is nobody else to ask.
     retried_at = now_utc() if bypass_retry and download_ids is None and sources == ("soulseek",) else None
 
@@ -476,7 +476,7 @@ def _reconcile_playlist(
         if track_id not in askable and not url_queued(track_id):
             continue
         if TRACK_ID.fullmatch(track_id) and review_candidate(track_id) is not None:
-            if approved_for_import(track_id):
+            if approved_for_import(track_id, config_file):
                 approved_reviews.add(track_id)
             else:
                 awaiting_review.add(track_id)

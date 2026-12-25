@@ -304,9 +304,12 @@ def decision_for(track_id: str) -> dict:
     return {}
 
 
-def approved_for_import(track_id: str) -> bool:
+def approved_for_import(track_id: str, config_file: Path) -> bool:
     decision = decision_for(track_id)
     if decision.get("decision") != "approve":
+        return False
+    # The operator can have turned their review on again since.
+    if decision.get("automatic") and download_sources.load_settings(config_file).review_soulseek:
         return False
     retry_at = decision.get("retry_at")
     return not retry_at or now_utc() >= datetime.fromisoformat(retry_at)
@@ -360,12 +363,15 @@ def queue_decision(config_file: Path, track_id: str, decision: str, *, automatic
         fcntl.flock(lock, fcntl.LOCK_EX)
         existing = decision_for(track_id)
         if existing.get("sha256") == record["sha256"]:
+            if existing.get("decision") == decision and existing.get("automatic") and not automatic:
+                # The operator confirms it, so it doesn't depend on the setting any more.
+                state_store._write_json(request, {key: value for key, value in existing.items() if key != "automatic"})
             return existing.get("decision") == decision
         state_store._write_json(request, {"decision": decision, "sha256": record["sha256"], **({"automatic": True} if automatic else {})})
     return True
 
 
-def withdraw_automatic_approval(track_id: str) -> None:
+def withdraw_automatic_approval(track_id: str, reason: str | None = None) -> None:
     """Let the operator review a file after all. Their own decision stays."""
     request, record = review_request(track_id), review_record(track_id)
     if request is not None:
@@ -373,7 +379,8 @@ def withdraw_automatic_approval(track_id: str) -> None:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if decision_for(track_id).get("automatic"):
                 request.unlink(missing_ok=True)
-    details = {key: value for key, value in record["soulseek"].items() if key != "without_review"}
+    details = {**{key: value for key, value in record["soulseek"].items() if key != "without_review"},
+               **({"waits_because": reason} if reason else {})}
     state_store._write_json(review_folder(track_id) / "record.json", {**record, "soulseek": details})
 
 
@@ -441,7 +448,7 @@ def pending_approvals(config_file: Path) -> dict[str, set[str]]:
         if decision.get("decision") == "reject" and digest in (record.get("sha256"), record.get("rejected_digest")):
             remove_review(track_id, reject=True)
             ask_soulseek_next(config_file, track_id)
-        elif record.get("sha256") == digest and approved_for_import(track_id):
+        elif record.get("sha256") == digest and approved_for_import(track_id, config_file):
             if membership is None:
                 membership = missing_playlists(config_file)
             playlist = next((row for row in membership.get(track_id, []) if row["can_import"]), None)

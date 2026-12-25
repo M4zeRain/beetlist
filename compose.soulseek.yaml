@@ -1,4 +1,4 @@
-# Look for missing tracks and lossless upgrades on Soulseek through an existing slskd. Add this after compose.deploy.yaml.
+# Look for missing tracks, incorrect tracks and lossless upgrades on Soulseek through an existing slskd. Add this after compose.deploy.yaml.
 services:
   beetlist:
     environment:

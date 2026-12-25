@@ -6,6 +6,7 @@ Soulseek takes its time, so a round stops there and another audio pass continues
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from download_history import SourcesSkipped
 from failure_backoff import record_search, search_due
@@ -109,7 +110,7 @@ class Round:
         return not self.before if self.continues else bool(self.asked)
 
 
-def askable_tracks(missing: list[dict], sources: tuple[str, ...], continued: Collection[str] = ()) -> set[str]:
+def askable_tracks(config_file: Path, missing: list[dict], sources: tuple[str, ...], continued: Collection[str] = ()) -> set[str]:
     """Return the tracks that a round can do something for now."""
     # The lossless providers can have a file any time, but YTPTube already had its turn before Soulseek.
     alone = "soulseek" in sources and "lossless" not in sources[:sources.index("soulseek")]
@@ -117,7 +118,7 @@ def askable_tracks(missing: list[dict], sources: tuple[str, ...], continued: Col
     found = set()
     for track_id in playlist_track_ids(missing):
         reviewed = TRACK_ID.fullmatch(track_id) is not None and review_candidate(track_id) is not None
-        if (track_id in continued or reviewed and approved_for_import(track_id)
+        if (track_id in continued or reviewed and approved_for_import(track_id, config_file)
                 # While a file waits for review, only a lossless one is still worth looking for.
                 or ("lossless" in sources if reviewed else sources and track_id not in waiting)):
             found.add(track_id)

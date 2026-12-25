@@ -76,7 +76,7 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     state = load_playlist_state(playlist_id)
     retry_limit = audio_settings_for_history(config_file).retry_limit
-    askable = askable_tracks((state or {}).get("missing", []), download_sources.plan(config_file, "missing"), continued_ids)
+    askable = askable_tracks(config_file, (state or {}).get("missing", []), download_sources.plan(config_file, "missing"), continued_ids)
     if not state or not any(
         track.get("spotify_track_id") in askable
         and (download_ids is None or track.get("spotify_track_id") in download_ids)

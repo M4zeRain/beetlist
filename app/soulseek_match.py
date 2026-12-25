@@ -19,6 +19,7 @@ VINYL = re.compile(r"\b(vinyl|vinylrip|needle ?drop|lp ?rip|lp|turntable|45 ?rpm
 ALBUM_VERSIONS = {"live", "remixes", "karaoke", "tribute", "instrumental", "instrumentals", "acoustic", "demos", "nightcore"}
 DISC = re.compile(r"(cd|dis[ck])? ?\d{1,2}")
 EXTRA_WORDS = {"feat", "ft", "featuring", "with", "and", "remaster", "remastered", "explicit", "flac", "album", "version"}
+REMASTER_YEAR = re.compile(r"\b(?:\d{4} (?=remaster(?:ed)?\b)|(?<=remaster )\d{4}\b|(?<=remastered )\d{4}\b)")
 OTHER_AUDIO = AUDIO_EXTS | {".aif", ".aiff", ".ape", ".m4b", ".mpc", ".wma", ".wv"}
 NOTES = re.compile(r"\s*[(\[].*?[)\]]")
 NAME_PARTS = re.compile(r"\s+[-–—]\s+|_-_")
@@ -163,6 +164,24 @@ def has_exact_name(filename: str, track: dict) -> bool:
     """Return whether the file's name has nothing beside the track's own words."""
     path = filename.replace("\\", "/")
     return is_exact(without_album(path, path.rsplit("/", 1)[-1].rpartition(".")[0], track), track)
+
+
+def is_plain(text: str, track: dict) -> bool:
+    """Return whether a title names this version of the track for sure, so that nobody has to look at the file."""
+    title, own = names(track)[1], (own_words(track) - VERSIONS) | EXTRA_WORDS
+    rest, parts = other_words(text, track), REMASTER_YEAR.sub(" ", words(text)).split()
+    starts = [start for start in range(len(parts)) if without(parts[start:], title) is not None]
+    if rest is None or not starts:
+        return False
+    # A number before the title is the track's place on the album. After it, it can be another part or take.
+    after = without(parts[starts[-1]:], title)
+    return (all(word in own or DISC.fullmatch(word) or word.isdigit() for word in rest)
+            and all(word in own or not (word.isdigit() or DISC.fullmatch(word)) for word in after))
+
+
+def has_plain_name(filename: str, track: dict) -> bool:
+    path = filename.replace("\\", "/")
+    return is_plain(without_album(path, path.rsplit("/", 1)[-1].rpartition(".")[0], track), track)
 
 
 def source_key(username: str, filename: str) -> str:
