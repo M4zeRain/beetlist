@@ -626,6 +626,58 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.step()
         self.assertTrue((self.review / "candidate.flac").is_file())
 
+    def test_an_outage_is_a_problem_until_soulseek_work_goes_on(self):
+        problems = importlib.import_module("service_problems")
+        self.enterContext(patch.object(problems, "now_utc", side_effect=lambda: self.now))
+        names = lambda: {name for name in ("slskd", "library") if name in problems.load()}
+        self.start_download()
+        self.assertEqual(names(), set())
+        self.fake.status_for = {("GET", "/transfers"): 503}
+        self.step()
+        self.assertEqual(names(), {"slskd"})
+        self.fake.status_for = {}
+        locked = patch.object(self.upgrades, "read_lossy_tracks", side_effect=sqlite3.OperationalError("database is locked"))
+        with locked:
+            self.step()
+        self.assertEqual(names(), {"library"})
+        self.step()
+        self.assertEqual(names(), set())
+
+    def test_an_outage_stays_a_problem_while_the_next_search_waits(self):
+        problems = importlib.import_module("service_problems")
+        problems.failed("slskd")
+        state = self.queue.load()
+        state["queue"].append({"track_id": TRACK_ID, "copy_id": "x"})
+        self.queue.save(state)
+        file = self.state_store.STATE_DIR / ".service-problems.json"
+        with patch.object(self.queue, "search_allowed", return_value=False):
+            self.assertTrue(self.step())
+        self.assertIn("slskd", self.state_store._read_json(file))
+        state["queue"].clear()
+        self.queue.save(state)
+        self.assertFalse(self.step())
+        self.assertEqual(self.state_store._read_json(file), {})
+
+    def test_an_unreadable_library_is_a_problem_for_the_only_queued_track(self):
+        problems = importlib.import_module("service_problems")
+        self.enterContext(patch.object(problems, "now_utc", side_effect=lambda: self.now))
+        queued = self.queue.load()["queue"]
+        self.assertEqual(len(queued), 1)
+        with patch.object(self.upgrades, "read_lossy_tracks", side_effect=sqlite3.OperationalError("database is locked")):
+            for _ in range(35):
+                self.assertTrue(self.step(seconds=60))
+        self.assertEqual(set(problems.current(self.now)), {"library"})
+        self.assertEqual(self.queue.load()["queue"], queued)
+        self.step()
+        self.assertEqual(problems.load(), {})
+        self.assertEqual(self.queue.load()["job"]["phase"], "searching")
+
+    def test_an_outage_ends_with_the_soulseek_settings(self):
+        importlib.import_module("service_problems").failed("slskd")
+        with patch.object(self.soulseek, "configured", return_value=False):
+            self.step()
+        self.assertEqual(self.state_store._read_json(self.state_store.STATE_DIR / ".service-problems.json"), {})
+
     def test_an_outage_while_changing_peers_is_not_held_against_the_file(self):
         self.start_download()
         self.fake.deliver(SILENCE_FLAC).unlink()

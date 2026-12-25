@@ -23,7 +23,7 @@ def check_access(config_file: Path) -> bool:
         return False
 
     try:
-        from spotify_api import get_playlist_items_page, get_playlist_snapshot
+        from spotify_api import SignInNeeded, get_playlist_items_page, get_playlist_snapshot
     except ValueError as error:
         LOG.error("Could not load Spotify settings: %s", error)
         return False
@@ -52,7 +52,7 @@ def check_access(config_file: Path) -> bool:
                         LOG.error("Spotify rate limit. Retry-After is %s seconds.", retry_after)
                     return False
             succeeded = False
-        except (KeyError, OSError, ValueError, RequestException) as error:
+        except (KeyError, OSError, SignInNeeded, ValueError, RequestException) as error:
             LOG.error("%s: %s check failed (%s)", name, step, type(error).__name__)
             succeeded = False
         else:

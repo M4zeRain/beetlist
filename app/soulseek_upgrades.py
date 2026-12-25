@@ -22,6 +22,7 @@ from lossless_upgrades import (
 )
 from provider_outcomes import REJECTED_REASONS
 from rejected_audio import rejected_sources, remember_values
+from service_problems import failed, worked
 from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, remove_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
@@ -72,9 +73,12 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
                 if queue.is_missing(entry):
                     queue.note_lossy_turn(state, entry["track_id"])
             queue.save(state)
+        end_problems()
         return False
     end_turns(config_file, state)
     clean_up(state)
+    # A search that has to wait for its turn doesn't ask slskd anything.
+    waits = state["job"] is None and state["queue"] and not queue.search_allowed(state, now_utc())
     try:
         if state["job"] is None:
             remove_stray_folders(state)
@@ -84,12 +88,25 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
             if state["job"] is None and offer_leftovers(config_file):
                 refresh_queue_report(config_file, automatic_upgrades)
         _outage = False
+        if not waits:
+            end_problems()
     except (SlskdUnavailable, LibraryUnavailable) as error:
         if not _outage:
             LOG.warning("Soulseek work waits: %s", error)
         _outage = True
+        # Only one of them stops the work at a time.
+        cause, other = ("slskd", "library") if isinstance(error, SlskdUnavailable) else ("library", "slskd")
+        failed(cause)
+        worked(other)
         end_offline_turn(config_file, state)
+    if not state["job"] and not state["queue"]:
+        end_problems()
     return bool(state["job"] or state["queue"] or state["cleanup"])
+
+
+def end_problems() -> None:
+    worked("slskd")
+    worked("library")
 
 
 def past(value: str, limit: timedelta) -> bool:
@@ -145,8 +162,10 @@ def start_next(config_file: Path, state: dict) -> None:
     if not state["queue"] or not queue.search_allowed(state, now_utc()):
         return
     while state["queue"]:
-        entry = state["queue"].pop(0)
+        entry = state["queue"][0]
+        # If the library can't be read, the entry keeps its place.
         track = match_for(config_file, entry)
+        state["queue"].pop(0)
         if track is not None:
             break
         if queue.is_missing(entry):

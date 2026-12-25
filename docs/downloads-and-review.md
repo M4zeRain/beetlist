@@ -169,6 +169,7 @@ Select **Live activity** in the header to see which provider BeetList is trying,
 | --- | --- |
 | **Queued track actions** | **In progress** shows what BeetList is processing. **Queued now** puts ready requests together across playlists. **Scheduled and waiting** groups automatic work, cooldowns, and review candidates by action and playlist. Sort the displayed rows by next eligible attempt or title. |
 | **Download history → Attempts** | Attempt times, provider outcomes, and embedded artwork observed in incoming downloads. When Mornye supplies one matching JPEG or PNG alongside the track, BeetList can embed it if the file lacks a front cover and its existing images are tagged as secondary artwork or it has no images. Invalid or ambiguous cover files leave the audio available for the normal import or review flow. By default, BeetList keeps 100 across the library and 10 per incorrect-track report. Library-wide attempts stay visible after successful work until the configured limit removes them. |
+| **Activity → Recently applied** | The latest 10 entries of **Download history → Completed**. **Show more** adds 20 at a time. |
 | **Download history → Completed** | Confirmed imports and applied replacements or upgrades, with embedded artwork observed in the library file at completion. When the file records a cover source, the entry shows where the cover came from. The separate limit defaults to 100. |
 
 The **Action** filter narrows either history view to downloads, upgrades, or replacements.
@@ -177,7 +178,7 @@ BeetList can reuse an unambiguous embedded FLAC cover from the same album when d
 
 After approving a review, open **View queued track actions** to follow it while it waits or applies. Failed approvals show the reason and any scheduled retry time. **Retry incorrect tracks** beside the playlist name requeues eligible failed replacements and retries applying approved copies for that playlist. Once a file is in your library, it leaves the queue and its attempt in the download history says **Applied**, or **Imported** for a missing track.
 
-The bell beside **Help** opens the list of tracks waiting for review. Select **Review** to open one track.
+The bell beside **Help** opens the [notifications](#notifications). Under **To review**, select **Review** to open one track.
 
 - **Player.** The **Current/New** switch moves between the library copy and the new file at the same position.
 - **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. **File** shows the library path of your current copy. For a new file from Soulseek, it shows the last folder and file name as the other user named them, which often tells you the edition.
@@ -238,6 +239,23 @@ BeetList remembers the files that it or you turned down for a track. While it is
 - **Fallback downloads:** BeetList skips the rejected source in future searches.
 
 Archive retention is independent of request and attempt history.
+
+## Notifications
+
+The bell counts the tracks waiting for review and the notices. The browser tab shows the same number. BeetList works out the notices from its saved state, so each one leaves when its cause is gone.
+
+| Notice | Appears when | What to do |
+| --- | --- | --- |
+| **Spotify needs you to sign in again** | Spotify refuses the saved sign-in, or it is missing. | Repeat the [Spotify sign-in](getting-started.md). |
+| **BeetList can’t reach slskd** | Soulseek work has been waiting for slskd for at least 30 minutes. | Check that slskd runs and that BeetList has the right address and API key. |
+| **BeetList can’t read the music library** | Soulseek work has been waiting for the library folder for at least 30 minutes. | Check the mount and its permissions. |
+| **The downloader isn’t working** | At least three Mornye downloads in a row ended without an answer from any provider. | Look at the logs of the monitor and the Mornye worker. |
+| **Tracks are hard to find** | A missing track failed at least three times, and no file for it waits for review. BeetList keeps trying. | Under **Tracks → Missing**, add a fallback URL or another name. |
+| **New possible transcodes or vinyl recordings** | A library check finished with files that you haven’t seen, marked as fine, or queued. | Select **Show tracks** and decide for each file. |
+
+**Dismiss** hides a notice in all your browsers. It covers only what the notice showed. Another hard-to-find track, or a service that fails again later, brings a new notice. The dashboard saves dismissals in `.dismissed-notices.json` beside its account database.
+
+For desktop pop-ups, turn on **Settings → Notifications → Show desktop pop-ups** and allow notifications when the browser asks. The setting is off by default and saved per browser. A pop-up appears for a new review or notice while BeetList is open in a tab that you aren’t looking at. The dashboard doesn’t use a push service, so nothing appears after you close the tab, and phones generally can’t show these pop-ups. Browsers allow them only over HTTPS or on `localhost`.
 
 ## Service logs
 

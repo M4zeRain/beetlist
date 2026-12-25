@@ -225,6 +225,40 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.lookup_snapshot.call_count, 2)
         self.sync.assert_called_once_with("last", "last.m3u8", library_only=False, configured_library_only=False)
 
+    def sign_in_problem(self):
+        return "spotify_sign_in" in self.problems.current(datetime.now(timezone.utc))
+
+    def test_a_refused_sign_in_is_a_problem_until_spotify_answers(self):
+        first = [{"name": "First", "playlist_id": "first", "m3u_name": "first.m3u8"}]
+        self.problems = importlib.import_module("service_problems")
+        self.lookup_snapshot.side_effect = self.spotify.SignInNeeded("Sign in again.")
+        self.assertFalse(self.monitor.poll_once(self.config, playlists=first, snapshot_only=True))
+        self.assertTrue(self.sign_in_problem())
+        self.lookup_snapshot.side_effect = OSError("no network")
+        self.assertFalse(self.monitor.poll_once(self.config, playlists=first, snapshot_only=True))
+        self.assertTrue(self.sign_in_problem())
+        self.lookup_snapshot.side_effect = None
+        self.assertTrue(self.monitor.poll_once(self.config, playlists=first, snapshot_only=True))
+        self.assertFalse(self.sign_in_problem())
+
+        self.sync.side_effect = self.spotify.SignInNeeded("Sign in again.")
+        self.assertFalse(self.monitor.poll_once(self.config, playlists=first, full_refresh_ids={"first"}))
+        self.assertTrue(self.sign_in_problem())
+        self.sync.side_effect = rate_limit("3600")
+        with self.assertRaises(HTTPError):
+            self.monitor.poll_once(self.config, playlists=first, full_refresh_ids={"first"})
+        self.assertFalse(self.sign_in_problem())
+
+    def test_problems_of_downloads_end_when_the_monitor_no_longer_downloads(self):
+        problems = importlib.import_module("service_problems")
+        for name in ("slskd", "library", "downloader", "spotify_sign_in"):
+            problems.failed(name)
+        with patch.object(self.monitor, "poll_once", side_effect=KeyboardInterrupt), patch.object(self.monitor, "refresh_reports"):
+            self.monitor.main(["--config", str(self.config)])
+            self.assertEqual(len(self.state._read_json(self.state.STATE_DIR / ".service-problems.json")), 4)
+            self.monitor.main(["--library-only", "--config", str(self.config)])
+        self.assertEqual(set(self.state._read_json(self.state.STATE_DIR / ".service-problems.json")), {"spotify_sign_in"})
+
     def test_library_only_pass_reconciles_every_enabled_playlist(self):
         self.assertEqual(self.monitor.main([
             "--once", "--library-only", "--config", str(self.config),

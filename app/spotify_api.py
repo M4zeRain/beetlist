@@ -17,6 +17,10 @@ API_BASE = "https://api.spotify.com/v1"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 
 
+class SignInNeeded(RuntimeError):
+    """Spotify can't be used until the operator signs in again."""
+
+
 def load_token() -> dict[str, Any]:
     return json.loads(SETTINGS.token_file.read_text(encoding="utf-8"))
 
@@ -36,6 +40,8 @@ def refresh_access_token(refresh_token: str) -> dict[str, Any]:
         },
         timeout=30,
     )
+    if response.status_code in (400, 401):
+        raise SignInNeeded("Spotify refused the saved sign-in.")
     response.raise_for_status()
     new_data = response.json()
     token_data = load_token()
@@ -49,10 +55,15 @@ def refresh_access_token(refresh_token: str) -> dict[str, Any]:
 
 
 def get_valid_access_token() -> str:
-    token_data = load_token()
+    try:
+        token_data = load_token()
+    except (FileNotFoundError, ValueError):
+        raise SignInNeeded("There is no saved Spotify sign-in.") from None
     obtained_at = token_data.get("obtained_at", 0)
     expires_in = token_data.get("expires_in", 3600)
     if int(time.time()) >= obtained_at + expires_in - 120:
+        if not token_data.get("refresh_token"):
+            raise SignInNeeded("The saved Spotify sign-in can't be renewed.")
         token_data = refresh_access_token(token_data["refresh_token"])
     return token_data["access_token"]
 

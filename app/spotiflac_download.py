@@ -17,6 +17,7 @@ from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
 from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes, read_providers
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 from service_logs import record_service_event
+from service_problems import failed, worked
 from state_store import set_active_stage
 
 
@@ -115,16 +116,27 @@ def download_track(
             "BEETLIST_PAUSED_PROVIDERS": " ".join(f"{provider}={math.ceil((until - now).total_seconds())}"
                                                   for provider, until in paused.items()),
         }
+        # Other downloaders never name providers, and without the excluded ones nobody may be left to ask.
+        executable = Path(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE") or "").name
+        names_providers = executable in ("mornye_worker.py", "mornye_download.py") and not excluded_providers
         failure = None
         try:
             subprocess.run(download_command(url, attempt), check=True, env=env)
         except OSError:
             record_service_event("downloader_failed")
+            if not excluded_providers:
+                failed("downloader")
             raise
         except subprocess.CalledProcessError as error:
             failure = error
-        outcomes = read_provider_outcomes(attempt)
-        if providers := read_providers(attempt):
+        outcomes, providers = read_provider_outcomes(attempt), read_providers(attempt)
+        # The rows for BeetList's own pauses come without asking anyone.
+        answered = any(row["outcome"] != "provider_cooldown" or row["provider"] not in paused for row in outcomes)
+        if answered or failure is None:
+            worked("downloader")
+        elif names_providers and not (providers and paused.keys() >= set(providers)):
+            failed("downloader")
+        if providers:
             download_order.remember(providers=providers)
         if provider_outcomes is not None:
             provider_outcomes.extend(outcomes)

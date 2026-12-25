@@ -1,0 +1,188 @@
+"""Tell the operator what needs attention, and remember what was dismissed."""
+
+import fcntl
+import os
+import sqlite3
+from pathlib import Path
+
+from yaml import YAMLError
+
+import better_copies
+import library_checks
+import service_problems
+import state_store
+from failure_backoff import now_utc
+from fallback_reviews import TRACK_ID, review_candidate
+from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
+from runtime_paths import MEDIA_DIR
+
+
+FILE_NAME = ".dismissed-notices.json"
+MAX_KEYS = 5000
+HARD_TO_FIND = 3
+UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
+_report = None
+
+
+class Sources:
+    """Everything that can cause a notice. One that can't be read only takes its own notices away."""
+
+    def __init__(self, config_file: Path):
+        self.config_file = config_file
+        self.unreadable = set()
+        # What a dismissal can be about, also while it isn't shown.
+        self.known = {"service": set(), "track": set(), "file": set()}
+        self.problems = self.read("service", self.service_problems, {})
+        self.sign_in_needed = True
+        self.hard_to_find = self.read("track", self.hard_tracks, [])
+        self.report_exists, self.findings = False, {}
+        self.read("file", self.library_findings, None)
+
+    def read(self, kind: str, source, fallback):
+        try:
+            return source()
+        except UNREADABLE:
+            self.unreadable.add(kind)
+            return fallback
+
+    def service_problems(self) -> dict[str, dict]:
+        self.known["service"] = {service_key(name, problem) for name, problem in service_problems.load().items()
+                                 if service_problems.valid(problem)}
+        return service_problems.current(now_utc())
+
+    def hard_tracks(self) -> list[str]:
+        playlists = load_playlists(self.config_file)
+        self.sign_in_needed = any(playlist.get("enabled", True) for playlist in playlists)
+        found = set()
+        for playlist in playlists:
+            for track_id in self.read("track", lambda: self.failed_tracks(playlist), ()):
+                if track_id not in found and self.read("track", lambda: review_candidate(track_id), True) is None:
+                    found.add(track_id)
+        return sorted(f"track:{track_id}" for track_id in found)
+
+    def failed_tracks(self, playlist: dict) -> list[str]:
+        """Return the tracks that this playlist looks for in vain."""
+        state = state_store.load_playlist_state(configured_playlist_id(playlist))
+        if state is None:
+            return []
+        missing = [track_id for track_id in state_store.playlist_track_ids(state.get("missing", [])) if TRACK_ID.fullmatch(track_id)]
+        self.known["track"].update(f"track:{track_id}" for track_id in missing)
+        if (not playlist.get("enabled", True) or playlist_library_only(playlist)
+                or os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"):
+            return []
+        failures = state.get("failures", {})
+        return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]
+
+    def library_findings(self) -> None:
+        saved = library_report()
+        if saved is None:
+            return
+        complete, findings = saved
+        self.known["file"] = set(findings)
+        self.report_exists = True
+        if not complete:
+            return
+        accepted = better_copies.accepted_copies(self.config_file)
+        handled = set(better_copies.saved_marks(self.config_file).values()) | {(Path(path), digest) for path, digest in accepted.items()}
+        self.findings = {key: row["codes"] for key, row in findings.items()
+                         if (MEDIA_DIR / row["file"], row["digest"]) not in handled}
+
+    def notices(self, dismissed: set[str]) -> list[dict]:
+        rows = []
+        for name, problem in self.problems.items():
+            key = service_key(name, problem)
+            if key not in dismissed and (name != "spotify_sign_in" or self.sign_in_needed):
+                rows.append({"id": key, "kind": name, "count": 1, "since": problem["since"], "keys": [key]})
+        if tracks := [key for key in self.hard_to_find if key not in dismissed]:
+            rows.append({"id": "hard_to_find", "kind": "hard_to_find", "count": len(tracks), "since": None, "keys": tracks})
+        if files := sorted(self.findings.keys() - dismissed):
+            codes = [self.findings[key] for key in files]
+            rows.append({"id": "library_check", "kind": "library_check", "count": len(files), "since": None, "keys": files,
+                         "transcodes": sum("transcode" in found for found in codes), "vinyl": sum("vinyl" in found for found in codes)})
+        return rows
+
+    def forget(self, dismissed: set[str]) -> set[str]:
+        """Drop what no longer exists, so that it brings a new notice if it returns."""
+        kept = set()
+        for key in dismissed:
+            kind = key.partition(":")[0]
+            # Without its source nothing says that the cause is gone.
+            unknown = kind in self.unreadable or kind == "file" and not self.report_exists
+            if unknown or key in self.known.get(kind, ()):
+                kept.add(key)
+        return kept
+
+
+def service_key(name: str, problem: dict) -> str:
+    return f"service:{name}:{problem['since']}"
+
+
+def library_report() -> tuple[bool, dict[str, dict]] | None:
+    """Return whether the check is complete and its findings. The report is long, so read it only after a change."""
+    global _report
+    path = library_checks.report_path()
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    version = str(path), info.st_ino, info.st_mtime_ns, info.st_size
+    if _report is None or _report[0] != version:
+        report = state_store._read_json(path)
+        if report is None:
+            return None
+        findings = {f"file:{key}": {"file": row["file"], "digest": row["digest"], "codes": {warning["code"] for warning in row["warnings"]}}
+                    for key, row in library_checks.findings({"files": report["files"]}).items()}
+        _report = version, (report.get("complete") is True, findings)
+    return _report[1]
+
+
+def saved_dismissals(directory: Path) -> set[str] | None:
+    try:
+        saved = state_store._read_json(directory / FILE_NAME)
+    except ValueError:
+        return None
+    keys = saved.get("keys") if isinstance(saved, dict) else None
+    return {key for key in keys if isinstance(key, str)} if isinstance(keys, list) else None
+
+
+def save_dismissals(directory: Path, sources: Sources, keys: set[str]) -> set[str]:
+    """Add what was dismissed. The first time, the library's present findings count as seen."""
+    with (directory / (FILE_NAME + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved = saved_dismissals(directory)
+        if saved is None:
+            if "file" in sources.unreadable:
+                raise OSError("The library's present findings can't be saved as seen.")
+            saved = set(sources.known["file"])
+        elif not keys:
+            return saved
+        saved = sources.forget(saved) | (keys & set().union(*sources.known.values()))
+        state_store._write_json(directory / FILE_NAME, {"keys": sorted(saved)})
+        return saved
+
+
+def response(sources: Sources, dismissed: set[str]) -> tuple[int, dict]:
+    return 200, {"notices": sources.notices(dismissed), "incomplete": bool(sources.unreadable)}
+
+
+def notices_response(config_file: Path, directory: Path) -> tuple[int, dict]:
+    sources = Sources(config_file)
+    try:
+        dismissed = saved_dismissals(directory)
+        if dismissed is None:
+            dismissed = save_dismissals(directory, sources, set())
+    except OSError:
+        # Nothing says which findings were seen, and those of the whole library may be among them.
+        sources.unreadable.add("file")
+        sources.findings, dismissed = {}, set()
+    return response(sources, dismissed)
+
+
+def dismiss(config_file: Path, directory: Path, keys: object) -> tuple[int, dict]:
+    if not isinstance(keys, list) or len(keys) > MAX_KEYS or not all(isinstance(key, str) for key in keys):
+        return 400, {"error": "Invalid request."}
+    sources = Sources(config_file)
+    try:
+        return response(sources, save_dismissals(directory, sources, set(keys)))
+    except OSError:
+        return 503, {"error": "Could not save the change."}
