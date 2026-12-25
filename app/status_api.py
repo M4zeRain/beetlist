@@ -520,8 +520,9 @@ def status_response(config_file: Path) -> tuple[int, dict]:
             payload["soulseek"] = soulseek
         if backoff:
             payload["spotify_backoff"] = backoff
-        if pauses := public_pauses():
-            payload["provider_cooldowns"] = pauses
+        lossless = {kind for kind in download_sources.SOURCES if "lossless" in download_sources.usable(config_file, kind)}
+        if lossless and (pauses := public_pauses()):
+            payload["provider_cooldowns"] = {**pauses, "upgrades_wait": "upgrade" in lossless}
         usage = optional_spotify_request_usage()
         if usage is not None:
             started_at = epoch_timestamp(usage["started_at"])

@@ -118,7 +118,7 @@ def waits(track_id: str) -> bool:
     return track_id in waiting_tracks()
 
 
-def takes_turn(track: dict, limit: timedelta) -> bool:
+def takes_turn(track: dict, limit: timedelta, *, requested_at: datetime | None = None) -> bool:
     """Return whether a missing track waits for Soulseek now, before the sources after it."""
     track_id, duration = track.get("spotify_track_id"), track.get("duration_ms")
     if not configured() or not _valid_id(track_id):
@@ -126,7 +126,8 @@ def takes_turn(track: dict, limit: timedelta) -> bool:
     if waits(track_id):
         return True
     # Without a length, a wrong file couldn't be recognized.
-    return track_id not in next_turns() and type(duration) is int and duration > 0 and add(track_id, None, limit)
+    return track_id not in next_turns() and type(duration) is int and duration > 0 and add(
+        track_id, None, limit, requested_at=requested_at)
 
 
 def note_next_turn(state: dict, track_id: str) -> None:

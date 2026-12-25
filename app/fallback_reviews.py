@@ -14,7 +14,7 @@ from mutagen import MutagenError
 from mutagen.oggopus import OggOpus
 from requests import RequestException
 
-from download_history import download_attempt
+from download_history import audio_settings_for_history, download_attempt
 import download_sources
 from download_staging import new_staging_directory
 from failure_backoff import now_utc
@@ -400,6 +400,13 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
         folder.rmdir()
 
 
+def ask_soulseek_next(config_file: Path, track_id: str) -> None:
+    """Go on with the round after a rejected YTPTube file, if YTPTube comes before Soulseek. The file's review held that up."""
+    before, _ = download_sources.around_soulseek(config_file)
+    if "web" in before and "soulseek" in download_sources.plan(config_file, "missing") and (track := needs_soulseek(config_file, track_id)):
+        soulseek_queue.takes_turn(track, audio_settings_for_history(config_file).retry_limit)
+
+
 def pending_approvals(config_file: Path) -> dict[str, set[str]]:
     marker = snapshot_request_file()
     choices = defaultdict(set)
@@ -417,6 +424,7 @@ def pending_approvals(config_file: Path) -> dict[str, set[str]]:
             continue
         if decision.get("decision") == "reject" and digest in (record.get("sha256"), record.get("rejected_digest")):
             remove_review(track_id, reject=True)
+            ask_soulseek_next(config_file, track_id)
         elif record.get("sha256") == digest and approved_for_import(track_id):
             if membership is None:
                 membership = missing_playlists(config_file)

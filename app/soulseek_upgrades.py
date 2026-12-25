@@ -12,6 +12,7 @@ from uuid import uuid4
 from mutagen import MutagenError
 from mutagen.flac import FLAC, FLACNoHeaderError
 
+import better_copies
 import download_sources
 import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
@@ -108,9 +109,18 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
 
 def end_unwanted(config_file: Path, state: dict) -> None:
     """Drop the work for which Soulseek was turned off. This must work while slskd is offline."""
-    wanted = {missing: "soulseek" in download_sources.load_settings(config_file).enabled("missing" if missing else "upgrade")
-              for missing in (True, False)}
-    ended = [entry for entry in state["queue"] if not wanted[queue.is_missing(entry)]]
+    settings = download_sources.load_settings(config_file)
+    only_requests = settings.upgrades == "ask"
+    marks = better_copies.saved_marks(config_file) if only_requests else {}
+
+    def wanted(entry: dict) -> bool:
+        if queue.is_missing(entry):
+            return "soulseek" in settings.enabled("missing")
+        # A search from an earlier version doesn't say whether it was requested, so it may finish.
+        requested = entry.get("on_request", entry is state["job"]) or entry.get("requested")
+        return "soulseek" in settings.enabled("upgrade") and (not only_requests or requested or entry["track_id"] in marks)
+
+    ended = [entry for entry in state["queue"] if not wanted(entry)]
     if ended:
         state["queue"] = [entry for entry in state["queue"] if entry not in ended]
         for entry in ended:
@@ -119,7 +129,7 @@ def end_unwanted(config_file: Path, state: dict) -> None:
         queue.save(state)
     job = state["job"]
     # A finished attempt still has to be saved.
-    if job and not wanted[queue.is_missing(job)] and job["phase"] != "reporting":
+    if job and not wanted(job) and job["phase"] != "reporting":
         LOG.info("Soulseek was turned off during the search for %s", job["track_id"])
         discard(state)
         drop_job(state)
@@ -197,7 +207,7 @@ def start_next(config_file: Path, state: dict) -> None:
     now, names = now_utc().isoformat(), search_names(track, load_names(config_file, track))
     state["job"] = job = {
         **{key: entry[key] for key in ("track_id", "copy_id", "kind", "queued_at") if key in entry}, "title": track.get("title"),
-        "artists": track.get("artists") or [], "started_at": now, "phase": "searching", "since": now,
+        "artists": track.get("artists") or [], "on_request": bool(entry.get("requested")), "started_at": now, "phase": "searching", "since": now,
         "search_id": str(uuid4()), "picks": [], "results": [], "names": names, "name": 0,
     }
     if not names:

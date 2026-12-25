@@ -1625,6 +1625,7 @@
     let activeSpotifyCooldown;
     const providerPauses = document.querySelector("#provider-pauses");
     let providersPausedUntil = null;
+    let upgradesWait = false;
     bulkRefreshButton.hidden = !actionsEnabled;
 
     bulkRefreshButton.addEventListener("click", () => {
@@ -2130,6 +2131,7 @@
     };
     let savedDownloads;
     let downloadsBusy = false;
+    let downloadSaves = 0;
 
     function downloadRows(kind) {
       return [...downloadSettingsForm.querySelectorAll(`[data-kind="${kind}"] li`)];
@@ -2249,12 +2251,14 @@
     async function loadDownloadSettings() {
       if (window.location.hash !== "#settings" || downloadsLoading || downloadsBusy) return;
       downloadsLoading = true;
+      const saves = downloadSaves;
       try {
         const response = await fetch("/api/settings/downloads", { signal: AbortSignal.timeout(6000) });
         if (response.status === 401) { signInAgain(); return; }
         if (!response.ok) throw new Error();
         const settings = await response.json();
-        if (downloadsBusy) return;
+        // This answer can be older than a save that started in the meantime.
+        if (saves !== downloadSaves) return;
         downloadSettingsForm.hidden = !settings.downloads;
         downloadSettingsFields.disabled = !settings.editable;
         downloadSettingsForm.querySelector(".download-save").hidden = !settings.editable;
@@ -2301,6 +2305,7 @@
       if (downloadSettingsSave.getAttribute("aria-disabled") === "true") return;
       const { steps, upgrades, import_web } = chosenDownloads();
       downloadsBusy = true;
+      downloadSaves += 1;
       updateDownloadForm();
       downloadSettingsResult.textContent = "Saving…";
       let saved = false;
@@ -2418,6 +2423,7 @@
 
     function showProviderPauses(pauses) {
       providersPausedUntil = pauses?.all_paused_until ?? null;
+      upgradesWait = pauses?.upgrades_wait ?? false;
       const text = providersPausedUntil
         ? `All lossless providers are paused. The first returns at ${returnTime(providersPausedUntil)}.`
         : (pauses?.providers ?? []).map(({ provider, until }, index) =>
@@ -2427,7 +2433,7 @@
     }
 
     function providerWait() {
-      return providersPausedUntil && Date.parse(providersPausedUntil) > Date.now()
+      return upgradesWait && providersPausedUntil && Date.parse(providersPausedUntil) > Date.now()
         ? `It starts at about ${returnTime(providersPausedUntil)}, when the first provider returns.` : "";
     }
 

@@ -460,6 +460,8 @@ def _reconcile_playlist(
         # Only the monitor's downloads have a worker that asks Soulseek.
         sources = tuple(source for source in sources if source != "soulseek")
     askable = askable_tracks(missing, sources, continued_ids)
+    # A manual retry of the playlist skips Soulseek's own wait only if there is nobody else to ask.
+    retried_at = now_utc() if bypass_retry and download_ids is None and sources == ("soulseek",) else None
 
     approved_reviews = set()
     awaiting_review = set()
@@ -530,7 +532,7 @@ def _reconcile_playlist(
         }
         continues = track_id in continued_ids
         current = Round(failures.get(track_id) or {}, retry_limit, before=before_soulseek if continues else (), continues=continues,
-                        in_review=track_id in awaiting_review, requested=requested)
+                        in_review=track_id in awaiting_review, waiting=soulseek_queue.waits(track_id), requested=requested)
 
         def use_turn() -> None:
             """The saved turn leads here. Keep it until the outcome is saved."""
@@ -539,7 +541,7 @@ def _reconcile_playlist(
                 turns_used.add(track_id)
 
         def ask_soulseek() -> bool:
-            if soulseek_queue.takes_turn(track, retry_limit):
+            if soulseek_queue.takes_turn(track, retry_limit, requested_at=retried_at):
                 print(f"  waiting for Soulseek: {track['title']}")
                 return True
             use_turn()

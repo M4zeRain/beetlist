@@ -617,10 +617,9 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                     continue
                 if not sources and not candidate.is_file():
                     continue
-                retry_at = pending_retry(
-                    retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit), now)
-                if sources == ("soulseek",):
-                    retry_at = retry_at or pending_retry(soulseek_queue.next_search(track_id, limit), now)
+                # That record is about the lossless providers. Soulseek keeps its own.
+                retry_at = pending_retry(soulseek_queue.next_search(track_id, limit) if sources == ("soulseek",) else
+                                         retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit), now)
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
@@ -630,7 +629,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
                                           retry_at if status == "retry_wait" else None)
                 rows[key]["copy_id"] = library_copy_id(Path(path))
-                if status == "retry_wait" and retry.get("provider_failures"):
+                if status == "retry_wait" and "lossless" in sources and retry.get("provider_failures"):
                     rows[key]["provider_outage"] = True
         _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
                                                                         "tracks": list(rows.values())})
@@ -643,6 +642,8 @@ def upgrade_candidates(
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
+    # The saved wait is about them. Soulseek keeps its own.
+    uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
     marked = []
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
@@ -662,7 +663,7 @@ def upgrade_candidates(
                 continue
             retry = {}
         eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
-        if eligible and not bypass_retry and now < eligible:
+        if eligible and not bypass_retry and now < eligible and uses_lossless:
             continue
         saved_path = track.get("path")
         if not isinstance(saved_path, str) or not saved_path:

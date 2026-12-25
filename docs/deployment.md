@@ -13,7 +13,7 @@ Use the [Compose starter](getting-started.md) for a one-time export. This guide 
 
 You can add a source later. Then choose which sources BeetList uses, and in which order, under **Settings → Automation → Downloads** in the dashboard. **Start from** on that form fills in the usual choices: **Any quality** for a plain copy of your playlists, **Lossless library** for the best files, or **Quick copy first** to play something soon and replace it later.
 
-Keep the Compose files of a release together in one folder, because some of them build on others.
+Keep the Compose files of a release together in one folder, because some of them build on others. For example, `compose.deploy.yaml` needs `compose.downloads.yaml` beside it.
 
 For a published release, extract GitHub’s source archive and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
 
@@ -53,12 +53,13 @@ To add playlists, edit schedules, and run metadata checks from the dashboard, en
    beetlist config --quiet
    beetlist build
    beetlist run --rm --no-deps beetlist python app/playlist_config.py --empty /playlist-settings/settings.sqlite3
+   beetlist up -d beetlist
    beetlist run --rm --no-deps dashboard python -m django migrate
    beetlist run --rm --no-deps dashboard python -m django createsuperuser
    beetlist up -d
    ```
 
-   For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DASHBOARD_IMAGE` in `deploy.env` and run `beetlist pull` in place of `beetlist build`.
+   If you keep your playlists in YAML, leave out the playlist settings overlay and the line with `--empty`. For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DASHBOARD_IMAGE` in `deploy.env` and run `beetlist pull` in place of `beetlist build`.
 
 6. Open **Settings → Automation → Downloads**. A source that BeetList can’t use says **Not connected**. The monitor reports its connections with each audio check. Choose your sources and select **Save download settings**.
 

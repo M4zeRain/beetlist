@@ -218,6 +218,67 @@ class DownloadRoundTests(MissingTrackTests):
             self.audio_pass(automatic=True)
             sync.assert_not_called()
 
+    def test_a_wait_for_soulseek_does_not_repeat_the_quick_search(self):
+        for order in (("web", "soulseek"), ("web", "soulseek", "lossless"), ("web", "lossless", "soulseek")):
+            with self.subTest(order):
+                self.fresh()
+                self.order(order)
+                self.audio_pass(automatic=True)
+                before = self.failure()["count"]
+                for _ in range(2):
+                    self.now += timedelta(minutes=30)
+                    self.audio_pass(automatic=True)
+                self.assertEqual(self.asked.count("web"), 1)
+                if order[1] == "soulseek":
+                    self.assertEqual(self.failure()["count"], before)
+
+    def test_a_rejected_quick_copy_leads_to_soulseek(self):
+        for order in (("web", "lossless", "soulseek"), ("web", "soulseek"), ("web", "soulseek", "lossless")):
+            with self.subTest(order):
+                self.fresh()
+                self.has_file = "web"
+                self.order(order)
+                for _ in range(4):
+                    self.audio_pass(automatic=True)
+                    self.now += timedelta(minutes=30)
+                self.assertEqual(self.staged(), [LOSSY])
+                self.asked.clear()
+                self.decide("reject")
+                self.audio_pass()
+                self.assertTrue(self.queue.waits(TRACK_ID))
+                self.has_file = None
+                self.soulseek()
+                self.audio_pass()
+                self.assertEqual(self.asked, ["soulseek", *order[order.index("soulseek") + 1:]])
+
+    def test_a_rejected_lossy_copy_after_soulseek_changes_nothing(self):
+        self.has_file = "web"
+        self.order(SOURCES)
+        self.play_round()
+        self.assertEqual(self.staged(), [LOSSY])
+        self.now += timedelta(days=8)
+        self.decide("reject")
+        self.audio_pass()
+        self.assertFalse(self.queue.waits(TRACK_ID))
+
+    def test_a_manual_retry_searches_again_when_soulseek_is_the_only_source(self):
+        self.order(("soulseek",))
+        self.play_round()
+        marker = self.snapshot_requests.audio_request_file("download", "one")
+        marker.touch()
+        self.now += timedelta(minutes=1)
+        self.audio_pass()
+        self.assertFalse(marker.exists())
+        self.soulseek()
+        self.assertEqual(self.asked, ["soulseek"] * 2)
+
+    def test_an_unexpected_error_still_counts_as_a_failure(self):
+        self.lossless.side_effect = ValueError("unexpected")
+        self.order(("lossless", "web"))
+        self.audio_pass(automatic=True)
+        self.assertEqual((self.asked, self.failure()["count"]), (["web"], 1))
+        self.assertIn("unexpected", self.failure()["last_error"])
+
     def test_a_search_that_breaks_does_not_stop_the_round(self):
         def broken(*_args, **_options):
             self.asked.append("web")

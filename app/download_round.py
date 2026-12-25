@@ -3,7 +3,6 @@
 Soulseek takes its time, so a round stops there and another audio pass continues it with the sources after Soulseek.
 """
 
-import subprocess
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -23,6 +22,7 @@ class Round:
     before: tuple[str, ...] = ()  # The sources that had their turn before Soulseek, when this continues a round.
     continues: bool = False
     in_review: bool = False
+    waiting: bool = False  # Soulseek still has its turn from an earlier audio pass.
     requested: bool = False
     asked: set[str] = field(default_factory=set)
     waits: bool = False
@@ -46,7 +46,7 @@ class Round:
                     self.waits = True
                     break
             elif source == "web":
-                if self.in_review or not self.search_due(sources[number + 1:]):
+                if self.in_review or self.waiting and not self.requested or not self.search_due(sources[number + 1:]):
                     continue
                 if found := self.ask_web(ask[source]):
                     return source, found
@@ -79,7 +79,7 @@ class Round:
             files = download()
         except ProvidersPaused as paused:
             self.paused_until, self.lossless_paused = paused.until, True
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        except Exception as error:
             self.asked.add("lossless")
             self.errors.append(error)
             self.lossless_paused = every_provider_paused(outcomes[asked_before:])
@@ -111,7 +111,9 @@ class Round:
 
 def askable_tracks(missing: list[dict], sources: tuple[str, ...], continued: Collection[str] = ()) -> set[str]:
     """Return the tracks that a round can do something for now."""
-    waiting = soulseek_queue.waiting_tracks() if sources[:1] == ("soulseek",) else set()
+    # The lossless providers can have a file any time, but YTPTube already had its turn before Soulseek.
+    alone = "soulseek" in sources and "lossless" not in sources[:sources.index("soulseek")]
+    waiting = soulseek_queue.waiting_tracks() if alone else set()
     found = set()
     for track_id in playlist_track_ids(missing):
         reviewed = TRACK_ID.fullmatch(track_id) is not None and review_candidate(track_id) is not None

@@ -188,6 +188,56 @@ class UpgradeSourceTests(UpgradeSourceCase):
         self.audio_pass()
         self.assertEqual(self.waiting(), [TRACK_ID])
 
+    def test_only_requested_work_stays_at_soulseek_when_asked(self):
+        """The queue has an automatic entry, then one for a marked file, then a request."""
+        copy = self.replacements.library_copy_id
+        self.choose()
+        self.queue.add(LOSSY_ID, copy(self.lossy), timedelta(days=7))
+        self.queue.add(TRACK_ID, copy(self.current), timedelta(days=7))
+        self.choose("ask")
+        self.step()
+        self.assertNotIn(LOSSY_ID, self.waiting())
+        self.assertEqual((self.queue.load()["job"] or {}).get("track_id"), TRACK_ID)
+        self.queue.add(LOSSY_ID, copy(self.lossy), timedelta(days=7), requested_at=self.now)
+        self.step()
+        self.assertEqual(self.waiting(), [LOSSY_ID])
+
+    def test_a_running_automatic_search_ends_when_only_requests_count(self):
+        for requested in (False, True):
+            with self.subTest(requested=requested):
+                self.queue.save({**self.queue.load(), "queue": [], "job": None, "searches": []})
+                self.choose()
+                self.queue.add(LOSSY_ID, self.replacements.library_copy_id(self.lossy), timedelta(days=7),
+                               requested_at=self.now if requested else None)
+                self.step()
+                self.assertEqual(self.queue.load()["job"]["track_id"], LOSSY_ID)
+                self.choose("ask")
+                self.step()
+                self.assertEqual(self.queue.load()["job"] is not None, requested)
+
+    def test_a_failed_lossless_attempt_does_not_hold_up_soulseek_alone(self):
+        self.choose(upgrade=("lossless",))
+        self.audio_pass()
+        self.assertEqual(self.asked(), [LOSSY_ID])
+        self.choose(upgrade=("soulseek",))
+        self.audio_pass()
+        self.assertEqual(self.waiting()[:1], [LOSSY_ID])
+
+    def test_the_dashboard_only_waits_for_providers_that_are_used(self):
+        status = importlib.import_module("status_api")
+        self.pause_providers()
+        self.enterContext(patch.object(status, "public_pauses", return_value={"providers": [], "all_paused_until": "2026-12-25T12:00:00+00:00"}))
+        shown = lambda: status.status_response(self.config)[1].get("provider_cooldowns")
+        self.choose()
+        self.assertTrue(shown()["upgrades_wait"])
+        self.choose(upgrade=("soulseek",))
+        self.assertFalse(shown()["upgrades_wait"])
+        steps = self.sources.load_settings(self.config).public()["steps"]
+        for rows in steps.values():
+            rows[:] = [{**row, "enabled": row["enabled"] and row["source"] != "lossless"} for row in rows]
+        self.sources.save_settings(self.config, {"steps": steps, "upgrades": "automatic", "import_web": False})
+        self.assertIsNone(shown())
+
     def test_soulseek_is_left_out_when_it_is_turned_off(self):
         self.choose(upgrade=("lossless",))
         self.audio_pass()
