@@ -116,14 +116,16 @@ def download_track(
             "BEETLIST_PAUSED_PROVIDERS": " ".join(f"{provider}={math.ceil((until - now).total_seconds())}"
                                                   for provider, until in paused.items()),
         }
-        # SpotiFLAC's container never names providers, and without the excluded ones nobody may be left to ask.
-        names_providers = bool(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE")) and not excluded_providers
+        # Other downloaders never name providers, and without the excluded ones nobody may be left to ask.
+        executable = Path(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE") or "").name
+        names_providers = executable in ("mornye_worker.py", "mornye_download.py") and not excluded_providers
         failure = None
         try:
             subprocess.run(download_command(url, attempt), check=True, env=env)
         except OSError:
             record_service_event("downloader_failed")
-            failed("downloader")
+            if not excluded_providers:
+                failed("downloader")
             raise
         except subprocess.CalledProcessError as error:
             failure = error

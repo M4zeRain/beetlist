@@ -161,6 +161,7 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         state_store = importlib.import_module("state_store")
         self.enterContext(patch.object(state_store, "STATE_DIR", self.staging.parent / f"{self.staging.name}-state"))
         self.addCleanup(shutil.rmtree, state_store.STATE_DIR, ignore_errors=True)
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": "/app/app/mornye_worker.py"}))
         rows = []
 
         def run(command, **_kwargs):
@@ -190,9 +191,10 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         self.downloader.download_track("fake-track")
         self.run.side_effect = run
         self.assertEqual(count(), 1)
-        # The SpotiFLAC container never names providers.
-        with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": ""}):
-            self.assertEqual(count(), 1)
+        # Only Mornye names its providers. For another downloader, a track that wasn't found looks the same.
+        for executable in ("", "/usr/local/bin/own-downloader"):
+            with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": executable}):
+                self.assertEqual(count(), 1)
 
     def test_legacy_command_targets_the_attempt_in_the_downloader_mount(self):
         with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": ""}):
