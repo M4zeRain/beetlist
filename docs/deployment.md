@@ -2,6 +2,19 @@
 
 Use the [Compose starter](getting-started.md) for a one-time export. This guide covers continuous sync, download workers, and the optional authenticated dashboard.
 
+## Which setup do I need?
+
+| You want | Compose file | Also connect |
+| --- | --- | --- |
+| Playlists for the music you already have, without downloads | [compose.yaml](../compose.yaml). See [Run the library-only stack](#run-the-library-only-stack). | Nothing |
+| A copy of your Spotify playlists in any quality | [compose.downloads.yaml](../compose.downloads.yaml). See [Download without Mornye](#download-without-mornye). | [YTPTube](#connect-ytptube) |
+| Lossless files where Soulseek has them, without Mornye | [compose.downloads.yaml](../compose.downloads.yaml) | [slskd](#connect-slskd), and [YTPTube](#connect-ytptube) for the rest |
+| Lossless files from the Mornye providers | [compose.full-example.yaml](../compose.full-example.yaml), or [compose.deploy.yaml](../compose.deploy.yaml) if you run the dashboard separately | Optionally [slskd](#connect-slskd) and [YTPTube](#connect-ytptube) |
+
+You can add a source later. Then choose which sources BeetList uses, and in which order, under **Settings → Automation → Downloads** in the dashboard. **Start from** on that form fills in the usual choices: **Any quality** for a plain copy of your playlists, **Lossless library** for the best files, or **Quick copy first** to play something soon and replace it later.
+
+Keep the Compose files of a release together in one folder, because some of them build on others.
+
 For a published release, extract GitHub’s source archive and use the versioned image references from that release. For local builds, run the source commands from a repository checkout and leave the image variables unset.
 
 ## Run the library-only stack
@@ -24,6 +37,32 @@ The default [compose.yaml](../compose.yaml) starts the library monitor and authe
 If you maintain an exclusion list, place it in the starter's `config/` directory and set `BEETLIST_EXCLUDED_PATHS_FILE=/opt/appdata/music-sync/config/excluded-paths.txt` in `deploy.env`.
 
 To add playlists, edit schedules, and run metadata checks from the dashboard, enable the [playlist settings overlay](#enable-playlist-editing).
+
+## Download without Mornye
+
+[compose.downloads.yaml](../compose.downloads.yaml) runs the monitor and the dashboard. It downloads through services that you already run, so it needs no downloader image, provider bundles or VPN of its own.
+
+1. Prepare the library, the Spotify login and the dashboard credentials as described in this guide. Create `playlists/` and `runs/` in the state directory, an empty `excluded-paths.txt` in the configuration directory, and the external proxy network.
+2. Copy [the example environment file](../examples/downloads-deployment.env.example) to `deploy.env` and edit the paths and the dashboard hostname.
+3. [Connect YTPTube](#connect-ytptube), [slskd](#connect-slskd), or both.
+4. To choose the sources and manage playlists in the dashboard, use the [playlist settings overlay](#enable-playlist-editing). Without it, BeetList uses every connected source in the default order.
+5. Check the configuration, prepare the images, and start the stack. Add `-f` for each overlay you use, after the base file. This example connects slskd.
+
+   ```bash
+   beetlist() { docker compose --env-file deploy.env -f compose.downloads.yaml -f compose.playlist-settings.yaml -f compose.soulseek.yaml "$@"; }
+   beetlist config --quiet
+   beetlist build
+   beetlist run --rm --no-deps beetlist python app/playlist_config.py --empty /playlist-settings/settings.sqlite3
+   beetlist run --rm --no-deps dashboard python -m django migrate
+   beetlist run --rm --no-deps dashboard python -m django createsuperuser
+   beetlist up -d
+   ```
+
+   For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DASHBOARD_IMAGE` in `deploy.env` and run `beetlist pull` in place of `beetlist build`.
+
+6. Open **Settings → Automation → Downloads**. A source that BeetList can’t use says **Not connected**. The monitor reports its connections with each audio check. Choose your sources and select **Save download settings**.
+
+To add Mornye later, replace the base file with [compose.full-example.yaml](../compose.full-example.yaml) and set the variables it needs. Your settings, library and overlays stay the same.
 
 ## Full-stack example
 
@@ -102,11 +141,45 @@ BeetList can look for [missing tracks and lossless upgrades on Soulseek](downloa
 | `BEETLIST_SLSKD_NETWORK` | Name of the shared Docker network. |
 | `BEETLIST_SLSKD_DESTINATION` | The folder’s path inside slskd’s download directory. Defaults to `beetlist`. |
 
-4. Add [compose.soulseek.yaml](../compose.soulseek.yaml) after the base file. Keep any other overlays you use.
+4. Add [compose.soulseek.yaml](../compose.soulseek.yaml) after the base file, which is `compose.deploy.yaml` in this example. Keep any other overlays you use.
 
 ```bash
 docker compose --env-file deploy.env -f compose.deploy.yaml -f compose.soulseek.yaml up -d
 ```
+
+### Connect YTPTube
+
+BeetList can search Bandcamp, SoundCloud and YouTube through a [YTPTube](https://github.com/arabcoders/ytptube) that you already run. YTPTube keeps yt-dlp up to date, so BeetList doesn’t need an update when a site changes.
+
+1. In YTPTube, create an audio-only Opus preset named `beetlist-opus` and an API key. Save the key alone in a file that only the monitor’s user can read.
+2. Save this overlay as `compose.my-ytptube.yaml` beside the other Compose files. Replace the address, the key’s host path and the network name.
+
+   ```yaml
+   services:
+     beetlist:
+       environment:
+         BEETLIST_YTPTUBE_URL: http://ytptube:8081
+         BEETLIST_YTPTUBE_API_KEY_FILE: /run/beetlist/ytptube-api-key
+       networks:
+         default:
+         ytptube:
+       volumes:
+         - type: bind
+           source: /path/to/ytptube-api-key
+           target: /run/beetlist/ytptube-api-key
+           read_only: true
+           bind:
+             create_host_path: false
+
+   networks:
+     ytptube:
+       external: true
+       name: your-ytptube-network
+   ```
+
+3. Add `-f compose.my-ytptube.yaml` after the base file.
+
+[Optional yt-dlp fallback](downloads-and-review.md#optional-yt-dlp-fallback) lists the other settings, such as another preset name.
 
 ## Run the authenticated dashboard
 
@@ -137,9 +210,9 @@ The dashboard mounts saved playlist state and transfer samples read-only. When r
 
 ### Enable playlist editing
 
-Add [compose.playlist-settings.yaml](../compose.playlist-settings.yaml) after `compose.yaml` for the library-only stack or after `compose.full-example.yaml` for the full stack. The overlay gives the monitor and dashboard a shared SQLite settings database and request directory. The dashboard can read exported playlists and covers so it detects filename conflicts before adding a playlist. Use the same base file throughout setup.
+Add [compose.playlist-settings.yaml](../compose.playlist-settings.yaml) after `compose.yaml` for the library-only stack, or after `compose.downloads.yaml` or `compose.full-example.yaml` if you download. The overlay gives the monitor and dashboard a shared SQLite settings database and request directory. The dashboard can read exported playlists and covers so it detects filename conflicts before adding a playlist. Use the same base file throughout setup.
 
-1. If the stack is already running, stop it. Create `beetlist-data/playlist-settings/requests`. Give the stack UID/GID write access to that directory, its parent, and the dashboard account directory. The library-only stack uses `BEETLIST_UID` and `BEETLIST_GID`. For the full-stack example, use the default UID and GID of 1000 for the shared settings and downloader exchange. Set `BEETLIST_PLAYLIST_SETTINGS_HOST_DIR` in `deploy.env` if you keep shared settings elsewhere.
+1. If the stack is already running, stop it. Create `beetlist-data/playlist-settings/requests`. Give the stack UID/GID write access to that directory, its parent, and the dashboard account directory. The library-only stack uses `BEETLIST_UID` and `BEETLIST_GID`. With `compose.downloads.yaml` or the full-stack example, use the default UID and GID of 1000 for the shared settings and the download folder. Set `BEETLIST_PLAYLIST_SETTINGS_HOST_DIR` in `deploy.env` if you keep shared settings elsewhere.
 2. On a fresh install, create an empty settings database with the prepared runtime image. The command refuses to overwrite an existing database.
 
    ```bash

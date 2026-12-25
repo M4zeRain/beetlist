@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Check that every setup in the deployment guide gives a valid Compose project. This starts nothing."""
+
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+
+REPO = Path(__file__).resolve().parent.parent
+MONITOR_OVERLAYS = ("compose.soulseek.yaml", "compose.orphan-report.yaml", "compose.lossless-approval.yaml",
+                    "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml")
+DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml")
+BASES = {
+    "compose.deploy.yaml": ({"beetlist", "downloader"}, MONITOR_OVERLAYS),
+    "compose.downloads.yaml": ({"beetlist", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS)),
+    "compose.full-example.yaml": ({"beetlist", "downloader", "gluetun", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS)),
+}
+MORNYE = "BEETLIST_MORNYE_BUNDLE_DIR"
+SETTINGS = {
+    **{f"BEETLIST_{name}_HOST_DIR": f"/srv/{name.lower()}" for name in (
+        "CONFIG", "STATE", "BEETS", "MEDIA", "PLAYLIST", "TRASH", "DASHBOARD_ACCOUNT", "PLAYLIST_COVERS", "SLSKD_DOWNLOAD")},
+    **{f"BEETLIST_{name}_HOST_FILE": f"/srv/{name.lower()}" for name in ("DASHBOARD_SECRET", "SLSKD_API_KEY", "WIREGUARD")},
+    "BEETLIST_DASHBOARD_HOSTS": "beetlist.test", "BEETLIST_DASHBOARD_PROXY_NETWORK": "proxy",
+    "BEETLIST_SLSKD_URL": "http://slskd:5030", "BEETLIST_SLSKD_NETWORK": "slskd", MORNYE: "/srv/bundles",
+}
+
+
+def project(*files: str, without: tuple[str, ...] = ()) -> dict:
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("BEETLIST_")}
+    environment |= {name: value for name, value in SETTINGS.items() if name not in without}
+    command = ["docker", "compose", "--env-file", os.devnull, *(part for file in files for part in ("-f", str(REPO / file))),
+               "config", "--format", "json"]
+    result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return json.loads(result.stdout)
+
+
+def check(base: str, *overlays: str) -> str | None:
+    """Return what is wrong with this combination."""
+    services, _ = BASES[base]
+    uses_mornye = "downloader" in services
+    try:
+        found = project(base, *overlays, without=() if uses_mornye else (MORNYE,))
+    except (ValueError, subprocess.SubprocessError) as error:
+        return str(error)
+    if found["services"].keys() != services:
+        return f"Unexpected services: {', '.join(sorted(found['services']))}"
+    monitor = found["services"]["beetlist"]
+    if ("BEETLIST_DOWNLOADER_EXECUTABLE" in monitor["environment"]) != uses_mornye:
+        return "The monitor's downloader doesn't match the services."
+    if "dashboard" in services and found["services"]["dashboard"]["environment"].get("BEETLIST_LIBRARY_ONLY"):
+        return "The dashboard says that this installation doesn't download."
+    if "--library-only" in (monitor.get("command") or ()):
+        return "The monitor doesn't download."
+    if "compose.soulseek.yaml" in overlays and "slskd" not in monitor["networks"]:
+        return "The monitor can't reach slskd."
+    return None
+
+
+def main() -> int:
+    needs_report = {"compose.lossless-approval.yaml", "compose.trash-maintenance.yaml"}
+    setups = []
+    for base, (_, overlays) in BASES.items():
+        setups += [(base,), (base, *overlays)]
+        setups += [(base, *(["compose.orphan-report.yaml"] if overlay in needs_report else []), overlay) for overlay in overlays]
+    with ThreadPoolExecutor(4) as pool:
+        problems = list(pool.map(lambda setup: check(*setup), setups))
+    for setup, problem in zip(setups, problems):
+        if problem:
+            print(f"{' + '.join(setup)}: {problem}", file=sys.stderr)
+    failed = sum(problem is not None for problem in problems)
+    print(f"{len(setups) - failed} of {len(setups)} Compose setups are valid.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

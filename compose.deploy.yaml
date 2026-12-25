@@ -1,56 +1,14 @@
 name: beetlist
 services:
   beetlist:
-    image: ${BEETLIST_RUNTIME_IMAGE:-}
-    build:
-      context: .
-      target: runtime
+    extends:
+      file: compose.downloads.yaml
+      service: beetlist
     depends_on:
       downloader:
         condition: service_healthy
-    init: true
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777,size=256m
     environment:
-      BEETLIST_YTPTUBE_ALLOW_WEB_URLS: ${BEETLIST_YTPTUBE_ALLOW_WEB_URLS:-0}
-      BEETSDIR: /opt/appdata/beets
-      BEETLIST_PUBLISH_AUDIO_QUALITY: "1"
-      BEETLIST_BEETS_DB: ${BEETLIST_BEETS_DB:-/opt/appdata/beets/library.db}
-      BEETLIST_DOWNLOAD_DIR: /exchange/staging
       BEETLIST_DOWNLOADER_EXECUTABLE: /app/app/mornye_worker.py
-      BEETLIST_EXCLUDED_PATHS_FILE: /opt/appdata/music-sync/config/excluded-paths.txt
-    volumes:
-      - type: bind
-        source: ${BEETLIST_CONFIG_HOST_DIR:?Set BEETLIST_CONFIG_HOST_DIR to the BeetList config directory}
-        target: /opt/appdata/music-sync/config
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${BEETLIST_STATE_HOST_DIR:?Set BEETLIST_STATE_HOST_DIR to the BeetList state directory}
-        target: /opt/appdata/music-sync/state
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${BEETLIST_BEETS_HOST_DIR:?Set BEETLIST_BEETS_HOST_DIR to the beets data and config directory}
-        target: /opt/appdata/beets
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${BEETLIST_MEDIA_HOST_DIR:?Set BEETLIST_MEDIA_HOST_DIR to the beets media directory}
-        target: /mnt/media/library/music/beets/media
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${BEETLIST_PLAYLIST_HOST_DIR:?Set BEETLIST_PLAYLIST_HOST_DIR to the playlist output directory}
-        target: /mnt/media/library/music/beets/playlists
-        bind:
-          create_host_path: false
-      - type: volume
-        source: exchange
-        target: /exchange
 
   downloader:
     image: ${BEETLIST_DOWNLOADER_IMAGE:-}

@@ -2115,7 +2115,7 @@
     const downloadSources = new Map([
       ["lossless", { name: "Lossless providers", guide: "deployment.md#run-the-monitor-and-downloader" }],
       ["soulseek", { name: "Soulseek", guide: "deployment.md#connect-slskd" }],
-      ["web", { name: "YTPTube", guide: "downloads-and-review.md#optional-yt-dlp-fallback" }],
+      ["web", { name: "YTPTube", guide: "deployment.md#connect-ytptube" }],
     ]);
     const chosen = (...sources) => sources.map(source => ({ source, enabled: true }));
     const left = (...sources) => sources.map(source => ({ source, enabled: false }));
