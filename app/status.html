@@ -71,7 +71,7 @@
     .theme-picker[hidden] { display: none; }
     .header-actions { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
     .logout { margin: 0; }
-    .header-actions button, .track-toolbar button, .track-pagination button {
+    .header-actions button, .track-toolbar button, .track-pagination button, #recently-applied button {
       font: inherit;
       color: var(--text);
       background: var(--surface);
@@ -98,8 +98,17 @@
       padding: 0 .25rem; border-radius: 999px; background: var(--accent); color: var(--background);
       font-size: .75rem; font-weight: 700;
     }
-    .review-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .3rem 1rem; }
-    .review-row > div { min-inline-size: 0; overflow-wrap: anywhere; }
+    .review-row, .notice-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .3rem 1rem; }
+    #notifications { margin-block-start: .6rem; }
+    #notifications section + section { margin-block-start: 1.1rem; }
+    #notifications h3 { margin: 0; font-size: 1rem; }
+    #notifications .missing-tracks { margin-block-start: .5rem; }
+    .notice-row .playlist-actions { justify-content: flex-end; }
+    @media (max-width: 40rem) {
+      .notice-row { grid-template-columns: minmax(0, 1fr); }
+      .notice-row .playlist-actions { justify-content: flex-start; }
+    }
+    .review-row > div, .notice-row > div { min-inline-size: 0; overflow-wrap: anywhere; }
     .review-player { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
     .review-player audio { flex: 1 1 18rem; min-inline-size: 0; block-size: 2.5rem; }
     .review-player #review-copy {
@@ -202,6 +211,8 @@
     .dashboard-nav a[aria-current="page"] { color: var(--text); border-color: var(--accent); }
     .dashboard-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .activity-runs { margin-top: 1.5rem; }
+    #recently-applied .missing-tracks { margin-block-start: .65rem; }
+    #recently-applied li:focus { outline: none; }
     .audio-automation { width: 100%; margin-top: 1.05rem; padding-top: .9rem; border-top: 1px solid var(--line); }
     .audio-automation h3 { margin: 0 0 .45rem; }
     #audio-automation-form { margin-top: .7rem; }
@@ -750,7 +761,7 @@
           <button type="button" id="audio-activity" aria-label="Live activity"
                   aria-expanded="false" aria-controls="live-transfer">Live activity</button>
           <button type="button" id="open-help" aria-haspopup="dialog"><span aria-hidden="true">ⓘ</span> Help</button>
-          <button type="button" id="open-review-queue" aria-label="Track reviews" aria-haspopup="dialog" hidden>
+          <button type="button" id="open-review-queue" aria-label="Notifications" aria-haspopup="dialog" hidden>
             <span aria-hidden="true">🔔︎</span><span id="review-count" aria-hidden="true" hidden></span>
           </button>
           <!-- account controls -->
@@ -871,6 +882,12 @@
         <p class="muted activity-empty" id="activity-runs-empty" hidden>No playlist runs recorded yet.</p>
         <ol class="activity-run-list" id="activity-runs-list" hidden></ol>
       </section>
+      <section class="activity-runs" id="recently-applied" aria-labelledby="recently-applied-heading" hidden>
+        <h2 id="recently-applied-heading">Recently applied</h2>
+        <p class="muted activity-empty" id="recently-applied-message" role="status">Loading…</p>
+        <ol class="missing-tracks" id="recently-applied-list" hidden></ol>
+        <button type="button" id="recently-applied-more" hidden>Show more</button>
+      </section>
     </div>
     <section id="logs-view" aria-label="Service logs" hidden>
       <div class="track-toolbar">
@@ -915,6 +932,12 @@
           </select>
         </label>
         <p class="muted" id="theme-help">Display preferences are saved in this browser.</p>
+      </section>
+      <section class="dashboard-panel" id="notification-settings" aria-labelledby="notification-settings-heading" hidden>
+        <h2 id="notification-settings-heading">Notifications</h2>
+        <p><label><input type="checkbox" id="popups-enabled" aria-describedby="popups-help popups-status"> Show desktop pop-ups</label></p>
+        <p class="muted" id="popups-help">A pop-up appears for a new review or notice while BeetList is open in a tab that you aren’t looking at. The setting is saved in this browser.</p>
+        <p class="muted" id="popups-status" role="status"></p>
       </section>
       <section class="dashboard-panel" aria-labelledby="automation-heading">
         <h2 id="automation-heading">Automation</h2>
@@ -1024,14 +1047,24 @@
     </div>
     <dialog class="scrolling-dialog" id="review-queue-dialog" aria-labelledby="review-queue-heading">
       <header class="dialog-heading">
-        <h2 id="review-queue-heading">Tracks to review</h2>
+        <h2 id="review-queue-heading">Notifications</h2>
         <form method="dialog"><button autofocus>Close</button></form>
       </header>
       <p class="muted" id="review-queue-notice" role="status"></p>
       <div class="playlist-actions" id="review-approval-actions" hidden>
         <button id="open-review-approval-status" type="button">View queued track actions</button>
       </div>
-      <ul class="missing-tracks scrolling-tracks" id="review-queue-list" tabindex="0"></ul>
+      <div class="scrolling-tracks" id="notifications" role="region" aria-labelledby="review-queue-heading" tabindex="0">
+        <section id="review-section" aria-labelledby="review-section-heading" hidden>
+          <h3 id="review-section-heading"></h3>
+          <ul class="missing-tracks" id="review-queue-list"></ul>
+        </section>
+        <section id="notice-section" aria-labelledby="notice-section-heading" hidden>
+          <h3 id="notice-section-heading"></h3>
+          <ul class="missing-tracks" id="notice-list"></ul>
+        </section>
+        <p class="muted" id="notice-message" role="status"></p>
+      </div>
     </dialog>
     <dialog class="scrolling-dialog" id="review-dialog" aria-labelledby="review-title">
       <header class="dialog-heading">
@@ -1078,6 +1111,7 @@
             <li><a href="#help-metadata">Metadata refresh</a></li>
             <li><a href="#help-tracks">Tracks</a></li>
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
+            <li><a href="#help-notifications">Notifications</a></li>
             <li><a href="#help-trash">Orphans and trash</a></li>
             <li><a href="#help-service-logs">Service logs</a></li>
           </ul>
@@ -1138,7 +1172,7 @@
           <p>Missing downloads and incorrect-track replacements try the lossless providers first. For missing tracks, BeetList then searches Soulseek if your installation connects to slskd, and after that Bandcamp, SoundCloud and YouTube. To use a specific link, open <strong>Tracks → Missing</strong> and select <strong>Add fallback URL</strong>. BeetList downloads from the supplied URL and stages the result for review, even when automatic fallback imports are enabled. A failed download appears in the link dialog. By default, manual links accept YouTube, YouTube Music, SoundCloud, and Bandcamp. If your installation enables broader web links, YTPTube can try other public HTTP or HTTPS links to a single recording. A duration mismatch appears alongside the review candidate. A fallback waiting for review leaves the track eligible for lossless retries. During discovery, BeetList moves to the next source if it finds no confident match or the download fails. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger. Open <strong>Activity → Review tracks</strong> to download the copy for listening, approve it for import, or reject it so a future search skips that recording. The track counts as missing until import. Under <strong>Settings → Automation → Download fallback</strong>, you can turn automatic search off or opt in to importing new fallback downloads without review. Incorrect-track replacements use a track URL you supplied or approved in the connector configuration. Enable <strong>Search with YTPTube for incorrect tracks without a saved source URL</strong> to use the same search order when no approved link is available. Review these candidates in the incorrect-track report. Replacements always require approval. YTPTube audio is flagged for a future lossless upgrade. Upgrade attempts use only lossless files.</p>
           <p>If your installation connects to slskd, BeetList looks on Soulseek for missing tracks and upgrades that the lossless providers can’t deliver. It prefers CD quality (16-bit/44.1 kHz) and otherwise accepts up to 24-bit/48 kHz. It searches by title and first artist and prefers a file from the right album, but also offers one from another album. One track is searched or downloaded at a time, and <strong>Activity → View queued track actions</strong> shows its progress. A missing track waits for Soulseek for up to 2 hours before BeetList searches for a lossy copy. A file from Soulseek always waits for your review, and if you reject it, the lossy search comes next. If people share a track under another name, find it under <strong>Tracks → Missing</strong> or <strong>Tracks → Lossy</strong> and select <strong>More → Other names</strong>. Files on Soulseek come from other people, so check the warnings and listen before you approve one.</p>
           <p>The <strong>Live activity</strong> badge in the header lights up during reconciliation, downloads, upgrades, replacements, and imports, and while BeetList searches or downloads on Soulseek. Select it to see the track, the provider BeetList is trying, and how the other providers answered. The lossless providers share one limit of 8 minutes, shown as <strong>stops by</strong>. A progress bar appears when the download reports a total, and transfer speed appears only while a recent measurement is available.</p>
-          <p>The bell beside <strong>Help</strong> counts tracks waiting for review. The bell and <strong>Activity → Review tracks</strong> open the same list of files for missing tracks, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
+          <p>The bell beside <strong>Help</strong> and <strong>Activity → Review tracks</strong> open the same window. <strong>To review</strong> lists the new files for missing tracks, incorrect-track replacements, and lossless upgrades. Select <strong>Review</strong> to compare and play both copies, then approve or reject the new file. The next review opens after each decision. An approved track leaves the count once all its waiting copies are reviewed.</p>
           <p>Each review compares the new file with your current copy. Use the <strong>Current/New</strong> switch beside the player to move between them at the same position, or <strong>Show spectrums</strong> to see which frequencies each one contains. BeetList warns when a file might be converted from a lossy source, when its tags say that it comes from vinyl, when its audio differs from your current copy, and when its tags name another recording code (ISRC) than Spotify. A file from another album also shows that album. A warning is a reason to listen closely and doesn’t prove where the file came from. Genuine old or quiet recordings can cause one. <strong>Rumble</strong> is the low-frequency difference between the left and right channels in the quietest second. Vinyl recordings tend to have more of it, but BeetList doesn’t warn about rumble alone. You can still approve a file while its checks are running or unavailable.</p>
           <p>To find FLACs that were probably made from a lossy file, turn on <strong>Settings → Automation → Library check</strong>, then open <strong>Tracks → Possible transcodes</strong>. Select <strong>Look for a better copy</strong> to queue a search for that track, or <strong>This copy is fine</strong> to leave the file alone. If you select several tracks, BeetList searches for one per automatic check, after the lossy tracks. Follow the searches on their rows or under <strong>Looking</strong>. A new file normally reaches your review only if it is the same recording and has no transcode or vinyl warning. Otherwise the download history says <strong>No better copy found</strong> and gives a reason for each file.</p>
           <p>To judge such files yourself, set <strong>Settings → Automation → Better copies</strong> to <strong>Let me decide</strong>. If no source has a clearly better file, the most promising one waits for your review, and the review says why it was held back. For a track that BeetList is still looking for, <strong>More → Allow refused files again</strong> on its row forgets the files turned down so far, including those you rejected, and searches again. In a review, <strong>Approve and keep looking</strong> uses a file that has such a warning and continues the search.</p>
@@ -1147,8 +1181,22 @@
           <p>Open <strong>Activity → View queued track actions</strong>. <strong>In progress</strong> shows work the monitor is processing. <strong>Queued now</strong> groups requested work across playlists and includes approved copies that are ready to apply. <strong>Scheduled and waiting</strong> groups automatic checks, cooldowns, and tracks awaiting review by action and playlist. <strong>Sort tracks</strong> orders the displayed rows by next eligible attempt or title. A short cooldown applies to retrying an approved import, replacement, or upgrade. Missing downloads and automatic lossless checks can wait up to the <strong>Longest wait between retries</strong> after failures. The queue shows when each cooldown ends. The upgrade section shows when eligibility was last checked.</p>
           <p>Under <strong>Tracks → Missing</strong>, expand <strong>Latest recorded download</strong> to see outcomes from the latest retained attempt for that track across playlists. The failed-attempt count and retry time belong to the playlist that tries next, or to the one you chose under <strong>Filters</strong>. With a playlist chosen, the page also follows its download check and then shows the outcome and how many tracks are still missing.</p>
           <p>Open <strong>Activity → View download history</strong> and select <strong>Attempts</strong> for the most recent attempts across missing downloads, replacements, and upgrades. Choose an action to narrow either history view to downloads, upgrades, or replacements. Each attempt shows the track, start time, and recorded provider outcomes. <strong>Provider verification failed</strong> means the provider's check did not complete, with the pause that followed when it was reported. <strong>Provider verification paused</strong> means the downloader reported a temporary pause in verification. <strong>Skipped during provider cooldown</strong> gives the time remaining when the downloader skipped that provider. Attempts remain visible after the track is resolved, up to the configured history limit. For a lossless upgrade, <strong>Staging failed</strong> means a provider reported a download but BeetList could not prepare it for review. Expand the attempt to see the reason when it was recorded and the provider outcomes. For a file from Soulseek, the outcome says why it couldn’t be used, for example that the file is damaged or that you already turned down the same audio. A downloaded provider result can show the artwork embedded in the incoming audio or whether BeetList embedded a separate cover supplied by the downloader. <strong>Downloaded for import</strong> means BeetList prepared a file for the importer. <strong>Ready for review</strong> means it staged a fallback download, replacement, or upgrade candidate. <strong>Imported</strong> or <strong>Applied</strong> replaces them once the file is in your library.</p>
-          <p>Open <strong>Activity → View download history</strong> and select <strong>Completed</strong> for confirmed imports and applied replacements or upgrades. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
+          <p><strong>Activity → Recently applied</strong> lists the latest imports, upgrades, and replacements, and <strong>Show more</strong> goes further back. To narrow them down by action, open <strong>Activity → View download history</strong> and select <strong>Completed</strong>. New entries can show the artwork embedded in the final library copy at completion. BeetList can fill a missing front cover or replace a YTPTube thumbnail using matching artwork in the beets library. It keeps existing images marked as back covers or booklet art. When BeetList recorded a cover source, the entry also says where the cover came from, such as <strong>Cover from beets album</strong>. This history has its own limit under <strong>Settings → Automation → Audio jobs</strong>.</p>
           <p>Upgrade and replacement candidates wait for review. The lossy inventory counts audio files present in the library. Open them from <strong>Tracks → To review</strong>, the bell, or <strong>Activity → Review tracks</strong>. A FLAC with matching recording details can wait for review with a duration warning. Listen to confirm the version before selecting <strong>Approve</strong>. The monitor updates the beets item and playlists, then lists the original under <strong>Superseded copies</strong> in <strong>Orphans and trash</strong>. Approval requires at least one enabled playlist using that copy. You can also open an incorrect-track candidate with <strong>View report</strong> and select <strong>Download</strong>. If the audio is correct, select <strong>Approve replacement</strong> and confirm. The monitor updates the beets item and saved playlists and preserves the original outside the scanned library. Use <strong>Edit</strong> beside a saved fallback URL to update it for a future attempt.</p>
+        </section>
+
+        <section>
+          <h3 id="help-notifications" tabindex="-1">Notifications</h3>
+          <p>The bell counts the tracks waiting for review and the notices, and the browser tab shows the same number. A notice appears when something needs you:</p>
+          <ul>
+            <li><strong>Spotify needs you to sign in again</strong>: Spotify refused the saved sign-in, or it is missing.</li>
+            <li><strong>BeetList can’t reach slskd</strong> or <strong>BeetList can’t read the music library</strong>: Soulseek work has been waiting for at least 30 minutes.</li>
+            <li><strong>The downloader isn’t working</strong>: at least three downloads in a row got no answer from any provider. Look at the container logs of the downloader.</li>
+            <li><strong>Tracks are hard to find</strong>: at least three tries failed. BeetList keeps trying, but a link or another name can help. Both are on the track’s row under <strong>Tracks → Missing</strong>.</li>
+            <li><strong>New possible transcodes or vinyl recordings</strong>: a library check finished with files that you haven’t seen or handled.</li>
+          </ul>
+          <p>A notice leaves by itself when its cause is gone. <strong>Dismiss</strong> hides it in all your browsers. If another track becomes hard to find, or a service fails again later, you get a new notice.</p>
+          <p>For pop-ups on your desktop, turn on <strong>Settings → Notifications → Show desktop pop-ups</strong>. They only appear while BeetList is open in a tab that you aren’t looking at. Select one to open the notifications. Each browser has its own setting and asks for permission itself. Phones generally can’t show them this way.</p>
         </section>
 
         <section>
@@ -1466,6 +1514,7 @@
     const logsView = document.querySelector("#logs-view");
     const activityRuns = document.querySelector("#activity-runs-list");
     const activityRunsEmpty = document.querySelector("#activity-runs-empty");
+    let notificationCount = 0;
     const dashboardViews = [
       { hash: "#playlists", view: "#playlist-view", link: "#nav-playlists", title: "Playlist status" },
       { hash: "#tracks", view: "#tracks-view", link: "#nav-tracks", title: "Tracks" },
@@ -1473,6 +1522,10 @@
       { hash: "#settings", view: "#settings-view", link: "#nav-settings", title: "Settings" },
       ...(document.querySelector(".logout") ? [{ hash: "#logs", view: "#logs-view", link: "#nav-logs", title: "Logs" }] : []),
     ];
+
+    function showPageTitle() {
+      document.title = (notificationCount ? `(${notificationCount}) ` : "") + dashboardHeading.textContent + " · BeetList";
+    }
 
     function showDashboardView() {
       const selected = dashboardViews.find(entry => entry.hash === window.location.hash.split("?")[0]) ?? dashboardViews[0];
@@ -1486,7 +1539,7 @@
         else link.removeAttribute("aria-current");
       }
       dashboardHeading.textContent = selected.title;
-      document.title = selected.title + " · BeetList";
+      showPageTitle();
       return moved;
     }
 
@@ -1495,6 +1548,7 @@
       const moved = showDashboardView();
       if (logsView.hidden) serviceLogRequest?.abort();
       else loadServiceLogs();
+      if (moved) refreshRecentlyApplied();
       if (moved) dashboardHeading.focus();
       openTracksAddress();
     });
@@ -2893,9 +2947,18 @@
 
     function downloadAttemptTime(attempt) {
       const timestamp = attempt.started_at ?? attempt.finished_at;
-      const time = element("time", shortTime.format(new Date(timestamp)));
+      const time = element("time", recentTime(timestamp));
       time.dateTime = timestamp;
       return time;
+    }
+
+    function recentTime(timestamp) {
+      const at = new Date(timestamp);
+      return isToday(at) ? "Today " + pauseTime.format(at) : shortTime.format(at);
+    }
+
+    function isToday(date) {
+      return date.toDateString() === new Date().toDateString();
     }
 
     function renderReplacementHistory(attempts) {
@@ -3222,6 +3285,8 @@
       openAudioQueue();
     });
     const reviewQueueList = document.querySelector("#review-queue-list");
+    const reviewSection = document.querySelector("#review-section");
+    const reviewSectionHeading = document.querySelector("#review-section-heading");
     const reviewDialog = document.querySelector("#review-dialog");
     const reviewTitle = document.querySelector("#review-title");
     const reviewSubtitle = document.querySelector("#review-subtitle");
@@ -3265,13 +3330,14 @@
     function showPendingReviews(payload) {
       const changed = payload.count !== pendingReviews?.count ||
         JSON.stringify(payload.tracks) !== JSON.stringify(pendingReviews?.tracks);
+      const known = pendingReviews && new Set(pendingReviews.tracks.map(track => track.id));
       pendingReviews = payload;
-      reviewCount.hidden = payload.count === 0;
-      reviewCount.textContent = number.format(payload.count);
-      reviewBell.setAttribute("aria-label", payload.count
-        ? `${payload.count} ${payload.count === 1 ? "track" : "tracks"} to review`
-        : "Track reviews");
+      showNotificationCount();
       if (!changed) return;
+      showPopups((known ? payload.tracks.filter(track => !known.has(track.id)) : []).map(track => ({
+        tag: "review:" + track.id, title: "New file to review",
+        text: [track.title || "Unknown track", ...track.artists].join(" · "),
+      })));
       if (reviewQueueDialog.open) renderPendingReviews();
       if (reviewDialog.open && !reviewSaving) {
         if (currentReview()) renderReview();
@@ -3491,9 +3557,17 @@
         item.append(text, actions);
         return item;
       }));
+      reviewSection.hidden = tracks.length === 0;
+      reviewSectionHeading.textContent = `To review (${number.format(tracks.length)})`;
       if (focused && !reviewDialog.open) focusReviewRow(focused, false);
+      showNotificationsMessage(message);
+    }
+
+    function showNotificationsMessage(message = "") {
+      const nothing = pendingReviews?.tracks.length === 0 && pendingNotices?.notices.length === 0 &&
+        !pendingNotices.incomplete && !noticesFailed;
       reviewQueueNotice.textContent = message || (!reviewApprovalActions.hidden ? "Approved · waiting to apply" :
-        tracks.length ? "" : "No tracks waiting for review.");
+        nothing ? "Nothing needs your attention." : "");
     }
 
     function focusReviewRow(id, scroll) {
@@ -3659,20 +3733,264 @@
       }
     }
 
-    function openReviewQueue(event) {
-      reviewTrigger = event.currentTarget;
+    function openReviewQueue(trigger) {
+      reviewTrigger = trigger;
       trackReturn = undefined;
       reviewApprovalActions.hidden = true;
       reviewQueueDialog.showModal();
+      renderNotices();
       if (pendingReviews) renderPendingReviews();
       else reviewQueueNotice.textContent = "Loading reviews…";
       refreshPendingReviews();
+      refreshNotices();
     }
+
+    const noticeSection = document.querySelector("#notice-section");
+    const noticeSectionHeading = document.querySelector("#notice-section-heading");
+    const noticeList = document.querySelector("#notice-list");
+    const noticeMessage = document.querySelector("#notice-message");
+    const seenNoticeKeys = new Set();
+    let pendingNotices;
+    let noticesRequest;
+    let noticesFailed = false;
+    let noticeSaving = false;
+
+    function noticeText(row) {
+      const count = number.format(row.count);
+      const kinds = [row.transcodes && "transcode", row.vinyl && "vinyl recording"].filter(Boolean);
+      return {
+        spotify_sign_in: ["Spotify needs you to sign in again", "Playlist checks fail until you repeat the Spotify sign-in from the setup guide."],
+        slskd: ["BeetList can’t reach slskd", "Soulseek searches wait."],
+        library: ["BeetList can’t read the music library", "Soulseek searches wait."],
+        downloader: ["The downloader isn’t working", "At least three downloads in a row got no answer from any provider."],
+        hard_to_find: [row.count === 1 ? "1 track is hard to find" : count + " tracks are hard to find",
+          "At least three tries failed. A link or another name can help."],
+        library_check: [`${count} new possible ` + kinds.map(kind => row.count === 1 ? kind : kind + "s").join(" or "),
+          "Found by the library check. Your files weren’t changed."],
+      }[row.kind];
+    }
+
+    function showNotificationCount() {
+      const reviews = pendingReviews?.count ?? 0;
+      const notices = pendingNotices?.notices.length ?? 0;
+      notificationCount = reviews + notices;
+      reviewCount.hidden = notificationCount === 0;
+      reviewCount.textContent = number.format(notificationCount);
+      const parts = [reviews && `${reviews} ${reviews === 1 ? "track" : "tracks"} to review`,
+        notices && `${notices} ${notices === 1 ? "notice" : "notices"}`].filter(Boolean);
+      reviewBell.setAttribute("aria-label", ["Notifications", parts.join(", ")].filter(Boolean).join(": "));
+      showPageTitle();
+    }
+
+    function noticeRow(row) {
+      const [title, detail] = noticeText(row);
+      const item = element("li", undefined, "notice-row");
+      const text = element("div");
+      const facts = element("p", detail, "muted");
+      if (row.since) {
+        const since = new Date(row.since);
+        const time = element("time", (isToday(since) ? pauseTime : shortTime).format(since));
+        time.dateTime = row.since;
+        facts.append(" Since ", time, ".");
+      }
+      text.append(element("strong", title), facts);
+      const actions = element("div", undefined, "playlist-actions");
+      const show = row.kind === "hard_to_find" ? "missing" : row.kind !== "library_check" ? "" : row.transcodes ? "transcode" : "vinyl";
+      const add = (label, control, act) => {
+        const button = element("button", label);
+        button.type = "button";
+        button.dataset.noticeId = row.id;
+        button.dataset.noticeControl = control;
+        button.setAttribute("aria-label", `${label}: ${title}`);
+        button.addEventListener("click", act);
+        actions.append(button);
+      };
+      if (show) add("Show tracks", "show", () => {
+        reviewQueueDialog.close();
+        location.hash = tracksAddress({ show });
+      });
+      add("Dismiss", "dismiss", () => dismissNotice(row));
+      item.append(text, actions);
+      return item;
+    }
+
+    function renderNotices(message = "") {
+      const notices = pendingNotices?.notices ?? [];
+      const { noticeId, noticeControl } = document.activeElement?.dataset ?? {};
+      noticeList.replaceChildren(...notices.map(noticeRow));
+      noticeSection.hidden = notices.length === 0;
+      noticeSectionHeading.textContent = `Notices (${number.format(notices.length)})`;
+      if (noticeId) {
+        const same = [...noticeList.querySelectorAll("button")].find(button =>
+          button.dataset.noticeId === noticeId && button.dataset.noticeControl === noticeControl);
+        (same ?? reviewQueueDialog.querySelector("[autofocus]")).focus({ preventScroll: true });
+      }
+      noticeMessage.textContent = message || (noticesFailed ? pendingNotices
+        ? "Could not refresh the notices. Showing the last loaded list." : "Could not load the notices."
+        : pendingNotices?.incomplete ? "Some notices are unavailable." : "");
+    }
+
+    function showNotices(payload) {
+      const changed = noticesFailed || JSON.stringify(payload) !== JSON.stringify(pendingNotices);
+      const fresh = pendingNotices ? payload.notices.filter(row => row.keys.some(key => !seenNoticeKeys.has(key))) : [];
+      for (const row of payload.notices) for (const key of row.keys) seenNoticeKeys.add(key);
+      pendingNotices = payload;
+      noticesFailed = false;
+      showNotificationCount();
+      if (changed && reviewQueueDialog.open) {
+        renderNotices();
+        if (pendingReviews) showNotificationsMessage();
+      }
+      showPopups(fresh.map(row => {
+        const [title, text] = noticeText(row);
+        return { tag: "notice:" + row.id, title, text };
+      }));
+    }
+
+    async function refreshNotices() {
+      if (noticeSaving) return;
+      noticesRequest?.abort();
+      noticesRequest = new AbortController();
+      const { signal } = noticesRequest;
+      try {
+        const response = await fetch("/api/notices", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted) return;
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const payload = await response.json();
+        if (!signal.aborted) showNotices(payload);
+      } catch {
+        if (signal.aborted) return;
+        noticesFailed = true;
+        if (reviewQueueDialog.open) {
+          renderNotices();
+          if (pendingReviews) showNotificationsMessage();
+        }
+      }
+    }
+
+    async function dismissNotice(row) {
+      if (noticeSaving) return;
+      noticeSaving = true;
+      noticesRequest?.abort();
+      const position = pendingNotices.notices.findIndex(notice => notice.id === row.id);
+      let message = "";
+      try {
+        let payload;
+        for (let start = 0; start < row.keys.length; start += 5000) {
+          const response = await fetch("/api/notices/dismiss", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+            body: JSON.stringify({ keys: row.keys.slice(start, start + 5000) }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (response.status === 401) { signInAgain(); return; }
+          if (!response.ok) throw new Error();
+          payload = await response.json();
+        }
+        const focused = noticeList.contains(document.activeElement);
+        showNotices(payload);
+        if (focused) {
+          const next = noticeList.children[Math.min(position, noticeList.children.length - 1)];
+          (next?.querySelector("[data-notice-control=dismiss]") ?? reviewQueueDialog.querySelector("[autofocus]")).focus();
+        }
+      } catch {
+        message = "Could not dismiss the notice. Try again.";
+        if (reviewQueueDialog.open) renderNotices(message);
+      } finally {
+        noticeSaving = false;
+      }
+    }
+
+    const popupsEnabled = document.querySelector("#popups-enabled");
+    const popupsStatus = document.querySelector("#popups-status");
+    let popupsWanted = false;
+    try {
+      popupsWanted = localStorage.getItem("beetlist-popups") === "on";
+    } catch {
+      // Without storage, the choice lasts until the page is reloaded.
+    }
+
+    function savePopups(wanted) {
+      popupsWanted = wanted;
+      try {
+        localStorage.setItem("beetlist-popups", wanted ? "on" : "off");
+      } catch {
+        // The current page still uses the choice.
+      }
+    }
+
+    function showPopupsSetting(message = "") {
+      const supported = "Notification" in window;
+      const blocked = supported && Notification.permission === "denied";
+      popupsEnabled.disabled = !supported || blocked;
+      popupsEnabled.checked = supported && popupsWanted && Notification.permission === "granted";
+      popupsStatus.textContent = !supported ? "This browser can’t show pop-ups for BeetList."
+        : blocked ? "This browser blocks notifications from BeetList. Allow them in its settings for this site, then reload the page." : message;
+    }
+
+    function popup({ tag, title, text }) {
+      const shown = new Notification(title, { body: text, tag: "beetlist:" + tag, icon: "/favicon.svg" });
+      shown.addEventListener("click", () => {
+        window.focus();
+        shown.close();
+        if (!reviewQueueDialog.open && !reviewDialog.open) openReviewQueue(reviewBell);
+      });
+    }
+
+    function newForThisBrowser(items) {
+      // Every open tab hears about the same things, some up to a minute later.
+      const now = Date.now();
+      try {
+        const saved = Object.entries(JSON.parse(localStorage.getItem("beetlist-popups-shown")) ?? {});
+        const recent = Object.fromEntries(saved.filter(([, at]) => now - at < 5 * 60000));
+        const fresh = items.filter(item => !(item.tag in recent));
+        for (const item of fresh) recent[item.tag] = now;
+        localStorage.setItem("beetlist-popups-shown", JSON.stringify(recent));
+        return fresh;
+      } catch {
+        return items;
+      }
+    }
+
+    function showPopups(items) {
+      if (!items.length || !popupsWanted || !("Notification" in window) || Notification.permission !== "granted") return;
+      const fresh = newForThisBrowser(items);
+      if (!document.hidden || !fresh.length) return;
+      try {
+        if (fresh.length > 3) popup({ tag: "several", title: "BeetList", text: `${fresh.length} new items need your attention.` });
+        else fresh.forEach(popup);
+      } catch {
+        // Some phones offer the setting but only allow pop-ups from a push service.
+      }
+    }
+
+    popupsEnabled.addEventListener("change", async () => {
+      if (!popupsEnabled.checked) {
+        savePopups(false);
+        showPopupsSetting();
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        showPopupsSetting("Pop-ups stay off, because the browser didn’t get your permission.");
+        return;
+      }
+      try {
+        popup({ tag: "test", title: "BeetList", text: "Pop-ups are on." });
+      } catch {
+        showPopupsSetting("This browser can’t show pop-ups for BeetList.");
+        return;
+      }
+      savePopups(true);
+      showPopupsSetting("Pop-ups are on. If no test pop-up appeared, check the notification settings of your computer.");
+    });
 
     if (csrfInput) {
       reviewBell.hidden = activityReviews.hidden = false;
-      reviewBell.addEventListener("click", openReviewQueue);
-      activityReviews.addEventListener("click", openReviewQueue);
+      for (const button of [reviewBell, activityReviews]) button.addEventListener("click", () => openReviewQueue(button));
+      document.querySelector("#notification-settings").hidden = false;
+      showPopupsSetting();
       reviewQueueDialog.addEventListener("close", () => {
         reviewTrigger?.focus({ preventScroll: true });
         refreshTrackRows();
@@ -3686,6 +4004,8 @@
       });
       refreshPendingReviews();
       window.setInterval(refreshPendingReviews, 8000);
+      refreshNotices();
+      window.setInterval(refreshNotices, 60000);
     }
 
     const serviceLogComponent = document.querySelector("#service-log-component");
@@ -3809,6 +4129,86 @@
       }
     }
 
+    function historyHeader(entry, times) {
+      const header = element("div", undefined, "download-history");
+      const track = element("div");
+      track.append(element("strong", entry.title || entry.track_id || "Unknown track"));
+      if (entry.artists.length) track.append(element("p", entry.artists.join(", "), "muted"));
+      header.append(track, downloadAttemptTime(times));
+      return header;
+    }
+
+    function completedRow(entry) {
+      const row = element("li");
+      const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied" };
+      const providers = entry.providers.map(provider => downloadProviderNames.get(provider) ?? provider);
+      const artwork = artworkSourceLabels.get(entry.artwork_source) ?? embeddedArtworkLabels.get(entry.embedded_artwork);
+      row.append(historyHeader(entry, { finished_at: entry.completed_at }),
+        element("p", [status[entry.kind], ...providers, artwork].filter(Boolean).join(" · "), "muted"));
+      return row;
+    }
+
+    const activityView = document.querySelector("#activity-view");
+    const recentlyApplied = document.querySelector("#recently-applied");
+    const recentlyAppliedList = document.querySelector("#recently-applied-list");
+    const recentlyAppliedMessage = document.querySelector("#recently-applied-message");
+    const recentlyAppliedMore = document.querySelector("#recently-applied-more");
+    let recentEntries;
+    let recentShown = 10;
+    let recentlyAppliedRequest;
+
+    function renderRecentlyApplied() {
+      recentlyAppliedList.replaceChildren(...recentEntries.slice(0, recentShown).map(completedRow));
+      recentlyAppliedList.hidden = recentEntries.length === 0;
+      recentlyAppliedMore.hidden = recentEntries.length <= recentShown;
+    }
+
+    function recentlyAppliedInUse() {
+      // Rows must not move under the pointer or the keyboard.
+      return Boolean(recentEntries) && (recentlyApplied.matches(":hover") || recentlyApplied.contains(document.activeElement));
+    }
+
+    async function refreshRecentlyApplied() {
+      recentlyAppliedRequest?.abort();
+      if (recentlyApplied.hidden || activityView.hidden) return;
+      recentlyAppliedRequest = new AbortController();
+      const { signal } = recentlyAppliedRequest;
+      try {
+        const response = await fetch("/api/successful-audio", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
+        if (signal.aborted) return;
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const { entries } = await response.json();
+        if (signal.aborted) return;
+        if (recentlyAppliedInUse()) return;
+        const changed = JSON.stringify(entries) !== JSON.stringify(recentEntries);
+        recentEntries = entries;
+        if (changed) renderRecentlyApplied();
+        recentlyAppliedMessage.textContent = entries.length ? "" : "Nothing applied yet.";
+      } catch {
+        if (signal.aborted || recentlyAppliedInUse()) return;
+        recentlyAppliedMessage.textContent = recentEntries
+          ? "Could not refresh the list. Showing the last loaded one." : "Could not load what was applied. Retrying…";
+      } finally {
+        recentlyAppliedMessage.hidden = !recentlyAppliedMessage.textContent;
+      }
+    }
+
+    recentlyAppliedMore.addEventListener("click", () => {
+      const first = recentShown;
+      recentShown += 20;
+      renderRecentlyApplied();
+      if (!recentlyAppliedMore.hidden) return;
+      const row = recentlyAppliedList.children[first];
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+    });
+    if (csrfInput) {
+      recentlyApplied.hidden = false;
+      refreshRecentlyApplied();
+      window.setInterval(() => { if (!document.hidden) refreshRecentlyApplied(); }, 30000);
+    }
+
     function renderDownloadHistory() {
       const successOnly = downloadHistoryView.value === "completed";
       const entries = downloadHistoryEntries.filter(entry => !downloadHistoryKind.value || entry.kind === downloadHistoryKind.value);
@@ -3818,21 +4218,12 @@
         successOnly ? "No completed work recorded yet." : "No download attempts recorded yet.";
       downloadHistoryMessage.hidden = entries.length > 0;
       for (const attempt of entries) {
-        const row = element("li");
-        const header = element("div", undefined, "download-history");
-        const track = element("div");
-        track.append(element("strong", attempt.title || attempt.track_id || "Unknown track"));
-        if (attempt.artists.length) track.append(element("p", attempt.artists.join(", "), "muted"));
-        header.append(track, downloadAttemptTime(successOnly ? { finished_at: attempt.completed_at } : attempt));
         if (successOnly) {
-          const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied" };
-          const providers = attempt.providers.map(provider => downloadProviderNames.get(provider) ?? provider);
-          const artwork = artworkSourceLabels.get(attempt.artwork_source)
-            ?? embeddedArtworkLabels.get(attempt.embedded_artwork);
-          row.append(header, element("p", [status[attempt.kind], ...providers, artwork].filter(Boolean).join(" · "), "muted"));
-          downloadHistoryList.append(row);
+          downloadHistoryList.append(completedRow(attempt));
           continue;
         }
+        const row = element("li");
+        const header = historyHeader(attempt, attempt);
         const receivedButFailed = attempt.status === "failed" &&
           attempt.providers.some(provider => provider.outcome === "downloaded");
         const noneBetter = attempt.providers.some(provider => ["not_better", "different_audio"].includes(provider.outcome));
@@ -3974,6 +4365,7 @@
       if (orphanDialog.open) orphanDialog.close();
       if (replacementDialog.open) replacementDialog.close();
       if (reviewQueueDialog.open) reviewQueueDialog.close();
+      recentlyApplied.hidden = true;
       if (downloadHistoryDialog.open) downloadHistoryDialog.close();
       if (audioQueueDialog.open) audioQueueDialog.close();
       trackRows.clear();
