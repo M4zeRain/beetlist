@@ -28,7 +28,7 @@ from playlist_config import import_playlist_settings
 
 
 TRACKS = {"a.flac": "A" * 22, "b.flac": "B" * 22, "c.flac": "C" * 22}
-CLEAN = {"codec": "FLAC", "cutoff_hz": None, "content_up_to_hz": 21000, "vinyl_tag": None}
+CLEAN = {"codec": "FLAC", "bands": {12000: -50.0, 12500: -51.5}, "cutoff_hz": None, "content_up_to_hz": 21000, "vinyl_tag": None}
 
 
 def flac(path, number):
@@ -193,6 +193,127 @@ class LibraryCheckTests(unittest.TestCase):
         self.assertEqual(set(self.rows()), {"a.flac", "c.flac"})
         self.assertEqual(self.run_all(library_checks.LibraryCheck()), 0)
         self.assertEqual(len(list(library_checks.checks_root().glob("*.png"))), 2)
+
+    def age(self, *names):
+        """Make saved results look like those of a version with an earlier cutoff rule."""
+        report = library_checks.load_report()
+        for name in names or report["files"]:
+            for field in ("cutoff_rule", "levels"):
+                report["files"][name].pop(field, None)
+        library_checks.save_report(report)
+        self.measure.reset_mock()
+
+    def test_a_new_cutoff_rule_measures_every_file_again_once(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age()
+        self.measured["a.flac"] = CLEAN
+        self.flag("b.flac")
+        check = library_checks.LibraryCheck()
+        self.assertTrue(check.check_next_file(self.config))
+        # Files that still wait keep their earlier result.
+        self.assertEqual(self.listed()["total"], 3)
+        self.assertFalse(self.listed()["complete"])
+        self.assertEqual(self.run_all(check), 2)
+        self.assertEqual(set(self.rows()), {"b.flac"})
+        self.assertEqual(self.measure.call_count, 3)
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 0)
+
+    def test_warnings_stay_listed_until_a_file_is_measured_again(self):
+        self.flag(*TRACKS)
+        self.run_all()
+        self.age()
+        check = library_checks.LibraryCheck()
+        check.list_files()
+        self.assertEqual(set(self.rows()), set(TRACKS))
+        self.assertEqual((self.listed()["checked"], self.listed()["total"]), (0, 3))
+        self.decide("fine", "b.flac")
+        self.run_all(check)
+        self.assertEqual(self.rows()["b.flac"]["status"], "fine")
+
+    def test_a_restart_continues_the_new_pass(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age("b.flac", "c.flac")
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 2)
+        self.assertEqual([call.args[0].name for call in self.measure.call_args_list], ["b.flac", "c.flac"])
+
+    def test_new_files_go_before_the_new_pass(self):
+        self.run_all()
+        self.age()
+        self.add("d.flac", 4)
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 4)
+        self.assertEqual(self.measure.call_args_list[0].args[0].name, "d.flac")
+
+    def test_an_unreadable_file_keeps_its_earlier_result(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age()
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        with self.assertLogs("library_checks", "WARNING"):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 3)
+        self.assertEqual(self.rows()["a.flac"]["warnings"], ["Possible transcode: content stops at 16 kHz."])
+        self.assertEqual(self.listed()["unreadable"], 0)
+        # It isn't tried again and again, but a day later.
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 0)
+        later = library_checks.now_utc() + timedelta(days=1, minutes=1)
+        self.measured["a.flac"] = CLEAN
+        with patch.object(library_checks, "now_utc", return_value=later):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
+        self.assertEqual(self.rows(), {})
+
+    def test_new_tags_and_a_failed_measurement_keep_the_earlier_result(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age("a.flac")
+        os.utime(self.media / "a.flac", (50, 50))
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        with self.assertLogs("library_checks", "WARNING"):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
+        self.assertEqual((set(self.rows()), self.listed()["unreadable"]), ({"a.flac"}, 0))
+
+    def test_an_earlier_result_never_moves_to_other_audio(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age("a.flac")
+        # Other audio with the same size and time, as after restoring a backup.
+        flac(self.media / "a.flac", 9)
+        os.utime(self.media / "a.flac", (1, 1))
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        with self.assertLogs("library_checks", "WARNING"):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
+        self.assertEqual((self.rows(), self.listed()["unreadable"]), ({}, 1))
+
+    def test_a_file_added_by_hand_does_not_wait_for_a_long_pass(self):
+        self.run_all()
+        self.age()
+        check = library_checks.LibraryCheck()
+        check.check_next_file(self.config)
+        self.add("d.flac", 4)
+        check.next_listing = 0.0
+        self.assertEqual(self.run_all(check), 3)
+        self.assertEqual([call.args[0].name for call in self.measure.call_args_list], ["a.flac", "d.flac", "b.flac", "c.flac"])
+
+    def test_changed_audio_that_is_unreadable_loses_its_earlier_result(self):
+        self.flag("a.flac")
+        self.run_all()
+        flac(self.media / "a.flac", 9)
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        with self.assertLogs("library_checks", "WARNING"):
+            self.run_all(library_checks.LibraryCheck())
+        self.assertEqual((self.rows(), self.listed()["unreadable"]), ({}, 1))
+
+    def test_band_levels_are_saved_for_later_rules(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.assertEqual(library_checks.load_report()["files"]["a.flac"]["levels"], [-50.0, -51.5])
+        self.assertNotIn("levels", json.dumps(self.listed()))
+        # A new tag doesn't need another measurement, and the levels stay.
+        self.measure.reset_mock()
+        os.utime(self.media / "a.flac", (50, 50))
+        self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
+        self.measure.assert_not_called()
+        self.assertEqual(library_checks.load_report()["files"]["a.flac"]["levels"], [-50.0, -51.5])
 
     def test_a_damaged_file_is_noted_once(self):
         self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")

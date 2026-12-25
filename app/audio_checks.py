@@ -19,6 +19,10 @@ BAND_WIDTH = 500
 BANDS = range(12000, 22000, BAND_WIDTH)
 HIGHEST_CUTOFF = 20000
 CUTOFF_DROP_DB = 12
+# Measured on 156 library files. Files without a cutoff reached 5 dB above their slope.
+STEP_DB = 8
+STEP_ABOVE_SLOPE_DB = 6
+WIDE_STEP_DB = 10
 CONTENT_FLOOR_DB = -95
 AUDIBLE_DB = -60
 SILENCE_DB = -150.0
@@ -89,14 +93,34 @@ def side_rumble(path: Path, deadline: Deadline) -> float | None:
 
 def cutoff(bands: dict[int, float]) -> int | None:
     """Return where content stops abruptly, which a genuine CD rarely does below 20 kHz."""
-    previous = None
-    for low in sorted(bands):
-        if low > HIGHEST_CUTOFF:
+    frequencies = sorted(bands)
+    levels = [bands[low] for low in frequencies]
+    for at in range(2, len(levels)):
+        if frequencies[at] > HIGHEST_CUTOFF:
             break
-        if previous is not None and previous > CONTENT_FLOOR_DB and previous - bands[low] >= CUTOFF_DROP_DB:
-            return low
-        previous = bands[low]
+        if levels[at - 1] <= CONTENT_FLOOR_DB:
+            continue
+        # The quietest band counts, because a loud tone also ends abruptly. It can fill two bands.
+        if min(levels[max(0, at - 3):at]) - levels[at] >= CUTOFF_DROP_DB or is_step(levels, at):
+            return frequencies[at]
+        # A cutoff inside a band spreads the step over two drops.
+        if is_step(levels, at, wide=True):
+            larger = at if levels[at - 1] - levels[at] >= levels[at] - levels[at + 1] else at + 1
+            if frequencies[larger] <= HIGHEST_CUTOFF:
+                return frequencies[larger]
     return None
+
+
+def is_step(levels: list[float], at: int, *, wide: bool = False) -> bool:
+    """Tell a step from an even slope. Clipping fills the part above a cutoff with noise, so the step can be small."""
+    below, above = levels[max(0, at - 3):at], levels[at + wide:at + wide + 3]
+    if len(below) < 3 or len(above) < 3:
+        return False
+    step = min(below) - max(above)
+    slope = max(0, (below[0] - below[-1]) / 2, (above[0] - above[-1]) / 2)
+    if wide:
+        return step - 2 * slope >= WIDE_STEP_DB
+    return step >= STEP_DB and step - slope >= STEP_ABOVE_SLOPE_DB
 
 
 def vinyl_tag(path: Path, *, release_format: bool = False) -> str | None:
