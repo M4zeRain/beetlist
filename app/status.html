@@ -1255,6 +1255,7 @@
             <li><strong>Spotify needs you to sign in again</strong>: Spotify refused the saved sign-in, or it is missing.</li>
             <li><strong>BeetList can’t reach slskd</strong> or <strong>BeetList can’t read the music library</strong>: Soulseek work has been waiting for at least 30 minutes.</li>
             <li><strong>The downloader isn’t working</strong>: at least three downloads in a row got no answer from any provider. Look at the container logs of the downloader.</li>
+            <li><strong>YTPTube isn’t working</strong>: downloads for at least three tracks failed, and none worked in between. Tracks that BeetList didn’t find don’t count. Check that YTPTube runs, restart it to update yt-dlp, or update YTPTube itself.</li>
             <li><strong>Tracks are hard to find</strong>: at least three tries failed. BeetList keeps trying, but a link or another name can help. Both are on the track’s row under <strong>Tracks → Missing</strong>.</li>
             <li><strong>New possible transcodes or vinyl recordings</strong>: a library check finished with files that you haven’t seen or handled.</li>
           </ul>
@@ -3991,6 +3992,7 @@
         slskd: ["BeetList can’t reach slskd", "Soulseek searches wait."],
         library: ["BeetList can’t read the music library", "Soulseek searches wait."],
         downloader: ["The downloader isn’t working", "At least three downloads in a row got no answer from any provider."],
+        ytptube: ["YTPTube isn’t working", "Downloads for at least three tracks failed. YTPTube or its yt-dlp may need an update."],
         hard_to_find: [row.count === 1 ? "1 track is hard to find" : count + " tracks are hard to find",
           "At least three tries failed. A link or another name can help."],
         library_check: [`${count} new possible ` + kinds.map(kind => row.count === 1 ? kind : kind + "s").join(" or "),

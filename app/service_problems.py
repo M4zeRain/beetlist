@@ -12,6 +12,7 @@ from failure_backoff import iso, now_utc, saved_time
 FILE_NAME = ".service-problems.json"
 # A restart or a short outage needs nobody's attention.
 OUTAGE = timedelta(minutes=30)
+DOWNLOADERS = ("downloader", "ytptube")
 DOWNLOADER_FAILURES = 3
 # Without another failure for this long, there is probably nothing left to download.
 DOWNLOADER_MEMORY = timedelta(days=8)
@@ -28,7 +29,7 @@ def load() -> dict:
     return saved or {}
 
 
-def change(name: str, *, broken: bool) -> None:
+def change(name: str, *, broken: bool, about: str | None = None) -> None:
     path = problems_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,12 @@ def change(name: str, *, broken: bool) -> None:
                 now, previous = iso(now_utc()), saved.get(name)
                 if not valid(previous) or is_over(name, previous, now_utc()):
                     previous = {"since": now, "count": 0}
-                saved[name] = {"since": previous["since"], "last_at": now, "count": previous["count"] + 1}
+                earlier = previous.get("about")
+                earlier = earlier if isinstance(earlier, list) else []
+                known = about is not None and about in earlier
+                saved[name] = {"since": previous["since"], "last_at": now, "count": previous["count"] + (not known)}
+                if about is not None:
+                    saved[name]["about"] = earlier if known else [*earlier, about][-DOWNLOADER_FAILURES:]
             state_store._write_json(path, saved)
     except OSError:
         # A notice is optional for the work itself.
@@ -65,13 +71,14 @@ def lasting_outage(problem: dict) -> bool:
 def is_over(name: str, problem: dict, now: datetime) -> bool:
     """Return whether the last failure is too old to belong to a new one."""
     quiet = now - saved_time(problem["last_at"])
-    if name == "downloader":
+    if name in DOWNLOADERS:
         return quiet > DOWNLOADER_MEMORY
     return name in ("slskd", "library") and quiet > OUTAGE and not lasting_outage(problem)
 
 
-def failed(name: str) -> None:
-    change(name, broken=True)
+def failed(name: str, *, about: str | None = None) -> None:
+    """Count a failure. With `about`, failures of the same thing count once."""
+    change(name, broken=True, about=about)
 
 
 def worked(name: str) -> None:
@@ -82,11 +89,14 @@ def worked(name: str) -> None:
 
 def current(now: datetime) -> dict[str, dict]:
     """Return the problems that lasted long enough to tell the operator."""
+    def fails_every_time(name: str):
+        return lambda problem: problem["count"] >= DOWNLOADER_FAILURES and not is_over(name, problem, now)
+
     lasting = {
         "spotify_sign_in": lambda problem: True,
         "slskd": lasting_outage,
         "library": lasting_outage,
-        "downloader": lambda problem: problem["count"] >= DOWNLOADER_FAILURES and not is_over("downloader", problem, now),
+        **{name: fails_every_time(name) for name in DOWNLOADERS},
     }
     saved = load()
     return {name: saved[name] for name, lasts in lasting.items() if valid(saved.get(name)) and lasts(saved[name])}

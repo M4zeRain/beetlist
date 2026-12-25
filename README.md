@@ -18,7 +18,7 @@ Use the [Compose starter](docs/getting-started.md) to export a playlist from exi
 
 For continuous library sync and the authenticated dashboard, run the [library-only Compose stack](docs/deployment.md#run-the-library-only-stack).
 
-To download missing tracks, [pick a setup](docs/deployment.md#which-setup-do-i-need). You can use your own slskd or YTPTube without Mornye, and choose the sources and their order in the dashboard.
+To download missing tracks, [pick a setup](docs/deployment.md#which-setup-do-i-need). You can use slskd or YTPTube without Mornye, and choose the sources and their order in the dashboard.
 
 The [full Docker Compose example](compose.full-example.yaml) adds the Mornye downloader and [Gluetun](https://github.com/qdm12/gluetun) using a WireGuard profile you supply. It includes a [sample environment file](examples/full-deployment.env.example). [Full-stack setup](docs/deployment.md#full-stack-example)
 

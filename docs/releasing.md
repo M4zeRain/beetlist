@@ -28,7 +28,7 @@ Keep published version tags fixed and issue a new version for updated content. `
 
 Keep the provider bundles as operator-supplied mounts for the initial release. The upstream registry declares LGPL-3.0-only terms and says third-party components keep their own notices. At the pinned hashes, the TIDAL, Qobuz, Deezer, and Amazon archives contain `LICENSE`, `COPYING`, and `NOTICE`. The pinned `utilities.sflx` contains none of those files and its manifest has no license field. Clarify the terms for that specific artifact before bundling or mirroring it. [Mornye extension registry and licensing](https://github.com/mornyeapp/Mornye-Extension#license)
 
-YTPTube is an optional external service. BeetList connects to its API, and users deploy it separately if they want that fallback. [YTPTube](https://github.com/arabcoders/ytptube)
+YTPTube is an optional external service. BeetList connects to its API. Users deploy it separately, or with `compose.ytptube.yaml`, which pulls the official image. BeetList doesn’t redistribute it. [YTPTube](https://github.com/arabcoders/ytptube)
 
 ## Verify the images before publishing
 

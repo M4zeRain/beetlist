@@ -309,6 +309,13 @@ class NoticeTests(unittest.TestCase):
         state_store._write_json(state_store.STATE_DIR / ".download-sources.json", {"lossless": False})
         self.assertEqual(self.kinds(), {})
 
+    def test_failing_ytptube_downloads_are_mentioned_while_it_is_used(self):
+        for track in ("one", "two", "three"):
+            service_problems.failed("ytptube", about=track)
+        self.assertEqual(set(self.kinds()), {"ytptube"})
+        state_store._write_json(state_store.STATE_DIR / ".download-sources.json", {"web": False})
+        self.assertEqual(self.kinds(), {})
+
 
 
 if __name__ == "__main__":

@@ -1,0 +1,39 @@
+# Run YTPTube beside BeetList, for lossy audio from Bandcamp, SoundCloud and YouTube. Add this after the base file.
+# If you already run YTPTube, connect that one instead: docs/deployment.md#connect-ytptube
+services:
+  beetlist:
+    environment:
+      BEETLIST_YTPTUBE_URL: http://ytptube:8081
+      BEETLIST_YTPTUBE_API_KEY_FILE: /run/beetlist/ytptube-api-key
+      BEETLIST_YTPTUBE_REMOVE_FINISHED: "1"
+    volumes:
+      - type: bind
+        source: ${BEETLIST_YTPTUBE_API_KEY_HOST_FILE:?Set the path to the YTPTube API key file}
+        target: /run/beetlist/ytptube-api-key
+        read_only: true
+        bind:
+          create_host_path: false
+
+  ytptube:
+    # The newest version by default, because yt-dlp and its helpers have to follow the sites.
+    image: ${BEETLIST_YTPTUBE_IMAGE:-ghcr.io/arabcoders/ytptube:latest}
+    restart: unless-stopped
+    environment:
+      YTP_DISABLE_AUTH: "false"
+      # Update yt-dlp at every start, and make the PO tokens that YouTube asks for.
+      YTP_YTDLP_AUTO_UPDATE: "true"
+      YTP_BGUTIL_ENABLED: "true"
+      # BeetList removes a file from here once it has its own copy.
+      YTP_REMOVE_FILES: "true"
+    ports:
+      # Only this machine can open the page, where the first visitor creates the account.
+      - "127.0.0.1:${BEETLIST_YTPTUBE_PORT:-8081}:8081"
+    volumes:
+      - ytptube-config:/config
+      - ytptube-downloads:/downloads
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  ytptube-config:
+  ytptube-downloads:
