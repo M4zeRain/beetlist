@@ -2081,7 +2081,7 @@
           list.append(step);
         }
         group.append(element("h4", orderHeadings.get(kind)), list);
-        if (only_requested) list.before(element("p", "Only when you ask. Automatic upgrades are off.", "muted"));
+        if (only_requested) list.before(element("p", "Automatic upgrades are off. BeetList only looks when you ask, or after importing a lossy copy while the providers were paused.", "muted"));
         return group;
       }));
     }
@@ -4927,6 +4927,8 @@
       }
     }
 
+    const libraryCheckHidden = "The dashboard can’t show the results of the library check yet. It needs the audio-checks folder, which compose.dashboard.review.yaml adds.";
+
     function showEmptyTracks(report) {
       if (report.tracks.length) return showTracksNotice("");
       const { show, playlist, ...rest } = trackView;
@@ -4937,7 +4939,8 @@
       };
       if (show && report.counts[show] === null) {
         const checked = ["transcode", "vinyl", "fine"].includes(show);
-        return showTracksNotice(!checked || report.counts.looking === null ? "This list is unavailable at the moment." : report.library_check.enabled
+        return showTracksNotice(!checked || report.counts.looking === null ? "This list is unavailable at the moment."
+          : !report.library_check.readable ? libraryCheckHidden : report.library_check.enabled
           ? "The library check has no results yet." : "The library check is off. Turn it on under Settings → Automation → Library check.",
         "Show all tracks", clear);
       }
@@ -5542,6 +5545,7 @@
     const betterCopiesStatus = document.querySelector("#better-copies-status");
     function libraryCheckProgress(report) {
       if (!report.editable) return "The library check requires SQLite settings.";
+      if (!report.readable) return libraryCheckHidden;
       const counted = `${number.format(report.checked)} of ${number.format(report.total)} files checked`;
       const unreadable = report.unreadable ? ` · ${number.format(report.unreadable)} could not be read` : "";
       if (!report.enabled) return report.total ? `Off · ${counted}${unreadable}` : "Off";

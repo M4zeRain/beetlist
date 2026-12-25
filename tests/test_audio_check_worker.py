@@ -185,6 +185,15 @@ class AudioCheckWorkerTests(unittest.TestCase):
             self.assertIsNone(worker.start(self.config))
         self.assertEqual(len(logs.output), 1)
 
+    def test_the_folder_for_the_dashboard_exists_from_the_start(self):
+        with patch.object(worker.shutil, "which", return_value="/usr/bin/ffmpeg"), patch.object(worker, "run"):
+            worker.start(self.config).join()
+            self.assertTrue(self.root.is_dir())
+            self.root.rmdir()
+            self.root.write_text("not a folder")
+            with self.assertLogs(worker.LOG, "WARNING"):
+                worker.start(self.config).join()
+
     def test_one_unreadable_review_does_not_hide_the_others(self):
         folder = self.state / "fallback-reviews" / FALLBACK
         (folder / "record.json").unlink()

@@ -398,7 +398,7 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         return 200, {
             "available": available, "unreadable": library.unreadable, "total": len(rows), "page_size": int(limit), "counts": counts,
             "tracks": public_rows(listed, library),
-            "library_check": {"enabled": library_checks.is_enabled(config_file), **{
+            "library_check": {"enabled": library_checks.is_enabled(config_file), "readable": library_checks.results_readable(), **{
                 name: library.report.get(name) for name in ("checked", "total", "complete")}},
         }
     except UNREADABLE:

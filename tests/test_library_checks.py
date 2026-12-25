@@ -139,6 +139,15 @@ class LibraryCheckTests(unittest.TestCase):
         code, report = possible_transcodes.possible_transcodes_response(self.yaml)
         self.assertEqual((code, report["editable"], report["tracks"]), (200, False, []))
 
+    def test_says_when_the_dashboard_was_not_given_the_results(self):
+        import track_manager
+
+        for given in (False, True):
+            if given:
+                library_checks.checks_root().parent.mkdir(parents=True, exist_ok=True)
+            self.assertIs(self.listed()["readable"], given)
+            self.assertIs(track_manager.manager_response(self.config, {})[1]["library_check"]["readable"], given)
+
     def test_continues_after_a_restart(self):
         self.flag("a.flac")
         self.check.check_next_file(self.config)

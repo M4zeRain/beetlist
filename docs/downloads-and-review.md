@@ -153,7 +153,7 @@ When a lossless provider asks BeetList to wait, BeetList leaves it out of later 
 
 While every lossless provider is paused:
 
-- A missing track goes straight to the YTPTube search if the search is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
+- A missing track goes to Soulseek if you connected slskd, and then to the YTPTube search if that is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
 - A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
 - Upgrades and replacements wait. If you connected slskd, each audio pass sends one due upgrade to Soulseek instead. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
 
@@ -186,7 +186,7 @@ The bell beside **Help** opens the [notifications](#notifications). Under **To r
 
 ### Audio checks
 
-The monitor checks staged files in the background with FFmpeg and saves the results in `audio-checks` in its state directory. The checks don't change library files or delay playlist syncs. Until they finish, the review shows **Checking audio…**. You can approve a file without waiting.
+The monitor checks staged files in the background with FFmpeg and saves the results in `audio-checks` in its state directory. For an upgrade or replacement, it also keeps a copy of your current file there until you decide, so many waiting reviews need more space. The checks don't change library files or delay playlist syncs. Until they finish, the review shows **Checking audio…**. You can approve a file without waiting.
 
 | Warning | Meaning | Limits |
 | --- | --- | --- |
@@ -198,7 +198,7 @@ A warning is a reason to listen closely. It doesn't prove where a file came from
 
 ### Find possible transcodes in your library
 
-A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automation → Library check** to look for such files. It needs settings in SQLite and is off by default.
+A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automation → Library check** to look for such files. It needs settings in SQLite and is off by default. The dashboard shows the results only with [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) and its folders, described in [Deployment](deployment.md).
 
 The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. If a BeetList update changes how cutoffs are found, all files are measured once more, after new ones. Until then, each file keeps its earlier result. A file that can't be read is tried again after a day. The check never changes your files and never marks anything by itself.
 
