@@ -60,7 +60,8 @@ class LibraryCheckTests(unittest.TestCase):
         for module in (library_checks, possible_transcodes):
             self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
         self.enterContext(patch.dict(os.environ, {
-            "BEETLIST_BEETS_DB": str(self.database), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
+            "BEETLIST_BEETS_DB": str(self.database), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests),
+            "BEETLIST_DOWNLOADER_EXECUTABLE": "/downloader"}))
         self.measured = {}
         self.measure = self.enterContext(patch.object(library_checks, "measure", side_effect=self.fake_measure))
         self.draw = self.enterContext(patch.object(library_checks, "draw_spectrum",

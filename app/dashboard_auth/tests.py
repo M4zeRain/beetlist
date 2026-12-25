@@ -10,6 +10,8 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 
+import download_sources
+
 
 def csrf_token(response):
     match = re.search(rb'name="csrfmiddlewaretoken" value="([^"]+)"', response.content)
@@ -471,7 +473,7 @@ class DashboardAuthTests(TestCase):
         source = "https://www.youtube.com/watch?v=abcdefghijk"
         candidate = root / "download.opus"
         candidate.write_bytes(audio)
-        settings = "/api/settings/fallback"
+        settings = "/api/settings/downloads"
         reviews = "/api/fallback-reviews"
         endpoint = f"/api/tracks/{track_id}/fallback-review"
         with (
@@ -492,20 +494,24 @@ class DashboardAuthTests(TestCase):
                                         secure=True, HTTP_X_CSRFTOKEN=csrf)
 
             defaults = self.client.get(settings, secure=True).json()
-            order = defaults.pop("order")
-            self.assertEqual(defaults, {"search_enabled": True, "auto_import": False, "replacement_search_enabled": False, "editable": True})
-            self.assertEqual([row["kind"] for row in order], ["missing", "upgrade", "incorrect"])
-            self.assertEqual(order[0]["steps"][-1], {"source": "web", "state": "unknown"})
-            (root / "playlists" / ".download-sources.json").write_text('{"soulseek": true, "web": true, "providers": []}')
-            self.assertEqual(post(settings, {"search_enabled": True, "auto_import": True}).status_code, 200)
-            self.assertTrue(self.client.get(settings, secure=True).json()["auto_import"])
-            updated = post(settings, {
-                "search_enabled": False, "auto_import": True, "replacement_search_enabled": True,
-            }).json()
-            self.assertFalse(updated["auto_import"])
-            self.assertEqual([row["steps"][-1]["state"] for row in updated["order"]], ["link", "on", "on"])
-            self.assertTrue(updated["replacement_search_enabled"])
-            self.assertTrue(post(settings, {"search_enabled": False, "auto_import": False}).json()["replacement_search_enabled"])
+            steps = {kind: [{"source": source, "enabled": (kind, source) != ("incorrect", "web")} for source in sources]
+                     for kind, sources in download_sources.SOURCES.items()}
+            self.assertEqual(defaults, {
+                "steps": steps, "upgrades": "automatic", "import_web": False, "downloads": True, "providers": [],
+                "connected": {"lossless": None, "soulseek": None, "web": None}, "editable": True})
+            (root / "playlists" / ".download-sources.json").write_text(
+                '{"lossless": false, "soulseek": true, "web": true, "automatic_upgrades": false, "providers": ["ext:deezer"]}')
+            shown = self.client.get(settings, secure=True).json()
+            self.assertEqual((shown["upgrades"], shown["connected"], shown["providers"]),
+                             ("ask", {"lossless": False, "soulseek": True, "web": True}, ["ext:deezer"]))
+            steps["missing"].reverse()
+            choices = {"steps": steps, "upgrades": "never", "import_web": True}
+            self.assertEqual(post(settings, choices).json(), {**shown, **choices})
+            self.assertEqual(self.client.get(settings, secure=True).json(), {**shown, **choices})
+            for wrong in ({}, [], {**choices, "upgrades": "sometimes"}, {**choices, "steps": {"missing": []}}):
+                self.assertEqual(post(settings, wrong).status_code, 400)
+            with patch.dict("os.environ", {"BEETLIST_LIBRARY_ONLY": "1"}):
+                self.assertFalse(self.client.get(settings, secure=True).json()["downloads"])
             [row] = self.client.get(reviews, secure=True).json()["tracks"]
             self.assertEqual(row["playlists"], ["Something"])
             self.assertTrue(row["can_approve"])
@@ -836,7 +842,8 @@ class DashboardAuthTests(TestCase):
             patch("lossless_upgrades.STATE_ROOT", root / "state"),
             patch("lossless_upgrades.MEDIA_DIR", media),
             patch("track_replacements.MEDIA_DIR", media),
-            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_YTPTUBE_SOURCES_FILE": ""}),
+            patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_YTPTUBE_SOURCES_FILE": "",
+                                      "BEETLIST_DOWNLOADER_EXECUTABLE": "/downloader"}),
             patch("lossless_upgrades.stage_candidate", side_effect=stage) as download,
             patch("ytptube_fallback.download_approved_fallback", side_effect=YTPTubeHTTPError(503)) as fallback,
         ):

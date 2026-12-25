@@ -32,6 +32,7 @@ from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
+import download_sources
 import soulseek_queue
 from state_store import (
     TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
@@ -413,7 +414,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
 
 
 def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_ids: set[str]) -> None:
-    if snapshot_request_file() is None:
+    sources = download_sources.usable(config_file, "upgrade")
+    if snapshot_request_file() is None or not sources:
         return
     for playlist in load_enabled_playlists(config_file):
         for track in optional_playlist_state(configured_playlist_id(playlist)).get("resolved", []):
@@ -430,7 +432,7 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
             row["upgrade_retry_url"] = f"/api/tracks/{track_id}/upgrade-retry/{copy_id}"
             row["upgrade_retry_queued"] = request_pending(marker)
             # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
-            if is_settings_database(config_file) and soulseek_queue.state_path().is_file():
+            if "soulseek" in sources and is_settings_database(config_file) and soulseek_queue.state_path().is_file():
                 row["names_url"] = f"/api/tracks/{track_id}/names/{copy_id}"
 
 
@@ -652,6 +654,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     tracks = []
     manual_fallback = snapshot_request_file() is not None and not library_only and playlist.get("enabled", True)
     retry_limit = audio_settings_for_history(config_file).retry_limit
+    sources = download_sources.usable(config_file, "missing")
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
             continue
@@ -677,12 +680,14 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
                 else:
                     # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
                     if (row["fallback_source"]["status"] != "staged" and positive_int(track.get("duration_ms"))
-                            and is_settings_database(config_file) and soulseek_queue.state_path().is_file()):
+                            and "soulseek" in sources and is_settings_database(config_file) and soulseek_queue.state_path().is_file()):
                         row["names_url"] = f"/api/tracks/{track_id}/names"
         tracks.append(row)
     result = {"library_only": library_only, "tracks": tracks}
     if not playlist.get("enabled", True):
         result["disabled"] = True
+    if not sources:
+        result["no_source"] = True
     return 200, result
 
 

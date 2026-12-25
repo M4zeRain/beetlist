@@ -54,7 +54,8 @@ class BetterCopyCase(unittest.TestCase):
         self.enterContext(patch.multiple(self.upgrades, STATE_ROOT=self.state_root, MEDIA_DIR=self.media,
                                          DOWNLOAD_DIR=self.downloads, TRASH_DIR=self.root / "trash"))
         self.enterContext(patch.object(self.state, "STATE_DIR", self.state_root / "playlists"))
-        self.enterContext(patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(self.root / "library.db")}))
+        self.enterContext(patch.dict(os.environ, {
+            "BEETLIST_BEETS_DB": str(self.root / "library.db"), "BEETLIST_DOWNLOADER_EXECUTABLE": "/downloader"}))
         self.save_tracks(self.track())
         self.review = self.state_root / "lossless-upgrades" / TRACK_ID
 

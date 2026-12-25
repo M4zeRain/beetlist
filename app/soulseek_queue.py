@@ -205,6 +205,14 @@ def next_search(track_id: str, limit: timedelta) -> datetime | None:
         return None
 
 
+def last_search(track_id: str) -> str:
+    """Return when Soulseek last had its turn, as sortable text. It is empty before the first one."""
+    try:
+        return (_read_json(attempt_path(track_id)) or {}).get("last_search_at") or ""
+    except (AttributeError, OSError, ValueError):
+        return ""
+
+
 def recent_searches(state: dict, now: datetime) -> list[datetime]:
     times = [saved_time(value) for value in state["searches"]]
     return [time for time in times if time and now - timedelta(hours=1) < time <= now]

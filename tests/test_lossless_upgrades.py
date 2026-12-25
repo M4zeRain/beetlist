@@ -47,6 +47,9 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.config.write_text("playlists:\n  - name: Example\n    playlist_id: example\n    library_only: true\n")
         self.enterContext(patch.multiple(self.upgrades, STATE_ROOT=self.state_root, MEDIA_DIR=media, DOWNLOAD_DIR=self.downloads))
         self.enterContext(patch.object(state_store, "STATE_DIR", self.state_root / "playlists"))
+        self.enterContext(patch.dict(os.environ, {
+            "BEETLIST_DOWNLOADER_EXECUTABLE": "/downloader", "BEETLIST_YTPTUBE_URL": "http://ytptube.invalid",
+            "BEETLIST_YTPTUBE_API_KEY_FILE": "/run/key"}))
         state_store.save_playlist_state("example", {"resolved": [{
             "spotify_track_id": TRACK_ID, "title": "Track", "artists": ["Artist"],
             "album": "Album", "duration_ms": 60, "path": str(self.original), "isrc": "USABC0100001",
@@ -521,23 +524,17 @@ class LosslessUpgradeTests(unittest.TestCase):
                 self.assertEqual(len(tried), min(count, 4))
         self.assertEqual("".join(tried), "4231")
 
-    def test_queued_upgrades_run_with_automatic_upgrades_off(self):
+    def test_a_queued_upgrade_waits_for_a_request_with_automatic_upgrades_off(self):
         jobs = importlib.import_module("audio_jobs")
         queue = importlib.import_module("audio_queue")
         self.add_lossy_tracks("2")
         self.upgrades.queue_upgrade("2" * 22)
         self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
         rows = queue.audio_queue_response(self.config)[1]["tracks"]
-        self.assertEqual({row["track_id"][0]: row["status"] for row in rows}, {"1": "manual_only", "2": "next_pass"})
-        with (
-            patch.object(self.upgrades, "download_track", side_effect=RuntimeError("Not found")) as download,
-            self.assertLogs(self.upgrades.LOG, "WARNING"),
-        ):
-            jobs.run_audio_jobs(self.config, automatic=False, stage_upgrades=False)
+        self.assertEqual({row["track_id"][0]: row["status"] for row in rows}, {"1": "manual_only", "2": "manual_only"})
+        with patch.object(self.upgrades, "download_track") as download:
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
             download.assert_not_called()
-            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
-            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
-        self.assertEqual([call.args[0] for call in download.call_args_list], ["2" * 22])
 
     def test_queueing_an_upgrade_keeps_staged_and_applied_ones(self):
         self.review.mkdir(parents=True)
@@ -669,7 +666,7 @@ class LosslessUpgradeTests(unittest.TestCase):
     def test_a_replacement_waits_unless_it_has_a_link_or_search(self):
         cooldowns = importlib.import_module("provider_cooldowns")
         replacements = importlib.import_module("track_replacements")
-        settings = importlib.import_module("fallback_settings").FallbackSettings
+        settings, sources = importlib.import_module("fallback_settings").FallbackSettings, importlib.import_module("download_sources")
         self.config.write_text("playlists: [{name: Example, playlist_id: example, m3u_name: Example.m3u8}]")
         folder = self.state_root / "requests"
         folder.mkdir(parents=True)
@@ -691,10 +688,10 @@ class LosslessUpgradeTests(unittest.TestCase):
             with (
                 self.subTest(name),
                 patch.multiple(replacements, STATE_ROOT=self.state_root, MEDIA_DIR=self.original.parent),
-                patch.object(replacements, "load_fallback_settings", return_value=settings(replacement_search_enabled=search)),
+                patch.object(sources, "load_fallback_settings", return_value=settings(replacement_search_enabled=search)),
                 patch.object(self.upgrades, "download_track", side_effect=paused) as download,
                 patch.object(self.upgrades, "download_fallback", return_value=staged if found else None) as fallback,
-                patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(folder)}),
+                patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(folder), "BEETLIST_STAGE_LOSSLESS_UPGRADES": "1"}),
             ):
                 replacements.queue_replacement(self.config, TRACK_ID, copy_id, None, source_url=link)
                 replacements.stage_queued_replacement(self.config)
@@ -714,7 +711,7 @@ class LosslessUpgradeTests(unittest.TestCase):
         """Every provider stays paused. Returns the module, the request file and the fallback stand-in."""
         cooldowns = importlib.import_module("provider_cooldowns")
         replacements = importlib.import_module("track_replacements")
-        settings = importlib.import_module("fallback_settings").FallbackSettings
+        settings, sources = importlib.import_module("fallback_settings").FallbackSettings, importlib.import_module("download_sources")
         self.config.write_text("playlists: [{name: Example, playlist_id: example, m3u_name: Example.m3u8}]")
         folder = self.state_root / "requests"
         folder.mkdir(parents=True)
@@ -724,7 +721,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             raise cooldowns.ProvidersPaused(until)
 
         self.enterContext(patch.multiple(replacements, STATE_ROOT=self.state_root, MEDIA_DIR=self.original.parent))
-        self.enterContext(patch.object(replacements, "load_fallback_settings",
+        self.enterContext(patch.object(sources, "load_fallback_settings",
                                        return_value=settings(replacement_search_enabled=search)))
         self.enterContext(patch.object(self.upgrades, "download_track", side_effect=paused))
         fallback = self.enterContext(patch.object(self.upgrades, "download_fallback", return_value=None))
@@ -812,6 +809,8 @@ class LosslessUpgradeTests(unittest.TestCase):
         jobs = importlib.import_module("audio_jobs")
         queue = importlib.import_module("audio_queue")
         self.add_lossy_tracks("2")
+        self.review.mkdir(parents=True)
+        (self.review / "retry.json").write_text('{"status": "failed", "next_attempt_at": "2099-01-01T00:00:00+00:00"}')
         receipt = self.review.with_name("2" * 22) / "retry.json"
 
         def no_answer(*_args, provider_outcomes, **_kwargs):
@@ -824,22 +823,22 @@ class LosslessUpgradeTests(unittest.TestCase):
             patch.object(self.upgrades, "download_track", side_effect=no_answer) as download,
             self.assertLogs(self.upgrades.LOG, "WARNING"),
         ):
-            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
             saved = json.loads(receipt.read_text())
             self.assertEqual((saved["status"], saved["queued_at"], saved["provider_failures"]), ("queued", queued_at, 1))
-            self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
+            self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
             rows = {row["track_id"][0]: row for row in queue.audio_queue_response(self.config)[1]["tracks"]}
             self.assertEqual((rows["2"]["status"], rows["2"]["retry_at"]), ("retry_wait", saved["next_attempt_at"]))
-            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
             self.assertEqual(download.call_count, 1)
 
             later = datetime.now(timezone.utc) + timedelta(minutes=31)
             with patch.object(self.upgrades, "now_utc", return_value=later):
-                jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+                jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
                 self.assertEqual(json.loads(receipt.read_text())["provider_failures"], 2)
             download.side_effect = RuntimeError("Not found")
             with patch.object(self.upgrades, "now_utc", return_value=later + timedelta(hours=2)):
-                jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+                jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
         saved = json.loads(receipt.read_text())
         self.assertEqual(saved["status"], "failed")
         self.assertNotIn("queued_at", saved)
@@ -849,12 +848,12 @@ class LosslessUpgradeTests(unittest.TestCase):
         queue = importlib.import_module("audio_queue")
         self.upgrades.queue_upgrade(TRACK_ID)
         with patch.object(self.upgrades, "download_track", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            self.upgrades.stage_due_upgrade(self.config, queued_only=True)
-        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=False)
+            self.upgrades.stage_due_upgrade(self.config, marked_only=False)
+        self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
         [row] = queue.audio_queue_response(self.config)[1]["tracks"]
         self.assertEqual(row["status"], "next_pass")
         with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
-            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=False)
+            jobs.run_audio_jobs(self.config, automatic=True, stage_upgrades=True)
         saved = json.loads((self.review / "retry.json").read_text())
         self.assertEqual(saved["status"], "staged")
         self.assertNotIn("queued_at", saved)

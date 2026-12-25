@@ -3,7 +3,6 @@
 import json
 import os
 import sqlite3
-from dataclasses import asdict
 from html import escape
 from pathlib import Path
 
@@ -23,8 +22,7 @@ from dashboard_auth.ranged_files import ranged_file
 from dashboard_auth.service_events import dashboard_log_directory
 from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, missing_track, queue_decision, queue_missing_source, review_candidate
-from download_order import download_order
-from fallback_settings import load_fallback_settings, save_fallback_settings
+import download_sources
 from download_history import download_history_response, successful_audio_response
 from library_checks import save_enabled, spectrum_file
 from better_copies import save_review_refused
@@ -364,6 +362,15 @@ def lossy_tracks(request, playlist_id=None):
     return authenticated_json(request, lossy_tracks_response, CONFIG_FILE, playlist_id, include_reviews=True)
 
 
+def refused_search(kind):
+    """Answer a request that no source could work on."""
+    try:
+        reason = download_sources.refusal(CONFIG_FILE, kind)
+    except (OSError, ValueError, sqlite3.Error):
+        return JsonResponse({"error": "Download settings are unavailable."}, status=503)
+    return JsonResponse({"error": reason}, status=409) if reason else None
+
+
 @never_cache
 @require_POST
 def queue_upgrade_retry(request, track_id, copy_id):
@@ -372,6 +379,8 @@ def queue_upgrade_retry(request, track_id, copy_id):
     marker = upgrade_retry_file(track_id, copy_id)
     if marker is None:
         return JsonResponse({"error": "Manual upgrade requests are unavailable."}, status=503)
+    if refused := refused_search("upgrade"):
+        return refused
     code, report = lossy_tracks_response(CONFIG_FILE, include_reviews=True)
     if code != 200:
         return JsonResponse(report, status=code)
@@ -446,6 +455,8 @@ def queue_playlist_action(request, playlist_id=None, action=None):
                 return JsonResponse({"error": "Downloads are paused in library-only mode"}, status=409)
         except (OSError, KeyError, ValueError, YAMLError):
             return JsonResponse({"error": "Playlist configuration is unavailable"}, status=503)
+    if action in ("download", "upgrade") and (refused := refused_search("missing" if action == "download" else "upgrade")):
+        return refused
     if action == "retry-replacements":
         try:
             count = retry_playlist_replacements(CONFIG_FILE, playlist_id)
@@ -498,22 +509,22 @@ def audio_automation(request):
 
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
-def fallback_settings(request):
+def download_settings(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
     editable = is_settings_database(CONFIG_FILE)
     try:
         if request.method == "POST":
             if not editable:
-                return JsonResponse({"error": "Editing fallback settings requires SQLite settings."}, status=503)
-            settings = save_fallback_settings(CONFIG_FILE, json.loads(request.body))
+                return JsonResponse({"error": "Editing download settings requires SQLite settings."}, status=503)
+            settings = download_sources.save_settings(CONFIG_FILE, json.loads(request.body))
         else:
-            settings = load_fallback_settings(CONFIG_FILE)
+            settings = download_sources.reported_settings(CONFIG_FILE)
     except (ValueError, RecursionError):
-        return JsonResponse({"error": "Invalid fallback settings."}, status=400)
+        return JsonResponse({"error": "Invalid download settings."}, status=400)
     except (OSError, sqlite3.Error):
-        return JsonResponse({"error": "Fallback settings are unavailable."}, status=503)
-    return JsonResponse({**asdict(settings), "editable": editable, "order": download_order(settings)})
+        return JsonResponse({"error": "Download settings are unavailable."}, status=503)
+    return JsonResponse({**download_sources.public_settings(settings), "editable": editable})
 
 
 @never_cache
@@ -530,6 +541,8 @@ def possible_transcodes(request):
             raise ValueError
     except (KeyError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
+    if action in ("look", "again") and (refused := refused_search("upgrade")):
+        return refused
     try:
         return JsonResponse({"statuses": decide(CONFIG_FILE, action, keys)})
     except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
@@ -787,7 +800,7 @@ urlpatterns = [
             name="check-playlist-spotify"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/(?P<action>download|upgrade|retry-replacements)$",
             queue_playlist_action, name="queue-playlist-audio"),
-    path("api/settings/fallback", fallback_settings, name="fallback-settings"),
+    path("api/settings/downloads", download_settings, name="download-settings"),
     path("api/settings/better-copies", better_copy_setting, name="better-copy-setting"),
     path("api/settings/library-check", library_check_setting, name="library-check-setting"),
     path("api/manager/tracks", manager_tracks, name="manager-tracks"),

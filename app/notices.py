@@ -1,13 +1,13 @@
 """Tell the operator what needs attention, and remember what was dismissed."""
 
 import fcntl
-import os
 import sqlite3
 from pathlib import Path
 
 from yaml import YAMLError
 
 import better_copies
+import download_sources
 import library_checks
 import service_problems
 import state_store
@@ -34,6 +34,9 @@ class Sources:
         self.known = {"service": set(), "track": set(), "file": set()}
         self.problems = self.read("service", self.service_problems, {})
         self.sign_in_needed = True
+        # Without a saved choice the notice is more useful than nothing.
+        self.uses_downloader = self.read("service", lambda: any(
+            "lossless" in download_sources.usable(config_file, kind) for kind in download_sources.SOURCES), True)
         self.hard_to_find = self.read("track", self.hard_tracks, [])
         self.report_exists, self.findings = False, {}
         self.read("file", self.library_findings, None)
@@ -67,8 +70,7 @@ class Sources:
             return []
         missing = [track_id for track_id in state_store.playlist_track_ids(state.get("missing", [])) if TRACK_ID.fullmatch(track_id)]
         self.known["track"].update(f"track:{track_id}" for track_id in missing)
-        if (not playlist.get("enabled", True) or playlist_library_only(playlist)
-                or os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"):
+        if not playlist.get("enabled", True) or playlist_library_only(playlist) or not download_sources.usable(self.config_file, "missing"):
             return []
         failures = state.get("failures", {})
         return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]
@@ -91,7 +93,8 @@ class Sources:
         rows = []
         for name, problem in self.problems.items():
             key = service_key(name, problem)
-            if key not in dismissed and (name != "spotify_sign_in" or self.sign_in_needed):
+            needed = {"spotify_sign_in": self.sign_in_needed, "downloader": self.uses_downloader}.get(name, True)
+            if key not in dismissed and needed:
                 rows.append({"id": key, "kind": name, "count": 1, "since": problem["since"], "keys": [key]})
         if tracks := [key for key in self.hard_to_find if key not in dismissed]:
             rows.append({"id": "hard_to_find", "kind": "hard_to_find", "count": len(tracks), "since": None, "keys": tracks})

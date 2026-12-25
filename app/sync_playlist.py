@@ -722,8 +722,9 @@ def _reconcile_playlist(
         else:
             defer_approval(track_id, "unmatched")
     remove_resolved_fallback_reviews(resolved)
-    for track_id in sorted(wants_upgrade & resolved_ids):
-        queue_upgrade(track_id)
+    if settings.upgrades == "automatic":
+        for track_id in sorted(wants_upgrade & resolved_ids):
+            queue_upgrade(track_id)
 
     return len(resolved), len(missing)
 

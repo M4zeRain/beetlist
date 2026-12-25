@@ -12,6 +12,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import better_copies
+import download_sources
+import fallback_reviews
 import library_checks
 import possible_transcodes
 import soulseek_queue
@@ -558,3 +560,42 @@ class TrackManagerTests(unittest.TestCase):
         with patch.dict(os.environ):
             del os.environ["BEETLIST_SNAPSHOT_REQUEST_DIR"]
             self.act("search", f"track:{track_id('A')}", code=503)
+
+    def choose(self, mode="automatic", **enabled):
+        """Save the upgrade mode, and which sources are on for some kinds. The others keep all of theirs."""
+        steps = {kind: [{"source": source, "enabled": source in enabled.get(kind, sources)} for source in sources]
+                 for kind, sources in download_sources.SOURCES.items()}
+        download_sources.save_settings(self.config, {"steps": steps, "upgrades": mode, "import_web": False})
+
+    def test_nothing_is_searched_while_upgrades_are_off(self):
+        self.save("one", self.track("A", "a.flac"), self.track("B", "b.mp3"), self.track("C", "c.flac"))
+        self.flag("a.flac")
+        self.flag("c.flac")
+        self.lossy("b.mp3")
+        better_copies.mark(self.config, track_id("C"), self.media / "c.flac", "flac:c.flac")
+        state_store._write_json(state_store.STATE_DIR / ".soulseek.json", {})
+        before = {title: row["actions"] for title, row in self.rows().items()}
+        self.assertEqual(before, {"Song A": ["look", "fine", "report"], "Song B": ["search", "names", "report"], "Song C": ["stop", "search", "report"]})
+        for mode, sources in (("never", ("lossless", "soulseek")), ("automatic", ())):
+            with self.subTest(mode):
+                self.choose(mode, upgrade=sources)
+                self.assertEqual({title: row["actions"] for title, row in self.rows().items()},
+                                 {"Song A": ["fine", "report"], "Song B": ["report"], "Song C": ["stop", "report"]})
+                self.assertEqual({title: row["work"] for title, row in self.rows().items()}, dict.fromkeys(before))
+                for action in ("look", "search", "again"):
+                    self.assertIn("Settings → Automation → Downloads", self.act(action, f"track:{track_id('A')}", code=409)["error"])
+                self.assertEqual(list(self.requests.iterdir()), [])
+        self.choose(upgrade=("lossless",))
+        self.assertEqual(self.rows()["Song B"]["actions"], ["search", "report"])
+
+    def test_a_missing_track_says_that_nothing_looks_for_it(self):
+        self.save("one", missing=[self.track("A")])
+        state_store._write_json(state_store.STATE_DIR / ".soulseek.json", {})
+        self.assertIn("names", self.rows()["Song A"]["actions"])
+        self.choose(missing=())
+        row = self.rows()["Song A"]
+        self.assertEqual((row["work"]["status"], row["missing"]["paused"]), ("no_source", "no_source"))
+        self.assertNotIn("names", row["actions"])
+        self.assertTrue(fallback_reviews.queue_missing_source(
+            self.config, "one", track_id("A"), "https://artist.bandcamp.com/track/title"))
+        self.assertEqual(self.rows()["Song A"]["work"]["status"], "queued")

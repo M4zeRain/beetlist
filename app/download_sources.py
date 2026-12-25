@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+import download_order
 import slskd_client
 import ytptube_fallback
 from fallback_settings import load_fallback_settings, save_fallback_settings
@@ -12,6 +13,7 @@ from playlist_config import is_settings_database, open_settings
 
 # Both upgrade sources have lossless files, but Soulseek can take hours, so that order is fixed.
 SOURCES = {"missing": ("lossless", "soulseek", "web"), "upgrade": ("lossless", "soulseek"), "incorrect": ("lossless", "web")}
+KIND_NAMES = {"missing": "missing tracks", "upgrade": "lossless upgrades", "incorrect": "incorrect tracks"}
 FIXED_ORDER = {"upgrade"}
 UPGRADE_MODES = ("automatic", "ask", "never")
 
@@ -123,3 +125,39 @@ def around_soulseek(config_file: Path) -> tuple[tuple[str, ...], tuple[str, ...]
     sources, place = plan(config_file, "missing"), order.index("soulseek")
     return (tuple(source for source in sources if order.index(source) < place),
             tuple(source for source in sources if order.index(source) > place))
+
+
+def library_only() -> bool:
+    """Return whether this installation never downloads."""
+    return os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"
+
+
+def reported_settings(config_file: Path) -> DownloadSettings:
+    """Return the settings in the dashboard, with the upgrade default that the monitor reported."""
+    return load_settings(config_file, automatic=download_order.load().get("automatic_upgrades", True))
+
+
+def usable(config_file: Path, kind: str) -> tuple[str, ...]:
+    """Return the plan in the dashboard. A source counts as connected until the monitor reports otherwise."""
+    if library_only():
+        return ()
+    reported = download_order.load()
+    return tuple(source for source in reported_settings(config_file).enabled(kind) if reported.get(source) is not False)
+
+
+def refusal(config_file: Path, kind: str) -> str | None:
+    """Say why nothing can look for a track of this kind now."""
+    if usable(config_file, kind):
+        return None
+    if library_only():
+        return "This installation only organizes your library and doesn't download anything."
+    if kind == "upgrade" and reported_settings(config_file).upgrades == "never":
+        return "Lossless upgrades are turned off under Settings → Automation → Downloads."
+    return f"No connected source is turned on for {KIND_NAMES[kind]}. Check Settings → Automation → Downloads."
+
+
+def public_settings(settings: DownloadSettings) -> dict:
+    """Describe the settings and the connections for the settings page. An unknown connection is null."""
+    reported = download_order.load()
+    return {**settings.public(), "downloads": not library_only(), "providers": reported.get("providers", []),
+            "connected": {source: reported.get(source) for source in SOURCES["missing"]}}
