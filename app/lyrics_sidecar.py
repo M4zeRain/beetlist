@@ -1,6 +1,7 @@
 from pathlib import Path
 import argparse
 import json
+import logging
 import time
 
 import requests
@@ -10,6 +11,7 @@ from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
 from runtime_paths import MEDIA_DIR
 
 
+LOG = logging.getLogger(__name__)
 LRCLIB_URL = "https://lrclib.net/api/get"
 USER_AGENT = "music-sync/0.1 (local library lyrics fetcher)"
 
@@ -199,7 +201,6 @@ def process_resolved_tracks(resolved_tracks: list[dict], dry_run: bool = False, 
             continue
 
         if has_sidecar(path):
-            print(f"sidecar exists for {path.name}")
             scanned += 1
             skipped += 1
             time.sleep(delay)
@@ -222,7 +223,6 @@ def process_resolved_tracks(resolved_tracks: list[dict], dry_run: bool = False, 
             duration = tags.get("duration", 0)
 
         if not title or not artist or duration <= 0:
-            print(f"insufficient metadata for {path.name}")
             scanned += 1
             skipped += 1
             time.sleep(delay)
@@ -230,7 +230,6 @@ def process_resolved_tracks(resolved_tracks: list[dict], dry_run: bool = False, 
 
         payload = fetch_lyrics(title, artist, album, duration)
         if not payload:
-            print(f"no lyrics found for {artist} - {title}")
             scanned += 1
             misses += 1
             time.sleep(delay)
@@ -238,11 +237,10 @@ def process_resolved_tracks(resolved_tracks: list[dict], dry_run: bool = False, 
 
         if dry_run:
             if payload.get("syncedLyrics"):
-                print(f"would write .lrc for {artist} - {title}")
+                LOG.info("Would write .lrc for %s - %s", artist, title)
             elif payload.get("plainLyrics"):
-                print(f"would write .txt for {artist} - {title}")
+                LOG.info("Would write .txt for %s - %s", artist, title)
             else:
-                print(f"lyrics payload empty for {artist} - {title}")
                 misses += 1
             scanned += 1
             time.sleep(delay)
@@ -250,10 +248,9 @@ def process_resolved_tracks(resolved_tracks: list[dict], dry_run: bool = False, 
 
         out = write_sidecar(path, payload)
         if out:
-            print(f"wrote {out.name}")
+            LOG.info("Saved the lyrics %s", out.name)
             wrote += 1
         else:
-            print(f"lyrics payload empty for {artist} - {title}")
             misses += 1
 
         scanned += 1

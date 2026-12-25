@@ -1,3 +1,4 @@
+import logging
 import sys
 from collections import defaultdict
 from contextlib import ExitStack
@@ -23,6 +24,7 @@ from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
 from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
 from playlist_cover_cache import refresh_spotify_cover
 from playlist_writer import write_m3u8
+from service_logs import show_on_console
 import soulseek_queue
 import state_store
 from state_store import (
@@ -39,6 +41,9 @@ from tag_writer import write_track_metadata
 from ytptube_fallback import download_discovered_fallback, fallback_provider
 
 
+LOG = logging.getLogger(__name__)
+
+
 def get_playlist(playlist_id):
     from spotify_api import get_playlist as fetch
 
@@ -49,6 +54,27 @@ def get_all_playlist_items(playlist_id):
     from spotify_api import get_all_playlist_items as fetch
 
     return fetch(playlist_id)
+
+
+def track_label(track: dict) -> str:
+    return f"{', '.join(track['artists'])} - {track['title']}"
+
+
+def log_matches(name: str, matches: list[int]) -> None:
+    LOG.debug("%s: matched %s tracks by Spotify ID, %s by ISRC, %s by album, %s by title, %s by a slow search, %s ambiguous", name, *matches)
+
+
+def log_result(name: str, resolved: list[dict], missing: list[dict], failures: dict, note: str = "") -> None:
+    total = len(resolved) + len(missing)
+    rows = []
+    for track in missing:
+        error = failures.get(track["spotify_track_id"], {}).get("last_error")
+        rows.append(f"Missing: {track_label(track)}" + (f" ({error})" if error else ""))
+    LOG.info("%s: %s %s, %s found%s%s", name, total, "track" if total == 1 else "tracks", len(resolved),
+             f", {len(missing)} missing" if missing else "", note, extra={"details": "\n".join(rows)})
+    if shared := find_duplicate_resolved_paths(resolved):
+        LOG.warning("%s uses one file for several tracks", name, extra={"details": "\n".join(
+            line for path, tracks in shared.items() for line in (path, *(f"  {track_label(track)}" for track in tracks)))})
 
 
 def find_duplicate_resolved_paths(resolved_tracks):
@@ -155,11 +181,8 @@ def resolve_and_missing(playlist_tracks, library_index):
         # 6. ambiguous or missing
         if len(title_candidates) > 1 or len(slow_candidates) > 1:
             ambiguous_matches += 1
-            print(f"AMBIGUOUS: {', '.join(track['artists'])} - {track['title']} [{track['album']}]")
-            if title_candidates:
-                print("  title candidates:")
-                for item in title_candidates:
-                    print(f"    - {item['album']} | {item['path']}")
+            LOG.warning("Several library files match %s, so it counts as missing", track_label(track), extra={
+                "details": "\n".join(f"{item['album']} | {item['path']}" for item in title_candidates)})
         missing.append(track)
 
     return (
@@ -195,6 +218,7 @@ def main() -> None:
     lyrics_dry_run = "--lyrics-dry-run" in flags
     refresh = "--refresh" in flags
 
+    logging.basicConfig(level=logging.INFO, handlers=[show_on_console(form="%(message)s")])
     playlist_cfg = get_configured_playlist(playlist_name)
     try:
         sync_playlist(
@@ -344,64 +368,23 @@ def _reconcile_playlist(
     cached_tracks = old_state.get("tracks") if old_state else None
     failures = old_state.get("failures", {}) if old_state else {}
 
-    print(f"Playlist: {meta['name']}")
-    print(f"Snapshot: {meta['snapshot_id']}")
-    print(f"Previous snapshot: {old_snapshot}")
-    print(f"Dry run: {dry_run}")
-    print(f"Lyrics dry run: {lyrics_dry_run}")
-    print(f"Refresh: {refresh}")
+    LOG.debug("%s: snapshot %s, previous snapshot %s", meta["name"], meta["snapshot_id"], old_snapshot)
 
     if not cached_only and (refresh or old_state is None or old_snapshot != meta["snapshot_id"] or not cached_tracks):
         items = get_all_playlist_items(playlist_id)
         playlist_tracks = spotify_items_to_tracks(items)
-        print(f"Loaded {len(playlist_tracks)} tracks from Spotify.")
+        LOG.debug("%s: loaded %s tracks from Spotify", meta["name"], len(playlist_tracks))
     else:
         playlist_tracks = cached_tracks
-        print(f"Using {len(playlist_tracks)} cached tracks from state.")
 
-    print("Building beets library index...")
     library_index = build_library_index()
-    print(f"Indexed {len(library_index['items'])} beets items.")
 
-    (
-        resolved,
-        missing,
-        spotify_id_matches,
-        isrc_matches,
-        artist_title_album_matches,
-        fast_matches,
-        slow_matches,
-        ambiguous_matches,
-    ) = resolve_and_missing(playlist_tracks, library_index)
-
-    print(
-        "Match summary: "
-        f"spotify_id={spotify_id_matches}, "
-        f"isrc={isrc_matches}, "
-        f"artist_title_album={artist_title_album_matches}, "
-        f"artist_title={fast_matches}, "
-        f"slow={slow_matches}, "
-        f"ambiguous={ambiguous_matches}"
-    )
-
-    duplicate_paths = find_duplicate_resolved_paths(resolved)
-    if duplicate_paths:
-        print("WARNING: multiple playlist tracks resolved to the same file path:")
-        for path, tracks in duplicate_paths.items():
-            print(f"  PATH: {path}")
-            for t in tracks:
-                print(f"    - {', '.join(t['artists'])} - {t['title']}")
+    resolved, missing, *matches = resolve_and_missing(playlist_tracks, library_index)
+    log_matches(meta["name"], matches)
 
     if not library_only:
-        print("Fetching lyrics for resolved playlist tracks...")
         lyric_stats = process_lyrics_for_tracks(resolved, dry_run=lyrics_dry_run)
-        print(f"Lyrics stats: {lyric_stats}")
-
-    print(f"Resolved in beets: {len(resolved)}")
-    print(f"Missing: {len(missing)}")
-
-    for track in missing[:20]:
-        print(f"  MISSING: {', '.join(track['artists'])} - {track['title']}")
+        LOG.debug("%s: lyrics %s", meta["name"], lyric_stats)
 
     missing_ids = state_store.playlist_track_ids(missing)
     queued_ids = set((old_state or {}).get("new_missing_downloads", [])) & missing_ids
@@ -441,14 +424,8 @@ def _reconcile_playlist(
                     if TRACK_ID.fullmatch(track_id) and decision_for(track_id).get("decision") == "approve":
                         remove_review(track_id)
             remove_resolved_fallback_reviews(resolved)
-        if library_only:
-            print(f"Library-only run complete. Playlist written to: {playlist_path}")
-        elif snapshot_only:
-            print(f"Snapshot reconciliation complete. Playlist written to: {playlist_path}")
-        elif dry_run:
-            print(f"Dry run complete. Playlist written to: {playlist_path}")
-        else:
-            print(f"Nothing to download. Playlist written to: {playlist_path}")
+        LOG.debug("%s: playlist written to %s", meta["name"], playlist_path)
+        log_result(meta["name"], resolved, missing, failures, " (dry run)" if dry_run else "")
         return len(resolved), len(missing)
 
     download_candidates = []
@@ -490,9 +467,8 @@ def _reconcile_playlist(
             skipped_due_to_backoff.append(track)
 
     if skipped_due_to_backoff:
-        print("\nSkipping due to backoff:")
-        for track in skipped_due_to_backoff:
-            print(f"  BACKOFF: {', '.join(track['artists'])} - {track['title']}")
+        LOG.debug("%s: %s missing tracks wait for their next try", meta["name"], len(skipped_due_to_backoff),
+                  extra={"details": "\n".join(map(track_label, skipped_due_to_backoff))})
 
     ready_for_import = []
     prepared_reviews = set()
@@ -513,7 +489,7 @@ def _reconcile_playlist(
                 ready_for_import.append(approved_import(track_id))
             except (OSError, ValueError) as error:
                 defer_approval(track_id, "validation")
-                print(f"  APPROVED FALLBACK DEFERRED: {track['title']}: {error}")
+                LOG.warning("Could not use the approved file for %s: %s", track_label(track), error)
                 continue
             prepared_reviews.add(track_id)
             if decision_for(track_id).get("automatic"):
@@ -545,7 +521,7 @@ def _reconcile_playlist(
 
         def ask_soulseek() -> bool:
             if soulseek_queue.takes_turn(track, retry_limit, requested_at=retried_at):
-                print(f"  waiting for Soulseek: {track['title']}")
+                LOG.info("%s waits for Soulseek", track_label(track))
                 return True
             use_turn()
             return False
@@ -575,18 +551,16 @@ def _reconcile_playlist(
                     if not settings.import_web:
                         stage_review(track, audio, link, queue_upgrade=upgrade_early)
                         attempt["status"] = "staged"
-                        print(f"  staged fallback for listening review: {track['title']}")
+                        LOG.info("%s waits for your review", track_label(track))
                         continue
                     new_files = [audio]
                     if upgrade_early:
                         wants_upgrade.add(track_id)
-                    print(f"  staged for lossless upgrade: {audio.name}")
                 else:
                     new_files = found
                     for new_file in new_files:
                         try:
                             write_track_metadata(new_file, track)
-                            print(f"  retagged: {new_file.name}")
                         except Exception as tag_exc:
                             raise RuntimeError(f"Could not retag {new_file.name}: {tag_exc}") from tag_exc
 
@@ -607,14 +581,7 @@ def _reconcile_playlist(
                     provider_outcomes=current.lossless_outcomes if "lossless" in sources else attempt["providers"])
                 if sources == ("soulseek",) and (next_search := soulseek_queue.next_search(track_id, retry_limit)):
                     failures[track_id]["next_retry_after"] = iso(next_search)
-            print(f"  DOWNLOAD FAILED: {', '.join(track['artists'])} - {track['title']}")
-            print(f"    Error: {exc}")
-
-    print(
-        f"Download summary: candidates={len(download_candidates)}, "
-        f"attempted={len(download_candidates)}, "
-        f"succeeded={'yes' if ready_for_import else 'no'}"
-    )
+            LOG.warning("Could not download %s: %s", track_label(track), exc)
 
     if ready_for_import:
         import_status = {"phase": "importing", "count": len(ready_for_import)}
@@ -631,61 +598,30 @@ def _reconcile_playlist(
             for track_id in prepared_reviews:
                 defer_approval(track_id, "library_import")
             raise
-        print("Rebuilding beets library index after import...")
         library_index = build_library_index()
-        print(f"Indexed {len(library_index['items'])} beets items.")
     if download_candidates:
         set_run_download(run_status, None)
 
-    (
-        resolved,
-        missing,
-        spotify_id_matches,
-        isrc_matches,
-        artist_title_album_matches,
-        fast_matches,
-        slow_matches,
-        ambiguous_matches,
-    ) = resolve_and_missing(playlist_tracks, library_index)
+    resolved, missing, *matches = resolve_and_missing(playlist_tracks, library_index)
+    log_matches(meta["name"], matches)
 
-    print(
-        "Match summary: "
-        f"spotify_id={spotify_id_matches}, "
-        f"isrc={isrc_matches}, "
-        f"artist_title_album={artist_title_album_matches}, "
-        f"artist_title={fast_matches}, "
-        f"slow={slow_matches}, "
-        f"ambiguous={ambiguous_matches}"
-    )
+    found_ids = state_store.playlist_track_ids(resolved)
+    for track_id, (track, _) in imported_attempts.items():
+        if track_id in found_ids:
+            LOG.info("Added %s to the library", track_label(track))
 
-    duplicate_paths = find_duplicate_resolved_paths(resolved)
-    if duplicate_paths:
-        print("WARNING: multiple playlist tracks resolved to the same file path:")
-        for path, tracks in duplicate_paths.items():
-            print(f"  PATH: {path}")
-            for t in tracks:
-                print(f"    - {', '.join(t['artists'])} - {t['title']}")
-
-    print("Fetching lyrics for resolved playlist tracks...")
     lyric_stats = process_lyrics_for_tracks(
         resolved,
         dry_run=lyrics_dry_run,
     )
-    print(f"Lyrics stats: {lyric_stats}")
+    LOG.debug("%s: lyrics %s", meta["name"], lyric_stats)
 
     export, local_tracks = export_tracks(playlist_tracks, resolved, local_entries)
     playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
     if refresh_cover:
         refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
-    print(f"\nPlaylist written to: {playlist_path}")
-
-    print("\nAfter download + import:")
-    print(f"Resolved in beets: {len(resolved)}")
-    print(f"Missing: {len(missing)}")
-    for track in missing[:20]:
-        label = f"{', '.join(track['artists'])} - {track['title']}"
-        error = failures.get(track["spotify_track_id"], {}).get("last_error")
-        print(f"  STILL MISSING: {label}" + (f" ({error})" if error else ""))
+    LOG.debug("%s: playlist written to %s", meta["name"], playlist_path)
+    log_result(meta["name"], resolved, missing, failures)
 
     missing_ids = state_store.playlist_track_ids(missing)
     # A track that continued its round after Soulseek already had its turn with the URL.

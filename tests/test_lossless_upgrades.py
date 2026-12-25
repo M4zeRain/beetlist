@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 
 from mediafile import Image, ImageType, MediaFile
 from mutagen.flac import FLAC
@@ -186,6 +186,7 @@ class LosslessUpgradeTests(unittest.TestCase):
             patch.object(artwork, "MEDIA_DIR", media),
             patch.object(importer.subprocess, "run") as process,
         ):
+            process.return_value.returncode, process.return_value.stdout = 0, ""
             importer.import_downloads([candidate])
             process.assert_called_once()
         imported = MediaFile(candidate)
@@ -241,7 +242,7 @@ class LosslessUpgradeTests(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(database)}),
                     patch.object(artwork, "MEDIA_DIR", media),
-                    patch.object(importer.subprocess, "run") as process,
+                    patch.object(importer.subprocess, "run", return_value=Mock(returncode=0, stdout="")) as process,
                 ):
                     importer.import_downloads([candidate])
                     process.assert_called_once()

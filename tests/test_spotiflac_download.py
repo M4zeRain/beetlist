@@ -44,6 +44,52 @@ class SpotiFLACDownloadTests(unittest.TestCase):
 
         self.assertEqual(list(self.staging.iterdir()), [existing])
 
+    def logged_attempt(self, outcomes, *, output="", failure=None, audio=False):
+        providers = importlib.import_module("provider_outcomes")
+
+        def run(command, **_kwargs):
+            attempt = Path(command[-1])
+            (attempt / providers.OUTCOMES_FILENAME).write_text(json.dumps(outcomes))
+            (attempt / providers.OUTPUT_FILENAME).write_text(output)
+            if audio:
+                (attempt / "track.flac").write_bytes(SILENCE_FLAC)
+            if failure:
+                raise failure
+        self.run.side_effect = run
+        with self.assertLogs(self.downloader.LOG, "INFO") as logged:
+            try:
+                self.downloader.download_track("7JvJgOihD7NlCslxjqE4Cb")
+            except (RuntimeError, subprocess.CalledProcessError):
+                pass
+        return logged.records
+
+    def test_an_attempt_is_one_entry_with_every_provider_and_the_raw_output(self):
+        record, = self.logged_attempt(
+            [{"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 240},
+             {"provider": "ext:qobuz-web", "outcome": "http_error", "http_status": 503},
+             {"provider": "ext:deezer", "outcome": "downloaded"}],
+            output="20:00:01 [ext:qobuz-web] Trying: A\n", audio=True)
+        self.assertEqual(record.getMessage(), "7JvJgOihD7NlCslxjqE4Cb · TIDAL: on pause · Qobuz: HTTP error 503 · Deezer: downloaded")
+        self.assertEqual(record.levelname, "INFO")
+        self.assertEqual(record.details, "20:00:01 [ext:qobuz-web] Trying: A")
+
+    def test_a_downloader_that_names_no_provider_is_a_warning(self):
+        record, = self.logged_attempt([], failure=subprocess.CalledProcessError(1, "fixture"))
+        self.assertEqual((record.levelname, record.getMessage()),
+                         ("WARNING", "7JvJgOihD7NlCslxjqE4Cb · The downloader gave no result"))
+
+    def test_a_linked_or_huge_output_file_is_harmless(self):
+        providers = importlib.import_module("provider_outcomes")
+        attempt = self.staging / "attempt"
+        attempt.mkdir()
+        self.assertEqual(providers.read_output(attempt), "")
+        output = attempt / providers.OUTPUT_FILENAME
+        output.write_bytes(b"\xff" + b"x" * 1_000_000)
+        self.assertLessEqual(len(providers.read_output(attempt)), providers.MAX_OUTPUT)
+        output.unlink()
+        output.symlink_to(__file__)
+        self.assertEqual(providers.read_output(attempt), "")
+
     def test_valid_audio_and_lyrics_are_kept_and_other_files_discarded(self):
         def create_output(command, **kwargs):
             album = Path(command[-1]) / "album"

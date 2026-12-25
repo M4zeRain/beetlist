@@ -9,13 +9,17 @@ import selectors
 import subprocess
 import sys
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
+from typing import TextIO
 
 from mornye_bundles import configured_providers
 from mornye_version import REPORT_SCHEMA, mornye_command
-from provider_outcomes import MAX_PROVIDER_COVER_BYTES, OUTCOMES_FILENAME, PROVIDER_COVER_FILENAME, PROVIDERS_FILENAME, validated_outcomes
+from provider_outcomes import (
+    MAX_OUTPUT, MAX_PROVIDER_COVER_BYTES, OUTCOMES_FILENAME, OUTPUT_FILENAME, PROVIDER_COVER_FILENAME, PROVIDERS_FILENAME, validated_outcomes,
+)
 
 
 PROGRESS_FILENAME = ".download-progress.json"
@@ -255,9 +259,47 @@ class StageReport:
             pass
 
 
+class SavedOutput:
+    """Keep the lines of one download for BeetList's log. The monitor removes secrets when it takes them over."""
+
+    LEFT_OUT = "The rest was left out.\n"
+
+    def __init__(self, file: TextIO, limit: int = MAX_OUTPUT):
+        self.file, self.left = file, limit - len(self.LEFT_OUT)
+
+    def write(self, message: str) -> None:
+        message = message.strip()
+        if not message or self.left <= 0 or TRANSFER.search(message):
+            return
+        line = f"{time.strftime('%H:%M:%S')} {message}\n"
+        self.left -= len(line.encode("utf-8", "replace"))
+        try:
+            self.file.write(line if self.left > 0 else self.LEFT_OUT)
+            self.file.flush()
+        except OSError:
+            self.left = 0
+
+
+@contextmanager
+def saved_output(output_dir: Path) -> Iterator[SavedOutput | None]:
+    try:
+        file = (output_dir / OUTPUT_FILENAME).open("w", encoding="utf-8", errors="replace")
+    except OSError:
+        # The download matters more than its log.
+        yield None
+        return
+    try:
+        yield SavedOutput(file)
+    finally:
+        try:
+            file.close()
+        except OSError:
+            pass
+
+
 def run_mornye(
     command: list[str], stages: StageReport | None, cooldowns: dict[str, int], tried: list[str],
-    verifications: dict[str, int],
+    verifications: dict[str, int], output: SavedOutput | None = None,
 ) -> subprocess.CompletedProcess:
     deadline = time.monotonic() + DOWNLOAD_LIMIT
     pending = b""
@@ -266,6 +308,8 @@ def run_mornye(
         message = line.decode("utf-8", errors="replace")
         sys.stderr.write(message)
         sys.stderr.flush()
+        if output is not None:
+            output.write(message)
         if cooldown := COOLDOWN_SKIP.search(message):
             cooldowns[cooldown[1]] = int(cooldown[2])
         if attempt := TRYING.search(message):
@@ -357,7 +401,8 @@ def download(
         try:
             try:
                 stages = StageReport(output_dir / PROGRESS_FILENAME, active, paused=cooldowns) if progress else None
-                result = run_mornye(command, stages, cooldowns, tried, verifications)
+                with saved_output(output_dir) as output:
+                    result = run_mornye(command, stages, cooldowns, tried, verifications, output)
             except subprocess.TimeoutExpired as error:
                 # Only the last provider was still running. The results of the others are lost with the report.
                 timed_out = tried[-1:]

@@ -74,7 +74,7 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
     playlist_id = configured_playlist_id(playlist)
     if playlist_library_only(playlist):
         if manual:
-            LOG.info("Skipping downloads for library-only playlist %s", playlist["name"])
+            LOG.debug("Skipping downloads for library-only playlist %s", playlist["name"])
         return False
     state = load_playlist_state(playlist_id)
     retry_limit = audio_settings_for_history(config_file).retry_limit
@@ -87,9 +87,9 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         for track in state.get("missing", [])
     ):
         if manual:
-            LOG.info("No missing downloads due for %s", playlist["name"])
+            LOG.debug("No missing downloads due for %s", playlist["name"])
         return False
-    LOG.info("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
+    LOG.debug("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
     sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
                   **({"download_ids": download_ids} if download_ids is not None else {}), **({"continued_ids": continued_ids} if continued_ids else {}))
     updated = load_playlist_state(playlist_id) or state
@@ -117,12 +117,12 @@ def reconcile_shared_missing(config: Path) -> bool:
                 playlist = load_enabled_sqlite_playlist(config, playlist_id)
                 if playlist is None:
                     continue
-            LOG.info("Rechecking shared missing tracks in %s against the local library", playlist["name"])
+            LOG.debug("Rechecking shared missing tracks in %s against the local library", playlist["name"])
             sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config,
                           library_only=True, configured_library_only=playlist_library_only(playlist))
             reconciled = True
         except ReconciliationBusy:
-            LOG.info("Shared track check deferred for %s while another reconciliation is running", playlist["name"])
+            LOG.debug("Shared track check deferred for %s while another reconciliation is running", playlist["name"])
         except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
             LOG.exception("Could not recheck shared missing tracks in %s", playlist["name"])
     return reconciled
@@ -162,14 +162,14 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     try:
         rejected = apply_rejections()
     except ReconciliationBusy:
-        LOG.info("Rejected files deferred while another reconciliation is running")
+        LOG.debug("Rejected files deferred while another reconciliation is running")
     except OSError:
         LOG.exception("Could not process rejected files")
 
     try:
         automatic_reviews.settle(config)
     except ReconciliationBusy:
-        LOG.info("Soulseek imports deferred while another reconciliation is running")
+        LOG.debug("Soulseek imports deferred while another reconciliation is running")
     except OSError:
         LOG.exception("Could not settle the Soulseek imports")
 
@@ -177,7 +177,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     try:
         changed_library = apply_queued_replacement(config)
     except ReconciliationBusy:
-        LOG.info("Reviewed replacement deferred while another reconciliation is running")
+        LOG.debug("Reviewed replacement deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not process approved track replacements")
 
@@ -185,7 +185,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     try:
         applied_upgrade = apply_queued_upgrade(config)
     except ReconciliationBusy:
-        LOG.info("Reviewed FLAC upgrade deferred while another reconciliation is running")
+        LOG.debug("Reviewed FLAC upgrade deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not process approved FLAC upgrades")
 
@@ -197,7 +197,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
             stage_requested_source(config)
             lossy = due_next_turns(config)
     except ReconciliationBusy:
-        LOG.info("Fallback approvals deferred while another reconciliation is running")
+        LOG.debug("Fallback approvals deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not read fallback review decisions")
 
@@ -221,9 +221,9 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                     requested_upgrade = True
                     stage_due_upgrade(config, bypass_retry=True, target=(track_id, copy_id))
         except ReconciliationBusy:
-            LOG.info("Lossless retry for %s deferred while another reconciliation is running", track_id)
+            LOG.debug("Lossless retry for %s deferred while another reconciliation is running", track_id)
         except ProvidersPaused as paused:
-            LOG.info("Lossless retry for %s waits: %s", track_id, paused)
+            LOG.debug("Lossless retry for %s waits: %s", track_id, paused)
         except Exception:
             LOG.exception("Could not run the queued lossless retry for %s", track_id)
 
@@ -266,9 +266,9 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                         LOG.info("Checking lossless upgrades for %s from its saved snapshot", playlist["name"])
                         stage_due_upgrade(config, playlist_id=playlist_id, bypass_retry=True)
             except ReconciliationBusy:
-                LOG.info("Deferred %s for %s while another reconciliation is running", action, playlist["name"])
+                LOG.debug("Deferred %s for %s while another reconciliation is running", action, playlist["name"])
             except ProvidersPaused as paused:
-                LOG.info("Deferred %s for %s: %s", action, playlist["name"], paused)
+                LOG.debug("Deferred %s for %s: %s", action, playlist["name"], paused)
             except Exception:
                 LOG.exception("Could not run %s for %s", action, playlist["name"])
 
@@ -281,7 +281,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     try:
         stage_queued_replacement(config)
     except ReconciliationBusy:
-        LOG.info("Track replacement deferred while another reconciliation is running")
+        LOG.debug("Track replacement deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not process track replacement requests")
 
@@ -289,7 +289,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         try:
             clean_applied_upgrades(config)
         except ReconciliationBusy:
-            LOG.info("Completed upgrade cleanup deferred while another reconciliation is running")
+            LOG.debug("Completed upgrade cleanup deferred while another reconciliation is running")
         except (OSError, KeyError, TypeError, ValueError):
             LOG.exception("Could not clean completed upgrade attempts")
 
@@ -302,9 +302,9 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         try:
             stage_due_upgrade(config, marked_only=upgrades == "ask")
         except ReconciliationBusy:
-            LOG.info("Automatic lossless upgrade deferred while another reconciliation is running")
+            LOG.debug("Automatic lossless upgrade deferred while another reconciliation is running")
         except ProvidersPaused as paused:
-            LOG.info("Automatic lossless upgrade waits: %s", paused)
+            LOG.debug("Automatic lossless upgrade waits: %s", paused)
         except Exception:
             LOG.exception("Could not check for an automatic lossless upgrade")
 
@@ -329,6 +329,6 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         try:
             publish_upgrade_queue(config, stage_upgrades)
         except ReconciliationBusy:
-            LOG.info("Upgrade queue report deferred while another reconciliation is running")
+            LOG.debug("Upgrade queue report deferred while another reconciliation is running")
         except (OSError, KeyError, TypeError, ValueError):
             LOG.exception("Could not publish the upgrade queue")

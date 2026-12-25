@@ -405,6 +405,32 @@ class MornyeDownloadTests(unittest.TestCase):
         self.assertEqual(saved()["results"][-1],
                          {"provider": "ext:deezer", "outcome": "verification_failed", "cooldown_seconds": 900})
 
+    def test_the_output_is_kept_with_times_and_without_transfer_progress(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_download
+
+        path = self.staging / ".downloader-output"
+        with path.open("w", encoding="utf-8") as file:
+            output = mornye_download.SavedOutput(file, limit=200)
+            for line in ("INFO: [ext:qobuz-web] Trying: Artist — Track\n", "\n", "⬇  fixture  ·  25%  ·  1.0 MB / 4.0 MB\r", "✗ [#1] failed\r\n",
+                         "x" * 500 + "\n", "too much\n"):
+                output.write(line)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertRegex(lines[0], r"^\d\d:\d\d:\d\d INFO: \[ext:qobuz-web\] Trying: Artist — Track$")
+        self.assertRegex(lines[1], r"^\d\d:\d\d:\d\d ✗ \[#1\] failed$")
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[2], "The rest was left out.")
+
+    def test_a_download_saves_the_output_next_to_the_outcomes(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_download
+
+        with patch.dict(os.environ, {"BEETLIST_MORNYE_PROVIDERS": "ext:tidal-web ext:qobuz-web ext:deezer ext:amazon",
+                                     "MORNYE_FIXTURE_SCENARIO": "fallback-verification"}), self.assertRaises(RuntimeError):
+            mornye_download.download(f"https://open.spotify.com/track/{TRACK_ID}", self.staging)
+        saved = (self.staging / ".downloader-output").read_text(encoding="utf-8")
+        self.assertIn("Trying: Artist", saved)
+
     def test_error_text_stays_out_of_progress(self):
         report, saved = self.stage_report(["ext:deezer"])
         report.read("INFO: [ext:deezer] Trying: Artist \u2014 Track\n")

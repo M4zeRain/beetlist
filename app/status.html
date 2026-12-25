@@ -270,10 +270,48 @@
       gap: .45rem .8rem;
     }
     .download-history-details ul { padding-inline-start: 1.2rem; margin-block: .2rem 0; }
-    #service-log-message { margin-block-start: .65rem; }
-    .service-log-meta { display: flex; flex-wrap: wrap; column-gap: .65rem; }
-    .service-log-meta[data-level="warning"] strong { color: var(--warning); }
-    .service-log-meta[data-level="error"] strong { color: var(--danger); }
+    .log-bar {
+      position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem;
+      margin-block-start: .6rem; padding-block: .4rem; background: var(--background);
+    }
+    .log-bar p { min-inline-size: 0; }
+    #logs-view :is(.log-bar button, #older-logs, #download-logs) {
+      font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--muted); border-radius: .45rem;
+      padding: .3rem .55rem; cursor: pointer; text-decoration: none;
+    }
+    #logs-view .log-bar button { flex: none; border-color: var(--accent); }
+    #logs-view .log-bar button[hidden] { display: block; visibility: hidden; }
+    #logs-view :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #older-logs { margin-block-start: .8rem; }
+    #log-list { list-style: none; margin: 0; padding: 0; }
+    #log-list[aria-busy="true"] { opacity: .6; }
+    #log-list:focus { outline: none; }
+    .log-day { margin-block-start: .8rem; padding-block-end: .3rem; color: var(--muted); font-size: .875rem; }
+    .log-entry { border-block-start: 1px solid var(--line); }
+    .log-entry summary {
+      display: grid; grid-template-columns: 5.6rem 6.4rem 4.6rem minmax(0, 1fr); gap: 0 .6rem; padding-block: .35rem; cursor: pointer;
+      list-style: none; font-size: .9rem;
+    }
+    .log-entry summary::-webkit-details-marker { display: none; }
+    .log-entry summary:hover { background: var(--code-surface); }
+    .log-entry time { font-variant-numeric: tabular-nums; }
+    .log-entry summary > :is(time, .log-part, .log-level) { color: var(--muted); }
+    .log-entry summary > .log-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .log-entry summary > [data-level="warning"] { color: var(--warning); font-weight: 650; }
+    .log-entry summary > [data-level="error"] { color: var(--danger); font-weight: 650; }
+    .log-entry details[open] .log-text { white-space: normal; overflow-wrap: anywhere; }
+    .log-more { padding: 0 0 .7rem; overflow-wrap: anywhere; }
+    #logs-view .track-toolbar label { flex-basis: 8rem; }
+    #logs-view .track-toolbar label:has(input) { flex-basis: 10rem; }
+    .log-more pre {
+      margin: .5rem 0 0; padding: .6rem .7rem; max-block-size: 24rem; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap;
+      overflow-wrap: anywhere; border-radius: .4rem; background: var(--code-surface); font-size: .8125rem;
+    }
+    .log-more pre:focus-visible { outline: 2px solid var(--accent); }
+    @media (max-width: 40rem) {
+      .log-entry summary { grid-template-columns: max-content max-content minmax(0, 1fr); }
+      .log-entry summary > .log-text { grid-column: 1 / -1; }
+    }
     .activity-empty { margin-top: .65rem; }
     .activity-run-list { list-style: none; padding: 0; margin: .65rem 0 0; }
     .activity-run {
@@ -923,28 +961,38 @@
         <button type="button" id="recently-applied-more" hidden>Show more</button>
       </section>
     </div>
-    <section id="logs-view" aria-label="Service logs" hidden>
+    <section id="logs-view" aria-label="Logs" hidden>
       <div class="track-toolbar">
-        <label class="muted">Component
-          <select id="service-log-component">
-            <option value="">All components</option>
+        <label class="muted">Part
+          <select id="log-part">
+            <option value="">All</option>
             <option value="monitor">Monitor</option>
             <option value="downloader">Downloader</option>
+            <option value="soulseek">Soulseek</option>
+            <option value="ytptube">YTPTube</option>
+            <option value="checks">Audio checks</option>
             <option value="dashboard">Dashboard</option>
           </select>
         </label>
-        <label class="muted">Severity
-          <select id="service-log-level">
-            <option value="">All severities</option>
-            <option value="info">Info</option>
-            <option value="warning">Warning</option>
-            <option value="error">Error</option>
+        <label class="muted">Show
+          <select id="log-level">
+            <option value="routine">Everything</option>
+            <option value="info" selected>Info and above</option>
+            <option value="warning">Warnings and above</option>
+            <option value="error">Errors only</option>
           </select>
         </label>
-        <button type="button" id="refresh-service-logs">Refresh</button>
+        <label class="muted">Search
+          <input type="search" id="log-search" maxlength="200" autocomplete="off">
+        </label>
+        <a id="download-logs" href="/api/service-logs/download" download>Download</a>
       </div>
-      <p class="muted" id="service-log-message" role="status" hidden></p>
-      <ol class="missing-tracks scrolling-tracks" id="service-log-list" aria-label="Recent service events" tabindex="0" hidden></ol>
+      <div class="log-bar">
+        <p class="muted" id="log-message" role="status"></p>
+        <button type="button" id="new-logs" hidden>New entries</button>
+      </div>
+      <ol id="log-list" aria-label="Log entries, newest first" tabindex="-1"></ol>
+      <button type="button" id="older-logs" hidden>Show older</button>
     </section>
     <div id="settings-view" hidden>
       <section class="dashboard-panel" aria-labelledby="appearance-heading">
@@ -1174,7 +1222,7 @@
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
             <li><a href="#help-notifications">Notifications</a></li>
             <li><a href="#help-trash">Orphans and trash</a></li>
-            <li><a href="#help-service-logs">Service logs</a></li>
+            <li><a href="#help-service-logs">Logs</a></li>
           </ul>
         </nav>
 
@@ -1254,7 +1302,7 @@
           <ul>
             <li><strong>Spotify needs you to sign in again</strong>: Spotify refused the saved sign-in, or it is missing.</li>
             <li><strong>BeetList can’t reach slskd</strong> or <strong>BeetList can’t read the music library</strong>: Soulseek work has been waiting for at least 30 minutes.</li>
-            <li><strong>The downloader isn’t working</strong>: at least three downloads in a row got no answer from any provider. Look at the container logs of the downloader.</li>
+            <li><strong>The downloader isn’t working</strong>: at least three downloads in a row got no answer from any provider. Open the <strong>Logs</strong> tab and choose <strong>Downloader</strong> to see why.</li>
             <li><strong>This Mornye version doesn’t work with BeetList</strong>: the downloader was built with a version that has other options, another report or another extension format. The lossless providers wait, and your other sources continue. Go back to the usual version, choose another one, or update BeetList.</li>
             <li><strong>YTPTube isn’t working</strong>: downloads for at least three tracks failed over half an hour or longer, and none worked in between. Tracks that BeetList didn’t find don’t count. Check that YTPTube runs, and that it still has the API key and the preset that BeetList uses. If so, restart it to update yt-dlp, or update YTPTube itself.</li>
             <li><strong>Tracks are hard to find</strong>: at least three tries failed. BeetList keeps trying, but a link or another name can help. Both are on the track’s row under <strong>Tracks → Missing</strong>.</li>
@@ -1272,8 +1320,10 @@
           <p>Open <strong>Superseded copies</strong> in the trash view to see recoverable originals from lossless upgrades. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
         </section>
         <section>
-          <h3 id="help-service-logs" tabindex="-1">Service logs</h3>
-          <p>Open the <strong>Logs</strong> tab for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and select <strong>Refresh</strong> to fetch new entries. To see the outcome from each provider for a particular track, open <strong>Activity → View download history</strong> and select <strong>Attempts</strong>. BeetList keeps up to 200 diagnostic events each for the monitor and dashboard. Full process output remains available in the service’s container logs.</p>
+          <h3 id="help-service-logs" tabindex="-1">Logs</h3>
+          <p>The <strong>Logs</strong> tab shows what every part of BeetList is doing, newest first. Choose a <strong>Part</strong>, or search all saved entries for a track, a playlist or a message. Select an entry to see its full text and details, such as what the downloader wrote or which tracks are missing.</p>
+          <p>Lines about checks that had nothing to do are only listed under <strong>Show → Everything</strong>. New entries wait behind a button, so the list doesn’t move while you read. <strong>Download</strong> saves the entries that match your filters as a text file. It contains track names and folder paths. BeetList removes known passwords and tokens before it saves an entry, but read the file before you share it.</p>
+          <p>BeetList keeps up to 20 MB from the monitor and 5 MB from the dashboard, and removes the oldest entries first. The logs of the slskd and YTPTube containers aren’t included.</p>
         </section>
       </article>
     </dialog>
@@ -1611,8 +1661,8 @@
     showDashboardView();
     window.addEventListener("hashchange", () => {
       const moved = showDashboardView();
-      if (logsView.hidden) serviceLogRequest?.abort();
-      else loadServiceLogs();
+      if (logsView.hidden) logRequest?.abort();
+      else loadLogs();
       if (moved) refreshRecentlyApplied();
       if (moved) dashboardHeading.focus();
       openTracksAddress();
@@ -4249,70 +4299,172 @@
       window.setInterval(refreshNotices, 60000);
     }
 
-    const serviceLogComponent = document.querySelector("#service-log-component");
-    const serviceLogLevel = document.querySelector("#service-log-level");
-    const serviceLogList = document.querySelector("#service-log-list");
-    const serviceLogMessage = document.querySelector("#service-log-message");
-    const serviceLogNames = { monitor: "Monitor", downloader: "Downloader", dashboard: "Dashboard" };
-    const serviceLogLevels = { info: "Info", warning: "Warning", error: "Error" };
-    let serviceLogRequest;
-    let serviceEvents = [];
-    let serviceLogsUnavailable = false;
+    const logPart = document.querySelector("#log-part");
+    const logLevel = document.querySelector("#log-level");
+    const logSearch = document.querySelector("#log-search");
+    const logList = document.querySelector("#log-list");
+    const logMessage = document.querySelector("#log-message");
+    const newLogs = document.querySelector("#new-logs");
+    const olderLogs = document.querySelector("#older-logs");
+    const logParts = Object.fromEntries([...logPart.options].filter(option => option.value).map(option => [option.value, option.text]));
+    const logLevels = { routine: "Routine", info: "Info", warning: "Warning", error: "Error" };
+    const logDay = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+    let logRequest;
+    let logSearchTimer;
+    let latestLog = null;
+    let oldestLog = null;
 
-    document.querySelector("#refresh-service-logs").addEventListener("click", loadServiceLogs);
-    serviceLogComponent.addEventListener("change", renderServiceLogs);
-    serviceLogLevel.addEventListener("change", renderServiceLogs);
-
-    function showServiceLogMessage(message) {
-      serviceLogMessage.textContent = message;
-      serviceLogMessage.hidden = !message;
+    function logAddress(options = {}) {
+      const params = new URLSearchParams({ level: logLevel.value, ...options });
+      if (logPart.value) params.set("part", logPart.value);
+      if (logSearch.value.trim()) params.set("search", logSearch.value.trim());
+      return params;
     }
 
-    function renderServiceLogs() {
-      const component = serviceLogComponent.value;
-      const level = serviceLogLevel.value;
-      const entries = serviceEvents.filter(event => (!component || event.component === component) &&
-        (!level || event.level === level));
-      const items = entries.map(event => {
-        const row = element("li");
-        const meta = element("div", undefined, "muted service-log-meta");
-        meta.dataset.level = event.level;
-        const time = element("time", shortTime.format(new Date(event.at)));
-        time.dateTime = event.at;
-        meta.append(time, element("span", serviceLogNames[event.component]), element("strong", serviceLogLevels[event.level]));
-        row.append(meta, element("p", event.message));
-        return row;
-      });
-      serviceLogList.replaceChildren(...items);
-      serviceLogList.hidden = entries.length === 0;
-      serviceLogList.scrollTop = 0;
-      showServiceLogMessage(serviceLogsUnavailable ? "Some service logs are unavailable." :
-        entries.length ? "" : serviceEvents.length ? "No entries match these filters." : "No service events recorded yet.");
+    function logEntry(entry) {
+      const item = element("li", "", "log-entry");
+      const details = element("details");
+      const summary = element("summary");
+      const time = element("time", clockTime.format(new Date(entry.at)));
+      time.dateTime = entry.at;
+      const level = element("span", logLevels[entry.level], "log-level");
+      level.dataset.level = entry.level;
+      summary.append(time, element("span", logParts[entry.part], "log-part"), level,
+        element("span", entry.text.map(piece => piece.name ?? piece).join(""), "log-text"));
+      details.append(summary);
+      // Most entries are never opened.
+      details.addEventListener("toggle", () => {
+        const more = element("div", "", "log-more");
+        for (const piece of entry.text.filter(piece => piece.id)) {
+          const about = element("p", `ID ${piece.id}`, "muted");
+          if (piece.kind === "track") {
+            const link = element("a", "Show in Tracks", "playlist-link");
+            link.href = "#tracks?" + new URLSearchParams({ q: piece.title });
+            about.append(" · ", link);
+          }
+          more.append(about);
+        }
+        if (entry.details) {
+          const output = element("pre", entry.details);
+          output.tabIndex = 0;
+          output.setAttribute("role", "region");
+          output.setAttribute("aria-label", "Details");
+          more.append(output);
+        }
+        if (!more.childElementCount) more.append(element("p", "No further details.", "muted"));
+        details.append(more);
+      }, { once: true });
+      item.append(details);
+      return item;
     }
 
-    async function loadServiceLogs() {
-      serviceLogRequest?.abort();
-      serviceLogRequest = new AbortController();
-      const { signal } = serviceLogRequest;
-      showServiceLogMessage("Loading service logs…");
+    function addLogs(entries) {
+      for (const entry of entries) {
+        const day = logDay.format(new Date(entry.at));
+        if (logList.dataset.day !== day) {
+          logList.append(element("li", day, "log-day"));
+          logList.dataset.day = day;
+        }
+        logList.append(logEntry(entry));
+      }
+    }
+
+    async function readLogs(options) {
+      const { signal } = logRequest;
+      const response = await fetch("/api/service-logs?" + logAddress(options), { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+      if (response.status === 401) { signInAgain(); return null; }
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      return signal.aborted || logsView.hidden ? null : result;
+    }
+
+    function startLogRequest() {
+      logRequest?.abort();
+      logRequest = new AbortController();
+      return logRequest;
+    }
+
+    async function loadLogs() {
+      window.clearTimeout(logSearchTimer);
+      const request = startLogRequest();
+      document.querySelector("#download-logs").href = "/api/service-logs/download?" + logAddress();
+      logList.setAttribute("aria-busy", "true");
+      if (!logList.childElementCount) logMessage.textContent = "Loading…";
       try {
-        const response = await fetch("/api/service-logs", { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
-        if (signal.aborted || logsView.hidden) return;
-        if (response.status === 401) { signInAgain(); return; }
-        if (!response.ok) throw new Error();
-        const result = await response.json();
-        if (signal.aborted || logsView.hidden) return;
-        serviceEvents = result.entries;
-        serviceLogsUnavailable = result.unavailable;
-        renderServiceLogs();
+        const result = await readLogs();
+        if (!result) return;
+        latestLog = result.latest;
+        oldestLog = result.older;
+        logList.replaceChildren();
+        delete logList.dataset.day;
+        addLogs(result.entries);
+        newLogs.hidden = true;
+        olderLogs.hidden = !oldestLog;
+        const filtered = logPart.value || logSearch.value.trim() || logLevel.value !== "routine";
+        logMessage.textContent = result.unavailable ? "Some entries are missing, because BeetList can’t read one of its log files." :
+          result.entries.length ? `Updated ${clockTime.format(new Date())}` : filtered ? "No entries match." : "Nothing is logged yet.";
       } catch {
-        if (!signal.aborted && !logsView.hidden) {
-          showServiceLogMessage("Could not load service logs. Select Refresh to try again.");
+        if (request.signal.aborted) return;
+        logMessage.textContent = "Could not load the log. BeetList tries again soon.";
+        latestLog = null;
+      } finally {
+        if (logRequest === request) {
+          logRequest = null;
+          logList.removeAttribute("aria-busy");
         }
       }
     }
 
-    if (!logsView.hidden) loadServiceLogs();
+    async function countNewLogs() {
+      if (logsView.hidden || document.hidden || logRequest) return;
+      if (latestLog === null) { loadLogs(); return; }
+      const request = startLogRequest();
+      try {
+        const result = await readLogs({ after: latestLog });
+        if (!result) return;
+        newLogs.hidden = !result.new;
+        if (result.new) newLogs.textContent = result.new === 1 ? "1 new entry" : `${number.format(result.new)}${result.new >= 200 ? "+" : ""} new entries`;
+      } catch {
+        // The next check tries again.
+      } finally {
+        if (logRequest === request) logRequest = null;
+      }
+    }
+
+    async function showOlderLogs() {
+      const request = startLogRequest();
+      const shown = logList.childElementCount;
+      olderLogs.disabled = true;
+      try {
+        const result = await readLogs({ before: oldestLog });
+        if (!result) return;
+        addLogs(result.entries);
+        oldestLog = result.older;
+        olderLogs.hidden = !oldestLog;
+        // The button moved away, or is gone.
+        [...logList.children].slice(shown).find(item => item.matches(".log-entry"))?.querySelector("summary").focus({ preventScroll: true });
+      } catch {
+        if (!request.signal.aborted) logMessage.textContent = "Could not load older entries. Try again.";
+      } finally {
+        olderLogs.disabled = false;
+        if (logRequest === request) logRequest = null;
+      }
+    }
+
+    logPart.addEventListener("change", loadLogs);
+    logLevel.addEventListener("change", loadLogs);
+    logSearch.addEventListener("input", () => {
+      window.clearTimeout(logSearchTimer);
+      logSearchTimer = window.setTimeout(loadLogs, 300);
+    });
+    newLogs.addEventListener("click", async () => {
+      await loadLogs();
+      logList.focus({ preventScroll: true });
+      logsView.scrollIntoView({ block: "start" });
+    });
+    olderLogs.addEventListener("click", showOlderLogs);
+    window.setInterval(countNewLogs, 10000);
+    if (!logsView.hidden) loadLogs();
 
     const downloadHistoryDialog = document.querySelector("#download-history-dialog");
     const downloadHistoryList = document.querySelector("#download-history-list");
@@ -4616,9 +4768,8 @@
       trackResults.replaceChildren();
       for (const dialog of [reviewDialog, trackFileDialog, namesDialog, missingSourceDialog]) dialog.close();
       if (discardPlaylistDialog.open) discardPlaylistDialog.close();
-      serviceLogRequest?.abort();
-      serviceLogList.replaceChildren();
-      serviceEvents = [];
+      logRequest?.abort();
+      logList.replaceChildren();
       if (earlierChangesDialog.open) earlierChangesDialog.close();
       if (settingsDialog.open) settingsDialog.close();
       showNotice("Your session expired. Sign in again to view playlist status.");

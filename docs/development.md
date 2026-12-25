@@ -14,7 +14,7 @@ The smoke service uses synthetic audio and Spotify responses with a disposable b
 
 ## Inspect saved runs
 
-The monitor and CLI write `runs/<playlist-id>.json` under the state directory. A completed run can include missing tracks. An abandoned run is shown as interrupted after the reconciliation lock is released. Missing-track history lives in saved playlist state and the logs. The worker publishes available transfer samples inside its private attempt directory.
+The monitor and CLI write `runs/<playlist-id>.json` under the state directory. A completed run can include missing tracks. An abandoned run is shown as interrupted after the reconciliation lock is released. Missing-track history lives in saved playlist state and the logs. Use Python’s `logging` for messages in code that the monitor runs, with longer output in `extra={"details": …}`. Messages at `DEBUG` level only reach the dashboard’s log. The worker publishes available transfer samples inside its private attempt directory.
 
 For local development, `python app/status_api.py` serves the unauthenticated preview and `GET /api/status` on `127.0.0.1:8766`. Keep it on loopback. The deployment guide uses the authenticated WSGI server for shared access.
 

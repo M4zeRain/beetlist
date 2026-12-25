@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import subprocess
 import sys
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -92,6 +93,42 @@ class PlaylistReconciliationTests(unittest.TestCase):
     def add_library_track(self):
         self.library["items"].append(self.library_track)
         self.library["by_spotify_track_id"]["track-id"] = [self.library_track]
+
+    def test_a_check_is_one_line_with_the_missing_tracks_as_details(self):
+        with self.assertLogs(self.sync.LOG, "INFO") as logged:
+            self.run_sync("--library-only")
+        self.assertEqual([record.getMessage() for record in logged.records], ["Playlist: 1 track, 0 found, 1 missing"])
+        self.assertEqual(logged.records[0].details, "Missing: Artist - Title")
+
+        self.add_library_track()
+        with self.assertLogs(self.sync.LOG, "INFO") as logged:
+            self.run_sync("--library-only")
+        self.assertEqual([record.getMessage() for record in logged.records], ["Playlist: 1 track, 1 found"])
+        self.assertFalse(getattr(logged.records[0], "details", ""))
+
+    def test_a_failed_download_and_an_import_name_the_track(self):
+        self.download.side_effect = RuntimeError("no provider has it")
+        with self.assertLogs(self.sync.LOG, "INFO") as logged:
+            self.run_sync()
+        self.assertIn("Could not download Artist - Title: no provider has it", [record.getMessage() for record in logged.records])
+
+    def test_two_tracks_with_one_file_are_a_warning(self):
+        self.fetch.return_value = [SPOTIFY_ITEM, SPOTIFY_ITEM]
+        self.add_library_track()
+        with self.assertLogs(self.sync.LOG, "WARNING") as logged:
+            self.run_sync("--library-only")
+        self.assertIn("uses one file for several tracks", logged.records[0].getMessage())
+        self.assertIn("track.flac", logged.records[0].details)
+
+    def test_running_a_check_by_hand_still_shows_the_result(self):
+        environment = {**os.environ, "PYTHONPATH": str(APP_DIR)}
+        code = ("import sync_playlist as s, logging\n"
+                "s.get_configured_playlist = lambda name: {'playlist_id': 'x', 'm3u_name': 'x.m3u8'}\n"
+                "s.sync_playlist = lambda *a, **k: s.LOG.info('Road trip: 2 tracks, 1 found, 1 missing', extra={'details': 'Missing: A - B'})\n"
+                "import sys; sys.argv = ['sync_playlist.py', 'x']; s.main()")
+        shown = subprocess.run([sys.executable, "-c", code], env={**environment, "SPOTIFY_CLIENT_ID": "x", "SPOTIFY_CLIENT_SECRET": "x"},
+                               capture_output=True, text=True, timeout=30)
+        self.assertEqual(shown.stderr, "Road trip: 2 tracks, 1 found, 1 missing\nMissing: A - B\n")
 
     def test_local_beets_entry_survives_refresh_and_protects_the_last_reference(self):
         import sqlite3

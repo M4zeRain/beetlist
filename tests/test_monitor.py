@@ -340,7 +340,7 @@ class MonitorTests(unittest.TestCase):
         self.lookup_snapshot.return_value = {"snapshot_id": "updated"}
         self.sync.side_effect = [self.monitor.ReconciliationBusy(), None]
 
-        with self.assertLogs(self.monitor.LOG, "INFO") as log:
+        with self.assertLogs(self.monitor.LOG, "DEBUG") as log:
             self.assertFalse(self.monitor.poll_once(self.config))
 
         self.assertEqual(self.sync.call_count, 2)
@@ -388,6 +388,18 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(checks, [(0, "first"), (0, "last"), (elapsed, "first")])
                 self.assertEqual(self.state.load_spotify_check_outcomes()["first"]["outcome"], "succeeded")
                 self.assertFalse(marker.exists() or claimed.exists())
+
+    def test_the_monitor_writes_the_dashboards_log(self):
+        self.lookup_snapshot.side_effect = [HTTPError("fake error"), {"snapshot_id": "current"}]
+        with patch("sys.stderr"):
+            self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 1)
+        entries = [json.loads(line) for line in (self.state.STATE_DIR / ".service-log.jsonl").read_text().splitlines()]
+        self.assertEqual((entries[0]["text"], entries[0]["level"]), ("The monitor started", "info"))
+        [problem] = [entry for entry in entries if entry["level"] == "error"]
+        self.assertEqual(problem["text"], "Playlist First failed")
+        self.assertIn("fake error", problem["details"])
+        # Nothing to do is a routine line, so the usual view stays short.
+        self.assertEqual([entry["level"] for entry in entries if "Playlist Last" in entry["text"]], ["routine"])
 
     def test_failed_playlist_keeps_checking_other_playlists(self):
         self.lookup_snapshot.side_effect = [HTTPError("fake error"), {"snapshot_id": "updated"}]

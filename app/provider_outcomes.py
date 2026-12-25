@@ -7,6 +7,8 @@ from pathlib import Path
 
 OUTCOMES_FILENAME = ".provider-outcomes.json"
 PROVIDERS_FILENAME = ".providers.json"
+OUTPUT_FILENAME = ".downloader-output"
+MAX_OUTPUT = 64 * 1024
 PROVIDER_COVER_FILENAME = ".provider-cover"
 MAX_PROVIDER_COVER_BYTES = 5 * 1024 * 1024
 PROVIDER_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9:_-]{0,63}")
@@ -15,6 +17,18 @@ OUTCOMES = {
     "downloaded", "not_found", "unavailable", "verification_failed", "verification_paused", "http_error", "failed", "skipped",
     "provider_cooldown", "not_configured", "no_approved_source", "no_search_match", "hires_only", "timed_out", "duration_mismatch", "rejected_result",
     "not_better", "different_audio",
+}
+
+PROVIDER_NAMES = {
+    "ext:tidal-web": "TIDAL", "ext:qobuz-web": "Qobuz", "ext:deezer": "Deezer", "ext:amazon": "Amazon Music", "slskd": "Soulseek",
+    "ytptube": "YouTube", "ytptube:bandcamp": "Bandcamp", "ytptube:soundcloud": "SoundCloud",
+}
+OUTCOME_WORDS = {
+    "not_found": "not found", "verification_failed": "verification failed", "verification_paused": "verification paused", "http_error": "HTTP error",
+    "provider_cooldown": "on pause", "not_configured": "not configured", "no_approved_source": "no approved source",
+    "no_search_match": "no match", "hires_only": "only copies above 48 kHz", "timed_out": "timed out",
+    "duration_mismatch": "different length", "rejected_result": "file rejected", "not_better": "no better than your copy",
+    "different_audio": "different audio",
 }
 
 # Why Soulseek files were passed over. Only these fixed names are saved, never anything about a peer.
@@ -71,6 +85,25 @@ def validated_outcomes(rows: object) -> list[dict]:
                                       if name in FILE_REASONS and type(count) is int and 0 < count < 1_000_000}
         results.append(result)
     return results
+
+
+def described(outcomes: object) -> str:
+    """Return one readable line about what each provider answered."""
+    return " · ".join(
+        f"{PROVIDER_NAMES.get(row['provider'], row['provider'])}: {OUTCOME_WORDS.get(row['outcome'], row['outcome'])}"
+        + (f" {row['http_status']}" if "http_status" in row else "") for row in validated_outcomes(outcomes))
+
+
+def read_output(attempt: Path) -> str:
+    """Return what the downloader wrote during the attempt."""
+    report = attempt / OUTPUT_FILENAME
+    try:
+        if report.is_symlink() or not report.is_file():
+            return ""
+        with report.open("rb") as file:
+            return file.read(MAX_OUTPUT).decode("utf-8", "ignore").strip()
+    except OSError:
+        return ""
 
 
 def read_providers(attempt: Path) -> list[str]:
