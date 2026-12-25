@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from audio_quality import publish_audio_quality
+import automatic_reviews
 from download_history import audio_settings_for_history
 import download_order
 from download_round import askable_tracks
@@ -158,6 +159,13 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         LOG.info("Rejected files deferred while another reconciliation is running")
     except OSError:
         LOG.exception("Could not process rejected files")
+
+    try:
+        automatic_reviews.settle(config)
+    except ReconciliationBusy:
+        LOG.info("Soulseek imports deferred while another reconciliation is running")
+    except OSError:
+        LOG.exception("Could not settle the Soulseek imports")
 
     changed_library = False
     try:

@@ -12,6 +12,7 @@ from uuid import uuid4
 from mutagen import MutagenError
 from mutagen.flac import FLAC, FLACNoHeaderError
 
+import automatic_reviews
 import better_copies
 import download_sources
 import soulseek_queue as queue
@@ -29,7 +30,7 @@ from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, remove_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
-from soulseek_match import choose, original_name, quality, search_text
+from soulseek_match import choose, has_exact_name, original_name, quality, search_text
 from spotiflac_download import DurationMismatch, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
 from track_names import load_names, search_names
@@ -385,6 +386,7 @@ def follow_transfer(config_file: Path, state: dict, track: dict) -> None:
         if "Succeeded" not in current["state"]:
             next_peer(config_file, state, track, "failed", reason="not_finished")
             return
+        job.pop("review", None)
         job.update(phase="arrived", since=now_utc().isoformat(), bytes=job["pick"]["size"], checked=False)
         queue.save(state)
         return
@@ -409,13 +411,17 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                     require_better_copy(track, Path(track["path"]), audio, from_soulseek=True, leftover=details and {
                         **details, "provider": PROVIDER, "source": job["pick"]["key"], "found_as": found_as(job),
                         "original_file": original_name(job["pick"]["filename"], job["pick"]["username"])})
+                if queue.is_missing(job):
+                    check_candidate(track, audio)
                 job["checked"] = True
                 queue.save(state)
+            if "review" not in job:
+                job["review"] = review_details(config_file, job, track, audio)
+                queue.save(state)
             details = {
-                "original_file": original_name(job["pick"]["filename"], job["pick"]["username"]), "found_as": found_as(job),
+                "review": job["review"], "original_file": original_name(job["pick"]["filename"], job["pick"]["username"]), "found_as": found_as(job),
                 "results": [*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], "started_at": job["started_at"]}
             if queue.is_missing(job):
-                check_candidate(track, audio)
                 staged = stage_soulseek_review(config_file, job["track_id"], audio, key=job["pick"]["key"], **details)
             else:
                 staged = stage_arrived_upgrade(config_file, (job["track_id"], job["copy_id"]), audio, source=job["pick"]["key"], **details)
@@ -457,8 +463,24 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
         queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit, job["started_at"])
     state["job"] = None
     queue.save(state)
+    if job["review"].get("without_review"):
+        try:
+            automatic_reviews.settle(config_file)
+        except ReconciliationBusy:
+            LOG.info("The import of %s waits while another reconciliation is running", job["track_id"])
     if not queue.is_missing(job):
         refresh_queue_report(config_file, automatic_upgrades)
+
+
+def review_details(config_file: Path, job: dict, track: dict, audio: Path) -> dict:
+    """Decide whether the operator has to review this file. With their review on, no doubt has to be named."""
+    settings, missing = download_sources.load_settings(config_file), queue.is_missing(job)
+    if settings.review_soulseek if missing else settings.review_soulseek_upgrades:
+        return {}
+    doubt = automatic_reviews.needs_review(
+        track, audio, exact_name=has_exact_name(job["pick"]["filename"], named(job, track)), found_as=found_as(job),
+        current=None if missing else Path(track["path"]))
+    return {"waits_because": doubt} if doubt else {"without_review": True}
 
 
 def replaces_flac(job: dict, track: dict) -> bool:

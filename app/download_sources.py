@@ -23,6 +23,8 @@ class DownloadSettings:
     steps: dict[str, tuple[tuple[str, bool], ...]]
     upgrades: str
     import_web: bool
+    review_soulseek: bool = True
+    review_soulseek_upgrades: bool = True
 
     def enabled(self, kind: str) -> tuple[str, ...]:
         if kind == "upgrade" and self.upgrades == "never":
@@ -32,7 +34,8 @@ class DownloadSettings:
     def public(self) -> dict:
         return {"steps": {kind: [{"source": source, "enabled": enabled} for source, enabled in steps]
                           for kind, steps in self.steps.items()},
-                "upgrades": self.upgrades, "import_web": self.import_web}
+                "upgrades": self.upgrades, "import_web": self.import_web,
+                "review_soulseek": self.review_soulseek, "review_soulseek_upgrades": self.review_soulseek_upgrades}
 
 
 def has_table(db, name: str) -> bool:
@@ -48,7 +51,7 @@ def load_settings(config_file: Path, *, automatic: bool | None = None) -> Downlo
         automatic = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
     older = load_fallback_settings(config_file)
     default = {"missing": {"web": older.search_enabled}, "incorrect": {"web": older.replacement_search_enabled}}
-    saved, mode = {kind: [] for kind in SOURCES}, None
+    saved, mode, reviews = {kind: [] for kind in SOURCES}, None, (True, True)
     if is_settings_database(config_file):
         with open_settings(config_file) as db:
             if has_table(db, "download_sources"):
@@ -57,16 +60,21 @@ def load_settings(config_file: Path, *, automatic: bool | None = None) -> Downlo
                         saved[kind].append((source, bool(enabled)))
             if has_table(db, "upgrade_settings"):
                 mode = next((row[0] for row in db.execute("SELECT mode FROM upgrade_settings WHERE id=1")), None)
+            if has_table(db, "soulseek_review"):
+                reviews = next((tuple(map(bool, row)) for row in db.execute("SELECT missing, upgrades FROM soulseek_review WHERE id=1")), reviews)
     steps = {}
     for kind, sources in SOURCES.items():
         known = {source for source, _ in saved[kind]}
         steps[kind] = (*saved[kind], *((source, default.get(kind, {}).get(source, True)) for source in sources if source not in known))
     return DownloadSettings(steps, mode if mode in UPGRADE_MODES else "automatic" if automatic else "ask",
-                            older.auto_import and dict(steps["missing"])["web"])
+                            older.auto_import and dict(steps["missing"])["web"], *reviews)
 
 
 def parse_settings(values: object) -> DownloadSettings:
-    if not isinstance(values, dict) or values.keys() != {"steps", "upgrades", "import_web"}:
+    required, reviews = {"steps", "upgrades", "import_web"}, ("review_soulseek", "review_soulseek_upgrades")
+    # A page that was opened before an update doesn't know the reviews. They stay on without an answer.
+    if (not isinstance(values, dict) or not required <= values.keys() <= {*required, *reviews}
+            or any(type(values.get(name, True)) is not bool for name in reviews)):
         raise ValueError("Invalid download settings.")
     rows, mode, import_web = values["steps"], values["upgrades"], values["import_web"]
     if (not isinstance(rows, dict) or rows.keys() != SOURCES.keys() or not isinstance(mode, str) or mode not in UPGRADE_MODES
@@ -83,7 +91,11 @@ def parse_settings(values: object) -> DownloadSettings:
         order = tuple(source for source, _ in steps[kind])
         if sorted(order) != sorted(sources) or kind in FIXED_ORDER and order != sources:
             raise ValueError("Invalid download settings.")
-    return DownloadSettings(steps, mode, import_web and dict(steps["missing"])["web"])
+    enabled = {kind: dict(rows) for kind, rows in steps.items()}
+    return DownloadSettings(
+        steps, mode, import_web and enabled["missing"]["web"],
+        values.get("review_soulseek", True) or not enabled["missing"]["soulseek"],
+        values.get("review_soulseek_upgrades", True) or not enabled["upgrade"]["soulseek"])
 
 
 def save_settings(config_file: Path, values: object) -> DownloadSettings:
@@ -103,6 +115,11 @@ def save_settings(config_file: Path, values: object) -> DownloadSettings:
         db.executemany("INSERT INTO download_sources VALUES (?, ?, ?, ?)", [
             (kind, source, position, enabled) for kind, steps in settings.steps.items() for position, (source, enabled) in enumerate(steps)])
         db.execute("INSERT INTO upgrade_settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode", (settings.upgrades,))
+        db.execute("""CREATE TABLE IF NOT EXISTS soulseek_review (
+            id INTEGER PRIMARY KEY CHECK (id = 1), missing INTEGER NOT NULL CHECK (missing IN (0, 1)),
+            upgrades INTEGER NOT NULL CHECK (upgrades IN (0, 1))
+        )""")
+        db.execute("INSERT OR REPLACE INTO soulseek_review VALUES (1, ?, ?)", (settings.review_soulseek, settings.review_soulseek_upgrades))
     return settings
 
 

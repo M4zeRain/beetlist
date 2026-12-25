@@ -113,8 +113,11 @@ def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
         return True
 
 
-def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: bool = False) -> bool:
-    """Queue the approval and save what to look for next, because the monitor may only read the settings."""
+def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: bool = False, automatic: bool = False) -> bool:
+    """Queue the approval and save what to look for next, because the monitor may only read the settings.
+
+    The monitor's own approval leaves a mark in place. It names the old audio, so it ends when the file is replaced.
+    """
     from replacement_apply import audio_digest
 
     if keep_looking:
@@ -140,7 +143,10 @@ def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: 
             "approved_sha256": audio_digest(candidate),
             "approval_id": uuid4().hex,
             "approved_at": now_utc().isoformat(),
+            **({"automatic": True} if automatic else {}),
         })
+        if automatic:
+            return True
         try:
             if keep_looking:
                 target = original if original.suffix.casefold() == ".flac" else original.with_suffix(".flac")

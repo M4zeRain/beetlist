@@ -384,7 +384,8 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
                 event_id = "superseded_by_upgrade:" + archive.relative_to(TRASH_DIR).as_posix()
                 playlists = success_playlists(config_file, {folder.name}, library_path=record["replacement_path"])[folder.name]
                 entry = success_entry("upgrade", event_id, track, record["archived_at"], record.get("providers") or [],
-                                      playlist_ids=playlists or None, library_path=record["replacement_path"])
+                                      playlist_ids=playlists or None, library_path=record["replacement_path"],
+                                      without_review=record.get("without_review") is True)
                 record_audio_successes([entry], config_file)
             (folder / "candidate.flac").unlink(missing_ok=True)
             _write_json(record_path, {key: value for key, value in record.items() if key not in extra})
@@ -409,6 +410,11 @@ def upgrade_archive_path(original: Path, approval_id: str) -> Path:
         if not marker.is_file() or marker.read_bytes().strip():
             raise ValueError("The upgrade archive needs an empty Navidrome ignore marker.")
     return archive
+
+
+def upgrade_started(approved: dict) -> bool:
+    """Return whether the old copy is already in the archive, so that the upgrade has to be finished."""
+    return upgrade_archive_path(Path(approved["original_path"]), approved["approval_id"]).exists()
 
 
 def apply_queued_upgrade(config_file: Path) -> bool:
@@ -470,7 +476,7 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 with active_audio("applying_upgrade", {"spotify_track_id": track_id, "title": title, "artists": artists}):
                     target = apply_candidate(candidate, original, archive, track_id, approved["approved_sha256"])
                 _write_json(retry_path, {
-                    **retry, "status": "applied", "archived_at": now_utc().isoformat(),
+                    **retry, "without_review": bool(approved.get("automatic")), "status": "applied", "archived_at": now_utc().isoformat(),
                     "archive_reason": "superseded_by_upgrade", "archived_path": str(archive),
                     "replacement_path": str(target), "title": title, "artist": artists[0] if artists else "",
                 })
@@ -846,7 +852,7 @@ def stage_due_upgrade(
 
 def stage_arrived_upgrade(
     config_file: Path, target: tuple[str, str], audio: Path, *, source: str | None, original_file: str | None, results: list[dict],
-    started_at: str, found_as: str | None = None, offered_because: str | None = None,
+    started_at: str, found_as: str | None = None, offered_because: str | None = None, review: dict | None = None,
 ) -> Path | None:
     """Stage a checked download for review, unless the track no longer needs it."""
     with reconciliation_lock():
@@ -869,7 +875,7 @@ def stage_arrived_upgrade(
             "status": "staged", "candidate": candidate.name, "providers": providers,
             **({"sources": [source]} if source else {}), **({"original_file": original_file} if original_file else {}),
             **({"found_as": found_as} if found_as else {}), **({"offered_because": offered_because} if offered_because else {}),
-            "duration_warning": None,
+            **(review or {}), "duration_warning": None,
         })
         with download_attempt("upgrade", track, config_file=config_file) as history:
             history.update(status="staged", started_at=started_at, providers=providers)

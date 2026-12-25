@@ -66,6 +66,10 @@ def soulseek_details(record: dict) -> dict | None:
     return details if isinstance(details, dict) and details.get("sha256") == record.get("sha256") else None
 
 
+def soulseek_review(track_id: str) -> dict:
+    return soulseek_details(review_record(track_id)) or {}
+
+
 def review_candidate(track_id: str) -> Path | None:
     record = review_record(track_id)
     candidate = review_folder(track_id) / ("candidate.flac" if soulseek_details(record) else "candidate.opus")
@@ -107,9 +111,9 @@ def save_review(track: dict, audio: Path, name: str, *, soulseek: dict | None = 
 
 def stage_soulseek_review(
     config_file: Path, track_id: str, audio: Path, *, key: str, original_file: str | None, found_as: str | None, results: list[dict],
-    started_at: str,
+    started_at: str, review: dict | None = None,
 ) -> bool:
-    """Stage a checked download for review, unless the track no longer needs it."""
+    """Stage a checked download for review, unless the track no longer needs it. The review can say that none is needed."""
     with state_store.reconciliation_lock():
         track = needs_soulseek(config_file, track_id)
         if track is None:
@@ -124,7 +128,7 @@ def stage_soulseek_review(
             reuse_library_cover(tagged)
             artwork = embedded_artwork(tagged)
             save_review(track, tagged, "candidate.flac", source=None, duration_warning=None, queue_upgrade=False,
-                        soulseek={"key": key, "original_file": original_file, "found_as": found_as, "release": release})
+                        soulseek={"key": key, "original_file": original_file, "found_as": found_as, "release": release, **(review or {})})
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         with download_attempt("missing", track, config_file=config_file) as attempt:
@@ -330,7 +334,7 @@ def list_reviews(config_file: Path) -> list[dict]:
         soulseek = soulseek_details(record)
         rows.append({
             **{key: record[key] for key in ("title", "artists", "source", "staged_at")},
-            **({"provider": "slskd", **{key: soulseek[key] for key in ("original_file", "found_as", "release") if soulseek.get(key)}}
+            **({"provider": "slskd", **{key: soulseek[key] for key in ("original_file", "found_as", "release", "waits_because") if soulseek.get(key)}}
                if soulseek else {}),
             "track_id": track_id, "playlists": [row["name"] for row in playlists], "decision": decision,
             **({"duration_warning": record["duration_warning"]} if record.get("duration_warning") else {}),
@@ -340,7 +344,7 @@ def list_reviews(config_file: Path) -> list[dict]:
     return sorted(rows, key=lambda row: row["staged_at"], reverse=True)
 
 
-def queue_decision(config_file: Path, track_id: str, decision: str) -> bool:
+def queue_decision(config_file: Path, track_id: str, decision: str, *, automatic: bool = False) -> bool:
     request = review_request(track_id)
     if request is None:
         raise OSError("Fallback review requests are unavailable.")
@@ -357,8 +361,20 @@ def queue_decision(config_file: Path, track_id: str, decision: str) -> bool:
         existing = decision_for(track_id)
         if existing.get("sha256") == record["sha256"]:
             return existing.get("decision") == decision
-        state_store._write_json(request, {"decision": decision, "sha256": record["sha256"]})
+        state_store._write_json(request, {"decision": decision, "sha256": record["sha256"], **({"automatic": True} if automatic else {})})
     return True
+
+
+def withdraw_automatic_approval(track_id: str) -> None:
+    """Let the operator review a file after all. Their own decision stays."""
+    request, record = review_request(track_id), review_record(track_id)
+    if request is not None:
+        with (request.parent / ".fallback-decisions.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if decision_for(track_id).get("automatic"):
+                request.unlink(missing_ok=True)
+    details = {key: value for key, value in record["soulseek"].items() if key != "without_review"}
+    state_store._write_json(review_folder(track_id) / "record.json", {**record, "soulseek": details})
 
 
 def approved_import(track_id: str) -> Path:

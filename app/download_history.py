@@ -102,7 +102,7 @@ def trim_success_history(limit: int) -> None:
 
 def success_entry(kind: str, event_id: str, track: dict, completed_at: str, providers=(),
                   *, playlist_ids: list[str] | None = None, reviewed: bool = False,
-                  library_path: str | Path | None = None) -> dict:
+                  library_path: str | Path | None = None, without_review: bool = False) -> dict:
     artwork, artwork_source = artwork_details(MEDIA_DIR / library_path) if library_path else (None, None)
     return {
         "id": event_id,
@@ -113,6 +113,7 @@ def success_entry(kind: str, event_id: str, track: dict, completed_at: str, prov
         **({"track_id": track["spotify_track_id"]} if track.get("spotify_track_id") else {}),
         **({"playlist_ids": playlist_ids} if playlist_ids is not None else {}),
         **({"reviewed": True} if reviewed else {}),
+        **({"without_review": True} if without_review else {}),
         **({"embedded_artwork": artwork} if artwork is not None else {}),
         **({"artwork_source": artwork_source} if artwork_source is not None else {}),
         "providers": [row["provider"] for row in validated_outcomes(list(providers)) if row["outcome"] == "downloaded"],
@@ -181,6 +182,8 @@ def mark_applied_attempts(entries: list[dict]) -> None:
                             and row.get("kind") == entry["kind"] and row.get("status") in ("staged", "downloaded")), None)
             if attempt is not None and "applied_at" not in attempt:
                 attempt["applied_at"] = entry["completed_at"]
+                if entry.get("without_review"):
+                    attempt["without_review"] = True
                 changed = True
         if changed:
             state_store._write_json(path, log)

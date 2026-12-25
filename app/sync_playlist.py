@@ -496,6 +496,7 @@ def _reconcile_playlist(
 
     ready_for_import = []
     prepared_reviews = set()
+    without_review = set()
     imported_attempts = {}
     wants_upgrade = set()
 
@@ -515,6 +516,8 @@ def _reconcile_playlist(
                 print(f"  APPROVED FALLBACK DEFERRED: {track['title']}: {error}")
                 continue
             prepared_reviews.add(track_id)
+            if decision_for(track_id).get("automatic"):
+                without_review.add(track_id)
             if staged.get("queue_upgrade"):
                 wants_upgrade.add(track_id)
             imported_attempts[track_id] = (track, {
@@ -712,8 +715,8 @@ def _reconcile_playlist(
                       if track.get("spotify_track_id") in imported_playlists}
     record_audio_successes([
         success_entry("missing", f"missing:{track_id}:{attempt['finished_at']}", track, completed_at, attempt["providers"],
-                      playlist_ids=imported_playlists[track_id] or [playlist_id], reviewed=track_id in prepared_reviews,
-                      library_path=imported_paths.get(track_id))
+                      playlist_ids=imported_playlists[track_id] or [playlist_id], reviewed=track_id in prepared_reviews - without_review,
+                      library_path=imported_paths.get(track_id), without_review=track_id in without_review)
         for track_id, (track, attempt) in imported_attempts.items() if track_id in imported_playlists
     ], config_file)
     recovered_reviews = {track_id for track_id in (download_ids or set()) & resolved_ids
