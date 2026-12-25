@@ -95,13 +95,13 @@ def cutoff(bands: dict[int, float]) -> int | None:
     """Return where content stops abruptly, which a genuine CD rarely does below 20 kHz."""
     frequencies = sorted(bands)
     levels = [bands[low] for low in frequencies]
-    for at in range(1, len(levels)):
+    for at in range(2, len(levels)):
         if frequencies[at] > HIGHEST_CUTOFF:
             break
         if levels[at - 1] <= CONTENT_FLOOR_DB:
             continue
-        # The quieter band counts, because a single loud tone also ends abruptly.
-        if min(levels[max(0, at - 2):at]) - levels[at] >= CUTOFF_DROP_DB or is_step(levels, at):
+        # The quietest band counts, because a loud tone also ends abruptly. It can fill two bands.
+        if min(levels[max(0, at - 3):at]) - levels[at] >= CUTOFF_DROP_DB or is_step(levels, at):
             return frequencies[at]
         # A cutoff inside a band spreads the step over two drops.
         if is_step(levels, at, wide=True):

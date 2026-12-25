@@ -171,7 +171,7 @@ class LibraryCheck:
                 rescan.clear()
                 forget_replaced_files()
             return False
-        if rescan.is_set() or (not self.pending and time.monotonic() >= self.next_listing):
+        if rescan.is_set() or time.monotonic() >= self.next_listing:
             rescan.clear()
             self.list_files()
         if not self.pending:
@@ -222,7 +222,7 @@ class LibraryCheck:
                        tag_rule=TAG_RULE, cutoff_rule=CUTOFF_RULE)
         except UNREADABLE as error:
             LOG.warning("Could not check a library file (%s)", type(error).__name__)
-            same_audio = known.get("signature") == signed or known.get("digest") == row.get("digest")
+            same_audio = known.get("digest") == row["digest"] if "digest" in row else known.get("signature") == signed
             if known and not known.get("error") and same_audio:
                 row = {**known, **row}
             else:

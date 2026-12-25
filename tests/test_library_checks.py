@@ -262,6 +262,38 @@ class LibraryCheckTests(unittest.TestCase):
             self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
         self.assertEqual(self.rows(), {})
 
+    def test_new_tags_and_a_failed_measurement_keep_the_earlier_result(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age("a.flac")
+        os.utime(self.media / "a.flac", (50, 50))
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        with self.assertLogs("library_checks", "WARNING"):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
+        self.assertEqual((set(self.rows()), self.listed()["unreadable"]), ({"a.flac"}, 0))
+
+    def test_an_earlier_result_never_moves_to_other_audio(self):
+        self.flag("a.flac")
+        self.run_all()
+        self.age("a.flac")
+        # Other audio with the same size and time, as after restoring a backup.
+        flac(self.media / "a.flac", 9)
+        os.utime(self.media / "a.flac", (1, 1))
+        self.measured["a.flac"] = subprocess.CalledProcessError(1, "ffmpeg")
+        with self.assertLogs("library_checks", "WARNING"):
+            self.assertEqual(self.run_all(library_checks.LibraryCheck()), 1)
+        self.assertEqual((self.rows(), self.listed()["unreadable"]), ({}, 1))
+
+    def test_a_file_added_by_hand_does_not_wait_for_a_long_pass(self):
+        self.run_all()
+        self.age()
+        check = library_checks.LibraryCheck()
+        check.check_next_file(self.config)
+        self.add("d.flac", 4)
+        check.next_listing = 0.0
+        self.assertEqual(self.run_all(check), 3)
+        self.assertEqual([call.args[0].name for call in self.measure.call_args_list], ["a.flac", "d.flac", "b.flac", "c.flac"])
+
     def test_changed_audio_that_is_unreadable_loses_its_earlier_result(self):
         self.flag("a.flac")
         self.run_all()
