@@ -28,6 +28,7 @@ from fallback_settings import load_fallback_settings, save_fallback_settings
 from download_history import download_history_response, successful_audio_response
 from library_checks import save_enabled, spectrum_file
 from better_copies import save_review_refused
+from notices import dismiss, notices_response
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -611,6 +612,24 @@ def review_queue(request):
 
 @never_cache
 @require_safe
+def notices(request):
+    return authenticated_json(request, notices_response, CONFIG_FILE, dashboard_log_directory())
+
+
+@never_cache
+@require_POST
+def dismiss_notices(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        keys = json.loads(request.body)["keys"]
+    except (KeyError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, dismiss, CONFIG_FILE, dashboard_log_directory(), keys)
+
+
+@never_cache
+@require_safe
 def fallback_reviews(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -777,6 +796,8 @@ urlpatterns = [
     re_path(r"^api/possible-transcodes/(?P<key>[a-f0-9]{64})/spectrum$", possible_transcode_spectrum,
             name="possible-transcode-spectrum"),
     path("api/review-queue", review_queue, name="review-queue"),
+    path("api/notices", notices, name="notices"),
+    path("api/notices/dismiss", dismiss_notices, name="dismiss-notices"),
     re_path(r"^api/reviews/(?P<key>[a-f0-9]{64})/(?P<copy>candidate|current)/(?P<kind>spectrum|audio)$",
             review_check_file, name="review-check-file"),
     path("api/fallback-reviews", fallback_reviews, name="fallback-reviews"),

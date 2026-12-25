@@ -48,6 +48,40 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(lossy.status_code, 401)
             self.assertIn("no-store", lossy.headers["Cache-Control"])
 
+    def test_notices_are_shown_and_dismissed_only_when_signed_in(self):
+        import service_problems
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / "accounts").mkdir()
+        config = root / "playlists.yaml"
+        config.write_text("playlists: [{name: One, playlist_id: one, m3u_name: One.m3u8}]")
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", config))
+        self.enterContext(patch("state_store.STATE_DIR", root / "state" / "playlists"))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_DASHBOARD_AUTH_DB": str(root / "accounts" / "auth.sqlite3")}))
+        service_problems.failed("spotify_sign_in")
+        listing, dismissing = "/api/notices", "/api/notices/dismiss"
+
+        def dismiss(body, token):
+            return self.client.post(dismissing, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        self.assertEqual(self.client.get(listing, secure=True).status_code, 401)
+        self.assertEqual(dismiss({"keys": []}, token).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        self.assertEqual(dismiss({"keys": []}, "").status_code, 403)
+        token = csrf_token(self.client.get("/", secure=True))
+        response = self.client.get(listing, secure=True)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(str(root), response.content.decode())
+        [notice] = response.json()["notices"]
+        self.assertEqual(notice["kind"], "spotify_sign_in")
+        for body in ([], {}, {"keys": "all"}, "{"):
+            self.assertEqual(dismiss(body, token).status_code, 400)
+        self.assertEqual(self.client.get(dismissing, secure=True).status_code, 405)
+        self.assertEqual(dismiss({"keys": notice["keys"]}, token).json(), {"notices": [], "incomplete": False})
+        self.assertEqual(self.client.get(listing, secure=True).json()["notices"], [])
+        self.assertTrue((root / "accounts" / ".dismissed-notices.json").is_file())
+
     def test_add_playlist_requires_authentication_and_csrf_and_uses_sqlite_defaults(self):
         from monitor import scheduled_playlists
         from playlist_config import import_playlist_settings, load_playlists
