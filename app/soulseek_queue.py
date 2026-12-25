@@ -31,12 +31,27 @@ def is_missing(entry: dict) -> bool:
     return entry.get("kind") == "missing"
 
 
+def is_incorrect(entry: dict) -> bool:
+    """A reported library copy. It has no copy_id, so versions that don't know this kind drop it."""
+    return entry.get("kind") == "incorrect"
+
+
+def is_upgrade(entry: dict) -> bool:
+    return not is_missing(entry) and not is_incorrect(entry)
+
+
 def _valid_id(track_id: object) -> bool:
     return isinstance(track_id, str) and TRACK_ID.fullmatch(track_id) is not None
 
 
 def _valid_target(entry: object) -> bool:
-    return isinstance(entry, dict) and _valid_id(entry.get("track_id")) and (is_missing(entry) or isinstance(entry.get("copy_id"), str))
+    return isinstance(entry, dict) and _valid_id(entry.get("track_id")) and (
+        is_missing(entry) or isinstance(entry.get("replace_id" if is_incorrect(entry) else "copy_id"), str))
+
+
+def _work(entry: dict) -> tuple[str, str | None, str | None]:
+    """Identify what an entry looks for. Only one copy of a track is upgraded at a time, but each report has its own search."""
+    return entry["track_id"], entry.get("kind"), entry.get("replace_id")
 
 
 def load() -> dict:
@@ -73,33 +88,37 @@ def attempt_due(track_id: str, limit: timedelta, requested_at: datetime | None) 
         return True
 
 
-def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: datetime | None = None) -> bool:
-    """Let a library copy, or a missing track without one, wait for Soulseek.
+def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: datetime | None = None,
+        replace_id: str | None = None, reported_at: datetime | None = None) -> bool:
+    """Let a library copy, a reported one, or a missing track without any wait for Soulseek.
 
-    An operator's request goes first and skips one saved wait. Missing tracks go before upgrades.
+    An operator's request goes first and skips one saved wait. A new report only skips the wait.
+    Missing tracks go before reported ones, and upgrades come last.
     """
     if not configured():
         return False
     try:
         state = load()
-        started = saved_time(state["job"].get("started_at")) if state["job"] and state["job"]["track_id"] == track_id else None
+        entry = {"track_id": track_id, **({"kind": "incorrect", "replace_id": replace_id} if replace_id is not None else
+                                          {"kind": "missing"} if copy_id is None else {"copy_id": copy_id}), "queued_at": now_utc().isoformat()}
+        running = state["job"] is not None and _work(state["job"]) == _work(entry)
+        started = saved_time(state["job"].get("started_at")) if running else None
         # A request made after the search started can have another name to search for, so it gets a search of its own.
         repeat = bool(started and requested_at and requested_at > started)
-        if state["job"] and state["job"]["track_id"] == track_id and not repeat:
+        if running and not repeat:
             return False
-        waiting = next((entry for entry in state["queue"] if entry["track_id"] == track_id), None)
+        waiting = next((other for other in state["queue"] if _work(other) == _work(entry)), None)
         if waiting and (requested_at is None or waiting.get("requested")):
             return False
-        if not waiting and not repeat and not attempt_due(track_id, limit, requested_at):
+        if not waiting and not repeat and not attempt_due(track_id, limit, requested_at or reported_at):
             return False
-        others = [entry for entry in state["queue"] if entry is not waiting]
-        entry = {"track_id": track_id, **({"kind": "missing"} if copy_id is None else {"copy_id": copy_id}), "queued_at": now_utc().isoformat()}
+        others = [other for other in state["queue"] if other is not waiting]
         place = len(others)
         if requested_at is not None:
             entry["requested"], place = True, 0
-        elif copy_id is None:
-            place = sum(1 for other in others if other.get("requested") or is_missing(other))
-        if copy_id is None:
+        elif not is_upgrade(entry):
+            place = sum(1 for other in others if other.get("requested") or is_missing(other) or is_incorrect(entry) and is_incorrect(other))
+        if is_missing(entry):
             state["lossy"].pop(track_id, None)
         save({**state, "queue": [*others[:place], entry, *others[place:]]})
         return True
@@ -118,16 +137,26 @@ def waits(track_id: str) -> bool:
     return track_id in waiting_tracks()
 
 
-def takes_turn(track: dict, limit: timedelta, *, requested_at: datetime | None = None) -> bool:
-    """Return whether a missing track waits for Soulseek now, before the sources after it."""
+def replacement_waits(track_id: str, replace_id: str) -> bool:
+    """Return whether Soulseek still has its turn for a reported copy."""
+    state = load()
+    return any(is_incorrect(entry) and (entry["track_id"], entry["replace_id"]) == (track_id, replace_id)
+               for entry in (*state["queue"], *([state["job"]] if state["job"] else [])))
+
+
+def takes_turn(track: dict, limit: timedelta, *, requested_at: datetime | None = None,
+               replace_id: str | None = None, reported_at: datetime | None = None) -> bool:
+    """Return whether a missing track or a reported copy waits for Soulseek now, before the sources after it."""
     track_id, duration = track.get("spotify_track_id"), track.get("duration_ms")
     if not configured() or not _valid_id(track_id):
         return False
-    if waits(track_id):
+    if waits(track_id) if replace_id is None else replacement_waits(track_id, replace_id):
         return True
+    if replace_id is None and track_id in next_turns():
+        return False
     # Without a length, a wrong file couldn't be recognized.
-    return track_id not in next_turns() and type(duration) is int and duration > 0 and add(
-        track_id, None, limit, requested_at=requested_at)
+    return type(duration) is int and duration > 0 and add(
+        track_id, None, limit, requested_at=requested_at, replace_id=replace_id, reported_at=reported_at)
 
 
 def note_next_turn(state: dict, track_id: str) -> None:
@@ -135,6 +164,12 @@ def note_next_turn(state: dict, track_id: str) -> None:
     queued = any(is_missing(entry) and entry["track_id"] == track_id for entry in state["queue"])
     if not queued:
         state["lossy"][track_id] = None
+
+
+def end_turn(state: dict, entry: dict) -> None:
+    """Note a missing track's turn. A report goes on by itself once nothing waits for it here."""
+    if is_missing(entry):
+        note_next_turn(state, entry["track_id"])
 
 
 def give_next_turn(track_id: str) -> None:
@@ -165,13 +200,13 @@ def end_next_turns(track_ids: set[str]) -> None:
 
 def public_progress(state: dict) -> dict[tuple[str, str | None], dict]:
     """Describe the waiting and current tracks, without anything about the peers. A missing track has no copy ID."""
-    rows = {(entry["track_id"], entry.get("copy_id")): {"phase": "queued", "percent": None} for entry in state["queue"]}
+    rows = {(entry["track_id"], entry.get("copy_id") or entry.get("replace_id")): {"phase": "queued", "percent": None} for entry in state["queue"]}
     job = state["job"]
     phase = {"searching": "searching", "downloading": "downloading", "arrived": "downloading"}.get(job and job.get("phase"))
     if phase:
         done, size = job.get("bytes"), (job.get("pick") or {}).get("size")
         percent = min(100, round(100 * done / size)) if phase == "downloading" and done and size else None
-        rows[job["track_id"], job.get("copy_id")] = {"phase": phase, "percent": percent}
+        rows[job["track_id"], job.get("copy_id") or job.get("replace_id")] = {"phase": phase, "percent": percent}
     return rows
 
 

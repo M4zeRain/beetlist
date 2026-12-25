@@ -351,7 +351,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "title": review["title"], "artists": review["artists"], "playlists": review["playlists"],
                 "download_url": url, "approve_url": url if review["can_approve"] else None,
                 "approval": {"decision": "approve"}, "duration_warning": review.get("duration_warning"),
-                "source": review["source"], **{key: review[key] for key in ("provider", "original_file", "found_as") if key in review},
+                "source": review["source"], **{key: review[key] for key in ("provider", "original_file", "found_as", "waits_because") if key in review},
                 "reject_url": url if can_reject else None,
                 "rejection": {"decision": "reject"},
             }, review.get("release", {}))
@@ -380,6 +380,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                     "approval": {"action": "approve", "copy_id": copy_id},
                     "provider": next((delivering_provider(attempt["providers"]) for attempt in copy["attempts"]
                                       if attempt["status"] == "staged"), None),
+                    **{key: value for key, value in (job.get("soulseek_file") or {}).items() if key in ("original_file", "found_as")},
                     "reject_url": url, "rejection": {"action": "reject", "copy_id": copy_id},
                 })
 
@@ -402,7 +403,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "download_url": f"{url}/upgrade-review",
                 "duration_warning": review_duration_warning(candidate),
                 "provider": delivering_provider(saved.get("providers")),
-                **{key: saved[key] for key in ("original_file", "found_as", "offered_because") if isinstance(saved.get(key), str)},
+                **{key: saved[key] for key in ("original_file", "found_as", "offered_because", "waits_because") if isinstance(saved.get(key), str)},
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })

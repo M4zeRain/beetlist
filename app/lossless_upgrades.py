@@ -25,7 +25,9 @@ from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
 from beets_query import normalize
 from failure_backoff import now_utc, retry_time, temporary_provider_retry
-from download_history import audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists
+from download_history import (
+    SourcesSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
+)
 from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
@@ -305,14 +307,30 @@ def remove_candidate_download(audio: Path, directory_pattern: str) -> None:
             LOG.warning("Could not remove temporary candidate download %s", ready_dir)
 
 
+class SoulseekTurn(SourcesSkipped):
+    """The other sources wait, because Soulseek takes its time. It says what happened until then."""
+
+    def __init__(self, asked: tuple[str, ...], paused: ProvidersPaused | None, errors: list[Exception]):
+        self.asked, self.paused, self.errors = asked, paused, errors
+        super().__init__("Soulseek has its turn")
+
+
 def stage_replacement_candidate(
     track: dict, folder: Path, provider_outcomes: list[dict], *, order: tuple[str, ...] = ("lossless", "web"),
     source_url: str | None = None, search_replacement: bool = False, search_while_paused: bool = True, original: Path | None = None,
+    ask_soulseek: Callable[[], bool] = lambda: False, paused: ProvidersPaused | None = None,
 ) -> Path:
-    """Stage the first file that a source has. Without a search, YTPTube still gets a link or a mapped source."""
-    errors, paused = [], None
+    """Stage the first file that a source has. Without a search, YTPTube still gets a link or a mapped source.
+
+    A round that Soulseek interrupted continues with the sources that are left, and with the pause from its first part.
+    """
+    errors = []
     for number, source in enumerate(order):
         try:
+            if source == "soulseek":
+                if ask_soulseek():
+                    raise SoulseekTurn(order[:number + 1], paused, errors)
+                continue
             if source == "lossless":
                 return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes, artwork_source=original)
             waits = paused is not None or "lossless" in order[number + 1:]
@@ -322,6 +340,8 @@ def stage_replacement_candidate(
                                             search_replacement=search_replacement, original=original)
             if candidate is not None:
                 return candidate
+        except SoulseekTurn:
+            raise
         except ProvidersPaused as error:
             paused = error
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
@@ -334,7 +354,7 @@ def stage_replacement_candidate(
     if paused is not None:
         errors.append(paused)
     if not errors:
-        reason = "no_file" if "lossless" in order or search_replacement else "no_source"
+        reason = "no_file" if search_replacement or {"lossless", "soulseek"} & set(order) else "no_source"
         raise UpgradeCandidateError(reason, "No source had a file." if reason == "no_file" else "No source is turned on for incorrect tracks.")
     if len(errors) == 1:
         raise errors[0]
@@ -384,7 +404,8 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
                 event_id = "superseded_by_upgrade:" + archive.relative_to(TRASH_DIR).as_posix()
                 playlists = success_playlists(config_file, {folder.name}, library_path=record["replacement_path"])[folder.name]
                 entry = success_entry("upgrade", event_id, track, record["archived_at"], record.get("providers") or [],
-                                      playlist_ids=playlists or None, library_path=record["replacement_path"])
+                                      playlist_ids=playlists or None, library_path=record["replacement_path"],
+                                      without_review=record.get("without_review") is True)
                 record_audio_successes([entry], config_file)
             (folder / "candidate.flac").unlink(missing_ok=True)
             _write_json(record_path, {key: value for key, value in record.items() if key not in extra})
@@ -411,6 +432,11 @@ def upgrade_archive_path(original: Path, approval_id: str) -> Path:
     return archive
 
 
+def upgrade_started(approved: dict) -> bool:
+    """Return whether the old copy is already in the archive, so that the upgrade has to be finished."""
+    return upgrade_archive_path(Path(approved["original_path"]), approved["approval_id"]).exists()
+
+
 def apply_queued_upgrade(config_file: Path) -> bool:
     from replacement_apply import apply_candidate
 
@@ -426,6 +452,10 @@ def apply_queued_upgrade(config_file: Path) -> bool:
             fcntl.flock(lock, fcntl.LOCK_EX)
             approved = _read_json(request) or {}
             if not approved or pending_retry(approved.get("apply_retry_at"), now_utc()):
+                continue
+            # The operator can have turned their review on again since.
+            if (approved.get("automatic") and download_sources.load_settings(config_file).review_soulseek_upgrades
+                    and not upgrade_started(approved)):
                 continue
             folder = STATE_ROOT / "lossless-upgrades" / track_id
             candidate = folder / "candidate.flac"
@@ -470,7 +500,7 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 with active_audio("applying_upgrade", {"spotify_track_id": track_id, "title": title, "artists": artists}):
                     target = apply_candidate(candidate, original, archive, track_id, approved["approved_sha256"])
                 _write_json(retry_path, {
-                    **retry, "status": "applied", "archived_at": now_utc().isoformat(),
+                    **retry, "without_review": bool(approved.get("automatic")), "status": "applied", "archived_at": now_utc().isoformat(),
                     "archive_reason": "superseded_by_upgrade", "archived_path": str(archive),
                     "replacement_path": str(target), "title": title, "artist": artists[0] if artists else "",
                 })
@@ -724,7 +754,7 @@ def offer_leftovers(config_file: Path) -> bool:
     enabled, offered, waiting = better_copies.review_refused(config_file), False, set()
     if soulseek_queue.configured():
         state = soulseek_queue.load()
-        waiting = {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else []))}
+        waiting = {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else [])) if soulseek_queue.is_upgrade(entry)}
     for track_id in kept:
         if enabled and track_id in waiting:
             continue
@@ -846,7 +876,7 @@ def stage_due_upgrade(
 
 def stage_arrived_upgrade(
     config_file: Path, target: tuple[str, str], audio: Path, *, source: str | None, original_file: str | None, results: list[dict],
-    started_at: str, found_as: str | None = None, offered_because: str | None = None,
+    started_at: str, found_as: str | None = None, offered_because: str | None = None, review: dict | None = None,
 ) -> Path | None:
     """Stage a checked download for review, unless the track no longer needs it."""
     with reconciliation_lock():
@@ -869,7 +899,7 @@ def stage_arrived_upgrade(
             "status": "staged", "candidate": candidate.name, "providers": providers,
             **({"sources": [source]} if source else {}), **({"original_file": original_file} if original_file else {}),
             **({"found_as": found_as} if found_as else {}), **({"offered_because": offered_because} if offered_because else {}),
-            "duration_warning": None,
+            **(review or {}), "duration_warning": None,
         })
         with download_attempt("upgrade", track, config_file=config_file) as history:
             history.update(status="staged", started_at=started_at, providers=providers)

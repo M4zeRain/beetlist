@@ -247,7 +247,7 @@ class UpgradeSourceTests(UpgradeSourceCase):
         self.assertEqual((self.asked(), self.waiting()), ([LOSSY_ID], []))
 
 
-class ReplacementSourceTests(UpgradeSourceCase):
+class ReplacementSourceCase(UpgradeSourceCase):
     """The Opus file was reported as incorrect."""
 
     LINK = "https://artist.bandcamp.com/track/title"
@@ -278,7 +278,7 @@ class ReplacementSourceTests(UpgradeSourceCase):
     def fallback(self, _track, outcomes, *, source_url, search_replacement, original):
         self.order.append("link" if source_url else "web" if search_replacement else "mapped")
         if self.order[-1] not in (self.found, "link"):
-            outcomes.append({"provider": "ytptube", "outcome": "no_match"})
+            outcomes.append({"provider": "ytptube", "outcome": "no_search_match" if search_replacement else "no_approved_source"})
             return None
         outcomes.append({"provider": "ytptube", "outcome": "downloaded"})
         return self.arrived("ytptube-one", "lossy.opus", "track.opus")
@@ -300,6 +300,8 @@ class ReplacementSourceTests(UpgradeSourceCase):
         self.replacements.stage_queued_replacement(self.config)
         return json.loads((self.requests_folder / f"replacement-{self.copy}.json").read_text())
 
+
+class ReplacementSourceTests(ReplacementSourceCase):
     def test_replacements_follow_the_chosen_order(self):
         for sources, found, asked, status in (
             (("lossless", "web"), None, ["lossless", "web"], "failed"),

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from audio_quality import publish_audio_quality
+import automatic_reviews
 from download_history import audio_settings_for_history
 import download_order
 from download_round import askable_tracks
@@ -75,7 +76,7 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     state = load_playlist_state(playlist_id)
     retry_limit = audio_settings_for_history(config_file).retry_limit
-    askable = askable_tracks((state or {}).get("missing", []), download_sources.plan(config_file, "missing"), continued_ids)
+    askable = askable_tracks(config_file, (state or {}).get("missing", []), download_sources.plan(config_file, "missing"), continued_ids)
     if not state or not any(
         track.get("spotify_track_id") in askable
         and (download_ids is None or track.get("spotify_track_id") in download_ids)
@@ -158,6 +159,13 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         LOG.info("Rejected files deferred while another reconciliation is running")
     except OSError:
         LOG.exception("Could not process rejected files")
+
+    try:
+        automatic_reviews.settle(config)
+    except ReconciliationBusy:
+        LOG.info("Soulseek imports deferred while another reconciliation is running")
+    except OSError:
+        LOG.exception("Could not settle the Soulseek imports")
 
     changed_library = False
     try:

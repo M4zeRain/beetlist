@@ -11,10 +11,12 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+from mediafile import MediaFile
 from mutagen import MutagenError
 
+from audio_checks import SIMILARITY_WARNING, fingerprint, similarity
 from download_history import (
-    audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
+    SourcesSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists, tried_a_source,
 )
 from failure_backoff import now_utc, record_search, saved_time, search_due
 import download_sources
@@ -24,7 +26,8 @@ from rejected_audio import remember_or_warn
 import release_details
 from runtime_paths import MEDIA_DIR, STATE_ROOT
 from snapshot_requests import snapshot_request_file
-from spotiflac_download import DurationMismatch, validate_audio
+import soulseek_queue
+from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import _read_json, _write_json, active_audio, load_playlist_state, reconciliation_lock
 
 
@@ -154,18 +157,25 @@ def replacement_attempts(job: dict) -> list[dict]:
     return []
 
 
-def waits_for_provider(job: dict) -> bool:
-    return job.get("status") == "queued" and bool(job.get("provider_retry_at"))
+def waits_for_source(job: dict) -> bool:
+    """Whether a started replacement waits for a paused provider or for Soulseek."""
+    return job.get("status") == "queued" and bool(job.get("provider_retry_at") or job.get("soulseek"))
+
+
+def in_soulseek_turn(job: dict) -> bool:
+    """Whether Soulseek may still look for this. A link that someone changed since then goes first."""
+    turn = job.get("soulseek")
+    return job.get("status") == "queued" and isinstance(turn, dict) and turn.get("source_url") == job.get("source_url")
 
 
 def source_editable(job: dict) -> bool:
-    return job.get("status") in ("failed", "stale", "staged") or waits_for_provider(job)
+    return job.get("status") in ("failed", "stale", "staged") or waits_for_source(job)
 
 
 def provider_wait(job: dict) -> str | None:
     """When a waiting replacement tries again. A saved link is used without waiting."""
     until = saved_time(job.get("provider_retry_at"))
-    waiting = waits_for_provider(job) and not job.get("source_url") and until is not None and now_utc() < until
+    waiting = job.get("status") == "queued" and not job.get("source_url") and until is not None and now_utc() < until
     return job["provider_retry_at"] if waiting else None
 
 
@@ -178,6 +188,7 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
     results = []
     ready = replacement_copies(config, track_id, require_sync=True)
     limit = audio_settings_for_history(config).replacement_history_limit
+    progress = soulseek_queue.public_progress(soulseek_queue.load())
     for copy_id, (_, path, playlists) in replacement_copies(config, track_id, playlist_id).items():
         job = read_request(queue / f"replacement-{copy_id}.json")
         status = job.get("status", "available")
@@ -203,6 +214,7 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
             "source_url": job.get("source_url"),
             "source_editable": source_editable(job),
             "provider_retry_at": provider_wait(job),
+            "soulseek": progress.get((track_id, copy_id)) if status == "queued" else None,
             "duration_warning": job.get("duration_warning") if status in ("staged", "approved") else None,
             "apply_retry_at": job.get("apply_retry_at") if status == "approved" else None,
             "apply_failed": bool(job.get("apply_retry_at")) if status == "approved" else False,
@@ -273,7 +285,7 @@ def queue_replacement(
             return "stale"
         existing = read_request(request)
         if existing.get("status") in ("queued", "staged", "approved", "rejected"):
-            if source_url and existing.get("track_id") == track_id and waits_for_provider(existing):
+            if source_url and existing.get("track_id") == track_id and waits_for_source(existing):
                 _write_json(request, {**existing, "source_url": source_url})
             return existing["status"] if existing.get("track_id") == track_id else "occupied"
 
@@ -381,12 +393,15 @@ def apply_rejected_replacements() -> bool:
                     continue
                 track_id = job["track_id"]
                 candidate = saved_candidate_path(job, track_id, request.stem.removeprefix("replacement-"))
+                found = job.pop("soulseek_file", None)
                 if candidate is not None:
-                    remember_or_warn(track_id, candidate, sources=original_fallback_sources(candidate))
+                    remember_or_warn(track_id, candidate, sources=original_fallback_sources(candidate) | ({found["key"]} if found else set()))
                     candidate.unlink()
                 for key in ("review_file", "duration_warning"):
                     job.pop(key, None)
-                _write_json(request, {**job, "status": "failed", "rejected": True})
+                # The sources after Soulseek didn't have their turn yet.
+                rest = {"status": "queued", "soulseek": found["turn"]} if found else {"status": "failed"}
+                _write_json(request, {**job, **rest, "rejected": True})
                 changed = True
                 LOG.info("Discarded the rejected replacement for %s", track_id)
         except (OSError, ValueError, KeyError, TypeError):
@@ -574,6 +589,8 @@ def stage_queued_replacement(config: Path) -> None:
             job = read_request(request)
             if job.get("status") != "queued":
                 continue
+            if in_soulseek_turn(job) and soulseek_queue.replacement_waits(job["track_id"], request.stem.removeprefix("replacement-")):
+                continue
             # A link is used right away, even while every lossless provider is paused.
             if uses_providers and provider_wait(job):
                 continue
@@ -586,7 +603,7 @@ def save_attempt(request: Path, started: dict, job: dict) -> None:
     with (request.parent / ".replacement-queue.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         latest = read_request(request)
-        if (waits_for_provider(latest) and latest.get("track_id") == started["track_id"]
+        if (waits_for_source(latest) and latest.get("track_id") == started["track_id"]
                 and latest.get("source_url") != started.get("source_url")):
             job = {**job, "source_url": latest.get("source_url")}
             if job["status"] == "failed":
@@ -594,15 +611,140 @@ def save_attempt(request: Path, started: dict, job: dict) -> None:
         _write_json(request, job)
 
 
-def no_upgrade_source_answered(config: Path, outcomes: list[dict]) -> bool:
+def lossless_answered(outcomes: list[dict], turn: dict) -> bool:
+    """Return whether the lossless providers had a chance in this round, or in its part before Soulseek."""
+    lossless = [row for row in outcomes if not row["provider"].startswith("ytptube")]
+    return bool(turn.get("lossless_answered")) or bool(lossless) and not every_provider_paused(lossless)
+
+
+def no_upgrade_source_answered(config: Path, outcomes: list[dict], turn: dict) -> bool:
     """Return whether the best upgrade source had no chance yet, so that an upgrade goes ahead of the others."""
     first = next(iter(download_sources.plan(config, "upgrade")), None)
-    lossless = [row for row in outcomes if not row["provider"].startswith("ytptube")]
-    return first == "soulseek" or first == "lossless" and (not lossless or every_provider_paused(lossless))
+    return first == "soulseek" and not turn or first == "lossless" and not lossless_answered(outcomes, turn)
+
+
+def replacement_in_turn(config: Path, track_id: str, copy_id: str) -> dict | None:
+    """Return the reported track while Soulseek should still look for it."""
+    from lossless_upgrades import LibraryUnavailable
+
+    queue = replacement_queue()
+    job = read_request(queue / f"replacement-{copy_id}.json") if queue is not None else {}
+    if job.get("track_id") != track_id or not in_soulseek_turn(job):
+        return None
+    copy = replacement_copies(config, track_id, require_sync=True).get(copy_id)
+    if copy is None:
+        return None
+    track, original, _ = copy
+    if original.is_file():
+        return track
+    try:
+        empty = next(MEDIA_DIR.iterdir(), None) is None
+    except OSError:
+        empty = True
+    if empty:
+        raise LibraryUnavailable("The music library can't be read.")
+    return None
+
+
+def refuse_same_recording(current: Path, audio: Path) -> None:
+    """Refuse the recording that was reported, also in another encoding.
+
+    The operator decides if the two can't be compared, or if the lengths differ: the reported copy can be cut off or another edit.
+    """
+    from better_copies import UNREADABLE
+    from lossless_upgrades import UpgradeCandidateError, is_same_flac
+
+    try:
+        if not duration_matches(*(MediaFile(path).length or 0 for path in (audio, current))):
+            return
+        alike = similarity(fingerprint(current), fingerprint(audio))
+    except UNREADABLE as error:
+        LOG.warning("Could not compare a new file with the reported copy (%s)", type(error).__name__)
+        return
+    if alike is not None and alike >= SIMILARITY_WARNING or alike is None and is_same_flac(current, audio):
+        raise UpgradeCandidateError("same_recording", "The file has the same recording as the reported copy.")
+
+
+def staging_folder(job: dict, track_id: str, copy_id: str) -> tuple[Path, list[Path]]:
+    """Return the folder for a new file, and the names that it can have there."""
+    folder = STATE_ROOT / review_folder(job, track_id, copy_id)
+    candidates = [folder / "candidate.flac", folder / "candidate.opus"]
+    if folder.resolve() != folder or any(path.is_symlink() for path in candidates):
+        raise ValueError("Replacement staging path is a symbolic link.")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder, candidates
+
+
+def staged_details(track: dict, original: Path, candidate: Path) -> dict:
+    current = original.stat()
+    return {"status": "staged", "review_file": candidate.relative_to(STATE_ROOT).as_posix(),
+            "title": track.get("title"), "artists": track.get("artists") or [],
+            "original_signature": [current.st_ino, current.st_size, current.st_mtime_ns]}
+
+
+def add_replacement_attempt(config: Path, track_id: str, copy_id: str, attempt: dict) -> None:
+    """Show what Soulseek tried in the report too."""
+    queue = replacement_queue()
+    if queue is None:
+        return
+    request, limit = queue / f"replacement-{copy_id}.json", audio_settings_for_history(config).replacement_history_limit
+    with (queue / ".replacement-queue.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        job = read_request(request)
+        if job.get("track_id") == track_id and job.get("status") == "queued" and job.get("soulseek"):
+            _write_json(request, {**job, "attempts": [attempt, *replacement_attempts(job)][:limit]})
+
+
+def stage_soulseek_replacement(
+    config: Path, track_id: str, copy_id: str, audio: Path, *, key: str, original_file: str, found_as: str | None,
+    results: list[dict], started_at: str,
+) -> Path | None:
+    """Stage a checked download for review, unless the report no longer needs it."""
+    from library_artwork import embedded_artwork
+    from lossless_upgrades import publish_candidate
+
+    with reconciliation_lock():
+        track = replacement_in_turn(config, track_id, copy_id)
+        if track is None:
+            return None
+        request, original = replacement_queue() / f"replacement-{copy_id}.json", Path(track["path"])
+        folder, candidates = staging_folder(read_request(request), track_id, copy_id)
+        for path in candidates:
+            # Only an interrupted staging leaves one.
+            path.unlink(missing_ok=True)
+        artwork = embedded_artwork(audio)
+        providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
+        candidate = publish_candidate(audio, folder, track, artwork_source=original)
+        with (request.parent / ".replacement-queue.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            job = read_request(request)
+            if job.get("track_id") != track_id or not in_soulseek_turn(job):
+                candidate.unlink()
+                return None
+            with download_attempt("replacement", track, config_file=config) as attempt:
+                attempt.update(status="staged", started_at=started_at, providers=providers)
+            limit = audio_settings_for_history(config).replacement_history_limit
+            found = {"key": key, "original_file": original_file, **({"found_as": found_as} if found_as else {}), "turn": job.pop("soulseek")}
+            _write_json(request, {**job, **staged_details(track, original, candidate), "finished_at": attempt["finished_at"],
+                                  "attempts": [attempt, *replacement_attempts(job)][:limit], "soulseek_file": found})
+        return candidate
+
+
+def sources_left(choices: download_sources.DownloadSettings, sources: tuple[str, ...], link: str | None, turn: dict) -> tuple[str, ...]:
+    """Return the sources to ask in this part of the round. Each one has its turn once."""
+    # YTPTube keeps its place without the search, because it also downloads links.
+    order = [source for source, _ in choices.steps["incorrect"] if source in ("web", *sources)]
+    asked = set(turn.get("asked", ()))
+    if link:
+        # Soulseek can take hours, so a link never waits for it.
+        order.sort(key="soulseek".__eq__)
+    if turn and turn.get("source_url") != link:
+        asked -= {"web", "soulseek"}
+    return tuple(source for source in order if source not in asked)
 
 
 def finish_replacement(config: Path, request: Path, job: dict) -> bool:
-    from lossless_upgrades import UpgradeCandidateError, stage_replacement_candidate
+    from lossless_upgrades import SoulseekTurn, UpgradeCandidateError, stage_replacement_candidate
 
     copy_id = request.stem.removeprefix("replacement-")
     track_id = job.get("track_id")
@@ -619,37 +761,54 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     if not original.is_file() or original.resolve() != original:
         _write_json(request, {**job, "status": "stale"})
         return True
-    fingerprint = original.stat()
-    folder = STATE_ROOT / review_folder(job, track_id, copy_id)
-    candidates = [folder / "candidate.flac", folder / "candidate.opus"]
     attempt = None
     status = "failed"
     started = dict(job)
+    # These only say what the round waited for until now.
+    job.pop("provider_retry_at", None)
+    turn, link = job.pop("soulseek", None) or {}, job.get("source_url")
     settings = audio_settings_for_history(config)
     search_now = search_due(job, settings.retry_limit)
     choices, sources = download_sources.load_settings(config), download_sources.plan(config, "incorrect")
-    # YTPTube keeps its place without the search, because it also downloads links.
-    order = tuple(source for source, _ in choices.steps["incorrect"] if source in ("web", *sources))
+    order, paused_until = sources_left(choices, sources, link, turn), saved_time(turn.get("paused_until"))
+
+    def ask_soulseek() -> bool:
+        return soulseek_queue.takes_turn(track, settings.retry_limit, replace_id=copy_id, reported_at=saved_time(job.get("queued_at")))
+
+    def with_attempt() -> list[dict]:
+        attempts = replacement_attempts(job)
+        return [attempt, *attempts][:settings.replacement_history_limit] if attempt is not None else attempts
+
+    def note_search(asked: tuple[str, ...]) -> None:
+        if search_now and "web" in asked:
+            record_search(job, settings.retry_limit)
+
     try:
-        if folder.resolve() != folder or any(path.is_symlink() for path in candidates):
-            raise ValueError("Replacement staging path is a symbolic link.")
-        folder.mkdir(parents=True, exist_ok=True)
+        folder, candidates = staging_folder(job, track_id, copy_id)
         candidate = next((path for path in candidates if path.is_file()), None)
         if candidate is None:
             with download_attempt("replacement", track, config_file=config) as attempt:
                 try:
                     candidate = stage_replacement_candidate(
-                        track, folder, attempt["providers"], order=order, source_url=job.get("source_url"), original=original,
-                        search_replacement="web" in sources, search_while_paused=search_now,
+                        track, folder, attempt["providers"], order=order, source_url=link, original=original,
+                        search_replacement="web" in sources, search_while_paused=search_now, ask_soulseek=ask_soulseek,
+                        paused=ProvidersPaused(paused_until) if paused_until else None,
                     )
+                except SoulseekTurn as waiting:
+                    refusal = next((error for error in reversed(waiting.errors) if isinstance(error, UpgradeCandidateError)), None)
+                    if refusal is not None:
+                        attempt["failure_reason"] = refusal.reason
+                    raise
                 except UpgradeCandidateError as error:
+                    if turn and not tried_a_source(attempt):
+                        raise SourcesSkipped("No source is left") from error
                     attempt["failure_reason"] = error.reason
                     raise
                 attempt["status"] = "staged"
                 if candidate.suffix != ".flac" and choices.upgrades == "automatic" and no_upgrade_source_answered(
-                        config, attempt["providers"]):
+                        config, attempt["providers"], turn):
                     job["queue_upgrade"] = True
-        if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and job.get("source_url")):
+        if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and link):
             try:
                 validate_audio(candidate, track["duration_ms"])
             except DurationMismatch as error:
@@ -658,20 +817,27 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     "received_seconds": round(error.received, 1),
                 }
         status = "staged"
-        job["review_file"] = candidate.relative_to(STATE_ROOT).as_posix()
-        job["title"], job["artists"] = track.get("title"), track.get("artists") or []
-        job["original_signature"] = [fingerprint.st_ino, fingerprint.st_size, fingerprint.st_mtime_ns]
+        job.update(staged_details(track, original, candidate))
         LOG.info("Staged replacement for track %s at %s", track_id, candidate)
+    except SoulseekTurn as waiting:
+        for error in waiting.errors:
+            LOG.warning("A replacement for %s waits for Soulseek after another source failed: %s", track_id, error)
+        note_search(waiting.asked)
+        if not tried_a_source(attempt):
+            attempt = None
+        answered = lossless_answered(attempt["providers"] if attempt else [], turn)
+        save_attempt(request, started, {**job, "attempts": with_attempt(), "soulseek": {
+            "asked": list(dict.fromkeys([*turn.get("asked", ()), *waiting.asked])), "source_url": link, "lossless_answered": answered,
+            "paused_until": waiting.paused.until.isoformat() if waiting.paused else None}})
+        return True
     except ProvidersPaused as paused:
-        if search_now:
-            record_search(job, settings.retry_limit)
+        note_search(order)
         save_attempt(request, started, {**job, "provider_retry_at": paused.until.isoformat()})
         return True
+    except SourcesSkipped:
+        LOG.info("No source is left for the replacement for %s", track_id)
+        attempt = None
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError):
         LOG.exception("Could not stage replacement for track %s", track_id)
-    finished_at = now_utc().isoformat()
-    attempts = replacement_attempts(job)
-    if attempt is not None:
-        attempts = [attempt, *attempts][:settings.replacement_history_limit]
-    save_attempt(request, started, {**job, "status": status, "finished_at": finished_at, "attempts": attempts})
+    save_attempt(request, started, {**job, "status": status, "finished_at": now_utc().isoformat(), "attempts": with_attempt()})
     return True

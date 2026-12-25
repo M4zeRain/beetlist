@@ -34,12 +34,13 @@ class DownloadSourcesTests(unittest.TestCase):
         self.yaml, self.config = yaml, self.root / "settings.sqlite3"
         importlib.import_module("playlist_config").import_playlist_settings(yaml, self.config)
 
-    def form(self, *, missing="lossless soulseek web", upgrade="lossless soulseek", incorrect="lossless web",
-             upgrades="automatic", import_web=False):
+    def form(self, *, missing="lossless soulseek web", upgrade="lossless soulseek", incorrect="lossless soulseek web",
+             upgrades="automatic", import_web=False, review_soulseek=True, review_soulseek_upgrades=True):
         """A leading minus turns a source off."""
         return {"steps": {kind: [{"source": name.removeprefix("-"), "enabled": not name.startswith("-")} for name in steps.split()]
                           for kind, steps in (("missing", missing), ("upgrade", upgrade), ("incorrect", incorrect))},
-                "upgrades": upgrades, "import_web": import_web}
+                "upgrades": upgrades, "import_web": import_web,
+                "review_soulseek": review_soulseek, "review_soulseek_upgrades": review_soulseek_upgrades}
 
     def sql(self, script):
         with sqlite3.connect(self.config) as db:
@@ -56,7 +57,7 @@ class DownloadSourcesTests(unittest.TestCase):
     def test_an_installation_without_choices_keeps_todays_order(self):
         for config in (self.config, self.yaml):
             with self.subTest(config.suffix):
-                self.assertEqual(self.sources.load_settings(config).public(), self.form(incorrect="lossless -web", upgrades="ask"))
+                self.assertEqual(self.sources.load_settings(config).public(), self.form(incorrect="lossless soulseek -web", upgrades="ask"))
         with patch.dict(os.environ, {"BEETLIST_STAGE_LOSSLESS_UPGRADES": "1"}):
             self.assertEqual(self.sources.load_settings(self.config).upgrades, "automatic")
             self.assertEqual(self.sources.load_settings(self.yaml).upgrades, "automatic")
@@ -75,7 +76,7 @@ class DownloadSourcesTests(unittest.TestCase):
                 self.assertEqual(settings.import_web, bool(search and automatic))
 
     def test_saved_choices_come_back(self):
-        form = self.form(missing="web -soulseek lossless", upgrade="-lossless soulseek", incorrect="web lossless",
+        form = self.form(missing="web -soulseek lossless", upgrade="-lossless soulseek", incorrect="web lossless -soulseek",
                          upgrades="never", import_web=True)
         self.assertEqual(self.sources.save_settings(self.config, form).public(), form)
         settings = self.sources.load_settings(self.config, automatic=True)
@@ -86,20 +87,34 @@ class DownloadSourcesTests(unittest.TestCase):
     def test_a_rollback_keeps_the_ytptube_choices(self):
         self.sources.save_settings(self.config, self.form(missing="web lossless soulseek", import_web=True))
         self.assertEqual(self.old_choices(), (True, True, True))
-        self.sources.save_settings(self.config, self.form(missing="lossless soulseek -web", incorrect="lossless -web"))
+        self.sources.save_settings(self.config, self.form(missing="lossless soulseek -web", incorrect="lossless soulseek -web"))
         self.assertEqual(self.old_choices(), (False, False, False))
 
     def test_import_without_review_needs_the_search(self):
         self.assertFalse(self.sources.save_settings(self.config, self.form(missing="lossless soulseek -web", import_web=True)).import_web)
 
+    def test_the_soulseek_reviews_are_saved(self):
+        for reviews in ({"review_soulseek": False}, {"review_soulseek_upgrades": False}):
+            form = self.form(**reviews)
+            self.assertEqual(self.sources.save_settings(self.config, form).public(), form)
+            self.assertEqual(self.sources.load_settings(self.config, automatic=True).public(), form)
+        # A page from before an update doesn't name them. Files wait for review then.
+        old = {key: value for key, value in self.form().items() if not key.startswith("review")}
+        self.assertEqual(self.sources.save_settings(self.config, old).public(), self.form())
+
+    def test_import_without_review_needs_soulseek(self):
+        off = self.form(missing="lossless -soulseek web", upgrade="lossless -soulseek", review_soulseek=False, review_soulseek_upgrades=False)
+        settings = self.sources.save_settings(self.config, off)
+        self.assertTrue(settings.review_soulseek and settings.review_soulseek_upgrades)
+
     def test_invalid_choices_are_refused_and_change_nothing(self):
         self.sources.save_settings(self.config, self.form(upgrades="never"))
         form = self.form()
         invalid = [None, [], {}, {**form, "more": True}, {**form, "upgrades": "sometimes"}, {**form, "upgrades": ["ask"]},
-                   {**form, "import_web": 1}, {**form, "steps": []}, {**form, "steps": {"missing": form["steps"]["missing"]}},
+                   {**form, "import_web": 1}, {**form, "review_soulseek": 1}, {**form, "review_soulseek_upgrades": None}, {**form, "steps": []}, {**form, "steps": {"missing": form["steps"]["missing"]}},
                    self.form(missing="lossless soulseek"), self.form(missing="lossless soulseek web web"),
                    self.form(missing="lossless soulseek radio"), self.form(upgrade="soulseek lossless"),
-                   self.form(incorrect="lossless soulseek")]
+                   self.form(incorrect="lossless soulseek"), self.form(incorrect="lossless web")]
         for step in ("web", {"source": "web"}, {"source": "web", "enabled": 1}, {"source": ["web"], "enabled": True},
                      {"source": "web", "enabled": True, "position": 1}):
             invalid.append({**form, "steps": {**form["steps"], "missing": [*form["steps"]["missing"][:2], step]}})
@@ -116,6 +131,14 @@ class DownloadSourcesTests(unittest.TestCase):
         settings = self.sources.load_settings(self.config, automatic=True)
         self.assertEqual(settings.steps["missing"], (("web", True), ("soulseek", False), ("lossless", True)))
         self.assertEqual(settings.upgrades, "automatic")
+
+    def test_soulseek_joins_older_choices_for_incorrect_tracks(self):
+        for saved, order in (("lossless soulseek -web", "lossless soulseek -web"), ("web soulseek -lossless", "web -lossless soulseek")):
+            with self.subTest(saved):
+                self.sources.save_settings(self.config, self.form(incorrect=saved))
+                # Before this version, Soulseek had no place there.
+                self.sql("DELETE FROM download_sources WHERE kind='incorrect' AND source='soulseek'")
+                self.assertEqual(self.sources.load_settings(self.config).public()["steps"], self.form(incorrect=order)["steps"])
 
     def test_the_plan_has_the_enabled_and_connected_sources(self):
         self.sources.save_settings(self.config, self.form(missing="web lossless -soulseek"))

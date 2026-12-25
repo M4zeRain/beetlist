@@ -255,6 +255,22 @@ class SoulseekMatchTests(unittest.TestCase):
         self.assertEqual(self.match.original_name("Album\\Track [ripped by Peer_One].flac", "peer_one"), "Album")
         self.assertEqual(len(self.match.original_name("a" * 900 + ".flac")), 300)
 
+    def test_only_the_tracks_own_words_make_a_plain_name(self):
+        track = {"title": "Track", "artists": ["The Artist", "Guest"], "album": "The Album", "duration_ms": 240000}
+        for title, name, plain in (
+            ("Track", "Track", True), ("Track", "01 - Track", True), ("Track", "The Artist - The Album - 03 - Track", True),
+            ("Track", "CD1 04 Artist - Track", True), ("Track", "Track (feat. Guest)", True), ("Track", "Track (2011 Remaster)", True),
+            ("Track", "Track - The Artist", True), ("22", "05 22", True), ("7 rings", "7 rings", True), ("Track 2", "03 Track 2", True),
+            ("Track (Live)", "Track (Live)", True), ("Track - 2011 Remaster", "Track", True),
+            ("Track", "Track 2", False), ("Track", "03 Track 2 - The Artist", False), ("Track", "Track (2)", False),
+            ("Track", "Track (Off Vocal)", False), ("Track", "Track (Single Version)", False), ("Track", "Other", False),
+            ("Live Forever", "Live Forever (Live)", False), ("Track", "Track (Live Remaster)", False),
+            ("夜に駆ける", "夜に駆ける", True), ("夜に駆ける", "01 夜に駆ける - The Artist", True), ("夜に駆ける", "夜に駆ける (Inst.)", False),
+        ):
+            with self.subTest(title=title, name=name):
+                self.assertIs(self.match.is_plain(name, {**track, "title": title}), plain)
+        self.assertTrue(self.match.has_plain_name("Artist\\Other Album (1999)\\The Artist - Other Album - 03 - Track.flac", track))
+
     def test_malformed_results_are_ignored(self):
         broken = [None, {}, {"username": "a", "files": None}, {"username": "b", "files": [None, {"filename": 3}]},
                   peer("c", flac(PATH, length="x")), peer("", flac(PATH))]

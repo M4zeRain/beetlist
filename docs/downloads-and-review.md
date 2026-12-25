@@ -18,13 +18,14 @@ Open **Settings → Automation → Downloads** in the dashboard. Changing these 
 
   | Setup | Missing tracks | Lossless upgrades | Incorrect tracks |
   | --- | --- | --- | --- |
-  | **Lossless library** | Lossless providers, Soulseek, YTPTube. YTPTube files wait for your review. | Automatically | Lossless providers, YTPTube |
+  | **Lossless library** | Lossless providers, Soulseek, YTPTube. Files from Soulseek and YTPTube wait for your review. | Automatically | Lossless providers, Soulseek, YTPTube |
   | **Any quality** | Only YTPTube, imported without review | Never | Only YTPTube |
-  | **Quick copy first** | YTPTube without review, then lossless providers, then Soulseek | Automatically | Lossless providers, YTPTube |
+  | **Quick copy first** | YTPTube without review, then lossless providers, then Soulseek with review | Automatically | Lossless providers, Soulseek, YTPTube |
 
 - **Missing tracks.** BeetList asks the ticked sources from top to bottom until one has a usable file. Move a source with **↑** and **↓**. A link that you saved for a track comes before all of them.
 - **Lossless upgrades.** With **Automatically**, BeetList looks for a FLAC for your lossy files. With **Only when I ask**, it looks only for files that you pick with **Look for a better copy** or **Search now**, or when you select **Check lossless upgrades** for a playlist. **Never** turns these searches off and hides them. The lossless providers always come before Soulseek here, because a search on Soulseek can take hours.
-- **Incorrect tracks.** A new file always waits for your review. A link that you saved takes the place of the YTPTube search.
+- **Incorrect tracks.** BeetList asks the ticked sources in your order, as for missing tracks. A new file always waits for your review. A link that you saved takes the place of the YTPTube search and doesn’t wait for Soulseek.
+- **Review.** Clear **Review YTPTube files before importing them** to import those files right away. Soulseek has [its own boxes](#use-soulseek-files-without-review).
 
 A source that isn’t connected says **Not connected**. You can tick it anyway, and BeetList uses it once it is connected. If nothing is ticked or connected for missing tracks, they say **No download source is turned on**. Links that you add still work if YTPTube is connected.
 
@@ -129,15 +130,17 @@ When a supplied recording has a different duration, BeetList stages it with a wa
 
 ## Optional Soulseek downloads
 
-BeetList can look for missing tracks and lossless upgrades on Soulseek through your own [slskd](https://github.com/slskd/slskd). It was built against slskd 0.26.2 and is off until you [connect slskd](deployment.md#connect-slskd).
+BeetList can look for missing tracks, incorrect tracks and lossless upgrades on Soulseek through your own [slskd](https://github.com/slskd/slskd). It was built against slskd 0.26.2 and is off until you [connect slskd](deployment.md#connect-slskd).
 
-When it is Soulseek’s turn for a missing track or an upgrade, the track joins a queue. By default that is after the lossless providers had no file, or while all of them are paused. Tracks that you asked for go first, then missing tracks, then upgrades. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
+When it is Soulseek’s turn for a track, the track joins a queue. By default that is after the lossless providers had no file, or while all of them are paused. Tracks that you asked for go first, then missing tracks, incorrect tracks and upgrades. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
 
-**Missing tracks.** By default, Soulseek comes before the search on Bandcamp, SoundCloud and YouTube, so you can get a FLAC with one review. The row under **Tracks → Missing** shows **Waiting for Soulseek**, **Searching Soulseek** or **Downloading from Soulseek**. If there is no usable file, BeetList asks the sources after Soulseek in the next audio pass. That also happens 2 hours after the track joined the queue, for example when slskd is offline, but a download that is still moving may finish. BeetList stops looking when the track turns up in the library, leaves every synced playlist, or gets a fallback URL from you. A track without a saved duration skips Soulseek. Files from Soulseek always wait for your review. If you reject one, BeetList doesn’t offer the same audio again, and the sources after Soulseek come next.
+**Missing tracks.** By default, Soulseek comes before the search on Bandcamp, SoundCloud and YouTube, so you can get a FLAC with one review. The row under **Tracks → Missing** shows **Waiting for Soulseek**, **Searching Soulseek** or **Downloading from Soulseek**. If there is no usable file, BeetList asks the sources after Soulseek in the next audio pass. That also happens 2 hours after the track joined the queue, for example when slskd is offline, but a download that is still moving may finish. BeetList stops looking when the track turns up in the library, leaves every synced playlist, or gets a fallback URL from you. A track without a saved duration skips Soulseek. Files from Soulseek wait for your review by default. If you reject one, BeetList doesn’t offer the same audio again, and the sources after Soulseek come next.
+
+**Incorrect tracks.** Soulseek comes after the lossless providers by default, and the same 2-hour limit applies. The report and **View queued track actions** show the search. BeetList refuses a file with the same recording and length as the copy that you reported, even in another encoding. If your copy is cut off or a longer edit, a file with the right length still waits for your review. Any other file waits in the usual replacement review, where you can switch between both copies. If you reject it, BeetList asks the sources after Soulseek. A new report skips an earlier wait. To use a link instead, open the report and select **Add source URL**.
 
 **How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words, except the name of its album folder in front of the title, as in “Artist - Album - 03 - Title”. The album can be another one than Spotify’s. Names without extra words come first, then files from the right album. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
 
-**What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, and decodes the whole file. It remembers a file that fails and doesn’t download it again. The attempt history gives the reason, for example that the file is damaged or that the same audio was already turned down. A file that passes waits for your approval, marked **Soulseek**. The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
+**What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, and decodes the whole file. It remembers a file that fails and doesn’t download it again. The attempt history gives the reason, for example that the file is damaged or that the same audio was already turned down. A file that passes waits for your approval, marked **Soulseek**, unless you [turned the review off](#use-soulseek-files-without-review). The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
 
 **Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. During that wait, a retry of a missing track skips Soulseek. A lossy copy that you import keeps the wait. For an upgrade, **Search now** skips it. BeetList removes only its own searches, downloads and folders from slskd.
 
@@ -145,9 +148,30 @@ When it is Soulseek’s turn for a missing track or an upgrade, the track joins 
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
-BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for incorrect-track replacements, or for downloads that you start with `sync_playlist.py` on the command line.
+BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for downloads that you start with `sync_playlist.py` on the command line.
 
-**Other names.** People may share a track under a romanized, translated or older name. Find the track under **Tracks → Missing** or **Tracks → Lossy**, select **More → Other names**, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When Spotify’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
+### Use Soulseek files without review
+
+> [!WARNING]
+> Anyone can share a file on Soulseek under any name. BeetList checks the length, the audio and the tags, but it can still import a wrong song, another version or a poor copy.
+
+The review is on by default. Under **Settings → Automation → Downloads**, clear **Review Soulseek files before importing them** for missing tracks, or **Review Soulseek files before replacing yours** for lossless upgrades. BeetList then uses a file right away when nothing about it is doubtful. A file still waits for your review when:
+
+- BeetList found it under a name that you added.
+- Its tags name another title, artist, album or recording code (ISRC) than Spotify.
+- Its file name has other words beside the title, or a number after it, so it can be another version.
+- It would replace a file that another track uses too.
+- It can be a transcode of a lossy file, or its tags suggest vinyl.
+- It doesn’t sound like the file that it would replace, or BeetList can’t compare the two.
+- BeetList can’t check its audio, or it is too short for that.
+
+The review says which of these applies. If an import without review fails, the file waits for you as well. Clipping isn’t one of them, because BeetList doesn’t measure it.
+
+**Recently applied** and the download history say **without review** for these files. An upgrade still moves your old file to **Superseded copies** in **Orphans and trash**. If you turn the review on again, files that BeetList hasn’t started to import wait for you. Files for incorrect tracks always wait for your review.
+
+### Search by other names
+
+People may share a track under a romanized, translated or older name. Find the track under **Tracks → Missing** or **Tracks → Lossy**, select **More → Other names**, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When Spotify’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
 
 ## Review a replacement or upgrade
 
@@ -183,7 +207,8 @@ While every lossless provider is paused:
 
 - A missing track goes to your other [sources](#choose-your-sources), in their order. When you import a lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades. It doesn’t with upgrades set to **Only when I ask** or **Never**.
 - A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
-- Upgrades and replacements wait. If Soulseek is ticked for upgrades, each audio pass sends one due upgrade there instead. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
+- Upgrades wait. If Soulseek is ticked for them, each audio pass sends one due upgrade there instead.
+- Replacements ask their other sources once and then wait. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
 
 BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
 
@@ -240,7 +265,7 @@ The monitor measures one FLAC at a time, at low priority and after staged review
 
 A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you. The download history then says **No better copy found** and gives a reason for each file, such as **it is a possible transcode too**. If the audio differs from your copy, your copy may be the wrong recording. In that case, report it as an incorrect track.
 
-BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait, for up to 10 selected tracks at once. This also works with upgrades set to **Only when I ask**, but not with **Never**. Every better file waits for your review. After approval, your earlier copy moves to recoverable trash.
+BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait, for up to 10 selected tracks at once. This also works with upgrades set to **Only when I ask**, but not with **Never**. A better file waits for your review unless you [turned that off for Soulseek](#use-soulseek-files-without-review). After approval, your earlier copy moves to recoverable trash.
 
 BeetList can only look for a track in an enabled playlist, and only if no other track uses the same file.
 

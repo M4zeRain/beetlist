@@ -113,8 +113,11 @@ def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
         return True
 
 
-def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: bool = False) -> bool:
-    """Queue the approval and save what to look for next, because the monitor may only read the settings."""
+def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: bool = False, automatic: bool = False) -> bool:
+    """Queue the approval and save what to look for next, because the monitor may only read the settings.
+
+    The monitor's own approval leaves a mark in place. It names the old audio, so it ends when the file is replaced.
+    """
     from replacement_apply import audio_digest
 
     if keep_looking:
@@ -128,19 +131,24 @@ def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: 
         if review is None:
             return False
         _, original, candidate = review
-        if request.is_file():
+        existing = state_store._read_json(request) if request.is_file() else None
+        if existing and (automatic or not existing.get("automatic")):
             return True
         try:
             digest = content_digest(candidate) if keep_looking else None
         except better_copies.UNREADABLE as error:
             raise ValueError("The new file's audio can't be identified.") from error
-        state_store._write_json(request, {
+        # The operator's own approval takes over an automatic one, which can have started already.
+        state_store._write_json(request, {key: value for key, value in existing.items() if key != "automatic"} if existing else {
             "track_id": track_id,
             "original_path": str(original),
             "approved_sha256": audio_digest(candidate),
             "approval_id": uuid4().hex,
             "approved_at": now_utc().isoformat(),
+            **({"automatic": True} if automatic else {}),
         })
+        if automatic:
+            return True
         try:
             if keep_looking:
                 target = original if original.suffix.casefold() == ".flac" else original.with_suffix(".flac")
@@ -148,6 +156,9 @@ def approve_lossless_upgrade(config_file: Path, track_id: str, *, keep_looking: 
             else:
                 better_copies.unmark(config_file, track_id, original)
         except (OSError, ValueError):
-            request.unlink(missing_ok=True)
+            if existing:
+                state_store._write_json(request, existing)
+            else:
+                request.unlink(missing_ok=True)
             raise
         return True
