@@ -1,0 +1,125 @@
+"""Save which download sources to use for what, in which order, and whether to look for upgrades."""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import slskd_client
+import ytptube_fallback
+from fallback_settings import load_fallback_settings, save_fallback_settings
+from playlist_config import is_settings_database, open_settings
+
+
+# Both upgrade sources have lossless files, but Soulseek can take hours, so that order is fixed.
+SOURCES = {"missing": ("lossless", "soulseek", "web"), "upgrade": ("lossless", "soulseek"), "incorrect": ("lossless", "web")}
+FIXED_ORDER = {"upgrade"}
+UPGRADE_MODES = ("automatic", "ask", "never")
+
+
+@dataclass(frozen=True)
+class DownloadSettings:
+    steps: dict[str, tuple[tuple[str, bool], ...]]
+    upgrades: str
+    import_web: bool
+
+    def enabled(self, kind: str) -> tuple[str, ...]:
+        if kind == "upgrade" and self.upgrades == "never":
+            return ()
+        return tuple(source for source, enabled in self.steps[kind] if enabled)
+
+    def public(self) -> dict:
+        return {"steps": {kind: [{"source": source, "enabled": enabled} for source, enabled in steps]
+                          for kind, steps in self.steps.items()},
+                "upgrades": self.upgrades, "import_web": self.import_web}
+
+
+def has_table(db, name: str) -> bool:
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name=? AND type='table'", (name,)).fetchone() is not None
+
+
+def load_settings(config_file: Path, *, automatic: bool | None = None) -> DownloadSettings:
+    """Return the saved choices. Without any, use the older fallback choices and the monitor's default for upgrades.
+
+    Only the monitor has that default in its environment, so the dashboard passes on what the monitor reported.
+    """
+    if automatic is None:
+        automatic = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
+    older = load_fallback_settings(config_file)
+    default = {"missing": {"web": older.search_enabled}, "incorrect": {"web": older.replacement_search_enabled}}
+    saved, mode = {kind: [] for kind in SOURCES}, None
+    if is_settings_database(config_file):
+        with open_settings(config_file) as db:
+            if has_table(db, "download_sources"):
+                for kind, source, enabled in db.execute("SELECT kind, source, enabled FROM download_sources ORDER BY position"):
+                    if source in SOURCES.get(kind, ()):
+                        saved[kind].append((source, bool(enabled)))
+            if has_table(db, "upgrade_settings"):
+                mode = next((row[0] for row in db.execute("SELECT mode FROM upgrade_settings WHERE id=1")), None)
+    steps = {}
+    for kind, sources in SOURCES.items():
+        known = {source for source, _ in saved[kind]}
+        steps[kind] = (*saved[kind], *((source, default.get(kind, {}).get(source, True)) for source in sources if source not in known))
+    return DownloadSettings(steps, mode if mode in UPGRADE_MODES else "automatic" if automatic else "ask",
+                            older.auto_import and dict(steps["missing"])["web"])
+
+
+def parse_settings(values: object) -> DownloadSettings:
+    if not isinstance(values, dict) or values.keys() != {"steps", "upgrades", "import_web"}:
+        raise ValueError("Invalid download settings.")
+    rows, mode, import_web = values["steps"], values["upgrades"], values["import_web"]
+    if (not isinstance(rows, dict) or rows.keys() != SOURCES.keys() or not isinstance(mode, str) or mode not in UPGRADE_MODES
+            or type(import_web) is not bool):
+        raise ValueError("Invalid download settings.")
+    steps = {}
+    for kind, sources in SOURCES.items():
+        if not isinstance(rows[kind], list) or any(
+            not isinstance(row, dict) or row.keys() != {"source", "enabled"} or not isinstance(row["source"], str)
+            or type(row["enabled"]) is not bool for row in rows[kind]
+        ):
+            raise ValueError("Invalid download settings.")
+        steps[kind] = tuple((row["source"], row["enabled"]) for row in rows[kind])
+        order = tuple(source for source, _ in steps[kind])
+        if sorted(order) != sorted(sources) or kind in FIXED_ORDER and order != sources:
+            raise ValueError("Invalid download settings.")
+    return DownloadSettings(steps, mode, import_web and dict(steps["missing"])["web"])
+
+
+def save_settings(config_file: Path, values: object) -> DownloadSettings:
+    settings = parse_settings(values)
+    # An older version reads these after a rollback. Import without review is only saved here.
+    save_fallback_settings(config_file, {
+        "search_enabled": dict(settings.steps["missing"])["web"], "auto_import": settings.import_web,
+        "replacement_search_enabled": dict(settings.steps["incorrect"])["web"],
+    })
+    with open_settings(config_file, mode="rw") as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS download_sources (
+            kind TEXT NOT NULL, source TEXT NOT NULL, position INTEGER NOT NULL,
+            enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)), PRIMARY KEY (kind, source)
+        )""")
+        db.execute("CREATE TABLE IF NOT EXISTS upgrade_settings (id INTEGER PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL)")
+        db.execute("DELETE FROM download_sources")
+        db.executemany("INSERT INTO download_sources VALUES (?, ?, ?, ?)", [
+            (kind, source, position, enabled) for kind, steps in settings.steps.items() for position, (source, enabled) in enumerate(steps)])
+        db.execute("INSERT INTO upgrade_settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode", (settings.upgrades,))
+    return settings
+
+
+def connected() -> frozenset[str]:
+    """Return the sources that this monitor can use."""
+    found = {"lossless": bool(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE", "").strip()),
+             "soulseek": slskd_client.configured(), "web": ytptube_fallback.configured()}
+    return frozenset(source for source, available in found.items() if available)
+
+
+def plan(config_file: Path, kind: str) -> tuple[str, ...]:
+    """Return the sources to ask, the first one first."""
+    available = connected()
+    return tuple(source for source in load_settings(config_file).enabled(kind) if source in available)
+
+
+def around_soulseek(config_file: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return a missing track's sources before and after Soulseek, even if that was turned off in the meantime."""
+    order = [source for source, _ in load_settings(config_file).steps["missing"]]
+    sources, place = plan(config_file, "missing"), order.index("soulseek")
+    return (tuple(source for source in sources if order.index(source) < place),
+            tuple(source for source in sources if order.index(source) > place))
