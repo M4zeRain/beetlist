@@ -1,6 +1,5 @@
 import math
 import os
-import shlex
 import subprocess
 from collections.abc import Callable, Collection
 from datetime import datetime, timezone
@@ -21,10 +20,6 @@ from service_problems import failed, worked
 from state_store import set_active_stage
 
 
-CONTAINER_DOWNLOAD_DIR = "/downloads/run"
-CONTAINER_NAME = "spotiflac"
-
-
 def clear_download_dir() -> None:
     clear_managed_staging(HOST_DOWNLOAD_DIR)
 
@@ -37,31 +32,10 @@ def list_run_files(directory: Path | None = None) -> set[Path]:
 
 
 def download_command(url: str, output_dir: Path) -> list[str]:
-    executable = os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE")
-    if executable:
-        return [executable, url, str(output_dir)]
-
-    relative_dir = output_dir.relative_to(HOST_DOWNLOAD_DIR).as_posix()
-    container_output = shlex.quote(f"{CONTAINER_DOWNLOAD_DIR}/{relative_dir}")
-    shell_cmd = (
-        "cd /config/spotiflac && "
-        f"python3 launcher.py {shlex.quote(url)} {container_output} "
-        '--use-artist-subfolders '
-        '--use-album-subfolders '
-        '--filename-format "{title} - {artist}" '
-        '--service tidal qobuz spoti youtube amazon'
-    )
-
-    return [
-        "docker",
-        "exec",
-        "-u",
-        f"{os.getuid()}:{os.getgid()}",
-        CONTAINER_NAME,
-        "sh",
-        "-lc",
-        shell_cmd,
-    ]
+    executable = os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE", "").strip()
+    if not executable:
+        raise RuntimeError("No lossless downloader is connected.")
+    return [executable, url, str(output_dir)]
 
 
 class DurationMismatch(RuntimeError):
@@ -103,6 +77,7 @@ def download_track(
 
     with TemporaryDirectory(prefix="attempt-", dir=HOST_DOWNLOAD_DIR) as directory:
         attempt = Path(directory)
+        command = download_command(url, attempt)
         (attempt / STAGING_MARKER).touch(exist_ok=False)
         if on_attempt is not None:
             on_attempt(attempt)
@@ -117,11 +92,11 @@ def download_track(
                                                   for provider, until in paused.items()),
         }
         # Other downloaders never name providers, and without the excluded ones nobody may be left to ask.
-        executable = Path(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE") or "").name
+        executable = Path(command[0]).name
         names_providers = executable in ("mornye_worker.py", "mornye_download.py") and not excluded_providers
         failure = None
         try:
-            subprocess.run(download_command(url, attempt), check=True, env=env)
+            subprocess.run(command, check=True, env=env)
         except OSError:
             record_service_event("downloader_failed")
             if not excluded_providers:
@@ -163,7 +138,7 @@ def download_track(
         ]
         if not audio_files:
             record_service_event("downloader_output_missing")
-            raise RuntimeError("SpotiFLAC exited successfully but produced no new non-empty audio files")
+            raise RuntimeError("The downloader exited successfully but produced no new non-empty audio files")
         if len(audio_files) != 1:
             record_service_event("downloader_output_ambiguous")
             raise RuntimeError(f"Expected one downloaded audio file, found {len(audio_files)}")

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import state_store
-from failure_backoff import PROVIDER_RETRY_START, now_utc, record_search, saved_time, search_due
+from failure_backoff import PROVIDER_RETRY_START, now_utc, record_search, retry_time, saved_time, search_due
 from slskd_client import configured
 from state_store import _read_json, _write_json
 
@@ -53,7 +53,8 @@ def load() -> dict:
         "job": saved["job"] if _valid_target(saved.get("job")) else None,
         "searches": [value for value in rows["searches"] if saved_time(value)],
         "cleanup": [entry for entry in rows["cleanup"] if isinstance(entry, dict)],
-        # Missing tracks that Soulseek had its turn for, so the lossy search is next. A time means not before then.
+        # Missing tracks that Soulseek had its turn for, so the sources after it are next. A time means not before then.
+        # Older versions share this file, and there the lossy search was always next.
         "lossy": {track_id: after for track_id, after in lossy.items() if _valid_id(track_id)},
     }
 
@@ -107,42 +108,46 @@ def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: d
         return False
 
 
-def waits(track_id: str) -> bool:
-    """Return whether Soulseek still has its turn for this missing track."""
+def waiting_tracks() -> set[str]:
+    """Return the missing tracks that Soulseek still has its turn for."""
     state = load()
-    return any(is_missing(entry) and entry["track_id"] == track_id for entry in (*state["queue"], *([state["job"]] if state["job"] else [])))
+    return {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else [])) if is_missing(entry)}
+
+
+def waits(track_id: str) -> bool:
+    return track_id in waiting_tracks()
 
 
 def takes_turn(track: dict, limit: timedelta) -> bool:
-    """Return whether a missing track waits for Soulseek now, before the lossy search."""
+    """Return whether a missing track waits for Soulseek now, before the sources after it."""
     track_id, duration = track.get("spotify_track_id"), track.get("duration_ms")
     if not configured() or not _valid_id(track_id):
         return False
     if waits(track_id):
         return True
     # Without a length, a wrong file couldn't be recognized.
-    return track_id not in lossy_turns() and type(duration) is int and duration > 0 and add(track_id, None, limit)
+    return track_id not in next_turns() and type(duration) is int and duration > 0 and add(track_id, None, limit)
 
 
-def note_lossy_turn(state: dict, track_id: str) -> None:
-    """Let the lossy search go next, unless the operator asked for another search here."""
+def note_next_turn(state: dict, track_id: str) -> None:
+    """Let the sources after Soulseek go next, unless the operator asked for another search here."""
     queued = any(is_missing(entry) and entry["track_id"] == track_id for entry in state["queue"])
     if not queued:
         state["lossy"][track_id] = None
 
 
-def give_lossy_turn(track_id: str) -> None:
+def give_next_turn(track_id: str) -> None:
     state = load()
-    note_lossy_turn(state, track_id)
+    note_next_turn(state, track_id)
     save(state)
 
 
-def lossy_turns(*, due_only: bool = False) -> set[str]:
+def next_turns(*, due_only: bool = False) -> set[str]:
     now = now_utc()
     return {track_id for track_id, after in load()["lossy"].items() if not due_only or (saved_time(after) or now) <= now}
 
 
-def postpone_lossy_turn(track_id: str) -> None:
+def postpone_next_turn(track_id: str) -> None:
     """Keep the turn until its outcome is saved, without repeating a search that stops the monitor every few seconds."""
     state = load()
     if track_id in state["lossy"]:
@@ -150,7 +155,7 @@ def postpone_lossy_turn(track_id: str) -> None:
         save(state)
 
 
-def end_lossy_turns(track_ids: set[str]) -> None:
+def end_next_turns(track_ids: set[str]) -> None:
     state = load()
     remaining = {track_id: after for track_id, after in state["lossy"].items() if track_id not in track_ids}
     if remaining != state["lossy"]:
@@ -189,6 +194,15 @@ def finish_attempt(track_id: str, limit: timedelta, started_at: str | None) -> N
     record = record if isinstance(record, dict) else {}
     record_search(record, limit)
     _write_json(path, {**record, "search_started_at": started_at})
+
+
+def next_search(track_id: str, limit: timedelta) -> datetime | None:
+    """Return when another automatic search for this track may start."""
+    try:
+        record = _read_json(attempt_path(track_id)) or {}
+        return retry_time(record.get("last_search_at"), record.get("next_search_after"), limit)
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 def recent_searches(state: dict, now: datetime) -> list[datetime]:

@@ -15,6 +15,7 @@ from mutagen.oggopus import OggOpus
 from requests import RequestException
 
 from download_history import download_attempt
+import download_sources
 from download_staging import new_staging_directory
 from failure_backoff import now_utc
 from library_artwork import embedded_artwork, reuse_library_cover
@@ -165,12 +166,17 @@ def needs_soulseek(config_file: Path, track_id: str) -> dict | None:
     return track if track and type(track.get("duration_ms")) is int and track["duration_ms"] > 0 else None
 
 
-def due_lossy_turns(config_file: Path) -> set[str]:
-    """Return the tracks that Soulseek had its turn for and that can have their lossy search now."""
-    turns = soulseek_queue.lossy_turns()
+def due_next_turns(config_file: Path) -> set[str]:
+    """Return the tracks that Soulseek had its turn for and whose round can continue now."""
+    turns = soulseek_queue.next_turns()
     if not turns:
         return turns
-    ready = soulseek_queue.lossy_turns(due_only=True)
+    before, after = download_sources.around_soulseek(config_file)
+    if not after and (before or not download_sources.plan(config_file, "missing")):
+        # The round's failure is saved already, and nobody is left to ask.
+        soulseek_queue.end_next_turns(turns)
+        return set()
+    ready = soulseek_queue.next_turns(due_only=True)
     memberships, due, over = missing_playlists(config_file), set(), set()
     for track_id in turns:
         try:
@@ -181,7 +187,7 @@ def due_lossy_turns(config_file: Path) -> set[str]:
             over.add(track_id)
         elif not linked and track_id in ready:
             due.add(track_id)
-    soulseek_queue.end_lossy_turns(over)
+    soulseek_queue.end_next_turns(over)
     return due
 
 
@@ -372,7 +378,7 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     soulseek = soulseek_details(record)
     if reject and soulseek:
         # Save the turn first. An interrupted rejection is repeated only while the record still has these details.
-        soulseek_queue.give_lossy_turn(track_id)
+        soulseek_queue.give_next_turn(track_id)
         remember_or_warn(track_id, folder / "candidate.flac", sources={soulseek["key"]})
         state_store._write_json(folder / "record.json", {
             "rejected": record.get("rejected", []), "rejected_digest": record["sha256"],

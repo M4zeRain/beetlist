@@ -109,17 +109,17 @@ class SoulseekQueueTests(unittest.TestCase):
         self.assertTrue(self.queue.add(ONE, None, WEEK))
 
     def test_a_new_turn_for_soulseek_takes_the_lossy_one_back(self):
-        self.queue.give_lossy_turn(ONE)
-        self.queue.give_lossy_turn(ONE)
-        self.queue.give_lossy_turn(TWO)
+        self.queue.give_next_turn(ONE)
+        self.queue.give_next_turn(ONE)
+        self.queue.give_next_turn(TWO)
         self.assertEqual(self.queue.load()["lossy"], {ONE: None, TWO: None})
         saved = self.queue.state_path().stat().st_mtime_ns
-        self.queue.end_lossy_turns({THREE})
+        self.queue.end_next_turns({THREE})
         self.assertEqual(self.queue.state_path().stat().st_mtime_ns, saved)
         self.queue.add(ONE, None, WEEK, requested_at=NOW)
-        self.assertEqual(self.queue.lossy_turns(), {TWO})
-        self.queue.end_lossy_turns({TWO})
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), {TWO})
+        self.queue.end_next_turns({TWO})
+        self.assertEqual(self.queue.next_turns(), set())
         self.assertEqual(self.queued(), ["1"])
 
     def test_searches_are_spaced_and_limited(self):
