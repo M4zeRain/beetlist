@@ -17,6 +17,7 @@ from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
 from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes, read_providers
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
 from service_logs import record_service_event
+from service_problems import failed, worked
 from state_store import set_active_stage
 
 
@@ -115,15 +116,22 @@ def download_track(
             "BEETLIST_PAUSED_PROVIDERS": " ".join(f"{provider}={math.ceil((until - now).total_seconds())}"
                                                   for provider, until in paused.items()),
         }
+        # SpotiFLAC's container never names providers, and without the excluded ones nobody may be left to ask.
+        names_providers = bool(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE")) and not excluded_providers
         failure = None
         try:
             subprocess.run(download_command(url, attempt), check=True, env=env)
         except OSError:
             record_service_event("downloader_failed")
+            failed("downloader")
             raise
         except subprocess.CalledProcessError as error:
             failure = error
         outcomes = read_provider_outcomes(attempt)
+        if outcomes or failure is None:
+            worked("downloader")
+        elif names_providers:
+            failed("downloader")
         if providers := read_providers(attempt):
             download_order.remember(providers=providers)
         if provider_outcomes is not None:

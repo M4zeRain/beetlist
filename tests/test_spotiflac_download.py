@@ -1,10 +1,12 @@
 import importlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -152,6 +154,45 @@ class SpotiFLACDownloadTests(unittest.TestCase):
             self.downloader.download_track("fake-track")
 
         self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_a_downloader_that_never_reaches_a_provider_is_a_problem(self):
+        problems = importlib.import_module("service_problems")
+        providers = importlib.import_module("provider_outcomes")
+        state_store = importlib.import_module("state_store")
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.staging.parent / f"{self.staging.name}-state"))
+        self.addCleanup(shutil.rmtree, state_store.STATE_DIR, ignore_errors=True)
+        rows = []
+
+        def run(command, **_kwargs):
+            if rows:
+                (Path(command[-1]) / providers.OUTCOMES_FILENAME).write_text(json.dumps(rows))
+            raise subprocess.CalledProcessError(1, command)
+
+        def count(**options):
+            with self.assertRaises((OSError, subprocess.CalledProcessError)):
+                self.downloader.download_track("fake-track", **options)
+            saved = state_store._read_json(state_store.STATE_DIR / ".service-problems.json") or {}
+            return saved.get("downloader", {}).get("count", 0)
+
+        self.run.side_effect = run
+        self.assertEqual((count(), count()), (1, 2))
+        # A search without the known providers may have nobody left to ask, and that says nothing about the downloader.
+        self.assertEqual(count(excluded_providers={"ext:tidal-web"}), 2)
+        self.run.side_effect = FileNotFoundError("no such program")
+        self.assertEqual(count(), 3)
+        self.assertIn("downloader", problems.current(datetime.now(timezone.utc)))
+        self.run.side_effect = run
+        rows.append({"provider": "ext:tidal-web", "outcome": "not_found"})
+        self.assertEqual(count(), 0)
+        rows.clear()
+        self.assertEqual(count(), 1)
+        self.run.side_effect = lambda command, **_kwargs: (Path(command[-1]) / "track.flac").write_bytes(SILENCE_FLAC)
+        self.downloader.download_track("fake-track")
+        self.run.side_effect = run
+        self.assertEqual(count(), 1)
+        # The SpotiFLAC container never names providers.
+        with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": ""}):
+            self.assertEqual(count(), 1)
 
     def test_legacy_command_targets_the_attempt_in_the_downloader_mount(self):
         with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": ""}):

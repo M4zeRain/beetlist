@@ -2,6 +2,7 @@ import importlib
 import os
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import call, patch
@@ -105,6 +106,42 @@ class PlaylistAccessTests(unittest.TestCase):
                 "count": 4, "started_at": 100000,
                 "playlist_tracking_started_at": 100000, "by_playlist": {"first": 2, "second": 1},
             })
+
+    def token_request(self, status: int):
+        response = Response()
+        response.status_code = status
+        response._content = b'{"access_token":"new"}'
+        return patch.object(self.spotify.requests, "post", return_value=response)
+
+    def saved_token(self, text: str | None):
+        file = self.config.parent / "token.json"
+        if text is not None:
+            file.write_text(text)
+        return patch.object(self.spotify, "SETTINGS", replace(self.spotify.SETTINGS, token_file=file))
+
+    def test_a_refused_or_missing_sign_in_is_told_apart_from_an_outage(self):
+        for saved in (None, "{}", '{"access_token":"old"}', '{"refresh_token":""}'):
+            with self.subTest(saved=saved), self.saved_token(saved), self.token_request(200) as post:
+                with self.assertRaises(self.spotify.SignInNeeded):
+                    self.spotify.get_valid_access_token()
+                post.assert_not_called()
+        for status in (400, 401):
+            with self.subTest(status=status), self.saved_token('{"refresh_token":"fake"}'), self.token_request(status):
+                with self.assertRaises(self.spotify.SignInNeeded) as error:
+                    self.spotify.get_valid_access_token()
+                self.assertNotIn("fake", str(error.exception))
+        for status in (429, 500, 503):
+            with self.subTest(status=status), self.saved_token('{"refresh_token":"fake"}'), self.token_request(status):
+                with self.assertRaises(HTTPError):
+                    self.spotify.get_valid_access_token()
+        with self.saved_token('{"refresh_token":"fake"}'), self.token_request(200):
+            self.assertEqual(self.spotify.get_valid_access_token(), "new")
+
+    def test_the_access_check_reports_a_refused_sign_in(self):
+        with patch.object(self.spotify, "get_playlist_snapshot", side_effect=self.spotify.SignInNeeded("Sign in again.")):
+            with self.assertLogs(self.probe.LOG, "ERROR") as logs:
+                self.assertFalse(self.probe.check_access(self.config))
+        self.assertIn("First: snapshot check failed (SignInNeeded)", logs.output[0])
 
     def test_full_sync_paginates_with_the_supported_page_size(self):
         pages = [

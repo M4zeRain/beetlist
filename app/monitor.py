@@ -31,6 +31,7 @@ from playlist_config import (
 )
 from provider_cooldowns import all_paused_until
 from service_logs import record_service_event
+from service_problems import failed, worked
 from soulseek_upgrades import step as step_soulseek
 from snapshot_requests import (
     claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
@@ -95,7 +96,7 @@ def poll_once(
         LOG.info("No enabled playlists found.")
         return not library_only
 
-    from spotify_api import get_playlist_check
+    from spotify_api import SignInNeeded, get_playlist_check
     from sync_playlist import sync_playlist
 
     succeeded = True
@@ -123,6 +124,7 @@ def poll_once(
                     playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
                     library_only=True, configured_library_only=configured_library_only,
                 )
+                worked("spotify_sign_in")
                 outcome = "succeeded"
                 continue
             if not library_only or snapshot_only:
@@ -130,6 +132,7 @@ def poll_once(
                 if checked is not None:
                     checked(playlist_id)
                 metadata = get_playlist_check(playlist_id)
+                worked("spotify_sign_in")
                 snapshot_id = metadata["snapshot_id"]
                 if not needs_reconciliation(
                     snapshot_id, load_playlist_state(playlist_id),
@@ -168,7 +171,10 @@ def poll_once(
                 deferred(playlist_id)
         except Exception as error:
             if is_rate_limited(error):
+                worked("spotify_sign_in")
                 raise
+            if isinstance(error, SignInNeeded):
+                failed("spotify_sign_in")
             LOG.exception("Playlist %s failed", name)
             record_service_event("reconciliation_failed")
             succeeded = False
@@ -369,6 +375,9 @@ def main(argv: list[str] | None = None) -> int:
         audio_settings = AudioSettings()
         applied_retention = None
         audio_enabled = not args.once and not args.library_only
+        if args.library_only and not args.once:
+            for name in ("slskd", "library", "downloader"):
+                worked(name)
         if audio_enabled:
             try:
                 save_audio_interval_default(args.audio_interval)
