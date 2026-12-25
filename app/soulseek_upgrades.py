@@ -162,8 +162,10 @@ def start_next(config_file: Path, state: dict) -> None:
     if not state["queue"] or not queue.search_allowed(state, now_utc()):
         return
     while state["queue"]:
-        entry = state["queue"].pop(0)
+        entry = state["queue"][0]
+        # If the library can't be read, the entry keeps its place.
         track = match_for(config_file, entry)
+        state["queue"].pop(0)
         if track is not None:
             break
         if queue.is_missing(entry):

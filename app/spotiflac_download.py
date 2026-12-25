@@ -129,12 +129,14 @@ def download_track(
             raise
         except subprocess.CalledProcessError as error:
             failure = error
-        outcomes = read_provider_outcomes(attempt)
-        if outcomes or failure is None:
+        outcomes, providers = read_provider_outcomes(attempt), read_providers(attempt)
+        # The rows for BeetList's own pauses come without asking anyone.
+        answered = any(row["outcome"] != "provider_cooldown" or row["provider"] not in paused for row in outcomes)
+        if answered or failure is None:
             worked("downloader")
-        elif names_providers:
+        elif names_providers and not (providers and paused.keys() >= set(providers)):
             failed("downloader")
-        if providers := read_providers(attempt):
+        if providers:
             download_order.remember(providers=providers)
         if provider_outcomes is not None:
             provider_outcomes.extend(outcomes)

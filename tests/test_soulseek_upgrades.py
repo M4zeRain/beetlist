@@ -629,7 +629,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
     def test_an_outage_is_a_problem_until_soulseek_work_goes_on(self):
         problems = importlib.import_module("service_problems")
         self.enterContext(patch.object(problems, "now_utc", side_effect=lambda: self.now))
-        names = lambda: set(problems.current(self.now + timedelta(days=1)))
+        names = lambda: {name for name in ("slskd", "library") if name in problems.load()}
         self.start_download()
         self.assertEqual(names(), set())
         self.fake.status_for = {("GET", "/transfers"): 503}
@@ -657,6 +657,20 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.queue.save(state)
         self.assertFalse(self.step())
         self.assertEqual(self.state_store._read_json(file), {})
+
+    def test_an_unreadable_library_is_a_problem_for_the_only_queued_track(self):
+        problems = importlib.import_module("service_problems")
+        self.enterContext(patch.object(problems, "now_utc", side_effect=lambda: self.now))
+        queued = self.queue.load()["queue"]
+        self.assertEqual(len(queued), 1)
+        with patch.object(self.upgrades, "read_lossy_tracks", side_effect=sqlite3.OperationalError("database is locked")):
+            for _ in range(35):
+                self.assertTrue(self.step(seconds=60))
+        self.assertEqual(set(problems.current(self.now)), {"library"})
+        self.assertEqual(self.queue.load()["queue"], queued)
+        self.step()
+        self.assertEqual(problems.load(), {})
+        self.assertEqual(self.queue.load()["job"]["phase"], "searching")
 
     def test_an_outage_ends_with_the_soulseek_settings(self):
         importlib.import_module("service_problems").failed("slskd")

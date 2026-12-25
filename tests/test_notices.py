@@ -73,11 +73,16 @@ class NoticeTests(unittest.TestCase):
 
     # Services
 
+    def outage(self, *names):
+        for later in (0, 15, 15):
+            self.now += timedelta(minutes=later)
+            for name in names:
+                service_problems.failed(name)
+
     def test_service_problems_come_first_and_say_since_when(self):
         self.missing("one", {1: 3})
-        for name in ("library", "slskd", "spotify_sign_in", "downloader", "downloader", "downloader"):
-            service_problems.failed(name)
-        self.now += timedelta(minutes=30)
+        service_problems.failed("spotify_sign_in")
+        self.outage("library", "slskd", "downloader")
         self.assertEqual([row["kind"] for row in self.ask()["notices"]],
                          ["spotify_sign_in", "slskd", "library", "downloader", "hard_to_find"])
         first = self.ask()["notices"][0]
@@ -85,15 +90,13 @@ class NoticeTests(unittest.TestCase):
                                  "since": NOW.isoformat(), "keys": [f"service:spotify_sign_in:{NOW.isoformat()}"]})
 
     def test_a_dismissed_outage_returns_with_the_next_one(self):
-        service_problems.failed("slskd")
-        self.now += timedelta(hours=1)
+        self.outage("slskd")
         code, report = self.dismiss(*self.kinds()["slskd"]["keys"])
         self.assertEqual((code, report["notices"]), (200, []))
         service_problems.failed("slskd")
         self.assertEqual(self.kinds(), {})
         service_problems.worked("slskd")
-        service_problems.failed("slskd")
-        self.now += timedelta(hours=1)
+        self.outage("slskd")
         self.assertEqual(set(self.kinds()), {"slskd"})
 
     def test_a_sign_in_nobody_needs_is_not_mentioned(self):

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -187,6 +187,27 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         self.assertEqual(count(), 0)
         rows.clear()
         self.assertEqual(count(), 1)
+        self.run.side_effect = lambda command, **_kwargs: (Path(command[-1]) / "track.flac").write_bytes(SILENCE_FLAC)
+        self.downloader.download_track("fake-track")
+        self.run.side_effect = run
+        self.assertEqual(count(), 1)
+        # BeetList paused a provider itself, so its row says nothing about the downloader.
+        cooldowns = importlib.import_module("provider_cooldowns")
+        until = datetime.now(timezone.utc) + timedelta(hours=1)
+        rows.append({"provider": "ext:tidal-web", "outcome": "provider_cooldown", "cooldown_seconds": 3600})
+        configured = ["ext:tidal-web", "ext:deezer"]
+        with patch.object(self.downloader, "load_cooldowns", return_value={"ext:tidal-web": until}), \
+                patch.object(self.downloader, "read_providers", side_effect=lambda _attempt: configured), \
+                patch.object(self.downloader.download_order, "remember"):
+            with self.assertRaises(cooldowns.ProvidersPaused):
+                self.downloader.download_track("fake-track")
+            self.assertEqual(problems.load()["downloader"]["count"], 2)
+            # With all of them paused, there was nobody to ask.
+            configured.pop()
+            with self.assertRaises(cooldowns.ProvidersPaused):
+                self.downloader.download_track("fake-track")
+            self.assertEqual(problems.load()["downloader"]["count"], 2)
+        rows.clear()
         self.run.side_effect = lambda command, **_kwargs: (Path(command[-1]) / "track.flac").write_bytes(SILENCE_FLAC)
         self.downloader.download_track("fake-track")
         self.run.side_effect = run

@@ -32,10 +32,31 @@ class ServiceProblemTests(unittest.TestCase):
             "since": NOW.isoformat(), "last_at": NOW.isoformat(), "count": 1}})
 
     def test_an_unreachable_service_counts_after_half_an_hour(self):
-        for name in ("slskd", "library"):
-            self.problems.failed(name)
-        self.assertEqual(self.current(minutes=29, seconds=59), {})
+        self.fail_until(minutes=29)
+        self.assertEqual(self.current(minutes=29), {})
+        self.fail_until(minutes=30)
         self.assertEqual(set(self.current(minutes=30)), {"slskd", "library"})
+
+    def fail_until(self, *, minutes):
+        while self.now <= NOW + timedelta(minutes=minutes):
+            for name in ("slskd", "library"):
+                self.problems.failed(name)
+            self.now += timedelta(minutes=1)
+
+    def test_one_failure_is_no_outage_however_long_the_next_try_takes(self):
+        self.problems.failed("slskd")
+        self.assertEqual(self.current(hours=5), {})
+        # The machine was off, and the service starts later than BeetList.
+        self.now += timedelta(hours=1)
+        self.problems.failed("slskd")
+        self.assertEqual(self.current(hours=1), {})
+        self.assertEqual(self.problems.load()["slskd"]["since"], self.now.isoformat())
+
+    def test_a_known_outage_goes_on_after_a_long_pause(self):
+        self.fail_until(minutes=30)
+        self.now += timedelta(hours=3)
+        self.problems.failed("slskd")
+        self.assertEqual(self.current(hours=4)["slskd"]["since"], NOW.isoformat())
 
     def test_the_downloader_counts_after_three_failures_in_a_row(self):
         self.problems.failed("downloader")
@@ -49,13 +70,19 @@ class ServiceProblemTests(unittest.TestCase):
             self.problems.failed("downloader")
         self.assertIn("downloader", self.current(days=8))
         self.assertEqual(self.current(days=8, seconds=1), {})
+        self.now += timedelta(days=9)
+        self.problems.failed("downloader")
+        self.assertEqual(self.current(days=9), {})
+        self.assertEqual(self.problems.load()["downloader"], {
+            "since": self.now.isoformat(), "last_at": self.now.isoformat(), "count": 1})
 
     def test_repeats_keep_the_start(self):
         self.problems.failed("slskd")
-        self.now += timedelta(minutes=40)
-        self.problems.failed("slskd")
+        for _ in range(2):
+            self.now += timedelta(minutes=20)
+            self.problems.failed("slskd")
         self.assertEqual(self.current(minutes=40)["slskd"], {
-            "since": NOW.isoformat(), "last_at": self.now.isoformat(), "count": 2})
+            "since": NOW.isoformat(), "last_at": self.now.isoformat(), "count": 3})
 
     def test_a_working_service_ends_only_its_own_problem(self):
         self.problems.failed("slskd")
@@ -90,7 +117,7 @@ class ServiceProblemTests(unittest.TestCase):
             "other": saved["spotify_sign_in"]}))
         self.assertEqual(set(self.current(days=1)), {"spotify_sign_in"})
         self.problems.failed("library")
-        self.assertIn("library", self.current(days=1))
+        self.assertEqual(self.problems.load()["library"]["count"], 1)
 
     def test_storage_errors_do_not_interrupt_the_work(self):
         self.file.parent.parent.mkdir(exist_ok=True)

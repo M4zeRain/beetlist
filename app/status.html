@@ -3311,6 +3311,7 @@
       upgrade: "Lossless upgrade",
     };
     let pendingReviews;
+    let reviewsFailed = false;
     let reviewTrigger;
     let reviewQueueRequest;
     let openReviewId;
@@ -3331,8 +3332,11 @@
       const changed = payload.count !== pendingReviews?.count ||
         JSON.stringify(payload.tracks) !== JSON.stringify(pendingReviews?.tracks);
       const known = pendingReviews && new Set(pendingReviews.tracks.map(track => track.id));
+      const recovered = reviewsFailed;
       pendingReviews = payload;
+      reviewsFailed = false;
       showNotificationCount();
+      if (recovered && reviewQueueDialog.open) showNotificationsMessage();
       if (!changed) return;
       showPopups((known ? payload.tracks.filter(track => !known.has(track.id)) : []).map(track => ({
         tag: "review:" + track.id, title: "New file to review",
@@ -3564,9 +3568,10 @@
     }
 
     function showNotificationsMessage(message = "") {
-      const nothing = pendingReviews?.tracks.length === 0 && pendingNotices?.notices.length === 0 &&
+      const nothing = pendingReviews?.tracks.length === 0 && !reviewsFailed && pendingNotices?.notices.length === 0 &&
         !pendingNotices.incomplete && !noticesFailed;
-      reviewQueueNotice.textContent = message || (!reviewApprovalActions.hidden ? "Approved · waiting to apply" :
+      reviewQueueNotice.textContent = message || (reviewsFailed ? "Could not refresh reviews. Showing the last loaded list."
+        : !reviewApprovalActions.hidden ? "Approved · waiting to apply" :
         nothing ? "Nothing needs your attention." : "");
     }
 
@@ -3726,7 +3731,9 @@
         const payload = await response.json();
         if (!signal.aborted) showPendingReviews(payload);
       } catch {
-        if (!signal.aborted && reviewQueueDialog.open) {
+        if (signal.aborted) return;
+        reviewsFailed = true;
+        if (reviewQueueDialog.open) {
           reviewQueueNotice.textContent = pendingReviews
             ? "Could not refresh reviews. Showing the last loaded list." : "Could not load reviews.";
         }
@@ -3964,6 +3971,12 @@
         // Some phones offer the setting but only allow pop-ups from a push service.
       }
     }
+
+    window.addEventListener("storage", event => {
+      if (event.key !== "beetlist-popups") return;
+      popupsWanted = event.newValue === "on";
+      showPopupsSetting();
+    });
 
     popupsEnabled.addEventListener("change", async () => {
       if (!popupsEnabled.checked) {
