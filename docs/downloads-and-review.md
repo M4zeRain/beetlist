@@ -1,10 +1,38 @@
 # Downloads and review
 
-BeetList can use a primary downloader to acquire missing audio and look for lossless upgrades. These jobs use saved playlists and run independently of Spotify metadata checks.
+BeetList can download missing tracks, look for lossless upgrades, and replace incorrect tracks. These jobs use saved playlists and run independently of Spotify metadata checks.
+
+## Choose your sources
+
+BeetList knows three kinds of sources. All of them are optional.
+
+| Source | What it gives you | Setup |
+| --- | --- | --- |
+| Lossless providers | FLAC from the services that Mornye supports | [Mornye worker](#mornye-worker) |
+| Soulseek | FLAC from other people, through your own slskd | [Connect slskd](deployment.md#connect-slskd) |
+| YTPTube | Lossy audio from Bandcamp, SoundCloud and YouTube | [Connect YTPTube](deployment.md#connect-ytptube) |
+
+Open **Settings → Automation → Downloads** in the dashboard. Changing these settings needs the [playlist settings overlay](deployment.md#enable-playlist-editing). With settings in YAML, BeetList uses every connected source in the default order.
+
+- **Start from** fills in the form for a common setup. Nothing changes until you save.
+
+  | Setup | Missing tracks | Lossless upgrades | Incorrect tracks |
+  | --- | --- | --- | --- |
+  | **Lossless library** | Lossless providers, Soulseek, YTPTube. YTPTube files wait for your review. | Automatically | Lossless providers, YTPTube |
+  | **Any quality** | Only YTPTube, imported without review | Never | Only YTPTube |
+  | **Quick copy first** | YTPTube without review, then lossless providers, then Soulseek | Automatically | Lossless providers, YTPTube |
+
+- **Missing tracks.** BeetList asks the ticked sources from top to bottom until one has a usable file. Move a source with **↑** and **↓**. A link that you saved for a track comes before all of them.
+- **Lossless upgrades.** With **Automatically**, BeetList looks for a FLAC for your lossy files. With **Only when I ask**, it looks only for files that you pick with **Look for a better copy** or **Search now**, or when you select **Check lossless upgrades** for a playlist. **Never** turns these searches off and hides them. The lossless providers always come before Soulseek here, because a search on Soulseek can take hours.
+- **Incorrect tracks.** A new file always waits for your review. A link that you saved takes the place of the YTPTube search.
+
+A source that isn’t connected says **Not connected**. You can tick it anyway, and BeetList uses it once it is connected. If nothing is ticked or connected for missing tracks, they say **No download source is turned on**. Links that you add still work if YTPTube is connected.
+
+Until you save this form, `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor means **Automatically**, and without it BeetList looks for upgrades only when you ask.
 
 ## Mornye worker
 
-[The downloader Compose service](../compose.deploy.yaml) runs the Mornye worker. Set `BEETLIST_MORNYE_PROVIDERS` to a space-separated list in the order you want to try. It defaults to `ext:qobuz-web`. For example:
+[The downloader Compose service](../compose.deploy.yaml) runs the Mornye worker. It is one of the [optional sources](#choose-your-sources). Set `BEETLIST_MORNYE_PROVIDERS` to a space-separated list in the order you want to try. It defaults to `ext:qobuz-web`. For example:
 
 ```dotenv
 BEETLIST_MORNYE_PROVIDERS="ext:tidal-web ext:qobuz-web ext:deezer ext:amazon"
@@ -14,7 +42,7 @@ Put the selected extension bundles and `utilities.sflx` in `BEETLIST_MORNYE_BUND
 
 Mornye-Python can load Python extensions and compatible JavaScript extensions through Node.js. BeetList currently enables the four providers above and requires the worker to return FLAC. [Pinned Mornye-Python extension guide](https://github.com/mornyeapp/Mornye-Python/blob/ed1c858329bb31e52a4672e8a68dfd1f8d7502d2/docs/guide/extensions.md)
 
-For another primary downloader, set `BEETLIST_DOWNLOADER_EXECUTABLE` in the monitor’s environment or a Compose service override. The executable must be accessible to the monitor. It accepts a Spotify track URL and a private staging directory, and writes one readable audio file there. BeetList checks the result before importing it. Keep `BEETLIST_DOWNLOAD_DIR` as scratch space. Cleanup removes only staging directories that BeetList creates and marks.
+To use another downloader for the lossless providers, set `BEETLIST_DOWNLOADER_EXECUTABLE` in the monitor’s environment or a Compose service override. The executable must be accessible to the monitor. It accepts a Spotify track URL and a private staging directory, and writes one readable audio file there. BeetList checks the result before importing it. Keep `BEETLIST_DOWNLOAD_DIR` as scratch space. Cleanup removes only staging directories that BeetList creates and marks.
 
 ### Planned providers
 
@@ -23,9 +51,9 @@ For another primary downloader, set `BEETLIST_DOWNLOADER_EXECUTABLE` in the moni
 
 ## Optional yt-dlp fallback
 
-YTPTube is one way to run yt-dlp as a separate service. BeetList currently has a connector for [YTPTube](https://github.com/arabcoders/ytptube). The connector uses YTPTube’s API, so other yt-dlp services need an adapter for their own API. The primary executable interface above is available for custom downloaders.
+BeetList uses yt-dlp through [YTPTube](https://github.com/arabcoders/ytptube), which runs as a separate service and keeps yt-dlp up to date. The connector uses YTPTube’s API, so other yt-dlp services need an adapter for their own API. The executable interface above is available for custom downloaders.
 
-On the YTPTube service, create an audio-only Opus preset. Set these values on the BeetList monitor:
+Follow [Connect YTPTube](deployment.md#connect-ytptube) for the setup. These are all the settings on the BeetList monitor:
 
 | Variable | Value |
 | --- | --- |
@@ -83,13 +111,13 @@ networks:
 Set `BEETLIST_YTPTUBE_ALLOW_WEB_URLS=1` for the dashboard's Compose configuration. The dashboard needs only this flag. Automatic discovery and URLs on the original list continue using their existing connector.
 
 
-**Settings → Automation → Download order** shows where BeetList looks for missing tracks, lossless upgrades and incorrect tracks, and which sources are off or not connected. A saved link for a missing track is tried before all of them. For an incorrect track, it takes the place of the YTPTube search. The names of the lossless providers appear after the first download.
+### How the search works
 
-For a missing track, the configured fallback searches Bandcamp, SoundCloud, then YouTube after lossless download attempts fail. If you [connected slskd](#optional-soulseek-downloads), Soulseek has its turn before that. It moves to the next service when there is no confident match or a download fails. Bandcamp uses the album to disambiguate when possible, SoundCloud requires a unique title, artist, and duration match, and YouTube requires agreement between two searches. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger.
+For a missing track, YTPTube searches Bandcamp, SoundCloud, then YouTube. By default this comes after the lossless providers and Soulseek, and you can [change the order](#choose-your-sources). It moves to the next service when there is no confident match or a download fails. Bandcamp uses the album to disambiguate when possible, SoundCloud requires a unique title, artist, and duration match, and YouTube requires agreement between two searches. The downloaded audio must be within five seconds or 1% of the saved duration, whichever is larger.
 
 For a missing track in a sync-enabled playlist, open **Tracks → Missing** and use **Add fallback URL** to queue an individual HTTPS track link from Bandcamp, SoundCloud, YouTube, or YouTube Music. This uses the supplied link directly and always stages the result for review. A duration mismatch appears beside the candidate. A failed manual fallback keeps its URL available to edit or retry. With broader manual links enabled, BeetList passes other public web URLs to YTPTube, rejects collections, and reports when extraction or a download fails. BeetList uses the isolated connector for these links and rejects requests if its endpoint is missing. Automatic discovery continues to use its configured sources.
 
-By default, automatic search is enabled when the connector is configured and a candidate waits for review. In **Settings → Automation → Download fallback**, you can turn search off or opt in to automatic imports for missing tracks. Open **Activity → Review tracks** or the header bell to listen, download, approve, or reject a fallback candidate. Rejection excludes its source from future searches. Imported fallback audio is flagged for a lossless upgrade.
+By default, the search is on when YTPTube is connected, and its files wait for your review. Under **Settings → Automation → Downloads**, you can turn the search off, or clear **Review YTPTube files before importing them** to import files for missing tracks right away. Open **Activity → Review tracks** or the header bell to listen, download, approve, or reject a fallback candidate. Rejection excludes its source from future searches. Imported fallback audio is flagged for a lossless upgrade.
 
 For an incorrect-track report, paste an individual public track link from YouTube, YouTube Music, SoundCloud, or Bandcamp into **Fallback source URL**. With broader manual links enabled, this form also accepts other public web URLs. A supplied URL takes priority over an optional source map, such as:
 
@@ -97,21 +125,21 @@ For an incorrect-track report, paste an individual public track link from YouTub
 {"SPOTIFY_TRACK_ID": "https://www.youtube.com/watch?v=VIDEO_ID"}
 ```
 
-When a supplied recording has a different duration, BeetList stages it with a warning for listening review. You can also enable **Search with YTPTube for incorrect tracks without a saved source URL**. It is off by default. Incorrect-track replacements always require approval.
+When a supplied recording has a different duration, BeetList stages it with a warning for listening review. To search without a link, tick **YTPTube** under **Incorrect tracks** in the [download settings](#choose-your-sources). It is off by default. Incorrect-track replacements always require approval.
 
 ## Optional Soulseek downloads
 
 BeetList can look for missing tracks and lossless upgrades on Soulseek through your own [slskd](https://github.com/slskd/slskd). It was built against slskd 0.26.2 and is off until you [connect slskd](deployment.md#connect-slskd).
 
-When the lossless providers can’t deliver a missing track or an upgrade, or all of them are paused, the track joins a Soulseek queue. Tracks that you asked for go first, then missing tracks, then upgrades. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
+When it is Soulseek’s turn for a missing track or an upgrade, the track joins a queue. By default that is after the lossless providers had no file, or while all of them are paused. Tracks that you asked for go first, then missing tracks, then upgrades. BeetList works on one track at a time and doesn’t hold up playlist syncs or other downloads. **View queued track actions** shows the search and the download. A restart continues the current download.
 
-**Missing tracks.** Soulseek comes before the search on Bandcamp, SoundCloud and YouTube, so you can get a FLAC with one review. The row under **Tracks → Missing** shows **Waiting for Soulseek**, **Searching Soulseek** or **Downloading from Soulseek**. If there is no usable file, the lossy search runs in the next audio pass. That also happens 2 hours after the track joined the queue, for example when slskd is offline, but a download that is still moving may finish. BeetList stops looking when the track turns up in the library, leaves every synced playlist, or gets a fallback URL from you. A track without a saved duration goes straight to the lossy search. **Import automatically without review** never applies to files from Soulseek. If you reject one, BeetList doesn’t offer the same audio again, and the lossy search comes next. Turning the lossy search off doesn’t turn Soulseek off.
+**Missing tracks.** By default, Soulseek comes before the search on Bandcamp, SoundCloud and YouTube, so you can get a FLAC with one review. The row under **Tracks → Missing** shows **Waiting for Soulseek**, **Searching Soulseek** or **Downloading from Soulseek**. If there is no usable file, BeetList asks the sources after Soulseek in the next audio pass. That also happens 2 hours after the track joined the queue, for example when slskd is offline, but a download that is still moving may finish. BeetList stops looking when the track turns up in the library, leaves every synced playlist, or gets a fallback URL from you. A track without a saved duration skips Soulseek. Files from Soulseek always wait for your review. If you reject one, BeetList doesn’t offer the same audio again, and the sources after Soulseek come next.
 
 **How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words, except the name of its album folder in front of the title, as in “Artist - Album - 03 - Title”. The album can be another one than Spotify’s. Names without extra words come first, then files from the right album. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
 
 **What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, and decodes the whole file. It remembers a file that fails and doesn’t download it again. The attempt history gives the reason, for example that the file is damaged or that the same audio was already turned down. A file that passes waits for your approval, marked **Soulseek**. The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
 
-**Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. During that wait, a retry of a missing track goes straight to the lossy search. A lossy copy that you import keeps the wait. For an upgrade, **Search now** skips it. BeetList removes only its own searches, downloads and folders from slskd.
+**Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. During that wait, a retry of a missing track skips Soulseek. A lossy copy that you import keeps the wait. For an upgrade, **Search now** skips it. BeetList removes only its own searches, downloads and folders from slskd.
 
 **If slskd restarts during a download**, it starts that download again outside BeetList’s folder. BeetList cancels it. A small file can finish before that and stay in slskd’s normal download folder.
 
@@ -124,7 +152,7 @@ BeetList searches with the title and first artist from Spotify. It doesn’t use
 ## Review a replacement or upgrade
 
 - **Incorrect tracks.** Select **More → Report incorrect track** on the Tracks page, or **View report** for a track that you already reported. Choose the file, submit a replacement request, then listen to or download the staged candidate before selecting **Approve replacement**. A replacement needs at least one synced playlist using that exact copy for the track. If the original was already archived before an interruption, BeetList can finish applying the change after sync is paused.
-- **Lossless upgrades.** Open **Tracks → To review** or the header bell. Compare the staged FLAC with your copy and select **Approve**. For automatic attempts, set `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor. Upgrade checks use the lossless providers, then [Soulseek](#optional-soulseek-downloads) if you connected it, and can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. The review shows both durations so you can listen before approving. If the file’s own tags name another ISRC than Spotify, the review shows a warning, because it can be another release or another recording. It also shows the album in the tags if that differs.
+- **Lossless upgrades.** Open **Tracks → To review** or the header bell. Compare the staged FLAC with your copy and select **Approve**. Choose whether BeetList looks for them automatically in the [download settings](#choose-your-sources). Upgrade checks can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. The review shows both durations so you can listen before approving. If the file’s own tags name another ISRC than Spotify, the review shows a warning, because it can be another release or another recording. It also shows the album in the tags if that differs.
 
 ### Replace a file that two tracks share
 
@@ -153,17 +181,17 @@ When a lossless provider asks BeetList to wait, BeetList leaves it out of later 
 
 While every lossless provider is paused:
 
-- A missing track goes to Soulseek if you connected slskd, and then to the YTPTube search if that is on. When you import the lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades.
+- A missing track goes to your other [sources](#choose-your-sources), in their order. When you import a lossy copy, BeetList queues its lossless upgrade ahead of other automatic upgrades. It doesn’t with upgrades set to **Only when I ask** or **Never**.
 - A missing track without a match waits for the first provider to return. This does not count as a failed attempt. If the pauses continue, BeetList repeats the search after 30 minutes, then doubles the time between searches up to **Longest wait between retries**. A manual retry searches right away.
-- Upgrades and replacements wait. If you connected slskd, each audio pass sends one due upgrade to Soulseek instead. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
+- Upgrades and replacements wait. If Soulseek is ticked for upgrades, each audio pass sends one due upgrade there instead. A replacement with a source URL starts right away. To add one while a replacement waits, open its report and select **Add source URL**.
 
-BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass, even when automatic upgrades are off, and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
+BeetList starts an audio pass when the first provider returns. Queued upgrades run one per pass and still wait for your approval. A queued upgrade keeps its place if the providers give no answer or the monitor restarts.
 
 When BeetList finds the same track resolved in another enabled playlist, it checks the local library and updates the missing entry and export if it finds a match. This also applies to playlists in **Library only** mode and tracks waiting out a download cooldown.
 
 Under **Tracks → Missing**, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist that tries next, or to the one you chose under **Filters**. **Provider verification failed** means the provider's check did not complete, with the pause that followed when it was reported. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. With a playlist chosen, the page shows its queued and active downloads, then how the download check ended and how many tracks are still missing. If a refresh fails, the page keeps the last loaded rows and tries again.
 
-Select **Live activity** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList can search with YTPTube. Measured transfer data appears when the worker provides it. A Soulseek search or download has its own section, because it can run at the same time. In Activity:
+Select **Live activity** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList asks the next source. Measured transfer data appears when the worker provides it. A Soulseek search or download has its own section, because it can run at the same time. In Activity:
 
 | View | What it shows |
 | --- | --- |
@@ -212,7 +240,7 @@ The monitor measures one FLAC at a time, at low priority and after staged review
 
 A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you. The download history then says **No better copy found** and gives a reason for each file, such as **it is a possible transcode too**. If the audio differs from your copy, your copy may be the wrong recording. In that case, report it as an incorrect track.
 
-BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait, for up to 10 selected tracks at once. Automatic searches need `BEETLIST_STAGE_LOSSLESS_UPGRADES=1`, as for other upgrades. Every better file waits for your review. After approval, your earlier copy moves to recoverable trash.
+BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait, for up to 10 selected tracks at once. This also works with upgrades set to **Only when I ask**, but not with **Never**. Every better file waits for your review. After approval, your earlier copy moves to recoverable trash.
 
 BeetList can only look for a track in an enabled playlist, and only if no other track uses the same file.
 

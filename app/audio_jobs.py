@@ -9,8 +9,10 @@ from pathlib import Path
 from audio_quality import publish_audio_quality
 from download_history import audio_settings_for_history
 import download_order
+from download_round import askable_tracks
+import download_sources
 from failure_backoff import should_retry
-from fallback_reviews import due_lossy_turns, pending_approvals, stage_requested_source
+from fallback_reviews import due_next_turns, pending_approvals, stage_requested_source
 import library_checks
 from lossless_upgrades import (
     apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, offer_leftovers, publish_upgrade_queue, queue_soulseek_upgrade,
@@ -25,13 +27,11 @@ from rejected_audio import forget_requested
 from snapshot_requests import (
     audio_request_file, claim_request_file, queued_missing_searches, queued_upgrade_retries, request_pending, requested_at,
 )
-import slskd_client
 import soulseek_queue
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, apply_rejected_replacements, stage_queued_replacement
-import ytptube_fallback
 
 
 LOG = logging.getLogger(__name__)
@@ -67,7 +67,7 @@ def claim_audio_request(marker: Path | None):
 
 
 def download_missing(playlist: dict, *, manual: bool = False, config_file: Path, download_ids: set[str] | None = None,
-                     lossy_ids: set[str] = frozenset()) -> bool:
+                     continued_ids: set[str] = frozenset()) -> bool:
     playlist_id = configured_playlist_id(playlist)
     if playlist_library_only(playlist):
         if manual:
@@ -75,8 +75,10 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     state = load_playlist_state(playlist_id)
     retry_limit = audio_settings_for_history(config_file).retry_limit
+    askable = askable_tracks((state or {}).get("missing", []), download_sources.plan(config_file, "missing"), continued_ids)
     if not state or not any(
-        (download_ids is None or track.get("spotify_track_id") in download_ids)
+        track.get("spotify_track_id") in askable
+        and (download_ids is None or track.get("spotify_track_id") in download_ids)
         and (manual or track.get("spotify_track_id") in state.get("new_missing_downloads", [])
              or should_retry(track, state.get("failures", {}), retry_limit))
         for track in state.get("missing", [])
@@ -86,7 +88,7 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     LOG.info("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
     sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
-                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"lossy_ids": lossy_ids} if lossy_ids else {}))
+                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"continued_ids": continued_ids} if continued_ids else {}))
     updated = load_playlist_state(playlist_id) or state
     return len(updated.get("missing", state["missing"])) < len(state["missing"])
 
@@ -131,8 +133,10 @@ def apply_rejections() -> bool:
 
 def queue_missing_searches(config: Path) -> None:
     """Search Soulseek again for the missing tracks that got another name."""
+    wanted = "soulseek" in download_sources.plan(config, "missing")
     for track_id, request in queued_missing_searches():
-        soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request))
+        if wanted:
+            soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request))
         try:
             request.unlink(missing_ok=True)
         except OSError:
@@ -140,7 +144,9 @@ def queue_missing_searches(config: Path) -> None:
 
 
 def report_connections(*, automatic_upgrades: bool) -> None:
-    download_order.remember(soulseek=slskd_client.configured(), web=ytptube_fallback.configured(), automatic_upgrades=automatic_upgrades)
+    connected = download_sources.connected()
+    download_order.remember(automatic_upgrades=automatic_upgrades, **{
+        source: source in connected for source in download_sources.SOURCES["missing"]})
 
 
 def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> None:
@@ -175,18 +181,25 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         with reconciliation_lock():
             approvals = pending_approvals(config)
             stage_requested_source(config)
-            lossy = due_lossy_turns(config)
+            lossy = due_next_turns(config)
     except ReconciliationBusy:
         LOG.info("Fallback approvals deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not read fallback review decisions")
 
     forget_requested()
+    upgrades = download_sources.load_settings(config, automatic=stage_upgrades).upgrades
+    upgrade_sources = download_sources.plan(config, "upgrade")
+
+    def upgrades_paused() -> bool:
+        return "lossless" in upgrade_sources and all_paused_until() is not None
+
     requested_upgrade = False
     for track_id, copy_id, marker in queued_upgrade_retries():
-        if all_paused_until():
+        if upgrades_paused():
             # The request keeps waiting for the providers, and Soulseek can already try.
-            soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker))
+            if "soulseek" in upgrade_sources:
+                soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker))
             continue
         try:
             with claim_audio_request(marker) as manual:
@@ -203,13 +216,13 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     for playlist in load_enabled_playlists(config):
         playlist_id = configured_playlist_id(playlist)
         saved = load_playlist_state(playlist_id) or {}
-        # Any playlist that can import the track may run its lossy search, but only one does.
+        # Any playlist that can import the track may continue its round, but only one does.
         turns = set() if playlist_library_only(playlist) else lossy & playlist_track_ids(saved.get("missing", []))
         lossy -= turns
         priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set()) | turns
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
-            queued = request_pending(marker) and (action == "download" or not all_paused_until())
+            queued = request_pending(marker) and (action == "download" or not upgrades_paused())
             if not queued and (action != "download" or (not automatic and not priority)):
                 continue
             try:
@@ -230,7 +243,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
                                     track["spotify_track_id"] for track in saved.get("missing", []) if should_retry(track, failures, retry_limit)
                                 }
                             downloaded = download_missing(playlist, manual=True, config_file=config, download_ids=download_ids,
-                                                          **({"lossy_ids": turns} if turns else {}))
+                                                          **({"continued_ids": turns} if turns else {}))
                         else:
                             downloaded = download_missing(playlist, manual=manual, config_file=config)
                         changed_library = downloaded or changed_library
@@ -266,14 +279,14 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         except (OSError, KeyError, TypeError, ValueError):
             LOG.exception("Could not clean completed upgrade attempts")
 
-    if automatic and not requested_upgrade and all_paused_until():
+    if automatic and not requested_upgrade and upgrades_paused():
         try:
-            queue_soulseek_upgrade(config, queued_only=not stage_upgrades)
+            queue_soulseek_upgrade(config, marked_only=upgrades == "ask")
         except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
             LOG.exception("Could not queue an upgrade for Soulseek")
     elif automatic and not requested_upgrade:
         try:
-            stage_due_upgrade(config, queued_only=not stage_upgrades)
+            stage_due_upgrade(config, marked_only=upgrades == "ask")
         except ReconciliationBusy:
             LOG.info("Automatic lossless upgrade deferred while another reconciliation is running")
         except ProvidersPaused as paused:

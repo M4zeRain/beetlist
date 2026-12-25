@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import better_copies
+import download_sources
 import fallback_reviews
 import library_checks
 import notices
@@ -288,6 +289,26 @@ class NoticeTests(unittest.TestCase):
         found = self.kinds()
         self.assertLess(time.monotonic() - started, 1)
         self.assertEqual((found["hard_to_find"]["count"], found["library_check"]["count"]), (500, 1300))
+
+    def choose(self, mode="automatic", **enabled):
+        """Save the upgrade mode, and which sources are on for some kinds. The others keep all of theirs."""
+        steps = {kind: [{"source": source, "enabled": source in enabled.get(kind, sources)} for source in sources]
+                 for kind, sources in download_sources.SOURCES.items()}
+        download_sources.save_settings(self.config, {"steps": steps, "upgrades": mode, "import_web": False})
+
+    def test_nothing_is_hard_to_find_while_nothing_looks_for_it(self):
+        self.missing("one", {1: 3})
+        self.choose(missing=())
+        self.assertEqual(self.kinds(), {})
+        self.choose(missing=("web",))
+        self.assertEqual(set(self.kinds()), {"hard_to_find"})
+
+    def test_a_downloader_nobody_uses_is_not_mentioned(self):
+        self.outage("downloader")
+        self.assertEqual(set(self.kinds()), {"downloader"})
+        state_store._write_json(state_store.STATE_DIR / ".download-sources.json", {"lossless": False})
+        self.assertEqual(self.kinds(), {})
+
 
 
 if __name__ == "__main__":

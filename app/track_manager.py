@@ -12,6 +12,7 @@ from pathlib import Path
 from yaml import YAMLError
 
 import better_copies
+import download_sources
 import library_checks
 import soulseek_queue
 from audio_quality import LOSSY_FORMATS
@@ -34,6 +35,7 @@ FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "re
 SORTS = ("title", "artist", "quality", "playlist")
 ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
+SEARCHES = ("look", "search", "again")
 BULK_ACTIONS = ("look", "fine", "stop", "search")
 # The monitor calls the last step of a job something else.
 APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
@@ -41,7 +43,7 @@ APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_
 MAX_SEARCHES = 10
 UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
 # What to show when a track has several kinds of work, the most telling first.
-WORK_ORDER = ("queued", "approved", "apply_wait", "failed", "staged", "next_pass", "retry_wait", "requires_sync", "manual_only", "disabled")
+WORK_ORDER = ("queued", "approved", "apply_wait", "failed", "staged", "next_pass", "retry_wait", "requires_sync", "no_source", "manual_only", "disabled")
 WORK_FIELDS = ("kind", "status", "retry_at", "soulseek", "waits_for_providers", "waits_for_sync", "provider_outage", "apply_error")
 
 
@@ -164,11 +166,13 @@ class Library:
         self.searched = {row["track_id"]: row["path"] for row in findings.values()
                          if row["status"] == "looking" and (row["path"], row["track_id"]) in self.upgradable}
         self.staged = staged or set()
-        self.can_request = self.known and snapshot_request_file() is not None
+        upgrades = self.read(lambda: download_sources.usable(config_file, "upgrade"), ())
+        self.can_look = bool(upgrades)
+        self.can_request = self.known and self.can_look and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
-        self.has_soulseek = soulseek_queue.state_path().is_file()
+        self.has_soulseek = "soulseek" in upgrades and soulseek_queue.state_path().is_file()
 
     def read(self, source: Callable, fallback: object, *filters: str):
         """Read one source. A damaged one only takes its own filters away."""
@@ -232,7 +236,7 @@ class Library:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
                     if looking or left_over:
                         offered = {"stop"}
-                    elif not TRACK_ID.fullmatch(track_id or "") or elsewhere or row["findings"]["look"]:
+                    elif not self.can_look or not TRACK_ID.fullmatch(track_id or "") or elsewhere or row["findings"]["look"]:
                         offered = offered - {"look"}
                     for name in offered:
                         row["findings"][name].append(key)
@@ -338,7 +342,7 @@ def add_missing_details(config_file: Path, rows: list[dict]) -> None:
         for playlist in row["missing_in"]:
             if playlist not in reports:
                 code, report = missing_tracks_response(config_file, playlist)
-                paused = "disabled" if report.get("disabled") else "library_only" if report.get("library_only") else None
+                paused = next((name for name in ("disabled", "library_only", "no_source") if report.get(name)), None)
                 reports[playlist] = {track["track_id"]: (track, paused) for track in report.get("tracks", []) if "track_id" in track} \
                     if code == 200 else {}
             track, paused = reports[playlist].get(row["track_id"], (None, None))
@@ -417,6 +421,8 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
     if action == "search" and snapshot_request_file() is None:
         return 503, {"error": "The monitor can't be asked to search."}
     try:
+        if action in SEARCHES and (reason := download_sources.refusal(config_file, "upgrade")):
+            return 409, {"error": reason}
         ids = list(dict.fromkeys(ids))
         known = {row["id"]: row for row in track_rows(config_file, playlist)[0]}
         fitting, skipped = [], {}

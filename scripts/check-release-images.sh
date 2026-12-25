@@ -18,6 +18,7 @@ git archive "$revision" | tar -xf - -C "$source_dir"
 cd "$source_dir"
 
 docker compose -f compose.starter.yaml config --quiet
+python3 scripts/check-compose-files.py
 build=(docker build --label "org.opencontainers.image.revision=$revision")
 "${build[@]}" --target runtime -t beetlist-runtime:rehearsal .
 "${build[@]}" --target dashboard -t beetlist-dashboard:rehearsal .

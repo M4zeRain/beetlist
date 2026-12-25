@@ -6,6 +6,7 @@ from pathlib import Path
 from yaml import YAMLError
 
 import better_copies
+import download_sources
 import library_checks
 import state_store
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
@@ -80,7 +81,7 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
     try:
         report = library_checks.load_report()
         waiting = {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}
-        can_retry = snapshot_request_file() is not None
+        can_retry = snapshot_request_file() is not None and bool(download_sources.usable(config_file, "upgrade"))
         tracks = []
         for key, row in listed_findings(config_file).items():
             retry_url, retry_queued = None, False

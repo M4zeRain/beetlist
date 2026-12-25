@@ -17,6 +17,7 @@ from stub_downloader import SILENCE_OPUS
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
+YTPTUBE = {"BEETLIST_YTPTUBE_URL": "http://ytptube.invalid", "BEETLIST_YTPTUBE_API_KEY_FILE": "/run/key"}
 TRACK = {"spotify_track_id": "track-id", "title": "Title", "artists": ["Artist"], "album": "Album"}
 SPOTIFY_ITEM = {
     "item": {
@@ -34,6 +35,8 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.addCleanup(stack.close)
         root = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
+        stack.enter_context(patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": "/downloader"}))
+        self.sources = importlib.import_module("download_sources")
 
         with patch.dict(os.environ, {
             "SPOTIFY_CLIENT_ID": "fake-client-id",
@@ -676,7 +679,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
                 "BEETLIST_YTPTUBE_API_KEY_FILE": str(key),
             }),
             patch.object(connector, "DOWNLOAD_DIR", root / "downloads"),
-            patch.object(self.sync, "load_fallback_settings", return_value=FallbackSettings(auto_import=True)),
+            patch.object(self.sources, "load_fallback_settings", return_value=FallbackSettings(auto_import=True)),
             patch.object(connector, "discover_bandcamp_source", return_value=None),
             patch.object(connector, "discover_soundcloud_source", return_value=None),
             patch.object(connector, "request", side_effect=send),
@@ -733,7 +736,8 @@ class PlaylistReconciliationTests(unittest.TestCase):
             with self.subTest(name):
                 self.state.save_playlist_state("playlist-id", state)
                 with (
-                    patch.object(self.sync, "load_fallback_settings", return_value=options),
+                    patch.object(self.sources, "load_fallback_settings", return_value=options),
+                    patch.dict(os.environ, YTPTUBE),
                     patch.object(self.sync, "download_discovered_fallback", return_value=None) as search,
                 ):
                     failed = self.run_sync()["failures"]["track-id"]
@@ -750,6 +754,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         for name, result in (("no match", {"return_value": None}), ("error", {"side_effect": RuntimeError("Unreachable")})):
             with (
                 self.subTest(name),
+                patch.dict(os.environ, YTPTUBE),
                 patch.object(self.sync, "download_discovered_fallback", **result) as search,
             ):
                 state = self.state.load_playlist_state("playlist-id")
@@ -787,10 +792,11 @@ class PlaylistReconciliationTests(unittest.TestCase):
         for auto_import in (True, False):
             with (
                 self.subTest(auto_import=auto_import),
-                patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+                patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests), "BEETLIST_STAGE_LOSSLESS_UPGRADES": "1"}),
                 patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
                 patch.object(upgrades, "STATE_ROOT", root / "upgrade-state"),
-                patch.object(self.sync, "load_fallback_settings", return_value=settings(auto_import=auto_import)),
+                patch.object(self.sources, "load_fallback_settings", return_value=settings(auto_import=auto_import)),
+                patch.dict(os.environ, YTPTUBE),
                 patch.object(self.sync, "download_discovered_fallback") as search,
             ):
                 self.library["items"].clear()
@@ -825,7 +831,8 @@ class PlaylistReconciliationTests(unittest.TestCase):
             {track_id: [self.library_track]})
         with (
             patch.object(upgrades, "STATE_ROOT", root / "upgrade-state"),
-            patch.object(self.sync, "load_fallback_settings", return_value=settings(auto_import=True)),
+            patch.object(self.sources, "load_fallback_settings", return_value=settings(auto_import=True)),
+            patch.dict(os.environ, YTPTUBE),
             patch.object(self.sync, "download_discovered_fallback", return_value=(audio, "https://artist.bandcamp.com/track/title")),
         ):
             self.assertEqual(self.run_sync()["missing"], [])
@@ -997,6 +1004,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
             patch.object(reviews, "DOWNLOAD_DIR", root / "downloads"),
+            patch.dict(os.environ, YTPTUBE),
             patch.object(self.sync, "download_discovered_fallback", return_value=(audio, source)),
         ):
             self.sync.sync_playlist("playlist-id", "playlist.m3u8", config_file=config)

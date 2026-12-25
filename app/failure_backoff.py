@@ -73,12 +73,15 @@ def temporary_provider_retry(
 
 def register_failure(
     track: dict, failures: dict, error: str, *, provider_outcomes: list[dict] | None = None,
-    limit: timedelta = RETRY_LIMIT,
+    limit: timedelta = RETRY_LIMIT, repeated: bool = False,
 ) -> None:
+    """Save a failure and when to try again. A repeated one replaces the failure from the same round's first part."""
     key = track_key(track)
     current = failures.get(key, {})
     now = now_utc()
     count = int(current.get("count", 0))
+    if repeated and "provider_failures" not in current:
+        count = max(0, count - 1)
     current["last_attempt"] = iso(now)
     current["last_error"] = error
     current.pop("waiting_for_provider", None)

@@ -17,7 +17,7 @@ from download_history import (
     audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
 from failure_backoff import now_utc, record_search, saved_time, search_due
-from fallback_settings import load_fallback_settings
+import download_sources
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import ProvidersPaused, every_provider_paused
 from rejected_audio import remember_or_warn
@@ -479,7 +479,7 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 job.update(status="applied", applied_at=applied_at, replacement_path=str(target))
                 job.pop("apply_retry_at", None)
                 job.pop("apply_error", None)
-                if job.get("queue_upgrade"):
+                if job.get("queue_upgrade") and download_sources.load_settings(config).upgrades == "automatic":
                     queue_upgrade(track_id)
                 LOG.info("Applied reviewed replacement for %s", track_id)
             except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error) as error:
@@ -566,6 +566,7 @@ def retry_playlist_replacements(config: Path, playlist_id: str) -> int | None:
 
 def stage_queued_replacement(config: Path) -> None:
     """Attempt one requested replacement while leaving library files untouched."""
+    uses_providers = "lossless" in download_sources.plan(config, "incorrect")
     for request, saved in saved_requests():
         if saved.get("status") != "queued":
             continue
@@ -574,7 +575,7 @@ def stage_queued_replacement(config: Path) -> None:
             if job.get("status") != "queued":
                 continue
             # A link is used right away, even while every lossless provider is paused.
-            if provider_wait(job):
+            if uses_providers and provider_wait(job):
                 continue
             if finish_replacement(config, request, job):
                 return
@@ -591,6 +592,13 @@ def save_attempt(request: Path, started: dict, job: dict) -> None:
             if job["status"] == "failed":
                 job["status"] = "queued"
         _write_json(request, job)
+
+
+def no_upgrade_source_answered(config: Path, outcomes: list[dict]) -> bool:
+    """Return whether the best upgrade source had no chance yet, so that an upgrade goes ahead of the others."""
+    first = next(iter(download_sources.plan(config, "upgrade")), None)
+    lossless = [row for row in outcomes if not row["provider"].startswith("ytptube")]
+    return first == "soulseek" or first == "lossless" and (not lossless or every_provider_paused(lossless))
 
 
 def finish_replacement(config: Path, request: Path, job: dict) -> bool:
@@ -619,6 +627,9 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     started = dict(job)
     settings = audio_settings_for_history(config)
     search_now = search_due(job, settings.retry_limit)
+    choices, sources = download_sources.load_settings(config), download_sources.plan(config, "incorrect")
+    # YTPTube keeps its place without the search, because it also downloads links.
+    order = tuple(source for source, _ in choices.steps["incorrect"] if source in ("web", *sources))
     try:
         if folder.resolve() != folder or any(path.is_symlink() for path in candidates):
             raise ValueError("Replacement staging path is a symbolic link.")
@@ -628,15 +639,15 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
             with download_attempt("replacement", track, config_file=config) as attempt:
                 try:
                     candidate = stage_replacement_candidate(
-                        track, folder, attempt["providers"], source_url=job.get("source_url"), original=original,
-                        search_replacement=load_fallback_settings(config).replacement_search_enabled,
-                        search_while_paused=search_now,
+                        track, folder, attempt["providers"], order=order, source_url=job.get("source_url"), original=original,
+                        search_replacement="web" in sources, search_while_paused=search_now,
                     )
                 except UpgradeCandidateError as error:
                     attempt["failure_reason"] = error.reason
                     raise
                 attempt["status"] = "staged"
-                if candidate.suffix != ".flac" and every_provider_paused(attempt["providers"]):
+                if candidate.suffix != ".flac" and choices.upgrades == "automatic" and no_upgrade_source_answered(
+                        config, attempt["providers"]):
                     job["queue_upgrade"] = True
         if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and job.get("source_url")):
             try:

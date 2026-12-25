@@ -31,7 +31,7 @@ class MissingTrackTests(unittest.TestCase):
         self.enterContext(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
         with patch.dict(os.environ, {"SPOTIFY_CLIENT_ID": "fake", "SPOTIFY_CLIENT_SECRET": "fake"}):
             self.sync = importlib.import_module("sync_playlist")
-        for name in ("audio_jobs", "audio_queue", "download_history", "fallback_reviews", "rejected_audio", "snapshot_requests",
+        for name in ("audio_jobs", "audio_queue", "download_history", "download_sources", "fallback_reviews", "rejected_audio", "snapshot_requests",
                      "soulseek_queue", "soulseek_upgrades", "state_store", "status_api", "track_names"):
             setattr(self, name.removeprefix("soulseek_"), importlib.import_module(name))
         writer = importlib.import_module("playlist_writer")
@@ -54,7 +54,9 @@ class MissingTrackTests(unittest.TestCase):
         importlib.import_module("playlist_config").import_playlist_settings(yaml, self.config)
 
         self.fake = self.enterContext(FakeSlskd(self.root))
-        self.enterContext(patch.dict(os.environ, {**self.fake.environment(), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
+        self.enterContext(patch.dict(os.environ, {
+            **self.fake.environment(), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests), "BEETLIST_DOWNLOADER_EXECUTABLE": "/downloader",
+            "BEETLIST_YTPTUBE_URL": "http://ytptube.example", "BEETLIST_YTPTUBE_API_KEY_FILE": "/run/key"}))
         self.now = NOW
         for name in ("failure_backoff", "soulseek_queue", "soulseek_upgrades", "lossless_upgrades", "fallback_reviews", "sync_playlist",
                      "audio_queue"):
@@ -134,6 +136,13 @@ class MissingTrackTests(unittest.TestCase):
     def audio_pass(self, *, automatic=False):
         with redirect_stdout(StringIO()):
             self.audio_jobs.run_audio_jobs(self.config, automatic=automatic, stage_upgrades=False)
+
+    def choose(self, missing="lossless soulseek web", *, upgrades="ask", import_web=False):
+        """Save the sources for missing tracks in this order. A leading minus turns one off."""
+        steps = {kind: [{"source": source, "enabled": True} for source in sources]
+                 for kind, sources in self.download_sources.SOURCES.items()}
+        steps["missing"] = [{"source": name.removeprefix("-"), "enabled": not name.startswith("-")} for name in missing.split()]
+        self.download_sources.save_settings(self.config, {"steps": steps, "upgrades": upgrades, "import_web": import_web})
 
     def decide(self, decision, track_id=TRACK_ID):
         self.assertTrue(self.fallback_reviews.queue_decision(self.config, track_id, decision))
@@ -285,7 +294,7 @@ class SoulseekTurnTests(MissingTrackTests):
             work = self.step()
         state = self.queue.load()
         self.assertEqual((work, state["job"], state["queue"], state["cleanup"]), (False, None, [], []))
-        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID} if lossy else set())
+        self.assertEqual(self.queue.next_turns(), {TRACK_ID} if lossy else set())
         self.assertEqual(list(self.fake.downloads.iterdir()), [])
         self.assertEqual(self.fake.searches, {})
         self.assertTrue(all(row["removed"] for batch in self.fake.batches.values() for row in batch["transfers"]))
@@ -361,10 +370,10 @@ class SoulseekTurnTests(MissingTrackTests):
         self.save("one", self.track, {**self.track, "spotify_track_id": OTHER_ID})
         self.enterContext(patch.object(self.queue, "search_allowed", return_value=False))
         self.step(2 * 3600)
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
         self.assertTrue(self.queue.waits(TRACK_ID) and self.queue.waits(OTHER_ID))
         self.step(1)
-        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID, OTHER_ID})
+        self.assertEqual(self.queue.next_turns(), {TRACK_ID, OTHER_ID})
         self.assertFalse(self.queue.waits(OTHER_ID) or self.queue.waits(TRACK_ID))
         # A turn that never came counts as an attempt too. Otherwise each retry would wait for two hours.
         self.assertFalse(self.queue.add(OTHER_ID, None, WEEK) or self.queue.add(TRACK_ID, None, WEEK))
@@ -374,9 +383,9 @@ class SoulseekTurnTests(MissingTrackTests):
         with self.assertLogs(self.upgrades.LOG, "WARNING"):
             self.step()
         self.step(2 * 3600 - 30)
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
         self.step(16)
-        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID})
+        self.assertEqual(self.queue.next_turns(), {TRACK_ID})
         self.assertIsNone(self.queue.load()["job"])
         self.fake.status_for = {}
         self.assert_over()
@@ -390,7 +399,7 @@ class SoulseekTurnTests(MissingTrackTests):
             self.step()
         self.step(2 * 3600)
         self.assertEqual(self.outcomes(), ["timed_out"])
-        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID})
+        self.assertEqual(self.queue.next_turns(), {TRACK_ID})
         self.fake.status_for = {}
         self.assert_over()
 
@@ -527,7 +536,7 @@ class SoulseekTurnTests(MissingTrackTests):
         self.queue.add(OTHER_ID, None, WEEK)
         with patch.dict(os.environ, {"BEETLIST_SLSKD_URL": ""}):
             self.assertFalse(self.step())
-        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID, OTHER_ID})
+        self.assertEqual(self.queue.next_turns(), {TRACK_ID, OTHER_ID})
 
     def test_a_search_for_a_new_name_keeps_the_lossy_one_waiting(self):
         self.fake.responses = []
@@ -535,7 +544,7 @@ class SoulseekTurnTests(MissingTrackTests):
         self.assertTrue(self.queue.add(TRACK_ID, None, WEEK, requested_at=self.now + timedelta(seconds=1)))
         self.step()
         self.assertTrue(self.queue.waits(TRACK_ID))
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
         self.step()
         self.step()
         self.assert_over()
@@ -601,9 +610,10 @@ class DownloadOrderTests(MissingTrackTests):
         self.audio_pass()
         self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.flac"])
         self.assertEqual(self.calls(), (1, 0))
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
 
     def test_paused_providers_leave_the_track_to_soulseek_too(self):
+        self.choose(upgrades="automatic")
         self.lossless.side_effect = self.paused
         self.fake.responses = []
         self.audio_pass(automatic=True)
@@ -667,7 +677,7 @@ class DownloadOrderTests(MissingTrackTests):
         settings = importlib.import_module("playlist_config")
         with settings.open_settings(self.config, mode="rw") as db, db:
             db.execute("UPDATE playlists SET config = json_set(config, '$.library_only', json('true')) WHERE spotify_id = 'one'")
-        self.queue.give_lossy_turn(TRACK_ID)
+        self.queue.give_next_turn(TRACK_ID)
         self.audio_pass()
         self.assertEqual(self.calls(), (0, 1))
 
@@ -687,29 +697,27 @@ class DownloadOrderTests(MissingTrackTests):
             outcomes.append({"provider": "ytptube", "outcome": "not_configured"})
 
         self.lossy.side_effect = not_connected
-        self.queue.give_lossy_turn(TRACK_ID)
+        self.queue.give_next_turn(TRACK_ID)
         self.audio_pass()
-        self.assertEqual((self.calls(), self.queue.lossy_turns(), self.attempts()), ((0, 1), set(), []))
-        settings = importlib.import_module("fallback_settings")
-        with patch.object(self.sync, "load_fallback_settings", return_value=settings.FallbackSettings(search_enabled=False)):
-            self.queue.give_lossy_turn(TRACK_ID)
-            self.audio_pass()
-            self.assertEqual((self.calls(), self.queue.lossy_turns(), self.attempts()), ((0, 1), set(), []))
-            # Soulseek has lossless files, so that setting doesn't concern it.
-            self.audio_pass(automatic=True)
+        self.assertEqual((self.calls(), self.queue.next_turns(), self.attempts()), ((0, 1), set(), []))
+        self.choose("lossless soulseek -web")
+        self.queue.give_next_turn(TRACK_ID)
+        self.audio_pass()
+        self.assertEqual((self.calls(), self.queue.next_turns(), self.attempts()), ((0, 1), set(), []))
+        # Soulseek has lossless files, so that setting doesn't concern it.
+        self.audio_pass(automatic=True)
         self.assertTrue(self.queue.waits(TRACK_ID))
 
     def test_an_automatic_import_of_lossy_copies_does_not_import_soulseek_files(self):
-        settings = importlib.import_module("fallback_settings")
-        with patch.object(self.sync, "load_fallback_settings", return_value=settings.FallbackSettings(auto_import=True)):
-            self.audio_pass(automatic=True)
-            self.soulseek(2)
-            self.fake.deliver(SILENCE_FLAC)
-            self.soulseek()
-            self.audio_pass()
-            self.assertEqual((self.imported, self.staged_source()), ([], "slskd"))
-            self.decide("reject")
-            self.audio_pass()
+        self.choose(import_web=True)
+        self.audio_pass(automatic=True)
+        self.soulseek(2)
+        self.fake.deliver(SILENCE_FLAC)
+        self.soulseek()
+        self.audio_pass()
+        self.assertEqual((self.imported, self.staged_source()), ([], "slskd"))
+        self.decide("reject")
+        self.audio_pass()
         self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.opus"])
 
     def test_every_queued_url_is_used(self):
@@ -731,7 +739,7 @@ class DownloadOrderTests(MissingTrackTests):
         self.assertEqual(used, [LOSSY + TRACK_ID, LOSSY + OTHER_ID])
         self.assertEqual(self.lossy.call_count, 0)
         self.audio_pass()
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
 
     def test_a_failed_url_still_leaves_the_lossy_search(self):
         self.audio_pass(automatic=True)
@@ -768,7 +776,7 @@ class DownloadOrderTests(MissingTrackTests):
         os.utime(request, (self.now.timestamp() + 5,) * 2)
         # A long audio pass kept the monitor from reading the request before the search ended.
         self.soulseek(1)
-        self.assertEqual(self.queue.lossy_turns(), {TRACK_ID})
+        self.assertEqual(self.queue.next_turns(), {TRACK_ID})
         self.audio_pass()
         self.assertEqual((self.lossy.call_count, self.queue.waits(TRACK_ID)), (0, True))
         self.soulseek(1)
@@ -798,24 +806,23 @@ class DownloadOrderTests(MissingTrackTests):
         self.audio_pass()
         self.assertEqual(self.calls(), (1, 2))
         self.assertEqual(self.staged_source(), LOSSY)
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
 
     def test_an_automatic_import_that_failed_is_repeated_later(self):
-        settings = importlib.import_module("fallback_settings")
+        self.choose(import_web=True)
         self.fake.responses = []
         self.save("one", self.track, failures={TRACK_ID: self.often_failed()})
         self.audio_pass(automatic=True)
         self.soulseek()
-        with patch.object(self.sync, "load_fallback_settings", return_value=settings.FallbackSettings(auto_import=True)):
-            with patch.object(self.sync, "import_downloads", side_effect=RuntimeError("database is locked")), \
-                    self.assertLogs(self.audio_jobs.LOG, "ERROR"):
-                self.audio_pass()
+        with patch.object(self.sync, "import_downloads", side_effect=RuntimeError("database is locked")), \
+                self.assertLogs(self.audio_jobs.LOG, "ERROR"):
             self.audio_pass()
-            self.assertEqual((self.imported, self.lossy.call_count), ([], 1))
-            self.now += timedelta(minutes=31)
-            self.audio_pass()
+        self.audio_pass()
+        self.assertEqual((self.imported, self.lossy.call_count), ([], 1))
+        self.now += timedelta(minutes=31)
+        self.audio_pass()
         self.assertEqual([name for name, _ in self.imported], [f"{TRACK_ID}.opus"])
-        self.assertEqual(self.queue.lossy_turns(), set())
+        self.assertEqual(self.queue.next_turns(), set())
 
     def test_two_failed_urls_leave_both_tracks_their_other_searches(self):
         other = {**self.track, "spotify_track_id": OTHER_ID}

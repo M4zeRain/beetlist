@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 from collections.abc import Callable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +19,7 @@ from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
 
 import better_copies
+import download_sources
 import leftovers
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
@@ -305,30 +306,52 @@ def remove_candidate_download(audio: Path, directory_pattern: str) -> None:
 
 
 def stage_replacement_candidate(
-    track: dict, folder: Path, provider_outcomes: list[dict], *, source_url: str | None = None,
-    search_replacement: bool = False, search_while_paused: bool = True, original: Path | None = None,
+    track: dict, folder: Path, provider_outcomes: list[dict], *, order: tuple[str, ...] = ("lossless", "web"),
+    source_url: str | None = None, search_replacement: bool = False, search_while_paused: bool = True, original: Path | None = None,
 ) -> Path:
-    try:
-        return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes,
-                               artwork_source=original)
-    except (RuntimeError, subprocess.SubprocessError, MutagenError) as lossless_error:
-        waits_for_provider = isinstance(lossless_error, ProvidersPaused) and not source_url
-        if waits_for_provider and not search_while_paused:
-            raise
+    """Stage the first file that a source has. Without a search, YTPTube still gets a link or a mapped source."""
+    errors, paused = [], None
+    for number, source in enumerate(order):
         try:
-            audio = download_fallback(track, provider_outcomes, source_url=source_url,
-                                      search_replacement=search_replacement, original=original)
-        except Exception as fallback_error:
-            if waits_for_provider:
-                LOG.warning("YTPTube fallback for %s failed during a provider pause: %s",
-                            track["spotify_track_id"], fallback_error)
-                raise lossless_error
-            message = f"{lossless_error}; YTPTube fallback failed: {fallback_error}"
-            if isinstance(lossless_error, UpgradeCandidateError):
-                raise UpgradeCandidateError(lossless_error.reason, message) from fallback_error
-            raise RuntimeError(message) from fallback_error
-        if audio is None:
-            raise
+            if source == "lossless":
+                return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes, artwork_source=original)
+            waits = paused is not None or "lossless" in order[number + 1:]
+            if waits and not source_url and not search_while_paused:
+                continue
+            candidate = stage_web_candidate(track, folder, provider_outcomes, source_url=source_url,
+                                            search_replacement=search_replacement, original=original)
+            if candidate is not None:
+                return candidate
+        except ProvidersPaused as error:
+            paused = error
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, MutagenError) as error:
+            errors.append(error)
+    # A link was tried either way, so its result doesn't wait for the providers.
+    if paused is not None and not source_url:
+        for error in errors:
+            LOG.warning("A replacement for %s waits for the providers, and the other source failed: %s", track["spotify_track_id"], error)
+        raise paused
+    if paused is not None:
+        errors.append(paused)
+    if not errors:
+        reason = "no_file" if "lossless" in order or search_replacement else "no_source"
+        raise UpgradeCandidateError(reason, "No source had a file." if reason == "no_file" else "No source is turned on for incorrect tracks.")
+    if len(errors) == 1:
+        raise errors[0]
+    message = "; ".join(map(str, errors))
+    refusal = next((error for error in reversed(errors) if isinstance(error, UpgradeCandidateError)), None)
+    if refusal is not None:
+        raise UpgradeCandidateError(refusal.reason, message) from errors[-1]
+    raise RuntimeError(message) from errors[-1]
+
+
+def stage_web_candidate(track: dict, folder: Path, provider_outcomes: list[dict], *, original: Path | None, **options) -> Path | None:
+    try:
+        audio = download_fallback(track, provider_outcomes, original=original, **options)
+    except Exception as error:
+        raise RuntimeError(f"YTPTube fallback failed: {error}") from error
+    if audio is None:
+        return None
     try:
         refuse_rejected(track, audio)
         # The connector has already validated and tagged the Opus.
@@ -553,6 +576,8 @@ def keep_applied_record(folder: Path) -> None:
 
 
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
+    """Report the upgrades. Without any source, only files that wait for review are left. The Compose default is only used without a saved mode."""
+    settings, sources = download_sources.load_settings(config, automatic=automatic_enabled), download_sources.plan(config, "upgrade")
     now = now_utc()
     limit = audio_settings_for_history(config).retry_limit
     rows = {}
@@ -590,18 +615,21 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 candidate = folder / "candidate.flac"
                 if candidate.is_symlink():
                     continue
-                retry_at = pending_retry(
-                    retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit), now)
+                if not sources and not candidate.is_file():
+                    continue
+                # That record is about the lossless providers. Soulseek keeps its own.
+                retry_at = pending_retry(soulseek_queue.next_search(track_id, limit) if sources == ("soulseek",) else
+                                         retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit), now)
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
-                    else "manual_only" if not automatic_enabled and retry.get("status") != "queued"
+                    else "manual_only" if settings.upgrades == "ask" and reason != "marked"
                     else "retry_wait" if retry_at else "next_pass"
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
                                           retry_at if status == "retry_wait" else None)
                 rows[key]["copy_id"] = library_copy_id(Path(path))
-                if status == "retry_wait" and retry.get("provider_failures"):
+                if status == "retry_wait" and "lossless" in sources and retry.get("provider_failures"):
                     rows[key]["provider_outage"] = True
         _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
                                                                         "tracks": list(rows.values())})
@@ -609,11 +637,13 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
 
 def upgrade_candidates(
     config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool,
-    target: tuple[str, str] | None = None, *, strict: bool = False,
+    target: tuple[str, str] | None = None, *, strict: bool = False, marked_only: bool = False,
 ) -> Iterator[tuple[dict, Path, dict]]:
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
+    # The saved wait is about them. Soulseek keeps its own.
+    uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
     marked = []
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
@@ -633,7 +663,7 @@ def upgrade_candidates(
                 continue
             retry = {}
         eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
-        if eligible and not bypass_retry and now < eligible:
+        if eligible and not bypass_retry and now < eligible and uses_lossless:
             continue
         saved_path = track.get("path")
         if not isinstance(saved_path, str) or not saved_path:
@@ -646,33 +676,38 @@ def upgrade_candidates(
             continue
         if reason == "marked":
             marked.append((track, folder, retry))
-        elif not applied:
+        elif not applied and not marked_only:
             yield track, folder, retry
     yield from marked
 
 
 def due_upgrades(
     config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool = False,
-    target: tuple[str, str] | None = None, queued_only: bool = False,
+    target: tuple[str, str] | None = None, marked_only: bool = False,
 ) -> list[tuple[dict, Path, dict]]:
     """Return the upgrades to try, the next one first."""
-    matches = list(upgrade_candidates(config_file, playlist_id, now, bypass_retry, target))
+    matches = list(upgrade_candidates(config_file, playlist_id, now, bypass_retry, target, marked_only=marked_only))
     if bypass_retry:
         # Give untried and least recently tried tracks a turn on repeated manual checks.
         return sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
-    queued = sorted((match for match in matches if match[2].get("status") == "queued"),
-                    key=lambda match: (match[2].get("attempted_at") or "", match[2].get("queued_at") or ""))
-    return queued or ([] if queued_only else matches)
+    # Sorting keeps the order of the tracks that aren't queued.
+    return sorted(matches, key=lambda match: (0, match[2].get("attempted_at") or "", match[2].get("queued_at") or "")
+                  if match[2].get("status") == "queued" else (1, "", ""))
 
 
-def queue_soulseek_upgrade(config_file: Path, *, queued_only: bool = False) -> bool:
-    """Send one due track to Soulseek while the lossless providers can't be asked."""
-    if not soulseek_queue.configured():
+def queue_soulseek_upgrade(
+    config_file: Path, *, playlist_id: str | None = None, bypass_retry: bool = False, target: tuple[str, str] | None = None,
+    marked_only: bool = False,
+) -> bool:
+    """Send one due track to Soulseek when the lossless providers can't be asked."""
+    if "soulseek" not in download_sources.plan(config_file, "upgrade"):
         return False
-    limit = audio_settings_for_history(config_file).retry_limit
-    matches = due_upgrades(config_file, None, now_utc(), queued_only=queued_only)
-    return any(soulseek_queue.add(track["spotify_track_id"], library_copy_id(Path(track["path"])), limit)
-               for track, _, _ in matches)
+    now, limit = now_utc(), audio_settings_for_history(config_file).retry_limit
+    matches = due_upgrades(config_file, playlist_id, now, bypass_retry, target, marked_only)
+    if bypass_retry:
+        matches.sort(key=lambda match: soulseek_queue.last_search(match[0]["spotify_track_id"]))
+    return any(soulseek_queue.add(track["spotify_track_id"], library_copy_id(Path(track["path"])), limit,
+                                  requested_at=now if bypass_retry else None) for track, _, _ in matches)
 
 
 def leftover_details(config_file: Path, current: Path, started: datetime) -> dict | None:
@@ -711,14 +746,18 @@ def offer_leftovers(config_file: Path) -> bool:
 
 def stage_due_upgrade(
     config_file: Path, *, now: datetime | None = None, playlist_id: str | None = None,
-    bypass_retry: bool = False, target: tuple[str, str] | None = None, queued_only: bool = False,
+    bypass_retry: bool = False, target: tuple[str, str] | None = None, marked_only: bool = False,
 ) -> Path | None:
-    """Make at most one lossless attempt and keep the current library copy."""
+    """Make at most one lossless attempt and keep the current library copy. Without lossless providers, Soulseek gets the track."""
+    sources = download_sources.plan(config_file, "upgrade")
+    if "lossless" not in sources:
+        queue_soulseek_upgrade(config_file, playlist_id=playlist_id, bypass_retry=bypass_retry, target=target, marked_only=marked_only)
+        return None
     clock = now_utc if now is None else lambda: now
     started = clock()
     limit = audio_settings_for_history(config_file).retry_limit
     with reconciliation_lock():
-        for track, folder, previous in due_upgrades(config_file, playlist_id, started, bypass_retry, target, queued_only):
+        for track, folder, previous in due_upgrades(config_file, playlist_id, started, bypass_retry, target, marked_only):
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
             original_path = Path(track["path"])
@@ -737,8 +776,9 @@ def stage_due_upgrade(
             duration_warning = {}
 
             def ask_soulseek() -> None:
-                soulseek_queue.add(track_id, library_copy_id(original_path), limit,
-                                   requested_at=started if bypass_retry else None)
+                if "soulseek" in sources:
+                    soulseek_queue.add(track_id, library_copy_id(original_path), limit,
+                                       requested_at=started if bypass_retry else None)
 
             def marked() -> bool:
                 return better_copies.is_marked(original_path, better_copies.saved_marks(config_file).get(track_id))

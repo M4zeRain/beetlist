@@ -213,15 +213,13 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         self.run.side_effect = run
         self.assertEqual(count(), 1)
         # Only Mornye names its providers. For another downloader, a track that wasn't found looks the same.
-        for executable in ("", "/usr/local/bin/own-downloader"):
-            with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": executable}):
-                self.assertEqual(count(), 1)
+        with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": "/usr/local/bin/own-downloader"}):
+            self.assertEqual(count(), 1)
 
-    def test_legacy_command_targets_the_attempt_in_the_downloader_mount(self):
-        with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": ""}):
-            command = self.downloader.download_command(
-                "https://open.spotify.com/track/fake-track", self.staging / "attempt-example",
-            )
-
-        self.assertEqual(command[:2], ["docker", "exec"])
-        self.assertIn("/downloads/run/attempt-example", command[-1])
+    def test_without_a_downloader_nothing_is_started(self):
+        for executable in ("", " "):
+            with patch.dict(os.environ, {"BEETLIST_DOWNLOADER_EXECUTABLE": executable}), \
+                    self.assertRaisesRegex(RuntimeError, "No lossless downloader is connected"):
+                self.downloader.download_track("fake-track")
+        self.run.assert_not_called()
+        self.assertEqual(list(self.staging.iterdir()), [])

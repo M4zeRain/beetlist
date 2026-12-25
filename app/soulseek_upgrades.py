@@ -5,13 +5,15 @@ import re
 import shutil
 import subprocess
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
 from mutagen import MutagenError
 from mutagen.flac import FLAC, FLACNoHeaderError
 
+import better_copies
+import download_sources
 import soulseek_queue as queue
 from download_history import audio_settings_for_history, download_attempt
 from failure_backoff import now_utc, saved_time
@@ -71,10 +73,11 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
             state.update(queue=[], job=None)
             for entry in ended:
                 if queue.is_missing(entry):
-                    queue.note_lossy_turn(state, entry["track_id"])
+                    queue.note_next_turn(state, entry["track_id"])
             queue.save(state)
         end_problems()
         return False
+    end_unwanted(config_file, state)
     end_turns(config_file, state)
     clean_up(state)
     # A search that has to wait for its turn doesn't ask slskd anything.
@@ -104,6 +107,34 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
     return bool(state["job"] or state["queue"] or state["cleanup"])
 
 
+def end_unwanted(config_file: Path, state: dict) -> None:
+    """Drop the work for which Soulseek was turned off. This must work while slskd is offline."""
+    settings = download_sources.load_settings(config_file)
+    only_requests = settings.upgrades == "ask"
+    marks = better_copies.saved_marks(config_file) if only_requests else {}
+
+    def wanted(entry: dict) -> bool:
+        if queue.is_missing(entry):
+            return "soulseek" in settings.enabled("missing")
+        # A search from an earlier version doesn't say whether it was requested, so it may finish.
+        requested = entry.get("on_request", entry is state["job"]) or entry.get("requested")
+        return "soulseek" in settings.enabled("upgrade") and (not only_requests or requested or entry["track_id"] in marks)
+
+    ended = [entry for entry in state["queue"] if not wanted(entry)]
+    if ended:
+        state["queue"] = [entry for entry in state["queue"] if entry not in ended]
+        for entry in ended:
+            if queue.is_missing(entry):
+                queue.note_next_turn(state, entry["track_id"])
+        queue.save(state)
+    job = state["job"]
+    # A finished attempt still has to be saved.
+    if job and not wanted(job) and job["phase"] != "reporting":
+        LOG.info("Soulseek was turned off during the search for %s", job["track_id"])
+        discard(state)
+        drop_job(state)
+
+
 def end_problems() -> None:
     worked("slskd")
     worked("library")
@@ -129,7 +160,7 @@ def end_turns(config_file: Path, state: dict) -> None:
         for entry in late:
             LOG.info("Soulseek had no time for %s", entry["track_id"])
             queue.finish_attempt(entry["track_id"], audio_settings_for_history(config_file).retry_limit, entry["queued_at"])
-            queue.note_lossy_turn(state, entry["track_id"])
+            queue.note_next_turn(state, entry["track_id"])
         queue.save(state)
     job = state["job"]
     if job and turn_over(job) and job["phase"] == "searching":
@@ -169,14 +200,14 @@ def start_next(config_file: Path, state: dict) -> None:
         if track is not None:
             break
         if queue.is_missing(entry):
-            queue.note_lossy_turn(state, entry["track_id"])
+            queue.note_next_turn(state, entry["track_id"])
         queue.save(state)
     else:
         return
     now, names = now_utc().isoformat(), search_names(track, load_names(config_file, track))
     state["job"] = job = {
         **{key: entry[key] for key in ("track_id", "copy_id", "kind", "queued_at") if key in entry}, "title": track.get("title"),
-        "artists": track.get("artists") or [], "started_at": now, "phase": "searching", "since": now,
+        "artists": track.get("artists") or [], "on_request": bool(entry.get("requested")), "started_at": now, "phase": "searching", "since": now,
         "search_id": str(uuid4()), "picks": [], "results": [], "names": names, "name": 0,
     }
     if not names:
@@ -247,7 +278,7 @@ def continue_job(config_file: Path, state: dict, automatic_upgrades: bool) -> No
 def drop_job(state: dict) -> None:
     """End work that isn't needed. The next audio pass decides whether a missing track still needs a lossy copy."""
     if queue.is_missing(state["job"]):
-        queue.note_lossy_turn(state, state["job"]["track_id"])
+        queue.note_next_turn(state, state["job"]["track_id"])
     state["job"] = None
     queue.save(state)
 

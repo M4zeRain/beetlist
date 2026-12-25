@@ -68,7 +68,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.enterContext(patch.object(self.soulseek, "_outage", False))
         self.save_track()
         self.fake = self.enterContext(FakeSlskd(self.root))
-        self.enterContext(patch.dict(os.environ, self.fake.environment()))
+        self.enterContext(patch.dict(os.environ, {**self.fake.environment(), "BEETLIST_STAGE_LOSSLESS_UPGRADES": "1"}))
         self.now = NOW
         for module in ("failure_backoff", "soulseek_queue", "soulseek_upgrades", "lossless_upgrades"):
             self.enterContext(patch.object(importlib.import_module(module), "now_utc", side_effect=lambda: self.now))

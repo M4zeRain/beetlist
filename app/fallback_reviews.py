@@ -14,7 +14,8 @@ from mutagen import MutagenError
 from mutagen.oggopus import OggOpus
 from requests import RequestException
 
-from download_history import download_attempt
+from download_history import audio_settings_for_history, download_attempt
+import download_sources
 from download_staging import new_staging_directory
 from failure_backoff import now_utc
 from library_artwork import embedded_artwork, reuse_library_cover
@@ -165,12 +166,17 @@ def needs_soulseek(config_file: Path, track_id: str) -> dict | None:
     return track if track and type(track.get("duration_ms")) is int and track["duration_ms"] > 0 else None
 
 
-def due_lossy_turns(config_file: Path) -> set[str]:
-    """Return the tracks that Soulseek had its turn for and that can have their lossy search now."""
-    turns = soulseek_queue.lossy_turns()
+def due_next_turns(config_file: Path) -> set[str]:
+    """Return the tracks that Soulseek had its turn for and whose round can continue now."""
+    turns = soulseek_queue.next_turns()
     if not turns:
         return turns
-    ready = soulseek_queue.lossy_turns(due_only=True)
+    before, after = download_sources.around_soulseek(config_file)
+    if not after and (before or not download_sources.plan(config_file, "missing")):
+        # The round's failure is saved already, and nobody is left to ask.
+        soulseek_queue.end_next_turns(turns)
+        return set()
+    ready = soulseek_queue.next_turns(due_only=True)
     memberships, due, over = missing_playlists(config_file), set(), set()
     for track_id in turns:
         try:
@@ -181,7 +187,7 @@ def due_lossy_turns(config_file: Path) -> set[str]:
             over.add(track_id)
         elif not linked and track_id in ready:
             due.add(track_id)
-    soulseek_queue.end_lossy_turns(over)
+    soulseek_queue.end_next_turns(over)
     return due
 
 
@@ -372,7 +378,7 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     soulseek = soulseek_details(record)
     if reject and soulseek:
         # Save the turn first. An interrupted rejection is repeated only while the record still has these details.
-        soulseek_queue.give_lossy_turn(track_id)
+        soulseek_queue.give_next_turn(track_id)
         remember_or_warn(track_id, folder / "candidate.flac", sources={soulseek["key"]})
         state_store._write_json(folder / "record.json", {
             "rejected": record.get("rejected", []), "rejected_digest": record["sha256"],
@@ -394,6 +400,13 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
         folder.rmdir()
 
 
+def ask_soulseek_next(config_file: Path, track_id: str) -> None:
+    """Go on with the round after a rejected YTPTube file, if YTPTube comes before Soulseek. The file's review held that up."""
+    before, _ = download_sources.around_soulseek(config_file)
+    if "web" in before and "soulseek" in download_sources.plan(config_file, "missing") and (track := needs_soulseek(config_file, track_id)):
+        soulseek_queue.takes_turn(track, audio_settings_for_history(config_file).retry_limit)
+
+
 def pending_approvals(config_file: Path) -> dict[str, set[str]]:
     marker = snapshot_request_file()
     choices = defaultdict(set)
@@ -411,6 +424,7 @@ def pending_approvals(config_file: Path) -> dict[str, set[str]]:
             continue
         if decision.get("decision") == "reject" and digest in (record.get("sha256"), record.get("rejected_digest")):
             remove_review(track_id, reject=True)
+            ask_soulseek_next(config_file, track_id)
         elif record.get("sha256") == digest and approved_for_import(track_id):
             if membership is None:
                 membership = missing_playlists(config_file)

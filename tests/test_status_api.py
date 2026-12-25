@@ -940,9 +940,9 @@ class StatusApiTests(unittest.TestCase):
             ("damaged", [], None),
             ("private name", {"providers": {"https://private.example": {"until": first}}, "all_paused_until": None}, None),
             ("one", {"providers": tidal, "all_paused_until": None},
-             {"providers": [shown["ext:tidal-web"]], "all_paused_until": None}),
+             {"providers": [shown["ext:tidal-web"]], "all_paused_until": None, "upgrades_wait": True}),
             ("all", {"providers": {**qobuz, **tidal}, "all_paused_until": first},
-             {"providers": [shown["ext:tidal-web"], shown["ext:qobuz-web"]], "all_paused_until": first}),
+             {"providers": [shown["ext:tidal-web"], shown["ext:qobuz-web"]], "all_paused_until": first, "upgrades_wait": True}),
         ):
             with self.subTest(name):
                 if saved is not None:

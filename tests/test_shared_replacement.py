@@ -106,7 +106,12 @@ class SharedReplacementTests(unittest.TestCase):
         return (self.state / "lossless-upgrades" / REPORTED / "retry.json").exists()
 
     def test_a_lossy_replacement_made_during_a_pause_queues_its_upgrade(self):
-        self.assertTrue(self.apply_with_upgrade_flag(True))
+        with patch.dict(os.environ, {"BEETLIST_STAGE_LOSSLESS_UPGRADES": "1"}):
+            self.assertTrue(self.apply_with_upgrade_flag(True))
+
+    def test_a_flagged_replacement_waits_for_a_request_without_automatic_upgrades(self):
+        with patch.dict(os.environ, {"BEETLIST_STAGE_LOSSLESS_UPGRADES": "0"}):
+            self.assertFalse(self.apply_with_upgrade_flag(True))
 
     def test_the_history_marks_the_attempt_that_was_applied(self):
         path = state_store.STATE_DIR / ".download-history.json"
