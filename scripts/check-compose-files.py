@@ -13,10 +13,11 @@ REPO = Path(__file__).resolve().parent.parent
 MONITOR_OVERLAYS = ("compose.soulseek.yaml", "compose.orphan-report.yaml", "compose.lossless-approval.yaml",
                     "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml", "compose.ytptube.yaml")
 DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml")
+MORNYE_VERSION = "compose.mornye-version.yaml"
 BASES = {
-    "compose.deploy.yaml": ({"beetlist", "downloader"}, MONITOR_OVERLAYS),
+    "compose.deploy.yaml": ({"beetlist", "downloader"}, (*MONITOR_OVERLAYS, MORNYE_VERSION)),
     "compose.downloads.yaml": ({"beetlist", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS)),
-    "compose.full-example.yaml": ({"beetlist", "downloader", "gluetun", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS)),
+    "compose.full-example.yaml": ({"beetlist", "downloader", "gluetun", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS, MORNYE_VERSION)),
 }
 MORNYE = "BEETLIST_MORNYE_BUNDLE_DIR"
 SETTINGS = {
@@ -25,6 +26,7 @@ SETTINGS = {
     **{f"BEETLIST_{name}_HOST_FILE": f"/srv/{name.lower()}" for name in ("DASHBOARD_SECRET", "SLSKD_API_KEY", "YTPTUBE_API_KEY", "WIREGUARD")},
     "BEETLIST_DASHBOARD_HOSTS": "beetlist.test", "BEETLIST_DASHBOARD_PROXY_NETWORK": "proxy",
     "BEETLIST_SLSKD_URL": "http://slskd:5030", "BEETLIST_SLSKD_NETWORK": "slskd", MORNYE: "/srv/bundles",
+    "BEETLIST_MORNYE_IMAGE": "example.test/mornye:next",
 }
 
 
@@ -58,6 +60,10 @@ def check(base: str, *overlays: str) -> str | None:
         return "The monitor doesn't download."
     if "compose.soulseek.yaml" in overlays and "slskd" not in monitor["networks"]:
         return "The monitor can't reach slskd."
+    if uses_mornye:
+        chosen = found["services"]["downloader"]["build"].get("args", {}).get("MORNYE_IMAGE")
+        if chosen != (SETTINGS["BEETLIST_MORNYE_IMAGE"] if MORNYE_VERSION in overlays else None):
+            return "The downloader is built from another Mornye than the chosen one."
     if "ytptube" in services:
         ytptube = found["services"]["ytptube"]
         if not monitor["networks"].keys() & ytptube["networks"].keys():

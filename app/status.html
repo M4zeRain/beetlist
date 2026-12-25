@@ -1255,6 +1255,7 @@
             <li><strong>Spotify needs you to sign in again</strong>: Spotify refused the saved sign-in, or it is missing.</li>
             <li><strong>BeetList can’t reach slskd</strong> or <strong>BeetList can’t read the music library</strong>: Soulseek work has been waiting for at least 30 minutes.</li>
             <li><strong>The downloader isn’t working</strong>: at least three downloads in a row got no answer from any provider. Look at the container logs of the downloader.</li>
+            <li><strong>This Mornye version doesn’t work with BeetList</strong>: the downloader was built with a version that has other options or another report. The lossless providers wait, and your other sources continue. Go back to the usual version, choose another one, or update BeetList.</li>
             <li><strong>YTPTube isn’t working</strong>: downloads for at least three tracks failed, and none worked in between. Tracks that BeetList didn’t find don’t count. Check that YTPTube runs, restart it to update yt-dlp, or update YTPTube itself.</li>
             <li><strong>Tracks are hard to find</strong>: at least three tries failed. BeetList keeps trying, but a link or another name can help. Both are on the track’s row under <strong>Tracks → Missing</strong>.</li>
             <li><strong>New possible transcodes or vinyl recordings</strong>: a library check finished with files that you haven’t seen or handled.</li>
@@ -2207,21 +2208,24 @@
     }
 
     // The monitor reports the connections, so they can change while the form has unsaved choices.
-    function showDownloadConnections({ connected, providers }) {
+    function showDownloadConnections({ connected, providers, mornye }) {
       const answers = { web: "Bandcamp → SoundCloud → YouTube", soulseek: "Through your slskd",
-        lossless: providers.map(id => downloadProviderNames.get(id) ?? id).join(" → ") || "Names appear after the next download" };
+        lossless: (providers.map(id => downloadProviderNames.get(id) ?? id).join(" → ") || "Names appear after the next download")
+          + (mornye?.version ? ` · Mornye ${mornye.version}` : "") };
+      const wrongMornye = mornye?.problem ? `Mornye ${mornye.version ?? ""} doesn’t work with BeetList`.replace("  ", " ") : null;
       for (const kind of sourceKinds.keys()) {
         for (const row of downloadRows(kind)) {
           const { source } = row.dataset;
           const { name, guide } = downloadSources.get(source);
+          const misfit = source === "lossless" && wrongMornye;
           const detail = row.querySelector("p");
           if (connected[source] === false) {
             const link = element("a", "Setup guide", "playlist-link");
-            link.href = setupGuide + guide;
+            link.href = setupGuide + (misfit ? "deployment.md#choose-the-mornye-version" : guide);
             link.target = "_blank";
             link.rel = "noopener noreferrer";
             link.setAttribute("aria-label", `Setup guide for ${name}`);
-            detail.replaceChildren("Not connected · ", link);
+            detail.replaceChildren(`${misfit || "Not connected"} · `, link);
           } else {
             detail.textContent = connected[source] ? answers[source] : "Known after the monitor's next check";
           }
@@ -3992,6 +3996,7 @@
         slskd: ["BeetList can’t reach slskd", "Soulseek searches wait."],
         library: ["BeetList can’t read the music library", "Soulseek searches wait."],
         downloader: ["The downloader isn’t working", "At least three downloads in a row got no answer from any provider."],
+        mornye_version: ["This Mornye version doesn’t work with BeetList", "The other sources continue. Choose another Mornye version, or update BeetList."],
         ytptube: ["YTPTube isn’t working", "Downloads for at least three tracks failed. YTPTube or its yt-dlp may need an update."],
         hard_to_find: [row.count === 1 ? "1 track is hard to find" : count + " tracks are hard to find",
           "At least three tries failed. A link or another name can help."],

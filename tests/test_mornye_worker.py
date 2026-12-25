@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from fake_mornye import write_package
 from stub_downloader import SILENCE_FLAC
 from test_mornye_download import COVER, MORNYE_FIXTURE, ROOT, TRACK_ID
 
@@ -42,6 +43,7 @@ class MornyeWorkerTests(unittest.TestCase):
             "BEETLIST_DOWNLOADER_EXECUTABLE": str(self.worker),
             "BEETLIST_DOWNLOAD_EXCHANGE_DIR": str(self.root),
             "BEETLIST_MORNYE_EXECUTABLE": str(fixture),
+            "PYTHONPATH": str(write_package(self.root / "site")),
         }))
 
     def start_worker(self, scenario):
@@ -122,6 +124,15 @@ class MornyeWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "HTTP 404 Not Found"):
             self.downloader.download_track(TRACK_ID)
 
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_the_worker_checks_its_mornye_and_keeps_running_without_it(self):
+        self.start_worker("other-version")
+        self.assertEqual(json.loads((self.root / "mornye.json").read_text()), {"version": "2.3.0", "problem": "options"})
+        healthy = subprocess.run([sys.executable, str(self.worker), "--healthy"], timeout=10)
+        self.assertEqual(healthy.returncode, 0)
+        with self.assertRaisesRegex(RuntimeError, "This Mornye version doesn't work with BeetList"):
+            self.downloader.download_track(TRACK_ID)
         self.assertEqual(list(self.staging.iterdir()), [])
 
     def test_excluded_providers_are_left_out_of_the_request(self):

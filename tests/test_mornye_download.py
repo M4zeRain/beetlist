@@ -24,6 +24,9 @@ import time
 from pathlib import Path
 
 
+if sys.argv[1:] == ["--help"]:
+    print("--service --quality --no-fallback --json" + (" --timeout" if os.environ["MORNYE_FIXTURE_SCENARIO"] != "other-version" else ""))
+    sys.exit()
 url, destination, *flags = sys.argv[1:]
 scenario = os.environ["MORNYE_FIXTURE_SCENARIO"]
 Path(os.environ.get("MORNYE_FIXTURE_LOG") or os.devnull).open("a").write(" ".join(flags) + "\\n")

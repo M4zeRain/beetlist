@@ -1,0 +1,10 @@
+# Build the downloader with a Mornye version of your choice. Add this after compose.deploy.yaml or compose.full-example.yaml.
+# To return to the version that this BeetList was tested with, leave this file out again.
+services:
+  downloader:
+    # Its own name, so that the usual downloader image stays as it is.
+    image: beetlist-downloader:chosen-mornye
+    pull_policy: never
+    build:
+      args:
+        MORNYE_IMAGE: ${BEETLIST_MORNYE_IMAGE:?Set the Mornye image to use, such as ghcr.io/mornyeapp/mornye-python:latest}

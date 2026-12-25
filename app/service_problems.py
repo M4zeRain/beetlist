@@ -94,6 +94,7 @@ def current(now: datetime) -> dict[str, dict]:
 
     lasting = {
         "spotify_sign_in": lambda problem: True,
+        "mornye_version": lambda problem: True,
         "slskd": lasting_outage,
         "library": lasting_outage,
         **{name: fails_every_time(name) for name in DOWNLOADERS},

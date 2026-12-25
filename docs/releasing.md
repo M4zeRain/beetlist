@@ -48,6 +48,8 @@ The script builds from the committed `HEAD` tree and labels each rehearsal image
 
 The [Release build check workflow](../.github/workflows/release-build-check.yml) defaults to AMD64. To rehearse ARM64, dispatch it manually and select `arm64` under **Native Linux architecture to rehearse**. The workflow uses a native GitHub-hosted runner for the selected architecture and verifies that all three built images have the expected platform. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
+To test another Mornye version, enter its image under **Mornye image to build the downloader with**, or set `BEETLIST_MORNYE_IMAGE` for the script. The check fails if that version lacks something that BeetList needs. Do this before you change the pinned version in the `Dockerfile`.
+
 The workflow builds all three targets by default. It runs the core and dashboard suites in isolated containers, verifies the dashboard favicon and worker socket, and runs the beets smoke test with synthetic audio. It also runs the starter from a temporary directory containing the Compose file and example settings. That check uses the built runtime image to index a synthetic track and export an M3U8 with the starter’s default mounts. It runs offline with fixture metadata. The images use local rehearsal tags.
 
 For the first library-only release, select **Rehearse the runtime and dashboard release without a downloader image** when dispatching the workflow. That run builds, pushes, pulls, and inventories the two release images. The headless candidate has its own rehearsal option.

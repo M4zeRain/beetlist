@@ -1,3 +1,6 @@
+# Pin the image index so BuildKit can select the AMD64 or ARM64 image of this revision.
+ARG MORNYE_IMAGE=ghcr.io/mornyeapp/mornye-python:sha-ed1c858@sha256:4cb7ce096a0c78f6bdf3a432b8530579ec2e8c0a8f3402bac962429363331130
+
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-base
 
 FROM python-base AS base
@@ -27,8 +30,7 @@ CMD ["python", "tests/compose_smoke.py"]
 FROM base AS playlist-capture
 COPY tests/compose_download_pilot.py tests/compose_playlist_pilot.py ./tests/
 
-# Pin the image index so BuildKit can select the AMD64 or ARM64 image of this revision.
-FROM ghcr.io/mornyeapp/mornye-python:sha-ed1c858@sha256:4cb7ce096a0c78f6bdf3a432b8530579ec2e8c0a8f3402bac962429363331130 AS mornye-base
+FROM ${MORNYE_IMAGE} AS mornye-base
 
 FROM mornye-base AS download-pilot
 
@@ -52,7 +54,7 @@ FROM mornye-base AS downloader
 
 USER root
 RUN install -d -m 0700 -o 1000 -g 1000 /exchange /exchange/staging
-COPY app/mornye_bundles.py app/mornye_download.py app/mornye_worker.py app/provider_outcomes.py /beetlist/app/
+COPY app/mornye_bundles.py app/mornye_download.py app/mornye_version.py app/mornye_worker.py app/provider_outcomes.py /beetlist/app/
 ENV PYTHONPATH=/beetlist/app
 
 USER 1000:1000
@@ -87,7 +89,7 @@ RUN apt-get update \
 RUN --mount=type=bind,from=mornye-headless-wheel,source=/wheels,target=/wheels \
     python -m pip install --no-cache-dir /wheels/mornye-*.whl \
     && python -m pip check
-COPY app/mornye_bundles.py app/mornye_download.py app/mornye_worker.py app/provider_outcomes.py /beetlist/app/
+COPY app/mornye_bundles.py app/mornye_download.py app/mornye_version.py app/mornye_worker.py app/provider_outcomes.py /beetlist/app/
 
 USER 1000:1000
 ENTRYPOINT ["/usr/bin/tini", "--"]

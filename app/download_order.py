@@ -3,6 +3,7 @@
 import logging
 from pathlib import Path
 
+import mornye_version
 import state_store
 from state_store import _read_json, _write_json
 
@@ -27,13 +28,16 @@ def load() -> dict:
     providers = saved.get("providers")
     if isinstance(providers, list) and all(isinstance(provider, str) for provider in providers):
         known["providers"] = providers
+    if mornye := mornye_version.valid(saved.get("mornye")):
+        known["mornye"] = mornye
     return known
 
 
 def remember(**changes) -> None:
-    """Save some of the reported names, or the lossless providers in their order."""
+    """Save some of the reported names, the lossless providers in their order, or the Mornye version."""
     saved = load()
-    if (updated := {**saved, **changes}) == saved:
+    updated = {name: value for name, value in {**saved, **changes}.items() if value is not None}
+    if updated == saved:
         return
     try:
         _write_json(_path(), updated)

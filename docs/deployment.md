@@ -126,6 +126,33 @@ Check the monitor logs after startup.
 docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beetlist
 ```
 
+### Choose the Mornye version
+
+BeetList builds the downloader from the Mornye version that it was tested with. When a provider changes, a newer Mornye can fix it before the next BeetList version. [compose.mornye-version.yaml](../compose.mornye-version.yaml) builds the downloader on your machine from the version that you choose. You need the source of your BeetList release.
+
+1. Set `BEETLIST_MORNYE_IMAGE` in `deploy.env`. `ghcr.io/mornyeapp/mornye-python:latest` is the newest one. For a fixed version, use the tag with the first seven characters of its commit, such as `sha-0c31287` for Mornye 2.3.7. [Mornye images](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+2. Add the file after the base file, build the downloader, and start it. Keep your other overlays.
+
+   ```bash
+   beetlist() { docker compose --env-file deploy.env -f compose.deploy.yaml -f compose.mornye-version.yaml "$@"; }
+   beetlist build --pull downloader
+   beetlist up -d downloader
+   ```
+
+3. Open **Settings → Automation → Downloads**. After the monitor’s next check, the lossless providers show the version in use.
+
+Repeat both `beetlist` commands to update Mornye later. To go back, leave the file out and run `up -d downloader` again. That uses your previous downloader image.
+
+At every start, the downloader checks that this Mornye has the options, the report and the extension format that BeetList needs. If not, the dashboard says **This Mornye version doesn’t work with BeetList**. The lossless providers then count as not connected, and your other sources continue. The check can’t promise that every download works. The provider and transfer shown in **Live activity** come from Mornye’s log, so they can be missing with another version.
+
+**Newer provider bundles.** BeetList refuses a bundle that doesn’t match its built-in checksum. If you want newer bundles, download them from the [Mornye extension registry](https://github.com/mornyeapp/Mornye-Extension), compare each file with the checksum there, and put a file named `bundles.sha256` beside them. It replaces all built-in checksums, so it must list `utilities.sflx` and the bundle of every provider you use:
+
+```bash
+sha256sum *.sflx > bundles.sha256
+```
+
+Bundles contain programs that the downloader runs. Only list files that you trust. Restart the downloader afterwards.
+
 ### Connect slskd
 
 BeetList can look for [missing tracks, incorrect tracks and lossless upgrades on Soulseek](downloads-and-review.md#optional-soulseek-downloads) through an slskd that you already run.

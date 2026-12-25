@@ -37,6 +37,9 @@ class Sources:
         # Without a saved choice the notice is more useful than nothing.
         self.used_sources = self.read("service", lambda: {
             source for kind in download_sources.SOURCES for source in download_sources.usable(config_file, kind)}, {"lossless", "web"})
+        # A Mornye version that doesn't fit counts as not connected, so ask for the operator's choice.
+        self.wants_lossless = self.read("service", lambda: any(
+            "lossless" in download_sources.reported_settings(config_file).enabled(kind) for kind in download_sources.SOURCES), True)
         self.hard_to_find = self.read("track", self.hard_tracks, [])
         self.report_exists, self.findings = False, {}
         self.read("file", self.library_findings, None)
@@ -94,7 +97,7 @@ class Sources:
         for name, problem in self.problems.items():
             key = service_key(name, problem)
             needed = {"spotify_sign_in": self.sign_in_needed, "downloader": "lossless" in self.used_sources,
-                      "ytptube": "web" in self.used_sources}.get(name, True)
+                      "ytptube": "web" in self.used_sources, "mornye_version": self.wants_lossless}.get(name, True)
             if key not in dismissed and needed:
                 rows.append({"id": key, "kind": name, "count": 1, "since": problem["since"], "keys": [key]})
         if tracks := [key for key in self.hard_to_find if key not in dismissed]:
