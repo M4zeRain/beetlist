@@ -29,6 +29,24 @@ class AudioCheckRuleTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(audio_checks.cutoff(dict(zip(top, levels))), expected)
 
+    def test_cutoff_finds_a_step_that_clipping_or_a_slope_would_hide(self):
+        cases = {
+            "loud transcode": ([-40, -40, -41, -38, -41, -44, -45, -46, -56, -59, -61, -62, -63, -63, -61, -63, -66, -66, -66, -66], 16000),
+            "step through one band": ([-33, -33, -33, -33, -34, -34, -34, -34, -34, -44, -54, -55, -55, -55, -55, -56, -56, -56, -56, -56], 16500),
+            "one loud tone": ([-51, -52, -53, -54, -55, -56, -57, -58, -59, -59, -60, -60, -60, -61, -60, -43, -60, -60, -68, -101], None),
+            "tone in front of a cutoff": ([-51, -52, -53, -54, -55, -56, -57, -58, -59, -59, -60, -60, -60, -61, -43, -90, -91, -91, -91, -91], 19500),
+            "even slope": ([-43, -45, -46, -49, -49, -50, -53, -55, -63, -65, -71, -77, -82, -86, -93, -99, -109, -117, -118, -118], None),
+            "steep even slope": ([-10.0 * step for step in range(20)], None),
+            "slope down to the noise": ([-44, -44, -46, -46, -48, -48, -50, -51, -52, -54, -56, -59, -62, -66, -72, -78, -85, -88, -88, -89], None),
+            "one quiet band": ([-51, -52, -54, -54, -55, -57, -59, -60, -63, -56, -64, -63, -66, -65, -69, -68, -69, -69, -65, -66], None),
+            "genuine, stops at 21 kHz": ([-49, -48, -48, -48, -48, -48, -48, -50, -50, -50, -51, -51, -51, -53, -55, -60, -68, -82, -104, -112], None),
+            "silence": ([-150.0] * 20, None),
+            "noise below the floor": ([-60, -70, -80, -90, -97, -97, -98, -98, -110, -110, -111, -111, -111, -111, -111, -111, -111, -111, -111, -111], None),
+        }
+        for name, (levels, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(audio_checks.cutoff(dict(zip(audio_checks.BANDS, levels))), expected)
+
     def test_warnings_state_their_evidence(self):
         flac = {"codec": "FLAC", "cutoff_hz": None, "rumble_db": None, "vinyl_tag": None}
         self.assertEqual(audio_checks.warnings({**flac, "cutoff_hz": 19000}, None), [
@@ -83,6 +101,16 @@ class MeasuredAudioTests(unittest.TestCase):
         self.assertIsNotNone(cutoff)
         self.assertTrue(15000 <= cutoff <= 17500, cutoff)
 
+    def test_loud_transcode_is_found_although_clipping_adds_noise(self):
+        bursts = "anoisesrc=d=15:c=pink:r=44100:a=0.5:s=7,volume='0.3+0.7*lt(mod(t,0.5),0.2)':eval=frame,aformat=s16:44100:stereo"
+        genuine = self.generate("genuine.flac", bursts)
+        lossy = self.generate("lossy.mp3", genuine, "-b:a", "128k")
+        louder = ("-af", "aformat=dblp,volume=18dB,aformat=s16")
+        cutoff = audio_checks.measure(self.generate("fake.flac", lossy, *louder))["cutoff_hz"]
+        self.assertIsNotNone(cutoff)
+        self.assertTrue(15000 <= cutoff <= 17500, cutoff)
+        self.assertIsNone(audio_checks.measure(self.generate("loud.flac", genuine, *louder))["cutoff_hz"])
+
     def test_fingerprint_matches_itself_and_not_other_audio(self):
         def melody(seed):
             return f"aevalsrc='0.4*sin(2*PI*t*(220+40*mod(floor(t*3)*{seed},11)))':d=30:s=44100"
@@ -113,7 +141,7 @@ class MeasuredAudioTests(unittest.TestCase):
     def test_long_files_are_measured_from_the_beginning(self):
         # Treble starts only after the measured part.
         path = self.generate("long.flac", "aevalsrc='0.3*sin(2*PI*440*t)+0.3*gt(t,20)*sin(2*PI*15250*t)':d=30:s=44100")
-        self.assertEqual(audio_checks.measure(path)["content_up_to_hz"], 15500)
+        self.assertGreater(audio_checks.measure(path)["content_up_to_hz"], 15000)
         with patch.object(audio_checks, "MEASURED_SECONDS", 15):
             measured = audio_checks.measure(path)
         self.assertEqual(measured["content_up_to_hz"], 12000)

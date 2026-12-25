@@ -30,6 +30,8 @@ FINDING_ID = re.compile(r"[a-f0-9]{64}")
 MEASUREMENTS = ("cutoff_hz", "content_up_to_hz")
 # Raise this when the vinyl rule changes, so that earlier findings are read again.
 TAG_RULE = 2
+# Raise this when the cutoff rule changes, so that every file is measured again.
+CUTOFF_RULE = 2
 # Set after BeetList changes library files, so the results don't wait for the hourly look at the library.
 rescan = threading.Event()
 
@@ -115,10 +117,12 @@ def signature(path: Path) -> list[int] | None:
 
 def needs_check(row: dict, signed: list[int]) -> bool:
     """A disk can fail for a while, so a file that couldn't be read gets another try."""
-    if row.get("signature") != signed or outdated_tag(row):
+    if row.get("signature") != signed:
         return True
     failed = saved_time(row.get("failed_at"))
-    return bool(row.get("error")) and (failed is None or now_utc() >= failed + UNREADABLE_RETRY)
+    if failed is not None:
+        return now_utc() >= failed + UNREADABLE_RETRY
+    return bool(row.get("error")) or outdated_tag(row) or row.get("cutoff_rule") != CUTOFF_RULE
 
 
 def save_report(report: dict) -> None:
@@ -192,8 +196,10 @@ class LibraryCheck:
         self.next_listing = time.monotonic() + RESCAN_SECONDS
         known = load_report().get("files", {}) | self.files
         self.files = {file: {**known[file], **tracks[file]} for file in present if file in known}
-        changed = {file: tracks[file] for file in self.files if needs_check(self.files[file], present[file])}
-        self.pending = changed | {file: tracks[file] for file in present if file not in self.files}
+        waiting = [file for file in present if file not in self.files or needs_check(self.files[file], present[file])]
+        # A new rule can queue the whole library, so new and changed files go first.
+        waiting.sort(key=lambda file: self.files.get(file, {}).get("signature") == present[file])
+        self.pending = {file: tracks[file] for file in waiting}
         self.save()
 
     def check(self, file: str, track: dict) -> bool:
@@ -206,14 +212,22 @@ class LibraryCheck:
         row = {**track, "signature": signed}
         try:
             row["digest"] = content_digest(path)
-            if known.get("digest") == row["digest"] and not known.get("error"):
+            if known.get("digest") == row["digest"] and not known.get("error") and known.get("cutoff_rule") == CUTOFF_RULE:
                 measured = {**known, "vinyl_tag": vinyl_tag(path)}
             else:
                 measured = measure(path)
-            row.update({name: measured[name] for name in (*MEASUREMENTS, "vinyl_tag")}, tag_rule=TAG_RULE)
+                # With the levels, a later rule can be tried on the whole library without measuring it again.
+                measured["levels"] = list((measured["bands"] or {}).values())
+            row.update({name: measured[name] for name in (*MEASUREMENTS, "levels", "vinyl_tag")},
+                       tag_rule=TAG_RULE, cutoff_rule=CUTOFF_RULE)
         except UNREADABLE as error:
             LOG.warning("Could not check a library file (%s)", type(error).__name__)
-            row.update(error=True, failed_at=now_utc().isoformat())
+            same_audio = known.get("signature") == signed or known.get("digest") == row.get("digest")
+            if known and not known.get("error") and same_audio:
+                row = {**known, **row}
+            else:
+                row["error"] = True
+            row["failed_at"] = now_utc().isoformat()
         self.files[file] = row
         if not row_warnings(row):
             return False

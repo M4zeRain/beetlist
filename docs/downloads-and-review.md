@@ -189,7 +189,7 @@ The monitor checks staged files in the background with FFmpeg and saves the resu
 
 | Warning | Meaning | Limits |
 | --- | --- | --- |
-| **Possible transcode** | The level falls sharply at or below 20 kHz, as it does after lossy encoding. | Some genuine masters stop at 20 kHz. A high-bitrate source may leave no clear cutoff. |
+| **Possible transcode** | The level falls sharply at or below 20 kHz, as it does after lossy encoding. A smaller drop counts too if it is much steeper than the slope around it, because a loud lossy file adds noise above its cutoff. | Some genuine masters stop at 20 kHz. A high-bitrate or heavily distorted source may leave no clear cutoff. |
 | **Possible vinyl** | The file's tags say that it comes from vinyl. Label and copyright tags don't count. A release format such as `MEDIA=Vinyl` counts only for files from Soulseek, because downloaders copy it from a matching release. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
 | **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
 
@@ -199,7 +199,7 @@ A warning is a reason to listen closely. It doesn't prove where a file came from
 
 A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automation → Library check** to look for such files. It needs settings in SQLite and is off by default.
 
-The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. A file that can't be read is tried again after a day. The check never changes your files and never marks anything by itself.
+The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. If a BeetList update changes how cutoffs are found, all files are measured once more, after new ones. Until then, each file keeps its earlier result. A file that can't be read is tried again after a day. The check never changes your files and never marks anything by itself.
 
 **Tracks → Possible transcodes** and **Possible vinyl** list the files with a warning. **Sort by → Worst quality first** starts with those that lose the most:
 
