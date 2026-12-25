@@ -84,21 +84,36 @@ def valid(answer: object) -> dict[str, str | None] | None:
     return {"version": version, "problem": problem}
 
 
-def save(answer: dict) -> None:
+def socket_identity(path: Path) -> list[int] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return [found.st_ino, found.st_mtime_ns]
+
+
+def save(answer: dict, socket: Path | None = None) -> None:
+    """Save the answer together with the socket of the worker that found it."""
     path = exchange_file()
+    answer = {**answer, "socket": socket_identity(socket or path.with_name("download.sock"))}
     pending = path.with_suffix(".tmp")
     pending.write_text(json.dumps(answer), encoding="utf-8")
     pending.replace(path)
 
 
 def load() -> dict[str, str | None] | None:
-    """Return what the worker found, if this monitor uses it."""
+    """Return what the worker found, if this monitor uses it and no other worker has taken over."""
     if Path(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE", "").strip()).name != "mornye_worker.py":
         return None
     try:
-        return valid(json.loads(exchange_file().read_text(encoding="utf-8")))
+        saved = json.loads(exchange_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    # An older downloader image opens the socket without saving an answer.
+    running = socket_identity(exchange_file().with_name("download.sock"))
+    if running is not None and isinstance(saved, dict) and saved.get("socket") != running:
+        return None
+    return valid(saved)
 
 
 def main() -> None:

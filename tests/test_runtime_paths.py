@@ -92,11 +92,13 @@ class RuntimePathsTests(unittest.TestCase):
                 beet = ["beet-test", "-c", str(config)]
                 with patch("subprocess.run", return_value=CompletedProcess([], 0, stdout="")) as run:
                     beets_import.import_downloads()
+                    beets_import.import_downloads([staged])
                     beets_query.load_library_items()
-                assert run.call_args_list[0].args[0] == [
-                    *beet, "import", "-A", "-s", str(paths.DOWNLOAD_DIR),
-                ]
-                assert run.call_args_list[1].args[0][:4] == [*beet, "ls"]
+                # Moved even when the beets settings index files in place, as the starter's do.
+                move = [*beet, "import", "-A", "-s", "--move"]
+                assert run.call_args_list[0].args[0] == [*move, str(paths.DOWNLOAD_DIR)]
+                assert run.call_args_list[1].args[0] == [*move, str(staged)]
+                assert run.call_args_list[2].args[0][:4] == [*beet, "ls"]
             """,
                 BEETLIST_PLAYLIST_CONFIG=str(config),
                 BEETLIST_STATE_DIR=str(root / "state"),

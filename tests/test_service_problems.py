@@ -79,8 +79,8 @@ class ServiceProblemTests(unittest.TestCase):
     def test_ytptube_counts_after_failures_of_three_tracks(self):
         for track in ("one", "two", "one", "two"):
             self.problems.failed("ytptube", about=track)
-        self.assertEqual(self.current(), {})
         self.now += timedelta(days=1)
+        self.assertEqual(self.current(days=1), {})
         self.problems.failed("ytptube", about="three")
         self.assertEqual(self.current(days=8)["ytptube"], {
             "since": NOW.isoformat(), "last_at": self.now.isoformat(), "count": 3, "about": ["one", "two", "three"]})
@@ -88,6 +88,27 @@ class ServiceProblemTests(unittest.TestCase):
         self.assertEqual(self.problems.load()["ytptube"]["count"], 4)
         self.assertEqual(self.current(days=9, seconds=1), {})
         self.problems.worked("ytptube")
+        self.assertEqual(self.problems.load(), {})
+
+    def test_a_short_ytptube_restart_is_no_problem_however_many_tracks_fail(self):
+        for track in range(20):
+            self.problems.failed("ytptube", about=str(track))
+        self.assertEqual(self.current(minutes=1), {})
+        self.now += timedelta(minutes=29)
+        self.problems.failed("ytptube", about="0")
+        self.assertEqual(self.current(minutes=29), {})
+        self.now += timedelta(minutes=1)
+        self.problems.failed("ytptube", about="0")
+        self.assertEqual(set(self.current(minutes=30)), {"ytptube"})
+
+    def test_a_delivered_track_does_not_count_any_more(self):
+        for track in ("one", "two"):
+            self.problems.failed("ytptube", about=track)
+        self.problems.worked("ytptube", about="other")
+        self.problems.worked("ytptube", about="one")
+        saved = self.problems.load()["ytptube"]
+        self.assertEqual((saved["count"], saved["about"]), (1, ["two"]))
+        self.problems.worked("ytptube", about="two")
         self.assertEqual(self.problems.load(), {})
 
     def test_repeats_keep_the_start(self):

@@ -52,12 +52,19 @@ class YTPTubeProblemTests(unittest.TestCase):
         for number, error in enumerate((RuntimeError("job failed"), TimeoutError(), connector.YTPTubeHTTPError(502)), 1):
             self.search(f"track{number}", youtube=YOUTUBE, download=error)
             self.assertEqual(self.count(), number)
-        self.assertIn("ytptube", service_problems.current(service_problems.now_utc()))
 
     def test_one_track_counts_once_however_often_it_fails(self):
         for _ in range(4):
             self.search("same", soundcloud=requests.ConnectionError(), youtube=YOUTUBE, download=RuntimeError())
         self.assertEqual(self.count(), 1)
+
+    def test_a_track_delivered_later_does_not_count(self):
+        # The job took longer than BeetList waits, and the next try found its file.
+        for track in ("one", "two", "three"):
+            self.search(track, youtube=YOUTUBE, download=TimeoutError())
+            with patch.object(connector, "embedded_artwork", return_value=None):
+                self.search(track, youtube=YOUTUBE, download=self.root / "track.opus")
+        self.assertEqual(self.count(), 0)
 
     def test_no_match_says_nothing(self):
         self.search("one", youtube=requests.ConnectionError())
@@ -85,11 +92,14 @@ class YTPTubeProblemTests(unittest.TestCase):
                 raise self.delete_error
             return MagicMock()
         with (
-            patch.object(connector, "matching_jobs", side_effect=jobs), patch.object(connector, "queue_fallback"),
+            patch.object(connector, "matching_jobs", side_effect=jobs) as matching, patch.object(connector, "queue_fallback"),
             patch.object(connector, "stage_job", side_effect=[stage or self.root / "track.opus"]),
             patch.object(connector, "request", side_effect=request),
         ):
-            return connector.download_from_source({"spotify_track_id": "one"}, source)
+            try:
+                return connector.download_from_source({"spotify_track_id": "one"}, source)
+            finally:
+                self.presets = {call.args[3] for call in matching.call_args_list}
 
     delete_error = None
     finished = {"_id": "job-1", "status": "finished"}
@@ -120,6 +130,18 @@ class YTPTubeProblemTests(unittest.TestCase):
             with self.assertRaises(DurationMismatch):
                 self.download([[self.finished]], stage=DurationMismatch(180, 90))
             self.assertEqual(self.sent, [])
+
+    def test_the_isolated_instance_keeps_its_files(self):
+        with patch.dict(os.environ, {"BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "1", "BEETLIST_YTPTUBE_REMOVE_FINISHED": "1"}):
+            self.download([[self.finished]], source="https://audio.example.net/track")
+        self.assertEqual(self.sent, [])
+
+    def test_an_empty_preset_name_means_the_usual_one(self):
+        with patch.dict(os.environ, {"BEETLIST_YTPTUBE_PRESET": "", "BEETLIST_YTPTUBE_WEB_PRESET": "",
+                                     "BEETLIST_YTPTUBE_ALLOW_WEB_URLS": "1"}):
+            for source in (YOUTUBE, "https://audio.example.net/track"):
+                self.download([[self.finished]], source=source)
+                self.assertEqual(self.presets, {"beetlist-opus"})
 
 
 if __name__ == "__main__":

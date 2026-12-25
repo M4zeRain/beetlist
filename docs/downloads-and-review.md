@@ -61,7 +61,7 @@ Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, o
 | `BEETLIST_YTPTUBE_URL` | Base URL reachable from the monitor container. |
 | `BEETLIST_YTPTUBE_API_KEY_FILE` | Path inside the monitor to a private, read-only API key file. |
 | `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
-| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. Off by default. |
+| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. The isolated connector keeps its downloads. Off by default. |
 | `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
 | `BEETLIST_YTPTUBE_ALLOW_WEB_URLS` | Set to `1` on both the monitor and dashboard to allow manual public HTTP(S) links from other sites. Defaults to off. |
 | `BEETLIST_YTPTUBE_WEB_URL` | Required on the monitor for URLs outside the default list. Base URL of a separately isolated YTPTube instance. |
@@ -305,7 +305,7 @@ The bell counts the tracks waiting for review and the notices. The browser tab s
 | **BeetList can’t read the music library** | Soulseek work has been waiting for the library folder for at least 30 minutes. | Check the mount and its permissions. |
 | **The downloader isn’t working** | At least three Mornye downloads in a row ended without an answer from any provider. | Look at the logs of the monitor and the Mornye worker. |
 | **This Mornye version doesn’t work with BeetList** | The downloader was built with a Mornye version that has other options, another report or another extension format. The lossless providers wait, and your other sources continue. | Go back to the usual version, [choose another one](deployment.md#choose-the-mornye-version), or update BeetList. |
-| **YTPTube isn’t working** | Automatic downloads for at least three tracks failed in YTPTube, with none working in between. A track without a match doesn’t count. | Check that YTPTube runs. Restart it to update yt-dlp, or [update YTPTube](deployment.md#run-ytptube-beside-beetlist). |
+| **YTPTube isn’t working** | Automatic downloads for at least three tracks failed in YTPTube over half an hour or longer, with none working in between. A track without a match doesn’t count. | Check that YTPTube runs, and that it still has the API key and the [preset](deployment.md#connect-ytptube) that BeetList uses. If so, restart it to update yt-dlp, or [update YTPTube](deployment.md#run-ytptube-beside-beetlist). |
 | **Tracks are hard to find** | A missing track failed at least three times, and no file for it waits for review. BeetList keeps trying. | Under **Tracks → Missing**, add a fallback URL or another name. |
 | **New possible transcodes or vinyl recordings** | A library check finished with files that you haven’t seen, marked as fine, or queued. | Select **Show tracks** and decide for each file. |
 

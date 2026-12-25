@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import socket
 import subprocess
 import sys
 import unittest
@@ -92,6 +93,26 @@ class MornyeVersionTests(unittest.TestCase):
                 connected, reported, problems = self.monitor(saved)
                 self.assertIn("lossless", connected)
                 self.assertEqual((reported.get("mornye"), problems), (None, {}))
+
+    def test_an_answer_from_an_earlier_worker_does_not_count(self):
+        exchange = self.root / "exchange"
+        exchange.mkdir()
+        with patch.dict(os.environ, {"BEETLIST_DOWNLOAD_EXCHANGE_DIR": str(exchange)}):
+            def start_worker():
+                (exchange / "download.sock").unlink(missing_ok=True)
+                self.enterContext(socket.socket(socket.AF_UNIX)).bind(str(exchange / "download.sock"))
+            start_worker()
+            mornye_version.save({"version": "3.0.0", "problem": "options"})
+            saved = (exchange / "mornye.json").read_text()
+            self.assertNotIn("lossless", self.monitor(saved)[0])
+            # A stopped worker leaves its answer, because no other one has taken over.
+            (exchange / "download.sock").rename(exchange / "stopped.sock")
+            self.assertNotIn("lossless", self.monitor(saved)[0])
+            # An older downloader image opens the socket without saving an answer.
+            start_worker()
+            connected, reported, problems = self.monitor(saved)
+        self.assertIn("lossless", connected)
+        self.assertEqual((reported.get("mornye"), problems), (None, {}))
 
     def test_another_downloader_has_no_mornye_version(self):
         self.monitor('{"version": "3.0.0", "problem": "options"}')

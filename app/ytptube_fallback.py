@@ -348,10 +348,10 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
     report_stage(on_status, "waiting", provider=fallback_provider(source))
     if known_fallback_url(source):
         base_url, key = connection_settings()
-        preset = os.environ.get("BEETLIST_YTPTUBE_PRESET", "beetlist-opus")
+        preset = os.environ.get("BEETLIST_YTPTUBE_PRESET") or "beetlist-opus"
     else:
         base_url, key = connection_settings(public_web=True)
-        preset = os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET", "beetlist-opus")
+        preset = os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET") or "beetlist-opus"
 
     with requests.Session() as session:
         session.trust_env = False
@@ -387,7 +387,8 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
             (output / STAGING_MARKER).unlink()
             output.rmdir()
             raise
-        remove_finished_job(session, base_url, finished["_id"])
+        if known_fallback_url(source):
+            remove_finished_job(session, base_url, finished["_id"])
         return audio
 
 
@@ -580,8 +581,11 @@ def download_discovered_fallback(track: dict, provider_outcomes: list[dict], *, 
     finally:
         # The search on Bandcamp doesn't use YTPTube, and no match is an answer too.
         outcomes = provider_outcomes[earlier:]
-        if (any(row["provider"] != "ytptube:bandcamp" and row["outcome"] in ("http_error", "timed_out", "failed") for row in outcomes)
-                and not any(row["outcome"] in ("downloaded", "duration_mismatch", "rejected_result") for row in outcomes)):
+        if any(row["outcome"] == "downloaded" for row in outcomes):
+            # An earlier try may have stopped waiting for this file.
+            service_problems.worked("ytptube", about=track["spotify_track_id"])
+        elif (any(row["provider"] != "ytptube:bandcamp" and row["outcome"] in ("http_error", "timed_out", "failed") for row in outcomes)
+                and not any(row["outcome"] in ("duration_mismatch", "rejected_result") for row in outcomes)):
             service_problems.failed("ytptube", about=track["spotify_track_id"])
 
 

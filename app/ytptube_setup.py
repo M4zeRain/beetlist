@@ -85,6 +85,10 @@ def set_up(name: str) -> int:
     print(f"YTPTube already has a preset {name}, so BeetList didn't change it. Compared with BeetList's own, it is:")
     for difference in differences:
         print(f"- {difference}")
+    if "also with --download-archive" in differences and os.environ.get("BEETLIST_YTPTUBE_REMOVE_FINISHED") == "1":
+        print("BeetList deletes finished downloads from this YTPTube, and the archive would then refuse the same link later.\n"
+              "Use the preset without --download-archive, or rename it in YTPTube and run this again.")
+        return 1
     if makes_opus:
         print("It makes Opus files, so BeetList can use it.")
         return 0

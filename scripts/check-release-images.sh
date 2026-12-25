@@ -6,6 +6,10 @@ inventory_dir=${BEETLIST_INVENTORY_DIR:-}
 downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
 targets=(runtime dashboard)
 if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
+if [[ -n "${BEETLIST_MORNYE_IMAGE:-}" && "$downloader_target" != downloader ]]; then
+  echo "BEETLIST_MORNYE_IMAGE only works with the usual downloader image." >&2
+  exit 2
+fi
 cd "$repo"
 revision=$(git rev-parse --verify HEAD)
 if [[ -n "$inventory_dir" && "$inventory_dir" != /* ]]; then
@@ -25,10 +29,6 @@ build=(docker build --label "org.opencontainers.image.revision=$revision")
 if [[ "$downloader_target" != none ]]; then
   mornye=()
   if [[ -n "${BEETLIST_MORNYE_IMAGE:-}" ]]; then
-    if [[ "$downloader_target" != downloader ]]; then
-      echo "BEETLIST_MORNYE_IMAGE only works with the usual downloader image." >&2
-      exit 2
-    fi
     mornye=(--build-arg "MORNYE_IMAGE=$BEETLIST_MORNYE_IMAGE")
   fi
   "${build[@]}" "${mornye[@]}" --target "$downloader_target" -t beetlist-downloader:rehearsal .

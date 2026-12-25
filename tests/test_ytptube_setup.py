@@ -121,6 +121,15 @@ class YTPTubeSetupTests(unittest.TestCase):
         self.assertNotIn("--extract-audio", output)
         self.assertNotIn("secret", output)
 
+    def test_an_archive_is_refused_only_where_finished_downloads_are_deleted(self):
+        archive = self.existing(cli=f"{ytptube_setup.CLI} --download-archive /config/private.log")
+        with FakeYTPTube(archive) as server:
+            self.assertEqual(self.run_setup(server.url)[0], 0)
+            code, output = self.run_setup(server.url, BEETLIST_YTPTUBE_REMOVE_FINISHED="1")
+        self.assertEqual((code, server.created), (1, []))
+        self.assertIn("Use the preset without --download-archive", output)
+        self.assertNotIn("private", output)
+
     def test_a_preset_that_makes_no_opus_files_is_refused(self):
         for cli in ("", "--extract-audio --audio-format mp3", "--audio-format opus", "--extract-audio 'open"):
             with self.subTest(cli=cli), FakeYTPTube(self.existing(cli=cli)) as server:

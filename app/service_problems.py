@@ -58,6 +58,26 @@ def change(name: str, *, broken: bool, about: str | None = None) -> None:
         pass
 
 
+def forget(name: str, about: str) -> None:
+    """Take back a counted failure of something that worked out later."""
+    try:
+        with problems_path().with_name(FILE_NAME + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            saved = load()
+            problem = saved.get(name)
+            earlier = problem.get("about") if valid(problem) else None
+            if not isinstance(earlier, list) or about not in earlier:
+                return
+            problem["about"] = [other for other in earlier if other != about]
+            problem["count"] -= 1
+            if problem["count"] < 1:
+                del saved[name]
+            state_store._write_json(problems_path(), saved)
+    except (OSError, ValueError):
+        # A notice is optional for the work itself.
+        pass
+
+
 def valid(problem: object) -> bool:
     return (isinstance(problem, dict) and type(problem.get("count")) is int
             and saved_time(problem.get("since")) is not None and saved_time(problem.get("last_at")) is not None)
@@ -81,10 +101,15 @@ def failed(name: str, *, about: str | None = None) -> None:
     change(name, broken=True, about=about)
 
 
-def worked(name: str) -> None:
+def worked(name: str, *, about: str | None = None) -> None:
+    """End a problem. With `about`, take back only the failure of that one thing."""
     # This runs after every step that works, so don't create anything for it.
-    if os.path.isfile(problems_path()):
+    if not os.path.isfile(problems_path()):
+        return
+    if about is None:
         change(name, broken=False)
+    else:
+        forget(name, about)
 
 
 def current(now: datetime) -> dict[str, dict]:
@@ -97,7 +122,9 @@ def current(now: datetime) -> dict[str, dict]:
         "mornye_version": lambda problem: True,
         "slskd": lasting_outage,
         "library": lasting_outage,
-        **{name: fails_every_time(name) for name in DOWNLOADERS},
+        "downloader": fails_every_time("downloader"),
+        # While it restarts, one round of downloads can fail for many tracks within seconds.
+        "ytptube": lambda problem: fails_every_time("ytptube")(problem) and lasting_outage(problem),
     }
     saved = load()
     return {name: saved[name] for name, lasts in lasting.items() if valid(saved.get(name)) and lasts(saved[name])}

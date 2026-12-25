@@ -79,11 +79,15 @@ def serve() -> None:
             print(f"{mornye_version.DOES_NOT_FIT}: {mornye_version.PROBLEMS[found['problem']]}.", file=sys.stderr, flush=True)
         else:
             print(f"Mornye {found['version'] or 'of an unknown version'} is ready.", flush=True)
-        mornye_version.save(found)
+        opening = EXCHANGE / "new.sock"
+        opening.unlink(missing_ok=True)
         try:
-            with socketserver.UnixStreamServer(str(SOCKET), DownloadHandler) as server:
+            with socketserver.UnixStreamServer(str(opening), DownloadHandler) as server:
                 server.problem = found["problem"]
-                SOCKET.chmod(0o600)
+                opening.chmod(0o600)
+                # The answer has to be there before anyone can find the socket.
+                mornye_version.save(found, opening)
+                opening.replace(SOCKET)
                 server.serve_forever()
         finally:
             SOCKET.unlink(missing_ok=True)

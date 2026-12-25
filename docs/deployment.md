@@ -92,7 +92,7 @@ Set these variables in a private deployment environment file such as `deploy.env
 | --- | --- |
 | `BEETLIST_CONFIG_HOST_DIR` | Directory with `playlists.yaml`, `spotify.env`, any credential files, and `excluded-paths.txt`. Use an empty exclusion file if you have no exclusions. |
 | `BEETLIST_STATE_HOST_DIR` | Writable BeetList state directory containing the Spotify token. |
-| `BEETLIST_BEETS_HOST_DIR` | Writable beets data and configuration directory. |
+| `BEETLIST_BEETS_HOST_DIR` | Writable beets data and configuration directory. BeetList moves finished downloads into the library `directory` set there, also if its `import` settings index files in place, as the starter configuration does. |
 | `BEETLIST_MEDIA_HOST_DIR` | Music directory managed by beets. |
 | `BEETLIST_PLAYLIST_HOST_DIR` | Writable M3U8 output directory. |
 | `BEETLIST_MORNYE_BUNDLE_DIR` | Verified bundles for your [selected download providers](downloads-and-review.md#mornye-worker). |
@@ -227,7 +227,7 @@ BeetList can search Bandcamp, SoundCloud and YouTube through [YTPTube](https://g
    beetlist up -d ytptube
    ```
 
-3. Open `http://127.0.0.1:8081` on the host. Only the host itself can open this page. From another computer, run `ssh -L 8081:127.0.0.1:8081 you@your-server` there first and keep it open.
+3. Open `http://127.0.0.1:8081` on the host. Only the host itself can open this page. From another computer, run `ssh -L 8081:127.0.0.1:8081 you@your-server` there first and keep it open. If you chose another port in step 1, use it in the address and for both numbers in the command.
 4. Create the YTPTube account, then create an API key in the account menu. Save the key alone in the file from step 1.
 5. Create the preset that BeetList uses, then start everything.
 
@@ -238,7 +238,7 @@ BeetList can search Bandcamp, SoundCloud and YouTube through [YTPTube](https://g
 
 BeetList deletes a finished download from this YTPTube once it has its own copy, so the music isn’t stored twice.
 
-**Updates.** `beetlist restart ytptube` updates yt-dlp, and `beetlist pull ytptube` followed by `beetlist up -d ytptube` updates YTPTube. Neither needs a new BeetList version. To stay on one version, set `BEETLIST_YTPTUBE_IMAGE`. If downloads for three tracks fail with none working in between, the dashboard shows [a notice](downloads-and-review.md#notifications).
+**Updates.** `beetlist restart ytptube` updates yt-dlp, and `beetlist pull ytptube` followed by `beetlist up -d ytptube` updates YTPTube. Neither needs a new BeetList version. To stay on one version, set `BEETLIST_YTPTUBE_IMAGE`. If downloads for three tracks fail over half an hour or longer, with none working in between, the dashboard shows [a notice](downloads-and-review.md#notifications).
 
 **Network.** YTPTube uses the host’s internet connection, also beside the full-stack example, where only the downloader uses the VPN. Don’t point `BEETLIST_YTPTUBE_WEB_URL` at this YTPTube. Links from any website need the [isolated connector](downloads-and-review.md#isolated-connector-for-public-web-links).
 
