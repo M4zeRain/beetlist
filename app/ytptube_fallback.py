@@ -17,6 +17,7 @@ import requests
 from mutagen import MutagenError
 from mutagen.oggopus import OggOpus
 
+import service_problems
 from download_staging import STAGING_MARKER, new_staging_directory
 from runtime_paths import DOWNLOAD_DIR
 from library_artwork import embedded_artwork
@@ -347,10 +348,10 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
     report_stage(on_status, "waiting", provider=fallback_provider(source))
     if known_fallback_url(source):
         base_url, key = connection_settings()
-        preset = os.environ.get("BEETLIST_YTPTUBE_PRESET", "beetlist-opus")
+        preset = os.environ.get("BEETLIST_YTPTUBE_PRESET") or "beetlist-opus"
     else:
         base_url, key = connection_settings(public_web=True)
-        preset = os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET", "beetlist-opus")
+        preset = os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET") or "beetlist-opus"
 
     with requests.Session() as session:
         session.trust_env = False
@@ -366,6 +367,8 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
                 done = matching_jobs(session, base_url, "done", preset, source)
                 finished = next((job for job in done if job.get("status") == "finished"), None)
                 if finished:
+                    if known_fallback_url(source):
+                        service_problems.worked("ytptube")
                     break
                 if any(job.get("_id") not in previous_ids for job in done):
                     raise RuntimeError("The YTPTube fallback job failed.")
@@ -375,7 +378,7 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
 
         output = new_staging_directory(DOWNLOAD_DIR, "ytptube-")
         try:
-            return stage_job(
+            audio = stage_job(
                 session, base_url, track, finished.get("_id"), source, output,
                 on_status=on_status, allow_duration_mismatch=allow_duration_mismatch,
                 minimum_tolerance_seconds=minimum_tolerance_seconds,
@@ -384,6 +387,20 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
             (output / STAGING_MARKER).unlink()
             output.rmdir()
             raise
+        if known_fallback_url(source):
+            remove_finished_job(session, base_url, finished["_id"])
+        return audio
+
+
+def remove_finished_job(session: requests.Session, base_url: str, job_id: str) -> None:
+    """Remove a file that BeetList has its own copy of, if this YTPTube is only there for BeetList."""
+    if os.environ.get("BEETLIST_YTPTUBE_REMOVE_FINISHED") != "1":
+        return
+    try:
+        with request(session, "DELETE", f"{base_url}/api/history/", json={"type": "done", "ids": [job_id], "remove_file": True}):
+            pass
+    except (requests.RequestException, YTPTubeHTTPError) as error:
+        print(f"YTPTube kept its copy of the finished download ({type(error).__name__}).")
 
 
 def normalized_words(value: str) -> str:
@@ -558,7 +575,22 @@ def download_discovered_fallback(track: dict, provider_outcomes: list[dict], *, 
     if not configured():
         provider_outcomes.append({"provider": "ytptube", "outcome": "not_configured"})
         return None
+    earlier = len(provider_outcomes)
+    try:
+        return try_fallback_services(track, provider_outcomes, excluded, on_status)
+    finally:
+        # The search on Bandcamp doesn't use YTPTube, and no match is an answer too.
+        outcomes = provider_outcomes[earlier:]
+        if any(row["outcome"] == "downloaded" for row in outcomes):
+            # An earlier try may have stopped waiting for this file.
+            service_problems.worked("ytptube", about=track["spotify_track_id"])
+        elif (any(row["provider"] != "ytptube:bandcamp" and row["outcome"] in ("http_error", "timed_out", "failed") for row in outcomes)
+                and not any(row["outcome"] in ("duration_mismatch", "rejected_result") for row in outcomes)):
+            service_problems.failed("ytptube", about=track["spotify_track_id"])
 
+
+def try_fallback_services(track: dict, provider_outcomes: list[dict], excluded: set[str],
+                          on_status: TransferStatus | None) -> tuple[Path, str] | None:
     for provider, discover in (
         ("ytptube:bandcamp", discover_bandcamp_source),
         ("ytptube:soundcloud", discover_soundcloud_source),

@@ -498,10 +498,11 @@ class DashboardAuthTests(TestCase):
                      for kind, sources in download_sources.SOURCES.items()}
             self.assertEqual(defaults, {
                 "steps": steps, "upgrades": "automatic", "import_web": False, "review_soulseek": True, "review_soulseek_upgrades": True,
-                "downloads": True, "providers": [],
+                "downloads": True, "providers": [], "mornye": None,
                 "connected": {"lossless": None, "soulseek": None, "web": None}, "editable": True})
             (root / "playlists" / ".download-sources.json").write_text(
-                '{"lossless": false, "soulseek": true, "web": true, "automatic_upgrades": false, "providers": ["ext:deezer"]}')
+                '{"lossless": false, "soulseek": true, "web": true, "automatic_upgrades": false, "providers": ["ext:deezer"],'
+                ' "mornye": {"version": "2.3.7", "problem": "options"}}')
             shown = self.client.get(settings, secure=True).json()
             self.assertEqual((shown["upgrades"], shown["connected"], shown["providers"]),
                              ("ask", {"lossless": False, "soulseek": True, "web": True}, ["ext:deezer"]))

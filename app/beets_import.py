@@ -4,13 +4,16 @@ from pathlib import Path
 from library_artwork import reuse_library_cover
 from runtime_paths import BEET_CMD, DOWNLOAD_DIR
 
+# Downloads always move into the library, also when the beets settings index files in place.
+IMPORT = [*BEET_CMD, "import", "-A", "-s", "--move"]
+
 
 def import_downloads(files: list[Path] | None = None) -> None:
     if files is not None:
         if files:
             for path in files:
                 reuse_library_cover(path)
-            subprocess.run([*BEET_CMD, "import", "-A", "-s", *map(str, files)], check=True)
+            subprocess.run([*IMPORT, *map(str, files)], check=True)
         return
 
     if not DOWNLOAD_DIR.exists():
@@ -21,5 +24,4 @@ def import_downloads(files: list[Path] | None = None) -> None:
         print("No downloaded files to import.")
         return
 
-    cmd = BEET_CMD + ["import", "-A", "-s", str(DOWNLOAD_DIR)]
-    subprocess.run(cmd, check=True)
+    subprocess.run([*IMPORT, str(DOWNLOAD_DIR)], check=True)

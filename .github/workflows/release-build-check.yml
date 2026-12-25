@@ -15,6 +15,10 @@ on:
         description: Build and rehearse the headless downloader candidate
         type: boolean
         default: false
+      mornye_image:
+        description: Mornye image to build the downloader with, instead of the pinned one
+        type: string
+        default: ""
       library_only_release:
         description: Rehearse the runtime and dashboard release without a downloader image
         type: boolean
@@ -42,6 +46,7 @@ jobs:
         env:
           BEETLIST_INVENTORY_DIR: ${{ runner.temp }}/release-image-inventory
           EXPECTED_ARCHITECTURE: ${{ inputs.architecture || 'amd64' }}
+          BEETLIST_MORNYE_IMAGE: ${{ inputs.mornye_image }}
         run: |
           bash scripts/check-release-images.sh
           targets=(runtime dashboard)

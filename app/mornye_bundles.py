@@ -1,8 +1,11 @@
-"""Install the pinned Mornye bundles used by BeetList."""
+"""Install the verified Mornye bundles used by BeetList."""
 
 import hashlib
 import os
+import re
 from pathlib import Path
+
+from mornye_version import DOES_NOT_FIT, PROBLEMS, has_other_extensions
 
 
 BUNDLE_SHA256 = {
@@ -12,6 +15,7 @@ BUNDLE_SHA256 = {
     "deezer.sflx": "86f3efb1068c2cc07fe197de623962e6d35c171669a732c72cb4c6be77cf43d2",
     "amzn.sflx": "8cf44b0fbc737c25c9e342c70eb470710f9659f4c8e67e65763f27063f932c53",
 }
+CHECKSUM_FILE = "bundles.sha256"
 
 
 PROVIDER_BUNDLES = {
@@ -29,15 +33,39 @@ def configured_providers() -> list[str]:
     return providers
 
 
-def install_bundles(directory: Path) -> None:
-    from mornye.extensions import ExtensionManager
+def expected_checksums(directory: Path) -> dict[str, str]:
+    """Return the operator's checksums if there are any, because another Mornye version can need newer bundles."""
+    try:
+        lines = (directory / CHECKSUM_FILE).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return BUNDLE_SHA256
+    checksums = {}
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            continue
+        row = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](\S+)\s*", line)
+        if row is None:
+            raise RuntimeError(f"{CHECKSUM_FILE} must have the format that sha256sum writes")
+        checksums[row[2]] = row[1].lower()
+    return checksums
 
+
+def install_bundles(directory: Path) -> None:
     names = ["utilities.sflx", *(PROVIDER_BUNDLES[provider] for provider in configured_providers())]
+    checksums = expected_checksums(directory)
     for name in names:
-        expected = BUNDLE_SHA256[name]
+        expected = checksums.get(name)
+        if expected is None:
+            raise RuntimeError(f"{CHECKSUM_FILE} has no checksum for {name}")
         bundle = directory / name
         if hashlib.sha256(bundle.read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"Mornye bundle checksum mismatch: {name}")
+
+    if has_other_extensions():
+        # The worker still starts and tells the monitor, so that the other sources go on.
+        print(f"{DOES_NOT_FIT}: {PROBLEMS['extensions']}.", flush=True)
+        return
+    from mornye.extensions import ExtensionManager
 
     manager = ExtensionManager(auto_install_downloads=False)
     for name in names:

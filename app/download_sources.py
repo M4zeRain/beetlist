@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import download_order
+import mornye_version
 import slskd_client
 import ytptube_fallback
 from fallback_settings import load_fallback_settings, save_fallback_settings
@@ -130,7 +131,8 @@ def save_settings(config_file: Path, values: object) -> DownloadSettings:
 
 def connected() -> frozenset[str]:
     """Return the sources that this monitor can use."""
-    found = {"lossless": bool(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE", "").strip()),
+    downloader = bool(os.environ.get("BEETLIST_DOWNLOADER_EXECUTABLE", "").strip())
+    found = {"lossless": downloader and not (mornye_version.load() or {}).get("problem"),
              "soulseek": slskd_client.configured(), "web": ytptube_fallback.configured()}
     return frozenset(source for source, available in found.items() if available)
 
@@ -182,4 +184,5 @@ def public_settings(settings: DownloadSettings) -> dict:
     """Describe the settings and the connections for the settings page. An unknown connection is null."""
     reported = download_order.load()
     return {**settings.public(), "downloads": not library_only(), "providers": reported.get("providers", []),
+            "mornye": reported.get("mornye"),
             "connected": {source: reported.get(source) for source in SOURCES["missing"]}}

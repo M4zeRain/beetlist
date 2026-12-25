@@ -39,9 +39,9 @@ Until you save this form, `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor me
 BEETLIST_MORNYE_PROVIDERS="ext:tidal-web ext:qobuz-web ext:deezer ext:amazon"
 ```
 
-Put the selected extension bundles and `utilities.sflx` in `BEETLIST_MORNYE_BUNDLE_DIR`. The example order uses `tidal-web.sflx`, `qobuz-web.sflx`, `deezer.sflx`, and `amzn.sflx`. BeetList verifies the pinned bundle checksums before starting the worker. [Mornye extension registry](https://github.com/mornyeapp/Mornye-Extension/blob/main/registry-unified.json)
+Put the selected extension bundles and `utilities.sflx` in `BEETLIST_MORNYE_BUNDLE_DIR`. The example order uses `tidal-web.sflx`, `qobuz-web.sflx`, `deezer.sflx`, and `amzn.sflx`. BeetList verifies the bundle checksums before starting the worker. To use a newer Mornye or newer bundles, see [Choose the Mornye version](deployment.md#choose-the-mornye-version). [Mornye extension registry](https://github.com/mornyeapp/Mornye-Extension/blob/main/registry-unified.json)
 
-Mornye-Python can load Python extensions and compatible JavaScript extensions through Node.js. BeetList currently enables the four providers above and requires the worker to return FLAC. [Pinned Mornye-Python extension guide](https://github.com/mornyeapp/Mornye-Python/blob/ed1c858329bb31e52a4672e8a68dfd1f8d7502d2/docs/guide/extensions.md)
+Mornye-Python can load Python extensions and compatible JavaScript extensions through Node.js. BeetList currently enables the four providers above and requires the worker to return FLAC. [Pinned Mornye-Python extension guide](https://github.com/mornyeapp/Mornye-Python/blob/0c312873c1dc470dda980d35994b861f2a57a0b5/docs/guide/extensions.md)
 
 To use another downloader for the lossless providers, set `BEETLIST_DOWNLOADER_EXECUTABLE` in the monitor’s environment or a Compose service override. The executable must be accessible to the monitor. It accepts a Spotify track URL and a private staging directory, and writes one readable audio file there. BeetList checks the result before importing it. Keep `BEETLIST_DOWNLOAD_DIR` as scratch space. Cleanup removes only staging directories that BeetList creates and marks.
 
@@ -54,13 +54,14 @@ To use another downloader for the lossless providers, set `BEETLIST_DOWNLOADER_E
 
 BeetList uses yt-dlp through [YTPTube](https://github.com/arabcoders/ytptube), which runs as a separate service and keeps yt-dlp up to date. The connector uses YTPTube’s API, so other yt-dlp services need an adapter for their own API. The executable interface above is available for custom downloaders.
 
-Follow [Connect YTPTube](deployment.md#connect-ytptube) for the setup. These are all the settings on the BeetList monitor:
+Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, or [run it beside BeetList](deployment.md#run-ytptube-beside-beetlist). These are all the settings on the BeetList monitor:
 
 | Variable | Value |
 | --- | --- |
 | `BEETLIST_YTPTUBE_URL` | Base URL reachable from the monitor container. |
 | `BEETLIST_YTPTUBE_API_KEY_FILE` | Path inside the monitor to a private, read-only API key file. |
 | `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
+| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. The isolated connector keeps its downloads. Off by default. |
 | `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
 | `BEETLIST_YTPTUBE_ALLOW_WEB_URLS` | Set to `1` on both the monitor and dashboard to allow manual public HTTP(S) links from other sites. Defaults to off. |
 | `BEETLIST_YTPTUBE_WEB_URL` | Required on the monitor for URLs outside the default list. Base URL of a separately isolated YTPTube instance. |
@@ -303,6 +304,8 @@ The bell counts the tracks waiting for review and the notices. The browser tab s
 | **BeetList can’t reach slskd** | Soulseek work has been waiting for slskd for at least 30 minutes. | Check that slskd runs and that BeetList has the right address and API key. |
 | **BeetList can’t read the music library** | Soulseek work has been waiting for the library folder for at least 30 minutes. | Check the mount and its permissions. |
 | **The downloader isn’t working** | At least three Mornye downloads in a row ended without an answer from any provider. | Look at the logs of the monitor and the Mornye worker. |
+| **This Mornye version doesn’t work with BeetList** | The downloader was built with a Mornye version that has other options, another report or another extension format. The lossless providers wait, and your other sources continue. | Go back to the usual version, [choose another one](deployment.md#choose-the-mornye-version), or update BeetList. |
+| **YTPTube isn’t working** | Automatic downloads for at least three tracks failed in YTPTube over half an hour or longer, with none working in between. A track without a match doesn’t count. | Check that YTPTube runs, and that it still has the API key and the [preset](deployment.md#connect-ytptube) that BeetList uses. If so, restart it to update yt-dlp, or [update YTPTube](deployment.md#run-ytptube-beside-beetlist). |
 | **Tracks are hard to find** | A missing track failed at least three times, and no file for it waits for review. BeetList keeps trying. | Under **Tracks → Missing**, add a fallback URL or another name. |
 | **New possible transcodes or vinyl recordings** | A library check finished with files that you haven’t seen, marked as fine, or queued. | Select **Show tracks** and decide for each file. |
 

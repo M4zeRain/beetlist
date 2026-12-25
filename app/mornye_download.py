@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from mornye_bundles import configured_providers
+from mornye_version import REPORT_SCHEMA, mornye_command
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES, OUTCOMES_FILENAME, PROVIDER_COVER_FILENAME, PROVIDERS_FILENAME, validated_outcomes
 
 
@@ -35,7 +36,7 @@ def reported_tracks(stdout: str, track_id: str) -> list[dict]:
 
     if not isinstance(report, dict) or type(report.get("schema_version")) is not int:
         raise RuntimeError("Invalid Mornye report schema")
-    if report["schema_version"] != 1:
+    if report["schema_version"] != REPORT_SCHEMA:
         raise RuntimeError("Unsupported Mornye report schema")
 
     tracks = report.get("tracks")
@@ -339,7 +340,7 @@ def download(
     with TemporaryDirectory(prefix="mornye-", dir=output_dir) as directory:
         staging = Path(directory)
         command = [
-            os.environ.get("BEETLIST_MORNYE_EXECUTABLE") or "mornye",
+            mornye_command(),
             url,
             str(staging),
             "--service", *active,

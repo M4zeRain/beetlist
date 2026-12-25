@@ -7,9 +7,20 @@ Use the [Compose starter](getting-started.md) for a one-time export. This guide 
 | You want | Compose file | Also connect |
 | --- | --- | --- |
 | Playlists for the music you already have, without downloads | [compose.yaml](../compose.yaml). See [Run the library-only stack](#run-the-library-only-stack). | Nothing |
-| A copy of your Spotify playlists in any quality | [compose.downloads.yaml](../compose.downloads.yaml). See [Download without Mornye](#download-without-mornye). | [YTPTube](#connect-ytptube) |
+| A copy of your Spotify playlists in any quality | [compose.downloads.yaml](../compose.downloads.yaml). See [Download without Mornye](#download-without-mornye). | YTPTube, [your own](#connect-ytptube) or the [ready-made one](#run-ytptube-beside-beetlist) |
 | Lossless files where Soulseek has them, without Mornye | [compose.downloads.yaml](../compose.downloads.yaml) | [slskd](#connect-slskd), and [YTPTube](#connect-ytptube) for the rest |
 | Lossless files from the Mornye providers | [compose.full-example.yaml](../compose.full-example.yaml), or [compose.deploy.yaml](../compose.deploy.yaml) if you run the dashboard separately | Optionally [slskd](#connect-slskd) and [YTPTube](#connect-ytptube) |
+
+Allow about this much disk space for the images on AMD64. The sizes are from December 2026 and count shared layers once. Your music, and the build cache if you build from source, come on top.
+
+| Images | Size |
+| --- | --- |
+| Monitor and dashboard | 1.1 GB |
+| With the ready-made YTPTube | 2.7 GB |
+| With the Mornye downloader | 3.7 GB |
+| With both | 5.4 GB |
+
+slskd adds about 0.4 GB, and a Gluetun VPN container about 0.1 GB.
 
 You can add a source later. Then choose which sources BeetList uses, and in which order, under **Settings → Automation → Downloads** in the dashboard. **Start from** on that form fills in the usual choices: **Any quality** for a plain copy of your playlists, **Lossless library** for the best files, or **Quick copy first** to play something soon and replace it later.
 
@@ -40,11 +51,11 @@ To add playlists, edit schedules, and run metadata checks from the dashboard, en
 
 ## Download without Mornye
 
-[compose.downloads.yaml](../compose.downloads.yaml) runs the monitor and the dashboard. It downloads through services that you already run, so it needs no downloader image, provider bundles or VPN of its own.
+[compose.downloads.yaml](../compose.downloads.yaml) runs the monitor and the dashboard. It downloads through slskd or YTPTube, so it needs no downloader image, provider bundles or VPN of its own.
 
 1. Prepare the library, the Spotify login and the dashboard credentials as described in this guide. Create `playlists/` and `runs/` in the state directory, an empty `excluded-paths.txt` in the configuration directory, and the external proxy network.
 2. Copy [the example environment file](../examples/downloads-deployment.env.example) to `deploy.env` and edit the paths and the dashboard hostname.
-3. [Connect YTPTube](#connect-ytptube), [slskd](#connect-slskd), or both.
+3. Connect [slskd](#connect-slskd), YTPTube, or both. If you don’t run YTPTube yet, use the [ready-made one](#run-ytptube-beside-beetlist). Otherwise [connect yours](#connect-ytptube).
 4. To choose the sources and manage playlists in the dashboard, use the [playlist settings overlay](#enable-playlist-editing). Without it, BeetList uses every connected source in the default order.
 5. Check the configuration, prepare the images, and start the stack. Add `-f` for each overlay you use, after the base file. This example connects slskd.
 
@@ -92,7 +103,7 @@ Set these variables in a private deployment environment file such as `deploy.env
 | --- | --- |
 | `BEETLIST_CONFIG_HOST_DIR` | Directory with `playlists.yaml`, `spotify.env`, any credential files, and `excluded-paths.txt`. Use an empty exclusion file if you have no exclusions. |
 | `BEETLIST_STATE_HOST_DIR` | Writable BeetList state directory containing the Spotify token. |
-| `BEETLIST_BEETS_HOST_DIR` | Writable beets data and configuration directory. |
+| `BEETLIST_BEETS_HOST_DIR` | Writable beets data and configuration directory. BeetList moves finished downloads into the library `directory` set there, also if its `import` settings index files in place, as the starter configuration does. |
 | `BEETLIST_MEDIA_HOST_DIR` | Music directory managed by beets. |
 | `BEETLIST_PLAYLIST_HOST_DIR` | Writable M3U8 output directory. |
 | `BEETLIST_MORNYE_BUNDLE_DIR` | Verified bundles for your [selected download providers](downloads-and-review.md#mornye-worker). |
@@ -126,6 +137,33 @@ Check the monitor logs after startup.
 docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beetlist
 ```
 
+### Choose the Mornye version
+
+BeetList builds the downloader from the Mornye version that it was tested with, currently 2.3.7. When a provider changes, a newer Mornye can fix it before the next BeetList version. [compose.mornye-version.yaml](../compose.mornye-version.yaml) builds the downloader on your machine from the version that you choose. You need the source of your BeetList release.
+
+1. Set `BEETLIST_MORNYE_IMAGE` in `deploy.env`. `ghcr.io/mornyeapp/mornye-python:latest` is the newest one. For a fixed version, use the tag with the first seven characters of its commit, such as `sha-0c31287`, which is Mornye 2.3.7. [Mornye images](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+2. Add the file after the base file, build the downloader, and start it. Keep your other overlays.
+
+   ```bash
+   beetlist() { docker compose --env-file deploy.env -f compose.deploy.yaml -f compose.mornye-version.yaml "$@"; }
+   beetlist build --pull downloader
+   beetlist up -d downloader
+   ```
+
+3. Open **Settings → Automation → Downloads**. After the monitor’s next check, the lossless providers show the version in use.
+
+Repeat both `beetlist` commands to update Mornye later. To go back, leave the file out and run `up -d downloader` again. That uses your previous downloader image.
+
+At every start, the downloader checks that this Mornye has the options, the report and the extension format that BeetList needs. If not, the dashboard says **This Mornye version doesn’t work with BeetList**. The lossless providers then count as not connected, and your other sources continue. The check can’t promise that every download works. The provider and transfer shown in **Live activity** come from Mornye’s log, so they can be missing with another version.
+
+**Newer provider bundles.** BeetList refuses a bundle that doesn’t match its built-in checksum. If you want newer bundles, download them from the [Mornye extension registry](https://github.com/mornyeapp/Mornye-Extension), compare each file with the checksum there, and put a file named `bundles.sha256` beside them. It replaces all built-in checksums, so it must list `utilities.sflx` and the bundle of every provider you use:
+
+```bash
+sha256sum *.sflx > bundles.sha256
+```
+
+Bundles contain programs that the downloader runs. Only list files that you trust. Restart the downloader afterwards.
+
 ### Connect slskd
 
 BeetList can look for [missing tracks, incorrect tracks and lossless upgrades on Soulseek](downloads-and-review.md#optional-soulseek-downloads) through an slskd that you already run.
@@ -150,9 +188,9 @@ docker compose --env-file deploy.env -f compose.deploy.yaml -f compose.soulseek.
 
 ### Connect YTPTube
 
-BeetList can search Bandcamp, SoundCloud and YouTube through a [YTPTube](https://github.com/arabcoders/ytptube) that you already run. YTPTube keeps yt-dlp up to date, so BeetList doesn’t need an update when a site changes.
+BeetList can search Bandcamp, SoundCloud and YouTube through [YTPTube](https://github.com/arabcoders/ytptube). YTPTube keeps yt-dlp up to date, so BeetList doesn’t need an update when a site changes. If you don’t run it yet, [run it beside BeetList](#run-ytptube-beside-beetlist) instead.
 
-1. In YTPTube, create an audio-only Opus preset named `beetlist-opus` and an API key. Save the key alone in a file that only the monitor’s user can read.
+1. In YTPTube, create an API key. Save the key alone in a file that only the monitor’s user can read.
 2. Save this overlay as `compose.my-ytptube.yaml` beside the other Compose files. Replace the address, the key’s host path and the network name.
 
    ```yaml
@@ -179,8 +217,41 @@ BeetList can search Bandcamp, SoundCloud and YouTube through a [YTPTube](https:/
    ```
 
 3. Add `-f compose.my-ytptube.yaml` after the base file.
+4. BeetList needs a preset that makes Opus files. This command creates `beetlist-opus` in YTPTube. If you already have a preset with that name, it says how yours differs and changes nothing. Use your own files after `-f`.
+
+   ```bash
+   docker compose --env-file deploy.env -f compose.downloads.yaml -f compose.my-ytptube.yaml \
+     run --rm --no-deps beetlist python app/ytptube_setup.py
+   ```
 
 [Optional yt-dlp fallback](downloads-and-review.md#optional-yt-dlp-fallback) lists the other settings, such as another preset name.
+
+### Run YTPTube beside BeetList
+
+[compose.ytptube.yaml](../compose.ytptube.yaml) adds the official YTPTube image to your BeetList project. It updates yt-dlp at every start and includes the PO token provider that YouTube downloads often need. Use it after `compose.downloads.yaml`, `compose.deploy.yaml` or `compose.full-example.yaml`.
+
+1. Create an empty file for the API key that only the monitor’s user, UID 1000 by default, can read. Set `BEETLIST_YTPTUBE_API_KEY_HOST_FILE` in `deploy.env` to its path. If port 8081 is taken on the host, set `BEETLIST_YTPTUBE_PORT` to a free one.
+2. Prepare the images and start YTPTube alone. Add your other overlays to the first line.
+
+   ```bash
+   beetlist() { docker compose --env-file deploy.env -f compose.downloads.yaml -f compose.ytptube.yaml "$@"; }
+   beetlist up -d ytptube
+   ```
+
+3. Open `http://127.0.0.1:8081` on the host. Only the host itself can open this page. From another computer, run `ssh -L 8081:127.0.0.1:8081 you@your-server` there first and keep it open. If you chose another port in step 1, use it in the address and for both numbers in the command.
+4. Create the YTPTube account, then create an API key in the account menu. Save the key alone in the file from step 1.
+5. Create the preset that BeetList uses, then start everything.
+
+   ```bash
+   beetlist run --rm --no-deps beetlist python app/ytptube_setup.py
+   beetlist up -d
+   ```
+
+BeetList deletes a finished download from this YTPTube once it has its own copy, so the music isn’t stored twice.
+
+**Updates.** `beetlist restart ytptube` updates yt-dlp, and `beetlist pull ytptube` followed by `beetlist up -d ytptube` updates YTPTube. Neither needs a new BeetList version. To stay on one version, set `BEETLIST_YTPTUBE_IMAGE`. If downloads for three tracks fail over half an hour or longer, with none working in between, the dashboard shows [a notice](downloads-and-review.md#notifications).
+
+**Network.** YTPTube uses the host’s internet connection, also beside the full-stack example, where only the downloader uses the VPN. Don’t point `BEETLIST_YTPTUBE_WEB_URL` at this YTPTube. Links from any website need the [isolated connector](downloads-and-review.md#isolated-connector-for-public-web-links).
 
 ## Run the authenticated dashboard
 

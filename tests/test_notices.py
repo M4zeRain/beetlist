@@ -309,6 +309,25 @@ class NoticeTests(unittest.TestCase):
         state_store._write_json(state_store.STATE_DIR / ".download-sources.json", {"lossless": False})
         self.assertEqual(self.kinds(), {})
 
+    def test_a_mornye_version_that_does_not_fit_is_mentioned_while_lossless_providers_are_wanted(self):
+        service_problems.failed("mornye_version")
+        state_store._write_json(state_store.STATE_DIR / ".download-sources.json", {"lossless": False})
+        self.assertEqual(set(self.kinds()), {"mornye_version"})
+        settings = download_sources.load_settings(self.config).public()
+        for steps in settings["steps"].values():
+            for step in steps:
+                step["enabled"] = step["enabled"] and step["source"] != "lossless"
+        download_sources.save_settings(self.config, settings)
+        self.assertEqual(self.kinds(), {})
+
+    def test_failing_ytptube_downloads_are_mentioned_while_it_is_used(self):
+        for track in ("one", "two", "three"):
+            service_problems.failed("ytptube", about=track)
+            self.now += timedelta(minutes=15)
+        self.assertEqual(set(self.kinds()), {"ytptube"})
+        state_store._write_json(state_store.STATE_DIR / ".download-sources.json", {"web": False})
+        self.assertEqual(self.kinds(), {})
+
 
 
 if __name__ == "__main__":

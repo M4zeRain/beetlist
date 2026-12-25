@@ -24,11 +24,11 @@ Keep published version tags fixed and issue a new version for updated content. `
 | --- | --- |
 | `runtime` | Python and beets 2.14.1, installed with pip. Retain the beets copyright and MIT license text. Inventory and check the bundled extras, dependencies, and base image separately. This image also installs Debian's FFmpeg and its libraries for audio checks. Retain their copyright files and include their exact source packages. [beets 2.14.1 license](https://github.com/beetbox/beets/blob/v2.14.1/LICENSE) |
 | `dashboard` | The same Python base without FFmpeg, plus Django, Django Axes, and Gunicorn. Include these packages in its dependency inventory and verify the favicon, status page, and templates on a clean build. |
-| `downloader` | A small BeetList worker on top of the pinned Mornye-Python image. The source license at the pinned revision is MIT. Check the notices and redistribution terms for components in the inherited image as well. [Mornye-Python source license](https://raw.githubusercontent.com/mornyeapp/Mornye-Python/ed1c858/LICENSE) |
+| `downloader` | A small BeetList worker on top of the pinned Mornye-Python image. The source license at the pinned revision is MIT. Check the notices and redistribution terms for components in the inherited image as well. [Mornye-Python source license](https://raw.githubusercontent.com/mornyeapp/Mornye-Python/0c31287/LICENSE) |
 
 Keep the provider bundles as operator-supplied mounts for the initial release. The upstream registry declares LGPL-3.0-only terms and says third-party components keep their own notices. At the pinned hashes, the TIDAL, Qobuz, Deezer, and Amazon archives contain `LICENSE`, `COPYING`, and `NOTICE`. The pinned `utilities.sflx` contains none of those files and its manifest has no license field. Clarify the terms for that specific artifact before bundling or mirroring it. [Mornye extension registry and licensing](https://github.com/mornyeapp/Mornye-Extension#license)
 
-YTPTube is an optional external service. BeetList connects to its API, and users deploy it separately if they want that fallback. [YTPTube](https://github.com/arabcoders/ytptube)
+YTPTube is an optional external service. BeetList connects to its API. Users deploy it separately, or with `compose.ytptube.yaml`, which pulls the official image. BeetList doesn’t redistribute it. [YTPTube](https://github.com/arabcoders/ytptube)
 
 ## Verify the images before publishing
 
@@ -36,7 +36,7 @@ The runtime, dashboard, and headless downloader candidate share a Python 3.12 sl
 
 The runtime and dashboard builds use [constraints-release.txt](../constraints-release.txt) to pin direct and transitive Python package versions. The initial pins come from matching AMD64 and ARM64 inventories. Update the constraints when refreshing those dependencies, then run both architecture checks and compare the resulting inventories.
 
-The Mornye base is pinned to the upstream image index for source revision `ed1c858`. Its AMD64 entry is the same image previously pinned directly in BeetList. The index also provides an ARM64 entry. Registry metadata confirms the architectures of the upstream images. Verify a fresh BeetList build and worker smoke check on each architecture before advertising support. [Mornye image registry](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+The Mornye base is pinned to the upstream image index for source revision `0c31287`, which is Mornye 2.3.7. The index has AMD64 and ARM64 entries. When you change the pin, change the source revision and checksum of the headless candidate in the `Dockerfile` too. Registry metadata confirms the architectures of the upstream images. Verify a fresh BeetList build and worker smoke check on each architecture before advertising support. [Mornye image registry](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
 
 Run the build-only checks on a Docker host with Bash:
 
@@ -47,6 +47,8 @@ bash scripts/check-release-images.sh
 The script builds from the committed `HEAD` tree and labels each rehearsal image with its full Git commit in `org.opencontainers.image.revision`. Commit any changes you want included before running it.
 
 The [Release build check workflow](../.github/workflows/release-build-check.yml) defaults to AMD64. To rehearse ARM64, dispatch it manually and select `arm64` under **Native Linux architecture to rehearse**. The workflow uses a native GitHub-hosted runner for the selected architecture and verifies that all three built images have the expected platform. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
+To test another Mornye version, enter its image under **Mornye image to build the downloader with**, or set `BEETLIST_MORNYE_IMAGE` for the script. The check fails if that version lacks something that BeetList needs. Do this before you change the pinned version in the `Dockerfile`.
 
 The workflow builds all three targets by default. It runs the core and dashboard suites in isolated containers, verifies the dashboard favicon and worker socket, and runs the beets smoke test with synthetic audio. It also runs the starter from a temporary directory containing the Compose file and example settings. That check uses the built runtime image to index a synthetic track and export an M3U8 with the starter’s default mounts. It runs offline with fixture metadata. The images use local rehearsal tags.
 
@@ -86,15 +88,14 @@ The fetcher checks the upstream hashes, rechecks existing files on retry, and wr
 - The runtime and dashboard include the beets 2.14.1 MIT license. All three images include Mutagen 1.48.1 and its GPL-2.0-or-later license file. BeetList imports Mutagen directly. Review that dependency when choosing BeetList’s own license and preparing the source for distribution. [Mutagen 1.48.1](https://pypi.org/project/mutagen/1.48.1/)
 - The downloader includes Mornye’s MIT license and a license file for `pydoll-python` 2.27.0. Pydoll’s license declaration is absent from the installed metadata. The upstream release identifies it as MIT. [Pydoll 2.27.0](https://pypi.org/project/pydoll-python/2.27.0/)
 - The inherited downloader also contains `proxy_tools` 0.1.0. Its installed metadata declares MIT and the inventory found no license file. The upstream repository has a BSD license file, and the license for the exact PyPI release remains the subject of an open upstream issue. Resolve the discrepancy or review a downloader base without this dependency before distributing the worker publicly. [PyPI release](https://pypi.org/project/proxy_tools/0.1.0/) · [Upstream license file](https://github.com/jtushman/proxy_tools/blob/master/LICENSE.txt) · [License clarification issue](https://github.com/jtushman/proxy_tools/issues/2)
+- Mornye 2.3.7 replaced Debian’s Chromium in its image with CloakBrowser, a patched Chromium build that its browser extensions use. This inventory predates that. Check the terms of that build before distributing the downloader. [CloakBrowser](https://github.com/CloakHQ/CloakBrowser)
 - The downloader includes Debian’s FFmpeg `7:7.1.5-0+deb13u1`, Chromium, Xvfb, and noVNC, with package copyright files. Use the exact source package versions and applicable terms when preparing corresponding source and notices for the final binaries. Re-run the inventory on the release candidate because these versions can change between builds. [Debian FFmpeg source package](https://packages.debian.org/source/trixie/ffmpeg) · [FFmpeg redistribution guidance](https://ffmpeg.org/legal.html)
 
 ### Test the headless downloader candidate
 
-The offline AMD64 rehearsal passed after removing `pywebview` and `proxy_tools` from a disposable container made from the inherited image. The `downloader-headless` target now builds a candidate from a clean Debian-based Python image and the same pinned Mornye source. It removes the desktop dependency from the wheel metadata before installation. It includes Chromium, Xvfb, Node.js, and the audio tools used by the worker.
+The offline AMD64 rehearsal passed after removing `pywebview` and `proxy_tools` from a disposable container made from the inherited image. The `downloader-headless` target now builds a candidate from a clean Debian-based Python image and the same pinned Mornye source. It removes the desktop dependency from the wheel metadata before installation. It includes Debian’s Chromium rather than CloakBrowser, Xvfb, Node.js, and the audio tools used by the worker.
 
 Start **Release build check** manually and select **Build and rehearse the headless downloader candidate**. This builds the candidate in place of the inherited worker for that run and inventories it as `downloader.json`. The rehearsal checks the worker socket, the absence of both desktop packages, and a fixture FLAC through Mornye’s JSON CLI. Run a real provider pilot with operator-supplied bundles before using this target for a live deployment.
-
-For the next Mornye-Python upgrade rehearsal, test `v2.3.6` on AMD64 and ARM64. Verify the JSON output, FLAC staging, and provider error reporting. Measure how its provider cooldown interacts with BeetList’s per-track CLI invocation and worker timeout before updating the pins. [Mornye-Python v2.3.6](https://github.com/mornyeapp/Mornye-Python/releases/tag/v2.3.6) · [Provider cooldown change](https://github.com/mornyeapp/Mornye-Python/pull/322)
 
 ### Rehearse a registry install
 

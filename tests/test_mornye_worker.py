@@ -1,6 +1,7 @@
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from fake_mornye import write_package
 from stub_downloader import SILENCE_FLAC
 from test_mornye_download import COVER, MORNYE_FIXTURE, ROOT, TRACK_ID
 
@@ -18,12 +20,14 @@ from test_mornye_download import COVER, MORNYE_FIXTURE, ROOT, TRACK_ID
 class MornyeWorkerTests(unittest.TestCase):
     def setUp(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_version
             import provider_cooldowns
             import spotiflac_download
             import state_store
 
         self.cooldowns = provider_cooldowns
         self.downloader = spotiflac_download
+        self.version = mornye_version
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(state_store, "STATE_DIR", self.root / "state" / "playlists"))
         self.staging = self.root / "staging"
@@ -42,6 +46,7 @@ class MornyeWorkerTests(unittest.TestCase):
             "BEETLIST_DOWNLOADER_EXECUTABLE": str(self.worker),
             "BEETLIST_DOWNLOAD_EXCHANGE_DIR": str(self.root),
             "BEETLIST_MORNYE_EXECUTABLE": str(fixture),
+            "PYTHONPATH": str(write_package(self.root / "site")),
         }))
 
     def start_worker(self, scenario):
@@ -122,6 +127,18 @@ class MornyeWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "HTTP 404 Not Found"):
             self.downloader.download_track(TRACK_ID)
 
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_the_worker_checks_its_mornye_and_keeps_running_without_it(self):
+        self.start_worker("other-version")
+        self.assertEqual(self.version.load(), {"version": "2.3.0", "problem": "options"})
+        opened = self.socket.stat()
+        self.assertEqual(json.loads((self.root / "mornye.json").read_text())["socket"], [opened.st_ino, opened.st_mtime_ns])
+        self.assertEqual(stat.S_IMODE(opened.st_mode), 0o600)
+        healthy = subprocess.run([sys.executable, str(self.worker), "--healthy"], timeout=10)
+        self.assertEqual(healthy.returncode, 0)
+        with self.assertRaisesRegex(RuntimeError, "This Mornye version doesn't work with BeetList"):
+            self.downloader.download_track(TRACK_ID)
         self.assertEqual(list(self.staging.iterdir()), [])
 
     def test_excluded_providers_are_left_out_of_the_request(self):

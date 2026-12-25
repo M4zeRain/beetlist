@@ -11,20 +11,22 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 MONITOR_OVERLAYS = ("compose.soulseek.yaml", "compose.orphan-report.yaml", "compose.lossless-approval.yaml",
-                    "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml")
+                    "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml", "compose.ytptube.yaml")
 DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml")
+MORNYE_VERSION = "compose.mornye-version.yaml"
 BASES = {
-    "compose.deploy.yaml": ({"beetlist", "downloader"}, MONITOR_OVERLAYS),
+    "compose.deploy.yaml": ({"beetlist", "downloader"}, (*MONITOR_OVERLAYS, MORNYE_VERSION)),
     "compose.downloads.yaml": ({"beetlist", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS)),
-    "compose.full-example.yaml": ({"beetlist", "downloader", "gluetun", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS)),
+    "compose.full-example.yaml": ({"beetlist", "downloader", "gluetun", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS, MORNYE_VERSION)),
 }
 MORNYE = "BEETLIST_MORNYE_BUNDLE_DIR"
 SETTINGS = {
     **{f"BEETLIST_{name}_HOST_DIR": f"/srv/{name.lower()}" for name in (
         "CONFIG", "STATE", "BEETS", "MEDIA", "PLAYLIST", "TRASH", "DASHBOARD_ACCOUNT", "PLAYLIST_COVERS", "SLSKD_DOWNLOAD")},
-    **{f"BEETLIST_{name}_HOST_FILE": f"/srv/{name.lower()}" for name in ("DASHBOARD_SECRET", "SLSKD_API_KEY", "WIREGUARD")},
+    **{f"BEETLIST_{name}_HOST_FILE": f"/srv/{name.lower()}" for name in ("DASHBOARD_SECRET", "SLSKD_API_KEY", "YTPTUBE_API_KEY", "WIREGUARD")},
     "BEETLIST_DASHBOARD_HOSTS": "beetlist.test", "BEETLIST_DASHBOARD_PROXY_NETWORK": "proxy",
     "BEETLIST_SLSKD_URL": "http://slskd:5030", "BEETLIST_SLSKD_NETWORK": "slskd", MORNYE: "/srv/bundles",
+    "BEETLIST_MORNYE_IMAGE": "example.test/mornye:next",
 }
 
 
@@ -41,7 +43,7 @@ def project(*files: str, without: tuple[str, ...] = ()) -> dict:
 
 def check(base: str, *overlays: str) -> str | None:
     """Return what is wrong with this combination."""
-    services, _ = BASES[base]
+    services = BASES[base][0] | ({"ytptube"} if "compose.ytptube.yaml" in overlays else set())
     uses_mornye = "downloader" in services
     try:
         found = project(base, *overlays, without=() if uses_mornye else (MORNYE,))
@@ -58,6 +60,16 @@ def check(base: str, *overlays: str) -> str | None:
         return "The monitor doesn't download."
     if "compose.soulseek.yaml" in overlays and "slskd" not in monitor["networks"]:
         return "The monitor can't reach slskd."
+    if uses_mornye:
+        chosen = found["services"]["downloader"]["build"].get("args", {}).get("MORNYE_IMAGE")
+        if chosen != (SETTINGS["BEETLIST_MORNYE_IMAGE"] if MORNYE_VERSION in overlays else None):
+            return "The downloader is built from another Mornye than the chosen one."
+    if "ytptube" in services:
+        ytptube = found["services"]["ytptube"]
+        if not monitor["networks"].keys() & ytptube["networks"].keys():
+            return "The monitor can't reach YTPTube."
+        if [port.get("host_ip") for port in ytptube["ports"]] != ["127.0.0.1"]:
+            return "YTPTube's page is open to other machines."
     return None
 
 

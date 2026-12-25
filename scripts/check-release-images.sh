@@ -6,6 +6,10 @@ inventory_dir=${BEETLIST_INVENTORY_DIR:-}
 downloader_target=${BEETLIST_DOWNLOADER_TARGET:-downloader}
 targets=(runtime dashboard)
 if [[ "$downloader_target" != none ]]; then targets+=(downloader); fi
+if [[ -n "${BEETLIST_MORNYE_IMAGE:-}" && "$downloader_target" != downloader ]]; then
+  echo "BEETLIST_MORNYE_IMAGE only works with the usual downloader image." >&2
+  exit 2
+fi
 cd "$repo"
 revision=$(git rev-parse --verify HEAD)
 if [[ -n "$inventory_dir" && "$inventory_dir" != /* ]]; then
@@ -23,7 +27,11 @@ build=(docker build --label "org.opencontainers.image.revision=$revision")
 "${build[@]}" --target runtime -t beetlist-runtime:rehearsal .
 "${build[@]}" --target dashboard -t beetlist-dashboard:rehearsal .
 if [[ "$downloader_target" != none ]]; then
-  "${build[@]}" --target "$downloader_target" -t beetlist-downloader:rehearsal .
+  mornye=()
+  if [[ -n "${BEETLIST_MORNYE_IMAGE:-}" ]]; then
+    mornye=(--build-arg "MORNYE_IMAGE=$BEETLIST_MORNYE_IMAGE")
+  fi
+  "${build[@]}" "${mornye[@]}" --target "$downloader_target" -t beetlist-downloader:rehearsal .
 fi
 
 docker run --rm --network none --read-only \
@@ -49,6 +57,7 @@ if [[ "$downloader_target" != none ]]; then
     --tmpfs /tmp:nosuid,nodev,mode=1777,size=64m \
     -e HOME=/tmp -e MORNYE_DATA_DIR=/tmp/mornye \
     beetlist-downloader:rehearsal python - <<'PYTHON'
+import json
 import os
 import shutil
 import subprocess
@@ -66,12 +75,17 @@ with TemporaryDirectory() as temporary:
     socket_path = Path(temporary) / "download.sock"
     with subprocess.Popen([sys.executable, worker_script, "--serve"], env=env) as worker:
         try:
-            deadline = time.monotonic() + 5
+            # The worker checks its Mornye first.
+            deadline = time.monotonic() + 90
             while not socket_path.is_socket():
                 if worker.poll() is not None or time.monotonic() >= deadline:
                     raise SystemExit("The downloader did not open its fixture socket.")
                 time.sleep(0.05)
             subprocess.run([sys.executable, worker_script, "--healthy"], env=env, check=True)
+            found = json.loads((Path(temporary) / "mornye.json").read_text())
+            if found["problem"] or not found["version"]:
+                raise SystemExit(f"This Mornye version doesn't fit: {found}")
+            print(f"Mornye {found['version']} has what BeetList needs.")
         finally:
             worker.terminate()
 print("The built downloader opened its private socket and passed its health check.")

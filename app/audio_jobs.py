@@ -19,12 +19,14 @@ from lossless_upgrades import (
     apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, offer_leftovers, publish_upgrade_queue, queue_soulseek_upgrade,
     stage_due_upgrade,
 )
+import mornye_version
 from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
 )
 from provider_cooldowns import ProvidersPaused, all_paused_until
 from rejected_audio import forget_requested
+import service_problems
 from snapshot_requests import (
     audio_request_file, claim_request_file, queued_missing_searches, queued_upgrade_retries, request_pending, requested_at,
 )
@@ -145,8 +147,12 @@ def queue_missing_searches(config: Path) -> None:
 
 
 def report_connections(*, automatic_upgrades: bool) -> None:
-    connected = download_sources.connected()
-    download_order.remember(automatic_upgrades=automatic_upgrades, **{
+    connected, mornye = download_sources.connected(), mornye_version.load()
+    if mornye and mornye["problem"]:
+        service_problems.failed("mornye_version")
+    else:
+        service_problems.worked("mornye_version")
+    download_order.remember(automatic_upgrades=automatic_upgrades, mornye=mornye, **{
         source: source in connected for source in download_sources.SOURCES["missing"]})
 
 

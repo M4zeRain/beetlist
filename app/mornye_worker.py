@@ -9,8 +9,10 @@ import re
 import socket
 import socketserver
 import subprocess
+import sys
 from pathlib import Path
 
+import mornye_version
 from mornye_download import TRACK_URL, download, excluded_providers, paused_providers, write_diagnostic
 
 
@@ -53,7 +55,10 @@ class DownloadHandler(socketserver.StreamRequestHandler):
             paused = request.get("paused", {})
             if not isinstance(paused, dict) or not all(type(seconds) is int for seconds in paused.values()):
                 raise ValueError("Expected the remaining seconds of paused providers")
-            download(url, attempt_directory(name), progress=True, excluded=excluded, paused=paused)
+            attempt = attempt_directory(name)
+            if self.server.problem:
+                raise RuntimeError(mornye_version.DOES_NOT_FIT)
+            download(url, attempt, progress=True, excluded=excluded, paused=paused)
             error = None
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             error = str(exc)[:512]
@@ -69,9 +74,20 @@ def serve() -> None:
     with LOCK.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         SOCKET.unlink(missing_ok=True)
+        found = mornye_version.check()
+        if found["problem"]:
+            print(f"{mornye_version.DOES_NOT_FIT}: {mornye_version.PROBLEMS[found['problem']]}.", file=sys.stderr, flush=True)
+        else:
+            print(f"Mornye {found['version'] or 'of an unknown version'} is ready.", flush=True)
+        opening = EXCHANGE / "new.sock"
+        opening.unlink(missing_ok=True)
         try:
-            with socketserver.UnixStreamServer(str(SOCKET), DownloadHandler) as server:
-                SOCKET.chmod(0o600)
+            with socketserver.UnixStreamServer(str(opening), DownloadHandler) as server:
+                server.problem = found["problem"]
+                opening.chmod(0o600)
+                # The answer has to be there before anyone can find the socket.
+                mornye_version.save(found, opening)
+                opening.replace(SOCKET)
                 server.serve_forever()
         finally:
             SOCKET.unlink(missing_ok=True)
