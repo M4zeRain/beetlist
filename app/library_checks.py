@@ -55,6 +55,11 @@ def checks_root() -> Path:
     return state_store.STATE_DIR.parent / "audio-checks" / "library"
 
 
+def results_readable() -> bool:
+    """Return whether the dashboard was given the folder, which only some deployments do."""
+    return checks_root().parent.is_dir()
+
+
 def report_path() -> Path:
     return checks_root() / "report.json"
 

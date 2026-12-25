@@ -98,6 +98,7 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
             })
         return 200, {
             "enabled": library_checks.is_enabled(config_file), "editable": is_settings_database(config_file),
+            "readable": library_checks.results_readable(),
             "review_refused": better_copies.review_refused(config_file),
             **{name: report.get(name, default) for name, default in
                (("generated_at", None), ("checked", 0), ("total", 0), ("complete", False))},

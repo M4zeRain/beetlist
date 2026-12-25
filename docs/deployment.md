@@ -66,10 +66,11 @@ The default container user is UID/GID 1000. Grant it the required access through
 docker compose --env-file deploy.env -f compose.deploy.yaml config --quiet
 ```
 
-For release images, set `BEETLIST_RUNTIME_IMAGE` and `BEETLIST_DOWNLOADER_IMAGE` in `deploy.env` to the references listed in the release notes. Pull and start them.
+For release images, set `BEETLIST_RUNTIME_IMAGE` in `deploy.env` to the reference listed in the release notes. The downloader isn’t published. Build it from the source of the same release, set `BEETLIST_DOWNLOADER_IMAGE` to your own tag, and rebuild it with every update. An older downloader still works, but BeetList can’t tell why its downloads failed. Pull the runtime image and start both.
 
 ```bash
-docker compose --env-file deploy.env -f compose.deploy.yaml pull
+docker compose --env-file deploy.env -f compose.deploy.yaml build downloader
+docker compose --env-file deploy.env -f compose.deploy.yaml pull beetlist
 docker compose --env-file deploy.env -f compose.deploy.yaml up -d --no-build --pull never
 ```
 
@@ -183,7 +184,7 @@ Include the relevant overlays after the base Compose file.
 | --- | --- |
 | Display exported covers on the dashboard | [compose.dashboard.covers.yaml](../compose.dashboard.covers.yaml) mounts `BEETLIST_PLAYLIST_HOST_DIR` read-only. |
 | Delete manually supplied covers from the dashboard | [compose.playlist-cover-management.yaml](../compose.playlist-cover-management.yaml) makes the monitor’s `playlist-covers` directory writable when settings are otherwise mounted read-only. Set `BEETLIST_PLAYLIST_COVERS_HOST_DIR`. |
-| Listen to and download candidates for review | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, `fallback-reviews`, and `audio-checks` from the monitor’s state directory. Create them before applying the overlay. The user the monitor runs as must own them, or the audio checks can’t be saved. |
+| Listen to and download candidates for review, and show the results of the library check | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, `fallback-reviews`, and `audio-checks` from the monitor’s state directory. Create them before applying the overlay. The user the monitor runs as must own them, or the audio checks can’t be saved. |
 | Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |
 | Apply reviewed lossless upgrades | Add [compose.lossless-approval.yaml](../compose.lossless-approval.yaml) after the report overlay. First create a writable `upgraded-lossy/` directory inside `BEETLIST_TRASH_HOST_DIR`. |
 | Look for missing tracks and lossless upgrades on Soulseek | [compose.soulseek.yaml](../compose.soulseek.yaml) connects the monitor to your slskd. See [Connect slskd](#connect-slskd). |

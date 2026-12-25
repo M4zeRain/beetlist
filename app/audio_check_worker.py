@@ -222,6 +222,11 @@ def start(config_file: Path) -> threading.Thread | None:
     if shutil.which("ffmpeg") is None:
         LOG.warning("FFmpeg is not installed. Staged audio will not be checked.")
         return None
+    try:
+        # The dashboard can only be given a folder that exists.
+        checks_root().mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        LOG.warning("Audio checks can't be saved in %s: %s", checks_root(), error.strerror)
     thread = threading.Thread(target=run, args=(config_file,), name="audio-checks", daemon=True)
     thread.start()
     return thread
