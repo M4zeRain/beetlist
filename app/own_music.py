@@ -17,7 +17,8 @@ from uuid import uuid4
 from mediafile import FileTypeError, MediaFile, UnreadableFileError
 from mutagen import MutagenError
 
-from own_music_archive import MAX_FILES, MAX_TOTAL_BYTES, ImportProblem, unpack
+import own_music_archive
+from own_music_archive import ImportProblem, unpack
 from playlist_config import save_imported_ids
 from rejected_audio import content_digest
 from runtime_paths import MEDIA_DIR
@@ -74,7 +75,7 @@ def library_folder(key: str) -> Path:
 
 
 def create_folders() -> None:
-    for name in ("inbox", "imported", "work"):
+    for name in ("inbox", "imported", "uploads", "work"):
         (root() / name).mkdir(exist_ok=True)
 
 
@@ -443,9 +444,9 @@ class Scanner:
             # A ZIP file can't be moved in part, so its cue sheets count among the files that stay outside the library.
             found, ignored = [row for row in found if row not in cues], ignored + [name for name, _ in cues]
         else:
-            if len(files) > MAX_FILES:
+            if len(files) > own_music_archive.MAX_FILES:
                 raise ImportProblem("too_many")
-            if sum(path.stat().st_size for path in files) > MAX_TOTAL_BYTES:
+            if sum(path.stat().st_size for path in files) > own_music_archive.MAX_TOTAL_BYTES:
                 raise ImportProblem("too_large")
             named = [(path.name if path == source else str(path.relative_to(source)), path) for path in files]
             found = [(name, path) for name, path in named if is_audio(path) or path.suffix.lower() in IMAGES]

@@ -1,6 +1,7 @@
 """Unpack a ZIP file of music. Its content is unknown, so nothing in it decides where a file goes."""
 
 import lzma
+import os
 import shutil
 import stat
 import zipfile
@@ -8,9 +9,18 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 
+def limit(name: str, default: int) -> int:
+    """Return a limit in bytes from a setting in GB."""
+    try:
+        size = float(os.environ.get(name) or default)
+        return int((size if 0 < size < 1_000_000 else default) * 1024 ** 3)
+    except ValueError:
+        return default * 1024 ** 3
+
+
 MAX_FILES = 500
-MAX_FILE_BYTES = 2 * 1024 ** 3
-MAX_TOTAL_BYTES = 10 * 1024 ** 3
+MAX_FILE_BYTES = limit("BEETLIST_OWN_MUSIC_MAX_FILE_GB", 2)
+MAX_TOTAL_BYTES = limit("BEETLIST_OWN_MUSIC_MAX_IMPORT_GB", 10)
 KEEP_FREE = 5 * 1024 ** 3
 CHUNK = 1024 * 1024
 ARCHIVES = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}
