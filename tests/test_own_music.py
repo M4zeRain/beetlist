@@ -140,7 +140,6 @@ class FindMusicTests(OwnMusicCase):
         with patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": ""}):
             self.assertIsNone(own_music.root())
             self.assertEqual(own_music.load_imports(), [])
-            self.assertIsNone(own_music.start(Path("unused")))
 
     @unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")
     def test_a_damaged_file_is_found_by_decoding_it(self):

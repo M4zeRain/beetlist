@@ -15,6 +15,7 @@ from stub_downloader import SILENCE_FLAC
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import own_music
+import own_music_archive
 
 
 FIRST, SECOND, THIRD = "1" * 22, "2" * 22, "3" * 22
@@ -37,6 +38,8 @@ class OwnMusicCase(unittest.TestCase):
         self.own.mkdir()
         self.enterContext(patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": str(self.own)}))
         self.enterContext(patch.object(own_music, "has_ffmpeg", return_value=False))
+        # The tests must not depend on how full this computer is.
+        self.enterContext(patch.object(own_music_archive, "free_bytes", return_value=100 * 1024 ** 3))
         self.clock = 1000.0
         self.enterContext(patch.object(own_music, "monotonic", side_effect=lambda: self.clock))
         self.inbox = self.own / "inbox"

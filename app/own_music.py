@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -34,6 +35,8 @@ DISC = re.compile(r"(?:cd|dis[ck])[ ._-]*\d{1,2}\b.*", re.IGNORECASE)
 KEY = re.compile(r"[a-f0-9]{32}")
 # Before an approval, a record only describes what is in the folder.
 UNDECIDED = {"waiting", "problem"}
+# Held while a request is carried out, and while the import takes over a record.
+CHANGES = threading.Lock()
 
 
 def root() -> Path | None:
@@ -265,14 +268,23 @@ def group_songs(songs: list[dict]) -> None:
             song["group"] = f"album-{numbers.setdefault(key, len(numbers) + 1)}"
 
 
+def arrange(songs: list[dict]) -> None:
+    """Put the songs in the order of the album."""
+    songs.sort(key=lambda song: (disc_parent(song["name"]), song["disc"] or 0, song["track"] or 0, song["name"].casefold()))
+    group_songs(songs)
+
+
 class Scanner:
     """Look at the folder again and again, and read what has stopped changing."""
 
     def __init__(self):
         self.seen: dict[str, tuple[list, float]] = {}
         self.retry: dict[str, float] = {}
+        # Files that changed after the user decided. The new card says so.
+        self.changed: set[str] = set()
 
-    def scan(self) -> None:
+    def scan(self, *, limit: int | None = None) -> bool:
+        """Read what is new. With a limit, stop early and return True if there could be more."""
         copying, present = [], set()
         records = {record["source"]: record for record in load_imports() if record["status"] in UNDECIDED}
         busy = {record["source"] for record in load_imports() if record["status"] not in UNDECIDED | {"done"}}
@@ -289,6 +301,8 @@ class Scanner:
             if record and record["signature"] == current and not self.may_retry(record):
                 continue
             if record and record["signature"] != current:
+                if record["error"] == "changed":
+                    self.changed.add(name)
                 forget_import(record["key"])
             known, since = self.seen.get(name, (None, 0))
             if known != current:
@@ -300,11 +314,16 @@ class Scanner:
             if record and record["signature"] == current:
                 forget_import(record["key"])
             self.read(source, kind, files, name, current)
+            if limit is not None:
+                limit -= 1
+                if not limit:
+                    return True
         for name, record in records.items():
             if name not in present:
                 forget_import(record["key"])
         self.seen = {name: value for name, value in self.seen.items() if name in present}
         self.save_status(copying)
+        return False
 
     def may_retry(self, record: dict) -> bool:
         return record["problem"] in {"access", "no_space"} and monotonic() >= self.retry.get(record["source"], 0)
@@ -315,7 +334,8 @@ class Scanner:
     def read(self, source: Path, kind: str, files: list[Path], name: str, current: list) -> None:
         key = uuid4().hex
         record = {"key": key, "source": name, "kind": kind, "signature": current, "found_at": _timestamp(), "status": "waiting",
-                  "problem": None, "detail": None, "songs": [], "images": [], "ignored": [], "size": sum(row[1] for row in current)}
+                  "problem": None, "detail": None, "error": "changed" if name in self.changed else None, "decision": None,
+                  "songs": [], "images": [], "ignored": [], "size": sum(row[1] for row in current)}
         folder = work_folder(key)
         folder.mkdir()
         try:
@@ -335,6 +355,7 @@ class Scanner:
             shutil.rmtree(folder / "unpacked", ignore_errors=True)
             self.retry[name] = monotonic() + RETRY_AFTER
         save_import(record)
+        self.changed.discard(name)
         LOG.info("Found %s in the import folder: %s", name, f"{len(record['songs'])} songs" if record["songs"] else record["problem"])
 
     def contents(self, source: Path, kind: str, files: list[Path], folder: Path) -> dict:
@@ -363,15 +384,8 @@ class Scanner:
             songs.append(song)
         if not songs:
             raise ImportProblem("no_audio")
-        songs.sort(key=lambda song: (disc_parent(song["name"]), song["disc"] or 0, song["track"] or 0, song["name"].casefold()))
+        arrange(songs)
         for number, song in enumerate(songs, 1):
             song["id"] = number
-        group_songs(songs)
         return {"songs": songs, "images": images, "ignored": sorted(ignored)}
 
-
-def start(config_file: Path):
-    """Handle the import folder beside the monitor's normal work."""
-    if root() is None:
-        return None
-    raise NotImplementedError
