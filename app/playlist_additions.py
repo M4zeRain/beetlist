@@ -168,7 +168,7 @@ def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple
                     chosen = with_songs(entries, songs, source, position, after_entry)
                     for entry in chosen:
                         # The name is for a song that later leaves the library.
-                        entry.update({name: value for name, value in library.get(entry["beets_id"], {}).items() if name != "path"})
+                        entry.update({name: library[entry["beets_id"]][name] for name in ("title", "artist", "album")})
                 for entry in chosen:
                     if action == "move":
                         for name in ("position", "after_entry"):

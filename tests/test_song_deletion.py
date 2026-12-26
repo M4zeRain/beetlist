@@ -56,7 +56,7 @@ class SongDeletionTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {
             "BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests), "BEETLIST_BEETS_DB": str(self.database), "BEETLIST_MANAGE_TRASH": "1"}))
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, album TEXT, album_id INTEGER, format TEXT)")
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, album TEXT, album_id INTEGER, format TEXT, added REAL)")
             db.execute("CREATE TABLE item_attributes (id INTEGER PRIMARY KEY, entity_id INTEGER, key TEXT, value TEXT)")
             db.execute("CREATE TABLE albums (id INTEGER PRIMARY KEY, album TEXT)")
             db.execute("CREATE TABLE album_attributes (id INTEGER PRIMARY KEY, entity_id INTEGER, key TEXT, value TEXT)")
@@ -70,7 +70,7 @@ class SongDeletionTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(f"audio {number}".encode())
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO items VALUES (?, ?, ?, ?, 'Album', ?, 'FLAC')",
+            db.execute("INSERT INTO items VALUES (?, ?, ?, ?, 'Album', ?, 'FLAC', 0)",
                        (number, os.fsencode(path if absolute else name), path.stem, "Artist", album))
             db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (?, 'spotify_track_id', 'x')", (number,))
             if album:

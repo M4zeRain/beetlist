@@ -15,6 +15,7 @@ import better_copies
 import download_sources
 import fallback_reviews
 import library_checks
+import notices
 import possible_transcodes
 import soulseek_queue
 import state_store
@@ -84,6 +85,46 @@ class TrackManagerTests(unittest.TestCase):
         return [row["title"] for row in self.ask(**params)["tracks"]]
 
     # The list
+
+    def test_songs_can_be_sorted_by_their_date(self):
+        songs = {number: {"path": str(self.media / f"{name}.flac"), "title": name, "artist": "", "album": "", "added": added}
+                 for number, (name, added) in enumerate((("old", 1000), ("new", 3000), ("undated", None), ("wrong", "x"), ("middle", 2000)), 1)}
+        state_store.save_library_songs(songs)
+        self.save("one", self.track("A", "middle.flac"), missing=[self.track("B")])
+        self.assertEqual(self.titles(sort="added"), ["new", "Song A", "old", "Song B", "undated", "wrong"])
+        self.assertEqual(self.rows()["Song A"]["added"], "1970-01-01T00:33:20+00:00")
+
+    def test_new_findings_are_marked_until_their_notice_is_dismissed(self):
+        accounts = self.root / "accounts"
+        accounts.mkdir()
+        self.enterContext(patch.object(notices, "MEDIA_DIR", self.media))
+        self.flag("old.flac")
+        notices.notices_response(self.config, accounts)
+        self.save("one", self.track("A", "a.flac"), self.track("O", "old.flac"),
+                  missing=[self.track("M"), self.track("N")], failures={track_id("M"): {"count": 3}, track_id("N"): {"count": 1}})
+        self.flag("a.flac")
+        self.flag("loose.flac")
+
+        def ask(**params):
+            code, report = track_manager.manager_response(self.config, params, accounts)
+            self.assertEqual(code, 200)
+            return report
+
+        self.assertEqual({row["title"] for row in ask()["tracks"] if row["new"]}, {"Song A", "Song M", "loose"})
+        report = ask(new="1", show="transcode")
+        self.assertEqual(([row["title"] for row in report["tracks"]], report["counts"]["transcode"], report["counts"]["all"]), (["loose", "Song A"], 2, 3))
+        self.assertEqual(len(ask(show="transcode")["tracks"]), 3)
+        self.assertEqual([row["title"] for row in ask(new="1", show="missing")["tracks"]], ["Song M"])
+        [notice] = [row for row in notices.notices_response(self.config, accounts)[1]["notices"] if row["kind"] == "library_check"]
+        self.assertEqual(notice["count"], 2)
+        notices.dismiss(self.config, accounts, notice["keys"])
+        self.assertEqual(ask(new="1", show="transcode")["tracks"], [])
+        # The page asks for the rows that it shows by their IDs, so they stay until the next search.
+        listed = ask(new="1", show="transcode", ids=f"track:{track_id('A')}")["tracks"]
+        self.assertEqual([(row["title"], row["new"]) for row in listed], [("Song A", False)])
+        self.assertFalse(any(row["new"] for row in self.ask()["tracks"]))
+        (accounts / notices.FILE_NAME).write_text("damaged")
+        self.assertEqual([row["title"] for row in ask(new="1")["tracks"]], ["Song M"])
 
     def test_one_row_joins_every_source(self):
         self.save("one", self.track("A", "a.flac"))

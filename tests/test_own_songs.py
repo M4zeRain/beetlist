@@ -31,10 +31,10 @@ class OwnSongsTests(unittest.TestCase):
         (root / "playlists.yaml").write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
         config_module.import_playlist_settings(root / "playlists.yaml", self.config)
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, album TEXT)")
+            db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, title TEXT, artist TEXT, album TEXT, added REAL)")
             for number in (1, 2, 3):
                 (self.media / f"Own {number}.flac").touch()
-                db.execute("INSERT INTO items VALUES (?, ?, ?, 'Me', '')", (number, os.fsencode(f"Own {number}.flac"), f"Own {number}"))
+                db.execute("INSERT INTO items VALUES (?, ?, ?, 'Me', '', ?)", (number, os.fsencode(f"Own {number}.flac"), f"Own {number}", 1700000000.5 + number))
         for name in "abcdefgh":
             (self.media / f"{name}.flac").touch()
             self.library["by_spotify_track_id"][name] = [{"path": str(self.media / f"{name}.flac")}]
@@ -212,12 +212,12 @@ class OwnSongsTests(unittest.TestCase):
 
     def test_the_library_list_has_every_playable_song(self):
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO items VALUES (4, 'gone.flac', 'Gone', 'Me', '')")
-            db.execute("INSERT INTO items VALUES (5, '../outside.flac', 'Outside', 'Me', '')")
+            db.execute("INSERT INTO items VALUES (4, 'gone.flac', 'Gone', 'Me', '', 0)")
+            db.execute("INSERT INTO items VALUES (5, '../outside.flac', 'Outside', 'Me', '', 0)")
         self.local.publish_library_songs()
         songs = self.state.load_library_songs()
         self.assertEqual({key: song["title"] for key, song in songs.items()}, {1: "Own 1", 2: "Own 2", 3: "Own 3"})
-        self.assertEqual(songs[1], {"path": str(self.media / "Own 1.flac"), "title": "Own 1", "artist": "Me", "album": ""})
+        self.assertEqual(songs[1], {"path": str(self.media / "Own 1.flac"), "title": "Own 1", "artist": "Me", "album": "", "added": 1700000001})
         file = self.state.STATE_DIR / ".library-songs.json"
         before = file.stat().st_mtime_ns, file.stat().st_ino
         self.local.publish_library_songs()

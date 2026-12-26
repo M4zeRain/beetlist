@@ -204,6 +204,18 @@ def notices_response(config_file: Path, directory: Path) -> tuple[int, dict]:
     return response(sources, dismissed)
 
 
+def unseen_tracks(config_file: Path, directory: Path) -> set[str]:
+    """Return the tracks and files that a present notice is about."""
+    sources = Sources(config_file)
+    try:
+        dismissed = saved_dismissals(directory)
+    except OSError:
+        dismissed = None
+    # Without the saved dismissals nothing says which findings were seen.
+    findings = sources.findings if dismissed is not None else ()
+    return {*sources.hard_to_find, *findings} - (dismissed or set())
+
+
 def dismiss(config_file: Path, directory: Path, keys: object) -> tuple[int, dict]:
     if not isinstance(keys, list) or len(keys) > MAX_KEYS or not all(isinstance(key, str) for key in keys):
         return 400, {"error": "Invalid request."}

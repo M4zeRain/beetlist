@@ -589,7 +589,7 @@ def possible_transcodes(request):
 @never_cache
 @require_safe
 def manager_tracks(request):
-    return authenticated_json(request, manager_response, CONFIG_FILE, request.GET.dict())
+    return authenticated_json(request, manager_response, CONFIG_FILE, request.GET.dict(), dashboard_log_directory())
 
 
 @never_cache
@@ -603,7 +603,7 @@ def manager_actions(request):
         choices = {"shared": body.get("shared", False), "delete": body.get("delete")}
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
-    code, result = manager_action(CONFIG_FILE, action, ids, playlist, **choices)
+    code, result = manager_action(CONFIG_FILE, action, ids, playlist, **choices, accounts=dashboard_log_directory())
     return JsonResponse(result, status=code)
 
 

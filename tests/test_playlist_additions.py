@@ -209,13 +209,28 @@ class PlaylistAdditionsTests(unittest.TestCase):
         answer = self.manager.manager_response(self.config, {"ids_only": "1", "show": "unused"})[1]
         self.assertEqual((answer["actions"], answer["songs"]), ({row_id: ["add", "delete"] for row_id in unused}, unused))
 
+    def test_the_tracks_page_knows_when_beets_added_a_song(self):
+        import sqlite3
+
+        with sqlite3.connect(self.database) as db:
+            db.execute("UPDATE items SET added = X'00' WHERE id = 3")
+        db.close()
+        self.local.publish_library_songs()
+        report = self.manager.manager_response(self.config, {"show": "unused", "sort": "added"})[1]
+        self.assertEqual([(row["title"], row["added"]) for row in report["tracks"]],
+                         [("Own 2", "2023-11-14T22:13:22+00:00"), ("Own 1", "2023-11-14T22:13:21+00:00"), ("Own 3", None)])
+        # The date belongs to the library, so the playlist settings don't get it.
+        self.add(1, place="end")
+        [playlist] = importlib.import_module("playlist_config").load_playlists(self.config)
+        self.assertNotIn("added", playlist["local_entries"][0])
+
     def test_a_song_of_the_playlist_can_be_added_once_more(self):
         """A beets library lists the files of streamed songs too."""
         import sqlite3
         from contextlib import closing
 
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO items VALUES (9, 'a.flac', 'Title a', 'Artist', 'Album')")
+            db.execute("INSERT INTO items VALUES (9, 'a.flac', 'Title a', 'Artist', 'Album', NULL)")
         self.local.publish_library_songs()
         self.assertEqual(self.change("add", songs=self.songs("Title a"), place="end")["numbers"], [6])
         self.local.process_export_requests(self.config)

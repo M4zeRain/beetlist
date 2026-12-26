@@ -589,7 +589,7 @@
       border-radius: 50%;
       background: currentColor;
     }
-    .track-status:is([data-outcome="resolved"], [data-outcome="added"]) { --status-color: var(--success); }
+    .track-status:is([data-outcome="resolved"], [data-outcome="added"], [data-outcome="new"]) { --status-color: var(--success); }
     .track-status[data-outcome="lossy"] { --status-color: var(--warning); }
     .track-status:is([data-outcome="missing"], [data-outcome="incorrect"]) { --status-color: var(--danger); }
     .track-row-controls button {
@@ -1001,6 +1001,7 @@
             <select name="sort">
               <option value="title">Title</option>
               <option value="artist">Artist</option>
+              <option value="added">Recently added</option>
               <option value="quality">Worst quality first</option>
               <option value="playlist" hidden disabled>Playlist order</option>
             </select>
@@ -1385,7 +1386,7 @@
             <li><strong>Not in a playlist</strong>: library songs that no playlist uses.</li>
             <li><strong>Marked as fine</strong>: files that you accepted despite a warning. Select <strong>Undo marked as fine</strong> to change your mind.</li>
           </ul>
-          <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
+          <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
@@ -1449,7 +1450,7 @@
             <li><strong>This Mornye version doesn’t work with BeetList</strong>: the downloader was built with a version that has other options, another report or another extension format. The lossless providers wait, and your other sources continue. Go back to the usual version, choose another one, or update BeetList.</li>
             <li><strong>YTPTube isn’t working</strong>: downloads for at least three tracks failed over half an hour or longer, and none worked in between. Tracks that BeetList didn’t find don’t count. Check that YTPTube runs, and that it still has the API key and the preset that BeetList uses. If so, restart it to update yt-dlp, or update YTPTube itself.</li>
             <li><strong>Tracks are hard to find</strong>: at least three tries failed. BeetList keeps trying, but a link or another name can help. Both are on the track’s row under <strong>Tracks → Missing</strong>.</li>
-            <li><strong>New possible transcodes or vinyl recordings</strong>: a library check finished with files that you haven’t seen or handled.</li>
+            <li><strong>New possible transcodes or vinyl recordings</strong>: a library check finished with files that you haven’t seen or handled. <strong>Show tracks</strong> lists only these. They carry a <strong>New</strong> label until you dismiss the notice, and so do missing tracks that are hard to find.</li>
           </ul>
           <p>A notice leaves by itself when its cause is gone. <strong>Dismiss</strong> hides it in all your browsers. If another track becomes hard to find, or a service fails again later, you get a new notice.</p>
           <p>For pop-ups on your desktop, turn on <strong>Settings → Notifications → Show desktop pop-ups</strong>. They only appear while BeetList is open in a tab that you aren’t looking at. Select one to open the notifications. Each browser has its own setting and asks for permission itself. Phones generally can’t show them this way.</p>
@@ -4364,7 +4365,7 @@
       }
       text.append(element("strong", title), facts);
       const actions = element("div", undefined, "playlist-actions");
-      const show = row.kind === "hard_to_find" ? "missing" : row.kind !== "library_check" ? "" : row.transcodes ? "transcode" : "vinyl";
+      const lists = row.kind === "hard_to_find" ? ["missing"] : [row.transcodes && "transcode", row.vinyl && "vinyl"].filter(Boolean);
       const add = (label, control, act) => {
         const button = element("button", label);
         button.type = "button";
@@ -4374,9 +4375,9 @@
         button.addEventListener("click", act);
         actions.append(button);
       };
-      if (show) add("Show tracks", "show", () => {
+      for (const show of lists) add(lists.length === 1 ? "Show tracks" : show === "vinyl" ? "Show vinyl" : "Show transcodes", "show-" + show, () => {
         reviewQueueDialog.close();
-        location.hash = tracksAddress({ show });
+        location.hash = tracksAddress({ show, new: "1" });
       });
       if (row.kind === "own_songs") add("Show songs", "show", () => {
         reviewQueueDialog.close();
@@ -4463,6 +4464,7 @@
         }
         const focused = noticeList.contains(document.activeElement);
         showNotices(payload);
+        refreshTrackRows();
         if (focused) {
           const next = noticeList.children[Math.min(position, noticeList.children.length - 1)];
           (next?.querySelector("[data-notice-control=dismiss]") ?? reviewQueueDialog.querySelector("[autofocus]")).focus();
@@ -5419,7 +5421,7 @@
       ["vinyl", "Possible vinyl"], ["looking", "Looking"], ["review", "To review"], ["fine", "Marked as fine"],
       ["added", "Added by you"], ["unused", "Not in a playlist"],
     ]);
-    const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"]]);
+    const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"], ["new", "New only"]]);
     const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist", delete: "Delete file" };
     const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move"]);
     const maxTrackSearches = 10;
@@ -5486,8 +5488,10 @@
       const view = {
         show: trackShowNames.has(values.show) ? values.show : "", q: text("q"), playlist, artist: text("artist"), album: text("album"),
         format: text("format", 16).replace(/[^\p{L}\p{N}]/gu, ""),
-        sort: ["title", "artist", "quality", "playlist"].includes(values.sort) ? values.sort : "",
+        sort: ["title", "artist", "added", "quality", "playlist"].includes(values.sort) ? values.sort : "",
         page: Number.isSafeInteger(page) && page > 0 && page < 1e6 ? page : 1,
+        // Only the tracks of the notices that aren't dismissed.
+        new: values.new === "1" ? "1" : "",
         // The playlist that songs are chosen for.
         pick: /^[A-Za-z0-9_-]+$/.test(values.pick ?? "") ? values.pick : "",
       };
@@ -5582,11 +5586,12 @@
       const focused = trackFilterChips.contains(document.activeElement);
       const chips = active.map(([name, label]) => {
         const value = name === "playlist" ? trackPlaylistName(trackView.playlist) : trackView[name];
-        const chip = element("button", `${label}: ${value} ×`);
+        const text = name === "new" ? label : `${label}: ${value}`;
+        const chip = element("button", text + " ×");
         chip.type = "button";
-        chip.setAttribute("aria-label", `Remove filter ${label}: ${value}`);
+        chip.setAttribute("aria-label", "Remove filter " + text);
         chip.addEventListener("click", () => {
-          if (name !== "playlist") elements[name].value = "";
+          if (trackTexts()[name]) elements[name].value = "";
           goToTracks({ [name]: "" });
         });
         return chip;
@@ -5635,7 +5640,7 @@
 
     async function fetchTracks(view, options, signal) {
       const params = new URLSearchParams();
-      for (const name of ["show", "q", "artist", "album", "playlist", "format"]) if (view[name]) params.set(name, view[name]);
+      for (const name of ["show", "q", "artist", "album", "playlist", "format", "new"]) if (view[name]) params.set(name, view[name]);
       params.set("sort", view.sort || defaultTrackSort(view));
       for (const [name, value] of Object.entries(options)) if (name !== "ids") params.set(name, value);
       // A page of IDs would get too long for the server with every separator escaped.
@@ -5733,6 +5738,7 @@
       }
       if (report.unreadable.length && !searching) return showTracksNotice("This list is unavailable at the moment.");
       if (!report.available && !searching && !show) return showTracksNotice("No saved tracks yet.");
+      if (rest.new) return showTracksNotice("Nothing is new here. You dismissed the notice, or its tracks are taken care of.", "Remove the New only filter", () => goToTracks({ new: "" }));
       if (searching || playlist) return showTracksNotice("No tracks match.", "Show all tracks", clear);
       showTracksNotice({
         missing: "No missing tracks.", incorrect: "No tracks reported incorrect.", lossy: "No lossy tracks.",
@@ -5839,6 +5845,7 @@
       details.append(titleLine);
       const release = [...track.artists, track.album].filter(Boolean).join(" · ");
       if (release) details.append(shortLine("p", release, "muted"));
+      if (trackView.sort === "added" && track.added) details.append(element("p", "Added " + shortTime.format(new Date(track.added)), "muted"));
       const playlistNames = track.playlists.map(playlist => playlist.name).join(", ");
       if (playlistNames && !trackView.playlist) details.append(shortLine("p", "Playlists: " + playlistNames, "muted"));
       if (track.reported_in.length && track.reported_in.length < track.playlists.length) {
@@ -5875,6 +5882,11 @@
       const badge = element("span", outcome === "lossy" && track.files.some(file => !file.lossy) ? "Resolved · lossy copy" : trackOutcomes[outcome], "track-status");
       badge.dataset.outcome = outcome;
       const status = element("div", undefined, "track-row-controls");
+      if (track.new) {
+        const fresh = element("span", "New", "track-status");
+        fresh.dataset.outcome = "new";
+        status.append(fresh);
+      }
       status.append(badge);
       const buttons = element("div", undefined, "track-row-controls");
       const { primary, more } = trackControls(row);
