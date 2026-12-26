@@ -128,7 +128,7 @@ class RequestTests(LinkCase):
         self.assertEqual(self.failure(), ("failed", "several", None))
         second = own_music_link.start(SONG)
         self.assertNotEqual(second["id"], first["id"])
-        self.assertEqual((second["step"], second["goal"]), ("new", {"playlist": "road"}))
+        self.assertEqual((second["step"], second["goal"], second["started_at"]), ("new", {"playlist": "road"}, first["started_at"]))
         self.work()
         self.assertFalse(self.folder(first).exists())
 
@@ -198,6 +198,12 @@ class FetchTests(LinkCase):
         [record] = own_music.load_imports()
         self.assertEqual((record["status"], record["songs"][0]["title"], record["goal"]["link"]["site"]), ("waiting", "Song", "SoundCloud"))
 
+    def test_only_a_running_download_is_waited_for(self):
+        own_music_link.start(SONG)
+        self.assertEqual([self.fetcher.work() for _ in range(3)], [0, 0, own_music_fetch.POLL_SECONDS])
+        self.finish()
+        self.assertEqual([self.fetcher.work() for _ in range(3)], [0, 0, own_music_fetch.IDLE_SECONDS])
+
     def test_bandcamp_gets_another_browser_profile(self):
         own_music_link.start("https://artist.bandcamp.com/track/song")
         self.work(2)
@@ -246,7 +252,7 @@ class FetchTests(LinkCase):
     def test_a_failed_download_is_removed(self):
         own_music_link.start(SONG)
         self.work(2)
-        self.finish(status="error", error="Requested format is not available")
+        self.finish(status="error", error="ERROR: [soundcloud] 123: Requested format is not available")
         self.work()
         self.assertEqual(self.failure(), ("failed", "download", "Requested format is not available"))
         self.assertEqual((self.done, len(self.deleted)), ({}, 1))

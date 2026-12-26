@@ -35,6 +35,8 @@ KEEP_TRYING = 24 * 3600
 FOLDER = "beetlist"
 # What a site gives stays as it is. FLAC comes before other lossless formats, and WAV and AIFF would become MP3 otherwise.
 FORMAT = "--embed-thumbnail --audio-format wav>flac/aiff>flac/aif>flac/best --format bestaudio[ext=flac]/bestaudio/best"
+# For example “[soundcloud] 123456: ” before a message of yt-dlp.
+EXTRACTOR = re.compile(r"^\[[\w:+.-]+\]\s+(?:[\w-]+:\s+)?")
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 # When a finished download gets its next turn.
 later: dict[str, float] = {}
@@ -51,7 +53,7 @@ class LinkFailure(Exception):
 def readable(detail: object) -> str | None:
     if not isinstance(detail, str):
         return None
-    detail = own_music_details.text(ESCAPES.sub("", detail).replace("ERROR: ", ""))
+    detail = EXTRACTOR.sub("", own_music_details.text(ESCAPES.sub("", detail).replace("ERROR: ", "")))
     return detail if len(detail) <= 300 else detail[:299].rstrip() + "…"
 
 
@@ -234,19 +236,21 @@ class Fetcher:
     def __init__(self):
         self.resting: dict[str, float] = {}
 
-    def work(self) -> bool:
-        """Return whether something is on its way."""
-        wanted, busy = {request["id"]: request for request in load_requests()}, False
+    def work(self) -> float:
+        """Return how long to wait until the next time."""
+        wanted, wait = {request["id"]: request for request in load_requests()}, IDLE_SECONDS
         for folder in sorted((own_music.root() / "work").glob(PREFIX + "*")):
             link_id = folder.name.removeprefix(PREFIX)
             if own_music.KEY.fullmatch(link_id) and link_id not in wanted and self.may_go(link_id):
                 self.forget(link_id)
         for link_id, request in wanted.items():
+            before = load_state(link_id)["step"]
             if self.may_go(link_id):
                 self.advance(request)
-            busy = busy or load_state(link_id)["step"] in STEPS
+            if (step := load_state(link_id)["step"]) in STEPS:
+                wait = min(wait, POLL_SECONDS if step == before else 0)
         self.resting = {link_id: until for link_id, until in self.resting.items() if link_folder(link_id).exists()}
-        return busy
+        return wait
 
     def may_go(self, link_id: str) -> bool:
         return monotonic() >= self.resting.get(link_id, 0)
@@ -345,11 +349,11 @@ def run() -> None:
     fetcher = Fetcher()
     while True:
         try:
-            busy = fetcher.work()
+            wait = fetcher.work()
         except Exception:
             LOG.exception("The downloads from links have a problem")
-            busy = False
-        time.sleep(POLL_SECONDS if busy else IDLE_SECONDS)
+            wait = IDLE_SECONDS
+        time.sleep(wait)
 
 
 def start() -> threading.Thread | None:

@@ -122,18 +122,19 @@ def start(url: object, goal: object = None) -> dict:
     """Ask for a song. A link that is on its way already isn't added twice, and one that failed starts anew."""
     if not isinstance(url, str) or len(url) > MAX_LENGTH:
         raise ValueError("Invalid link.")
-    url, goal, known = manual_fallback_url(url), check_goal(goal), load_requests()
+    url, goal, known, started_at = manual_fallback_url(url), check_goal(goal), load_requests(), _timestamp()
     for request in known:
         if request["url"] == url:
             if load_state(request["id"])["step"] != "failed":
                 return describe(request)
-            goal = goal or request["goal"]
+            # It keeps its place in the list.
+            goal, started_at = goal or request["goal"], request["started_at"]
             cancel(request["id"])
             known = [other for other in known if other is not request]
     if len(known) >= MAX_LINKS:
         raise TooManyLinks(MAX_LINKS)
     link_id = uuid4().hex
-    _write_json(request_file(link_id), {"url": url, "goal": goal, "started_at": _timestamp()})
+    _write_json(request_file(link_id), {"url": url, "goal": goal, "started_at": started_at})
     return describe(load_request(request_file(link_id)))
 
 

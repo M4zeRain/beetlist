@@ -1,7 +1,9 @@
 import io
 import os
+import re
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 from mediafile import Image, ImageType, MediaFile
@@ -13,6 +15,7 @@ from test_own_music_intake import IntakeCase, picture
 
 import local_playlist_tracks
 import own_music
+import own_music_link
 import own_music_archive
 import own_music_import
 import own_music_page
@@ -312,6 +315,59 @@ class UpgradeChoiceTests(PageCase):
         self.assertEqual((row()["own"], "keep_file" in row()["actions"]), ({"upgrades": True}, True))
         track_manager.manager_action(self.config, "keep_file", [row()["id"]])
         self.assertEqual(row()["own"], {"upgrades": False})
+
+
+class LinkPageTests(PageCase):
+    def start(self, url="https://soundcloud.com/artist/song", goal=None):
+        return own_music_page.start_link({"url": url, "goal": goal})
+
+    def test_the_page_offers_links_only_if_the_monitor_can_download_them(self):
+        self.assertEqual(self.page()["links"], {"enabled": False, "help": own_music_page.manual_source_help(), "list": []})
+        self.assertEqual(self.start()[0], 503)
+        own_music_link.report_readiness(True)
+        self.assertTrue(self.page()["links"]["enabled"])
+
+    def test_links_are_listed_and_cancelled(self):
+        own_music_link.report_readiness(True)
+        code, link = self.start(goal={"playlist": "road"})
+        self.assertEqual((code, link["step"], link["site"], link["problem"]), (202, "new", "SoundCloud", None))
+        self.assertEqual(self.page()["links"]["list"], [link])
+        self.assertEqual(own_music_page.cancel_link(link["id"]), (200, {"cancelled": True}))
+        self.assertEqual(self.page()["links"]["list"], [])
+
+    def test_refusals_say_what_to_do(self):
+        own_music_link.report_readiness(True)
+        for body in (None, [], {}, {"url": 1}, {"url": "https://soundcloud.com/artist/sets/album"}):
+            with self.subTest(body=body):
+                self.assertEqual(own_music_page.start_link(body), (400, {"error": own_music_page.manual_source_help()}))
+        self.assertEqual(self.start(goal={"playlist": "../x"}), (400, {"error": "Invalid playlist."}))
+        with patch.object(own_music_link, "MAX_LINKS", 0):
+            self.assertEqual(self.start()[0], 409)
+
+    def test_problems_are_explained(self):
+        own_music_link.report_readiness(True)
+        link = self.start()[1]
+        used = set(re.findall(r'LinkFailure\("(\w+)"|problem="(\w+)"', (Path(own_music_page.__file__).parent / "own_music_fetch.py").read_text()))
+        codes = {code for pair in used for code in pair if code} | {"refused", "busy", "name", "no_space", "failed"}
+        self.assertLessEqual(codes, own_music_page.LINK_PROBLEMS.keys())
+        for code in codes:
+            own_music_link.save_state(link["id"], {"step": "failed", "problem": code, "detail": "The site said no"})
+            [row] = self.page()["links"]["list"]
+            self.assertEqual((row["problem"], row["detail"]), (own_music_page.LINK_PROBLEMS[code], "The site said no"))
+        own_music_link.save_state(link["id"], {"step": "arrived", "problem": "no_space"})
+        self.assertIn("every minute", self.page()["links"]["list"][0]["problem"])
+
+    def test_an_import_says_where_it_came_from_until_its_names_are_checked(self):
+        self.album(songs=1)
+        [record] = self.scan()
+        self.assertIsNone(self.view(record)["link"])
+        link = {"url": "https://soundcloud.com/artist/song", "site": "SoundCloud", "artist_from": "uploader"}
+        own_music.save_import({**record, "goal": {"link": link}})
+        self.assertEqual((self.view(record)["link"], self.view(record)["goal"]), (link, None))
+        record = own_music.load_import(record["key"])
+        song = {**record["songs"][0], "edited": {"artist": "Someone"}}
+        own_music.save_import({**record, "songs": [song]})
+        self.assertEqual(self.view(record)["link"], {**link, "artist_from": "page"})
 
 
 class SettingsTests(PageCase):

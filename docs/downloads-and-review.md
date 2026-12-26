@@ -56,7 +56,7 @@ To use another downloader for the lossless providers, set `BEETLIST_DOWNLOADER_E
 
 BeetList uses yt-dlp through [YTPTube](https://github.com/arabcoders/ytptube), which runs as a separate service and keeps yt-dlp up to date. The connector uses YTPTube’s API, so other yt-dlp services need an adapter for their own API. The executable interface above is available for custom downloaders.
 
-Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, or [run it beside BeetList](deployment.md#run-ytptube-beside-beetlist). These are all the settings on the BeetList monitor:
+Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, or [run it beside BeetList](deployment.md#run-ytptube-beside-beetlist). With an [import folder](deployment.md#add-an-import-folder), the same connection also lets you [add songs from links](playlists-and-library.md#add-a-song-from-a-link). These are all the settings on the BeetList monitor:
 
 | Variable | Value |
 | --- | --- |

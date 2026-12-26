@@ -733,10 +733,19 @@
     #music-drop > * + * { margin-block-start: .6rem; }
     #music-drop .playlist-actions { justify-content: center; }
     #music-drop[data-over] { border-color: var(--accent); background: var(--surface); }
+    #music-link { margin-block-start: 1rem; }
+    #music-link > * { margin: 0; }
+    #music-link > * + * { margin-block-start: .35rem; }
+    #music-link > div { display: flex; gap: .5rem; }
+    #music-link input { flex: 1 1 auto; min-inline-size: 0; }
+    #music-link button { flex: none; }
+    #music-link-goal { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .875rem; }
+    #music-link-help { font-size: .875rem; }
+    #music-links li { overflow-wrap: anywhere; }
     .music-by-touch { display: none; }
     .music-row > progress { grid-column: 1 / -1; }
     .music-row .muted { font-variant-numeric: tabular-nums; }
-    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, #tags-cover-change), #match-dialog input, #match-list button {
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, #tags-cover-change), #match-dialog input, #match-list button, #music-link input {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
     }
     #music-view button, #match-list button, #tags-cover-change { cursor: pointer; }
@@ -1213,6 +1222,15 @@
         <input type="file" id="music-files" aria-label="Songs or ZIP files" multiple hidden>
         <input type="file" id="music-folder-files" aria-label="Album folder" webkitdirectory hidden>
       </div>
+      <form id="music-link" hidden>
+        <p><label for="music-link-url"><strong>Add a song from a link</strong></label></p>
+        <div>
+          <input type="url" id="music-link-url" placeholder="https://" autocomplete="off" maxlength="2000" required aria-describedby="music-link-help">
+          <button type="submit">Download</button>
+        </div>
+        <p class="muted" id="music-link-help"></p>
+        <p id="music-link-goal" hidden><span></span> <button type="button">Not for this playlist</button></p>
+      </form>
       <div id="music-folder" hidden>
         <p><span id="music-copy">Copy songs, album folders or ZIP files into</span> <code id="music-path"></code></p>
         <p class="muted" id="music-checked"></p>
@@ -1220,6 +1238,10 @@
       <p class="muted missing-policy" id="music-message" role="status">Loading…</p>
       <section id="music-uploads" aria-labelledby="music-uploads-heading" hidden>
         <h2 id="music-uploads-heading" tabindex="-1">Uploads</h2>
+        <ul class="missing-tracks"></ul>
+      </section>
+      <section id="music-links" aria-labelledby="music-links-heading" hidden>
+        <h2 id="music-links-heading" tabindex="-1">From links</h2>
         <ul class="missing-tracks"></ul>
       </section>
       <section id="music-waiting" aria-labelledby="music-waiting-heading" hidden>
@@ -1611,11 +1633,13 @@
           <h3 id="help-add-music" tabindex="-1">Add music you bought or ripped</h3>
           <p><strong>Add music</strong> on Tracks shows the import folder. Copy songs, album folders or ZIP files into it. They show up under <strong>Waiting for you</strong> about a minute after the last file is copied. Nothing goes into your library before you select <strong>Add songs to library</strong>.</p>
           <p data-uploads>If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue. If BeetList can’t take over an upload, its row says why.</p>
+          <p data-links><strong>Add a song from a link</strong> downloads one song from YouTube, SoundCloud or Bandcamp through YTPTube. You can close the page meanwhile. The song then waits for you like a copied file. BeetList fills in the names that the page has. If the page doesn’t name an artist, correct the names under <strong data-uploads>Names and cover</strong><strong data-no-uploads>Edit names</strong> before you add the song.</p>
           <ul>
             <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another track under <strong>More</strong>, <strong>Match to another track</strong>.</li>
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
             <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.<span data-uploads> With uploads it is called <strong>Names and cover</strong>, and you can change the cover too.</span></li>
+            <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows where a song was downloaded.</li>
             <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
           <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of your lossy files. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
@@ -2155,6 +2179,7 @@
     const spotifyCooldown = document.querySelector("#spotify-backoff");
     const actionsEnabled = Boolean(document.querySelector("#playlist-actions-enabled"));
     const uploadsEnabled = Boolean(document.querySelector("#music-uploads-enabled"));
+    const linksEnabled = Boolean(document.querySelector("#music-links-enabled"));
     const settingsDialog = document.querySelector("#playlist-settings");
     const settingsActions = document.querySelector("#playlist-actions");
     settingsActions.hidden = !actionsEnabled;
@@ -3419,6 +3444,11 @@
         if (metadata.sample_rate_hz) field("Sample rate", `${amount.format(metadata.sample_rate_hz / 1000)} kHz`);
         if (metadata.bit_depth) field("Bit depth", `${number.format(metadata.bit_depth)} bit`);
         field("Channels", metadata.channels);
+        if (metadata.source_url) {
+          const value = element("dd");
+          value.append(sourceLink(metadata.source_url, metadata.source_url));
+          trackFileFields.append(element("dt", "Downloaded from"), value);
+        }
         field("Artwork", embeddedArtworkLabels.get(metadata.artwork));
         if (metadata.artwork_preview) {
           const image = element("img");
@@ -6616,10 +6646,11 @@
       return result;
     }
 
-    // With uploads there are two ways to add a song.
+    // With uploads or links there are more ways to add a song.
     const comparePick = document.querySelector("#compare-add");
-    const compareAdd = uploadsEnabled ? moreMenu("", [["Pick from Tracks", () => comparePick.click()],
-      ["Upload a song file", () => pickMusic({ playlist: comparison.playlistId })]].map(([label, act]) => {
+    const compareAdd = uploadsEnabled || linksEnabled ? moreMenu("", [["Pick from Tracks", () => comparePick.click()],
+      uploadsEnabled && ["Upload a song file", () => pickMusic({ playlist: comparison.playlistId })],
+      linksEnabled && ["Download from a link", () => askForLink(comparison.playlistId)]].filter(Boolean).map(([label, act]) => {
       const button = element("button", label);
       button.type = "button";
       button.addEventListener("click", () => {
@@ -6628,7 +6659,7 @@
       });
       return button;
     }), "Add songs") : comparePick;
-    if (uploadsEnabled) {
+    if (compareAdd !== comparePick) {
       comparePick.hidden = true;
       comparePick.after(compareAdd);
     }
@@ -7387,7 +7418,7 @@
         showMusic();
         if (importedReview?.comparison.state === "checking") importedReview.refresh();
         busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting || report.uploads.list.some(upload => upload.finished && !upload.problem || upload.active)
-          || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
+          || report.links.list.some(link => !link.problem) || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
       } catch {
         if (request === musicRequest) musicMessage.textContent = musicReport ? "Could not refresh the list. Retrying…" : "Could not read the import folder. Retrying…";
       }
@@ -7409,15 +7440,16 @@
       for (const row of report.imports ?? []) rows[musicStage(row)].push(row);
       if (report.set_up) {
         document.querySelector("#music-path").textContent = report.folder;
-        document.querySelector("#music-copy").textContent = uploadsEnabled ? "You can also copy them into" : "Copy songs, album folders or ZIP files into";
+        document.querySelector("#music-copy").textContent = uploadsEnabled ? "You can also copy music files into" : "Copy songs, album folders or ZIP files into";
         const copying = report.copying?.length ? `Waiting until ${report.copying.length === 1 ? `“${report.copying[0]}” is` : `${number.format(report.copying.length)} items are`} copied completely.` : "";
         document.querySelector("#music-checked").textContent = [
           report.reading ? `Reading “${report.reading}”…` : copying || "They show up here about a minute after the last file is copied.",
           report.checked_at && `Last checked ${returnTime(report.checked_at)}.`].filter(Boolean).join(" ");
       }
       showUploads();
+      showLinks();
       const message = !report.set_up ? "" : !report.can_change ? "The dashboard can’t ask the monitor for changes, so you can only look at the imports."
-        : uploadList.children.length || rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
+        : uploadList.children.length || linkList.children.length || rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
       if (musicMessage.textContent !== message) musicMessage.textContent = message;
       musicMessage.hidden = !message;
       showMusicCards(rows.waiting);
@@ -7875,6 +7907,153 @@
       bar.value = uploadedSize(upload);
     }
 
+    // Songs from links. The monitor downloads them, so this window can be closed.
+    const linkForm = document.querySelector("#music-link");
+    const linkField = document.querySelector("#music-link-url");
+    const linkHelp = document.querySelector("#music-link-help");
+    const linkGoal = document.querySelector("#music-link-goal");
+    const linkList = document.querySelector("#music-links ul");
+    let linkPlaylist;
+    let addingLink = false;
+
+    function setLinkGoal(playlistId) {
+      linkPlaylist = playlistId;
+      linkGoal.hidden = !playlistId;
+      if (playlistId) linkGoal.firstElementChild.textContent = `This song is for “${playlistTitle(playlistById(playlistId))}”.`;
+    }
+
+    // Ask for the link of a song for a playlist under Add music.
+    function askForLink(playlistId) {
+      compareDialog.close();
+      settingsDialog.close();
+      window.location.hash = "add-music";
+      setLinkGoal(playlistId);
+      linkForm.hidden = false;
+      // The page takes the focus itself when it changes.
+      window.setTimeout(() => linkField.focus());
+    }
+
+    function showLinkHelp(error) {
+      const text = error || musicReport?.links?.help || "";
+      if (linkHelp.textContent !== text) linkHelp.textContent = text;
+      linkHelp.className = error ? "review-warning" : "muted";
+      if (error) linkField.setAttribute("aria-invalid", "true");
+      else linkField.removeAttribute("aria-invalid");
+    }
+
+    async function startLink(url, goal) {
+      if (addingLink) return false;
+      addingLink = true;
+      try {
+        const link = await fetchMusic("/links", { url, goal });
+        if (!link) return false;
+        const list = musicReport.links.list;
+        const known = list.findIndex(other => other.id === link.id || other.url === link.url);
+        if (known < 0) list.push(link);
+        else list[known] = link;
+        showMusic();
+        return true;
+      } finally {
+        addingLink = false;
+      }
+    }
+
+    linkForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        if (!await startLink(linkField.value.trim(), linkPlaylist ? { playlist: linkPlaylist } : null)) return;
+        linkField.value = "";
+        setLinkGoal();
+        showLinkHelp();
+        loadMusic();
+      } catch (error) {
+        showLinkHelp(musicError(error, "Could not add the link. Try again."));
+        linkField.focus();
+      }
+    });
+    linkField.addEventListener("input", () => showLinkHelp());
+    linkGoal.querySelector("button").addEventListener("click", () => {
+      setLinkGoal();
+      linkField.focus();
+    });
+
+    async function stopLink(link) {
+      musicReport.links.list = musicReport.links.list.filter(other => other.id !== link.id);
+      showMusic();
+      try {
+        await fetchMusic(`/links/${link.id}/cancel`, {});
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not cancel the download. Try again."), { error: true });
+      }
+      loadMusic();
+    }
+
+    async function repeatLink(link) {
+      try {
+        if (await startLink(link.url, link.goal)) loadMusic();
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not add the link. Try again."), { error: true });
+      }
+    }
+
+    function linkText(link) {
+      if (link.problem) return [link.problem, link.detail && `The answer was: ${link.detail}`].filter(Boolean).join(" ");
+      if (link.waits) return "YTPTube doesn’t answer. BeetList keeps trying for ten minutes…";
+      const progress = link.size && link.received ? `${byteSize(link.received)} of ${byteSize(link.size)}` : "";
+      return {
+        new: `Reading the page on ${link.site}…`, add: "Asking YTPTube for the song…",
+        download: link.size && link.received >= link.size ? "Finishing the file…" : ["Downloading", progress].filter(Boolean).join(" · "),
+        receive: ["Copying from YTPTube", progress].filter(Boolean).join(" · "),
+      }[link.step] ?? "Downloaded. BeetList reads it in a moment…";
+    }
+
+    function showLinks() {
+      const report = musicReport;
+      linkForm.hidden = !report.links?.enabled;
+      if (!linkField.hasAttribute("aria-invalid")) showLinkHelp();
+      const links = report.links?.list ?? [];
+      const known = new Map([...linkList.children].map(item => [item.dataset.link, item]));
+      const focused = linkList.contains(document.activeElement) ? document.activeElement : undefined;
+      const items = links.map(link => {
+        const item = known.get(link.id) ?? linkRow(link);
+        const name = link.title ? [link.title, link.artist].filter(Boolean).join(" · ") : link.url;
+        const [heading, line, bar] = [item.querySelector("strong"), item.querySelector("p"), item.querySelector("progress")];
+        const text = linkText(link);
+        if (heading.textContent !== name) heading.textContent = name;
+        if (line.textContent !== text) line.textContent = text;
+        line.className = link.problem ? "review-warning" : "muted";
+        bar.hidden = Boolean(link.problem);
+        bar.setAttribute("aria-label", `Download of ${name}`);
+        if (link.size && link.received) {
+          bar.max = link.size;
+          bar.value = link.received;
+        } else bar.removeAttribute("value");
+        const state = JSON.stringify([link.step === "failed", name, report.can_change]);
+        if (item.dataset.state !== state) {
+          item.dataset.state = state;
+          const failed = link.step === "failed";
+          item.querySelector(".playlist-actions").replaceChildren(...report.can_change ? [
+            failed && musicButton("Try again", `Try again: ${name}`, () => repeatLink(link)),
+            musicButton(failed ? "Discard" : "Cancel", `${failed ? "Discard" : "Cancel the download of"} ${name}`, () => stopLink(link))].filter(Boolean) : []);
+        }
+        return item;
+      });
+      document.querySelector("#music-links").hidden = !items.length;
+      if (items.length !== linkList.children.length || items.some((item, index) => linkList.children[index] !== item)) linkList.replaceChildren(...items);
+      if (focused && document.activeElement !== focused) {
+        (focused.isConnected ? focused : document.querySelector(items.length ? "#music-links-heading" : "#dashboard-heading")).focus({ preventScroll: true });
+      }
+    }
+
+    function linkRow(link) {
+      const item = element("li", undefined, "music-row");
+      item.dataset.link = link.id;
+      const facts = element("div");
+      facts.append(element("strong"), element("p"));
+      item.append(facts, element("div", undefined, "playlist-actions"), element("progress", undefined, "transfer-progress"));
+      return item;
+    }
+
     // Choosing and dropping files
 
     // Everything in a dropped folder, with its path. The list of entries is gone after the event, so it is read first.
@@ -8043,6 +8222,23 @@
       return songs.length === 1 && songs[0].title ? musicSongName(songs[0]) : card.row.source;
     }
 
+    // Where a song was downloaded, and whether its names are only a guess.
+    function linkNote(link) {
+      const line = element("p", undefined, "missing-policy");
+      const doubt = { uploader: "The page doesn’t name an artist, so this is the name of the uploader. Check the names.",
+        title: "Title and artist come from the title of the page. Check the names.", null: "The page doesn’t name an artist. Enter the names first." }[link.artist_from];
+      line.append("Downloaded from ", sourceLink(link.url, link.site), ". ", ...(doubt ? [element("span", doubt, "review-warning")] : []));
+      return line;
+    }
+
+    function sourceLink(url, name) {
+      const link = element("a", name, "playlist-link");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return link;
+    }
+
     function renderMusicCard(card) {
       const { node, row, view } = card;
       const focused = node.contains(document.activeElement) ? [document.activeElement.closest("[data-song]")?.dataset.song, document.activeElement.dataset.control] : null;
@@ -8064,6 +8260,7 @@
       const parts = [heading];
       const error = view?.error ?? row.error;
       if (error) parts.push(element("p", musicErrors[error] ?? musicErrors.failed, "review-warning missing-policy"));
+      if (card.open && view?.link) parts.push(linkNote(view.link));
       const goal = view?.goal;
       // A song that fills a gap in the playlist has its place already.
       const unplaced = goal ? view.songs.filter(song => {
@@ -8073,7 +8270,7 @@
       }) : [];
       if (card.open && unplaced.length && musicReport.can_change) {
         const line = element("div", undefined, "music-place missing-policy");
-        line.append(element("span", `Uploaded for “${goal.name}”${unplaced.length < view.songs.length ? `, where ${number.format(unplaced.length)} ${unplaced.length === 1 ? "song has" : "songs have"} no place yet` : ""}.`),
+        line.append(element("span", `${view.link ? "Downloaded" : "Uploaded"} for “${goal.name}”${unplaced.length < view.songs.length ? `, where ${number.format(unplaced.length)} ${unplaced.length === 1 ? "song has" : "songs have"} no place yet` : ""}.`),
           musicButton("Choose the place", `Choose the place in ${goal.name}: ${title}`, () => musicWindow(card, null, "goal", () => placeMusic(card, unplaced, goal.playlist_id))));
         line.lastChild.dataset.control = "goal";
         parts.push(line);
@@ -8422,6 +8619,8 @@
       document.querySelector("#tags-save").textContent = "Save";
     }
     for (const part of document.querySelectorAll("[data-uploads]")) part.hidden = !uploadsEnabled;
+    for (const part of document.querySelectorAll("[data-no-uploads]")) part.hidden = uploadsEnabled;
+    for (const part of document.querySelectorAll("[data-links]")) part.hidden = !linksEnabled;
 
     function showTagsCover(address) {
       if (tagsPicture.src.startsWith("blob:")) URL.revokeObjectURL(tagsPicture.src);
