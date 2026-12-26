@@ -270,7 +270,16 @@ A better copy must sound at least 85% similar to yours and have no transcode or 
 
 BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait, for up to 10 selected tracks at once. This also works with upgrades set to **Only when I ask**, but not with **Never**. A better file waits for your review unless you [turned that off for Soulseek](#use-soulseek-files-without-review). After approval, your earlier copy moves to recoverable trash.
 
-BeetList can only look for a track in an enabled playlist, and only if no other track uses the same file.
+BeetList can only look for a track in an enabled playlist.
+
+#### Replace a file that several songs use
+
+Spotify often lists the same recording on a single, an album and a compilation, and one file can serve all of them. If you look for a better copy of such a file, BeetList first shows the other songs and searches once for all of them. When the new file is ready, the review asks what it should replace:
+
+- **Replace it for all songs that use it** gives every song the new file. This is the suggestion when the recordings match.
+- **Only for this song** keeps the current file for the other song. BeetList offers it when two songs share the file and you haven't added the file to a playlist yourself.
+
+A new file for a shared copy always waits for your review. If another song starts to use the file after you approved it, BeetList asks again.
 
 #### Decide about refused files yourself
 

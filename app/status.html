@@ -800,6 +800,7 @@
     }
     .compare-bar :is(select, button, a) { min-block-size: 2.2rem; box-sizing: border-box; }
     .compare-bar a { display: inline-grid; place-items: center; }
+    .compare-bar a[hidden] { display: none; }
     .compare-bar button:disabled, .compare-row button:disabled { opacity: .5; cursor: default; }
     #compare-status { min-block-size: 1lh; }
     #compare-list { flex: 1; margin: .4rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; font-size: .9rem; }
@@ -846,11 +847,13 @@
     }
     #ask-dialog { width: min(32rem, calc(100% - 2rem)); }
     #ask-tick { display: block; margin-block-end: 1rem; }
+    #ask-tick[hidden] { display: none; }
     #ask-dialog #ask-yes.danger { border-color: var(--danger); }
     #ask-content p { margin-block-end: .35rem; }
     .song-list { margin-block: .5rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
     .review-scope { display: grid; gap: .5rem; margin: 0 0 1rem; }
     .review-scope legend { padding-inline: .25rem; }
+    .review-scope label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: .5rem; }
     #playlist-sorting { display: flex; align-items: center; gap: .45rem; min-inline-size: 0; margin-inline-end: auto; }
     #playlist-sorting[hidden] { display: none; }
     #playlist-sorting label { display: flex; align-items: center; gap: .45rem; min-inline-size: 0; white-space: nowrap; }
@@ -1430,6 +1433,7 @@
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
           <p><strong>Delete file</strong> removes a song that isn’t in any playlist from your library, with its lyrics files and its beets entry. It is under <strong>More</strong>, and in the bar for several songs. The song goes to the trash if trash automation is set up. Tick <strong>Delete permanently now</strong> to skip the trash. Before it deletes a song, the monitor checks again that no playlist, report, or review needs the file. A song that needs to stay remains in the list, and <strong>Logs</strong> says why.</p>
+          <p>One file can serve several songs, for example a single and the same recording on an album. If you look for a better copy of such a file, BeetList shows the other songs first. The review of the new file then asks whether to <strong>Replace it for all songs that use it</strong> or <strong>Only for this song</strong>. The second choice is available when two songs share the file and you haven’t added the file to a playlist yourself.</p>
           <p>A track can use a different file in each playlist. With a playlist chosen under <strong>Filters</strong>, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.</p>
           <p>The playlist counts and bar show incorrect tracks separately from resolved and missing ones. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
           <p>For a resolved track that contains the wrong audio, select <strong>More → Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it in place of the YTPTube search, without waiting for Soulseek. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Select <strong>View report</strong> and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
@@ -3962,7 +3966,7 @@
     };
     // Other songs use the current file too, so the operator chooses which of them get the new one.
     function reviewScopes(track) {
-      const choice = element("fieldset", undefined, "review-scope notice");
+      const choice = element("fieldset", undefined, "review-scope");
       choice.append(element("legend", "Other songs use this file too"), songList(track.shared_with.map(songAndAlbum)));
       const labels = { all: "Replace it for all songs that use it", one: "Only for this song. The other song keeps the current file." };
       for (const scope of track.scopes) {
@@ -3972,7 +3976,7 @@
         input.name = "review-scope";
         input.value = scope;
         input.checked = scope === track.suggested_scope;
-        label.append(input, " " + labels[scope]);
+        label.append(input, element("span", labels[scope]));
         choice.append(label);
       }
       return choice;
