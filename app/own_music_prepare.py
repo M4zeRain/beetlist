@@ -125,9 +125,9 @@ def valid_decision(record: dict, request: dict) -> dict:
         if (not isinstance(choice, dict) or choice.get("choice") not in (None, *CHOICES)
                 or not isinstance(choice.get("tracks"), list) or not isinstance(choice.get("replaces"), list)
                 or not all(isinstance(track, str) and TRACK_ID.fullmatch(track) for track in choice["tracks"])
-                or not all(isinstance(path, str) for path in choice["replaces"])):
+                or not isinstance(choice.get("files", []), list) or not all(isinstance(path, str) for path in [*choice["replaces"], *choice.get("files", [])])):
             raise ValueError("Invalid approval.")
-        decisions[number] = {name: choice[name] for name in ("tracks", "choice", "replaces")}
+        decisions[number] = {name: choice[name] for name in ("tracks", "files", "choice", "replaces") if name in choice}
     if all(choice["choice"] == "skip" for choice in decisions.values()):
         raise ValueError("Every song is skipped, so there is nothing to import.")
     return {"songs": decisions, **{name: request[name] for name in OPTIONS}}

@@ -1635,8 +1635,8 @@
           <p data-uploads>If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue. If BeetList can’t take over an upload, its row says why.</p>
           <p data-links><strong>Add a song from a link</strong> downloads one song from YouTube, SoundCloud or Bandcamp through YTPTube. You can close the page meanwhile. The song then waits for you like a copied file. BeetList fills in the names that the page has. If the page doesn’t name an artist, correct the names under <strong data-uploads>Names and cover</strong><strong data-no-uploads>Edit names</strong> before you add the song.</p>
           <ul>
-            <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another track under <strong>More</strong>, <strong>Match to another track</strong>.</li>
-            <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out.</li>
+            <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another one under <strong>More</strong>, <strong>Match to another song</strong>.</li>
+            <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out. If your old copy has another name, tick <strong>Same song as</strong>, or find it under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
             <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.<span data-uploads> With uploads it is called <strong>Names and cover</strong>, and you can change the cover too.</span></li>
             <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows where a song was downloaded.</li>
@@ -2065,13 +2065,13 @@
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
       <header class="dialog-heading">
         <div>
-          <h2 id="match-heading">Match to another track</h2>
+          <h2 id="match-heading">Match to another song</h2>
           <p class="muted" id="match-song"></p>
         </div>
         <form method="dialog"><button>Cancel</button></form>
       </header>
-      <label class="muted missing-policy">Track in your playlists <input type="search" id="match-query" maxlength="160" autocomplete="off" placeholder="Title, artist or album" autofocus></label>
-      <ul class="scrolling-tracks" id="match-list" aria-label="Tracks"></ul>
+      <label class="muted missing-policy">Song in your playlists or library <input type="search" id="match-query" maxlength="160" autocomplete="off" placeholder="Title, artist or album" autofocus></label>
+      <ul class="scrolling-tracks" id="match-list" aria-label="Songs"></ul>
       <p class="muted" id="match-result" role="status"></p>
     </dialog>
     <dialog id="ask-dialog" aria-labelledby="ask-heading" aria-describedby="ask-content">
@@ -7425,6 +7425,12 @@
       if (request === musicRequest) musicTimer = window.setTimeout(loadMusic, busy ? 4000 : 15000);
     }
 
+    // Names that the user entered say more than the file that they came from.
+    function musicRowTitle(row) {
+      const [title, artist, album] = row.names[0] ?? [];
+      return musicStage(row) !== "finished" ? row.source : (row.songs === 1 ? [title, artist].filter(Boolean).join(" · ") : album) || row.source;
+    }
+
     function musicStage(row) {
       if (["approve", "remove"].includes(row.requested) && ["waiting", "problem"].includes(row.status)) return row.requested === "approve" ? "working" : "removing";
       if (row.status === "waiting") return "waiting";
@@ -7467,7 +7473,7 @@
       showMusicRows("finished", finished.slice(0, musicFinishedShown), row => [[
         `${number.format(row.imported)} ${row.imported === 1 ? "song" : "songs"} imported ${shortTime.format(new Date(row.finished_at))}`,
         row.songs > row.imported && `${number.format(row.songs - row.imported)} left out`,
-        row.originals === "deleted" ? "originals deleted" : "originals kept"].filter(Boolean).join(" · "), []]);
+        row.site && `downloaded from ${row.site}`, row.originals === "kept" ? "originals kept" : !row.site && "originals deleted"].filter(Boolean).join(" · "), []]);
       document.querySelector("#music-finished-more").hidden = finished.length <= musicFinishedShown;
       const kept = report.kept?.files ? report.kept : undefined;
       document.querySelector("#music-kept").hidden = !kept;
@@ -7491,7 +7497,7 @@
       list.replaceChildren(...described.map(([row, text, actions]) => {
         const item = element("li", undefined, "music-row");
         const facts = element("div");
-        facts.append(element("strong", row.source), element("p", text, name === "help" ? "review-warning" : "muted"));
+        facts.append(element("strong", musicRowTitle(row)), element("p", text, name === "help" ? "review-warning" : "muted"));
         const buttons = element("div", undefined, "playlist-actions");
         if (musicReport.can_change) buttons.append(...actions.map(([, label, act]) => musicButton(label, `${label}: ${row.source}`, act)));
         item.append(facts, buttons);
@@ -8173,15 +8179,15 @@
         const view = await fetchMusic("/" + card.row.key);
         if (!view || request !== card.request) return;
         const songs = view.songs.filter(song => song.match);
-        const before = new Map([...card.choices].filter(([, choice]) => choice.touched).map(([id, { tracks }]) => [id, tracks.join()]));
-        const matches = new Map(await Promise.all(songs.filter(song => before.has(song.id) && before.get(song.id) !== song.match.chosen.join())
-          // A track that left the playlists can't be kept.
-          .map(async song => [song.id, await fetchMusic(`/${view.key}/songs/${song.id}?tracks=${before.get(song.id)}`).catch(() => null)])));
+        const before = new Map([...card.choices].filter(([, choice]) => choice.touched).map(([id, choice]) => [id, musicMatchQuery(choice)]));
+        const matches = new Map(await Promise.all(songs.filter(song => before.has(song.id) && before.get(song.id) !== musicMatchQuery({ tracks: song.match.chosen, files: [] }))
+          // A track or song that is gone can't be kept.
+          .map(async song => [song.id, await fetchMusic(`/${view.key}/songs/${song.id}?${before.get(song.id)}`).catch(() => null)])));
         if (request !== card.request) return;
         const choices = new Map(songs.map(song => {
           const known = card.choices.get(song.id);
           // The user can choose something else while the matches load.
-          const newer = known?.touched && known.tracks.join() !== before.get(song.id);
+          const newer = known?.touched && musicMatchQuery(known) !== before.get(song.id);
           return [song.id, musicChoice(newer ? known.match : matches.get(song.id) ?? song.match, view, known)];
         }));
         Object.assign(card, { view, choices, failed: false, options: card.options ?? { ...musicReport.settings } });
@@ -8194,13 +8200,17 @@
       renderMusicCard(card);
     }
 
+    function musicMatchQuery({ tracks, files }) {
+      return new URLSearchParams([["tracks", tracks.join()], ...files.map(path => ["file", path])]).toString();
+    }
+
     function musicChoice(match, view, known) {
       const suggested = match.choice === "use" && !view.can_replace ? null : match.choice;
       const files = choice => choice.match.current.map(file => file.path).join("\n");
       // Replacing needs a new decision if it would replace other files now.
       const kept = known?.touched && (match.current.length || known.choice === "skip")
         && !(known.choice === "use" && (!view.can_replace || files(known) !== files({ match })));
-      return { match, tracks: [...match.chosen], choice: kept ? known.choice : suggested, touched: known?.touched ?? false };
+      return { match, tracks: [...match.chosen], files: match.files.filter(file => file.chosen).map(file => file.path), choice: kept ? known.choice : suggested, touched: known?.touched ?? false };
     }
 
     function musicFacts(file, size = true) {
@@ -8396,7 +8406,7 @@
           closeTrackMenus();
           musicWindow(card, song, "more", run);
         });
-        controls.append(select, listen, moreMenu(name, [act("Match to another track", () => openMusicMatch(card, song)),
+        controls.append(select, listen, moreMenu(name, [act("Match to another song", () => openMusicMatch(card, song)),
           act("Add to playlist", () => placeMusic(card, [song])), act(namesLabel, () => openMusicTags(card, [song]))]));
         item.toggleAttribute("data-skipped", choice.choice === "skip");
       } else if (song.problem === "names") {
@@ -8408,8 +8418,18 @@
       return item;
     }
 
-    function musicMatchLines(card, song, { match, tracks, choice }) {
+    function musicMatchLines(card, song, { match, tracks, files, choice }) {
       const lines = [];
+      const tick = (key, checked, change, text) => {
+        const label = element("label");
+        const box = element("input");
+        box.type = "checkbox";
+        box.checked = checked;
+        box.dataset.control = key;
+        box.addEventListener("change", () => change(box.checked));
+        label.append(box, element("span", text));
+        lines.push(label);
+      };
       const warn = text => {
         const line = element("span", undefined, "review-warning");
         const symbol = element("span", "⚠ ");
@@ -8425,17 +8445,16 @@
       if (match.warnings.includes("length")) warn("The two files have different lengths, so they could be different versions.");
       // A certain match with a file follows the choice above, so only the others need a tick.
       for (const track of match.tracks.filter(track => choice !== "skip" && (track.missing || !track.clear && choice !== "both"))) {
-        const label = element("label");
-        const box = element("input");
-        box.type = "checkbox";
-        box.checked = tracks.includes(track.track_id);
-        box.dataset.control = "track-" + track.track_id;
         const names = track.playlists.map(name => `“${name}”`).join(", ");
         const other = !track.clear ? `${[track.title, track.artists[0]].join(" · ")}${track.length ? ` (${trackLength(track.length)})` : ""}` : "";
         const texts = track.missing ? `Use for the missing track ${other ? other + " " : ""}in ${names}` : `Use for ${other} in ${names}`;
-        box.addEventListener("change", () => matchMusic(card, song, box.checked ? [...tracks, track.track_id] : tracks.filter(id => id !== track.track_id)));
-        label.append(box, element("span", texts + (track.clear ? "" : track.wanted ? " · chosen by you" : " · not a certain match")));
-        lines.push(label);
+        tick("track-" + track.track_id, tracks.includes(track.track_id), checked =>
+          matchMusic(card, song, checked ? [...tracks, track.track_id] : tracks.filter(id => id !== track.track_id), files),
+        texts + (track.clear ? "" : track.wanted ? " · chosen by you" : " · not a certain match"));
+      }
+      for (const file of match.files.filter(() => choice !== "skip")) {
+        tick("file-" + file.path, file.chosen, checked => matchMusic(card, song, tracks, checked ? [...files, file.path] : files.filter(path => path !== file.path)),
+          `Same song as ${[file.title, file.artist].filter(Boolean).join(" · ")}${file.length ? ` (${trackLength(file.length)})` : ""} in your library${file.chosen ? "" : " · not a certain match"}`);
       }
       if (!match.tracks.length && !match.current.length && !song.places.length) lines.push(element("span", "Not in a playlist", "muted"));
       return lines;
@@ -8447,18 +8466,18 @@
     }
 
     // Other tracks can mean other files to replace, so the server looks again.
-    async function matchMusic(card, song, tracks) {
+    async function matchMusic(card, song, tracks, files) {
       const known = card.choices.get(song.id);
       card.loading += 1;
       showMusicState(card);
       try {
-        const match = await fetchMusic(`/${card.row.key}/songs/${song.id}?tracks=${tracks.join()}`);
+        const match = await fetchMusic(`/${card.row.key}/songs/${song.id}?${musicMatchQuery({ tracks, files })}`);
         if (match) {
           const same = JSON.stringify(match.current) === JSON.stringify(known.match.current);
           card.choices.set(song.id, { ...musicChoice(match, card.view, same ? { ...known, touched: true } : undefined), touched: true });
         }
       } catch (error) {
-        showMusicMessage(musicError(error, "Could not match this track. Try again."), { error: true });
+        showMusicMessage(musicError(error, "Could not match this song. Try again."), { error: true });
       } finally {
         card.loading -= 1;
       }
@@ -8473,14 +8492,14 @@
       const decisions = musicDecisions(card);
       const chosen = decisions.filter(([, { choice }]) => choice !== "skip");
       const open = decisions.filter(([, { match, choice }]) => match.current.length && !choice).length;
-      const used = chosen.flatMap(([, { tracks }]) => tracks);
+      const used = chosen.flatMap(([, { tracks, files }]) => [...tracks, ...files]);
       const left = card.view.songs.length - decisions.length;
       const cover = musicReport.uploads.list.some(upload => upload.finished && !upload.problem && upload.goal?.cover === card.row.key);
       const text = card.row.requested === "tags" ? "Saving the names…" : cover ? "Saving the cover…" : card.loading ? "Looking at the track…"
         : !decisions.length ? "BeetList can’t import any of these files yet."
         : open ? `${number.format(open)} ${open === 1 ? "song needs" : "songs need"} a choice, because you have ${open === 1 ? "it" : "them"} already.`
         : !chosen.length ? "Every song is skipped. Use Remove to delete the files."
-        : new Set(used).size < used.length ? "Two songs are ticked for the same track. Untick one of them."
+        : new Set(used).size < used.length ? "Two songs are ticked for the same one. Untick one of them."
         : left ? `${number.format(left)} ${left === 1 ? "file" : "files"} can’t be imported and will be left out.` : "";
       if (card.state.textContent !== text) card.state.textContent = text;
       const label = chosen.length === 1 ? "Add song to library" : `Add ${number.format(chosen.length)} songs to library`;
@@ -8491,8 +8510,8 @@
     }
 
     async function approveMusic(card) {
-      const songs = Object.fromEntries(musicDecisions(card).map(([song, { tracks, choice, match }]) =>
-        [song.id, { tracks, choice, replaces: match.current.map(file => file.path) }]));
+      const songs = Object.fromEntries(musicDecisions(card).map(([song, { tracks, files, choice, match }]) =>
+        [song.id, { tracks, files, choice, replaces: match.current.map(file => file.path) }]));
       const using = musicDecisions(card).filter(([, { choice }]) => choice === "use");
       const replaced = new Set(using.flatMap(([, { match }]) => match.current.map(file => file.path))).size;
       const { convert, delete_originals, upgrade } = card.options;
@@ -8518,7 +8537,8 @@
       return {
         id: `own:${card.row.key}:${song.id}`, kind: "own", title: song.title, artists: [song.artist].filter(Boolean), playlists: file?.playlists ?? [],
         file: file?.library_path, original_file: song.name, source: card.row.source, download_url: song.audio_url,
-        comparison: compared && song.comparison || { state: "unavailable", candidate: { audio_url: song.audio_url + "?preview=1" }, current: null, warnings: [] },
+        comparison: compared && song.comparison || { state: "unavailable", candidate: { audio_url: song.audio_url + "?preview=1" },
+          current: file?.size ? { audio_url: "/api/track-audio?" + new URLSearchParams({ path: file.library_path }) } : null, warnings: [] },
         facts: compared ? undefined : [`${file ? "New file: " : ""}${musicFacts(song)}`, file && `Current file: ${musicFacts(file)}`].filter(Boolean).join(". "),
         refresh: () => loadMusicCard(card),
         choices: file && musicReport.can_change ? musicChoiceOptions(card).map(([key, label, disabled]) => ({ label, disabled, chosen: choice === key, act: () => {
@@ -8583,22 +8603,27 @@
       try {
         const found = await fetchMusic("/tracks?q=" + encodeURIComponent(query));
         if (!found || current !== matching || request !== current.request) return;
-        matchList.replaceChildren(...found.tracks.map(track => {
+        const row = (title, details, place, choose) => {
           const item = element("li");
           const button = musicButton("", "", () => {
-            const { tracks } = current.card.choices.get(current.song.id);
+            const { tracks, files } = current.card.choices.get(current.song.id);
             matchDialog.close();
-            matchMusic(current.card, current.song, [...new Set([...tracks, track.track_id])]);
+            matchMusic(current.card, current.song, ...choose(tracks, files));
           });
           button.removeAttribute("aria-label");
-          button.append(element("strong", track.title), element("p", [track.artists.join(", "), track.album, track.length && trackLength(track.length)].filter(Boolean).join(" · "), "muted"),
-            element("p", `${track.missing ? "Missing in" : "In"} ${track.playlists.join(", ")}`, "muted"));
+          button.append(element("strong", title), element("p", details.filter(Boolean).join(" · "), "muted"), element("p", place, "muted"));
           item.append(button);
           return item;
-        }));
-        matchResult.textContent = !found.total ? "No track matches." : found.total > found.tracks.length ? `The first ${number.format(found.tracks.length)} of ${number.format(found.total)} tracks` : "";
+        };
+        const shown = found.files.length + found.tracks.length;
+        matchList.replaceChildren(
+          ...found.files.map(file => row(file.title || file.library_path, [file.artist, file.album, musicFacts(file)], file.playlists.length ? `In ${file.playlists.join(", ")}` : "In your library, not in a playlist",
+            (tracks, files) => [tracks, [...new Set([...files, file.path])]])),
+          ...found.tracks.map(track => row(track.title, [track.artists.join(", "), track.album, track.length && trackLength(track.length)], `${track.missing ? "Missing in" : "In"} ${track.playlists.join(", ")}`,
+            (tracks, files) => [[...new Set([...tracks, track.track_id])], files])));
+        matchResult.textContent = !found.total ? "No song matches." : found.total > shown ? `The first ${number.format(shown)} of ${number.format(found.total)} songs` : "";
       } catch {
-        if (current === matching && request === current.request) matchResult.textContent = "Could not search your playlists. Try again.";
+        if (current === matching && request === current.request) matchResult.textContent = "Could not search your songs. Try again.";
       }
     }
     matchQuery.addEventListener("input", () => {

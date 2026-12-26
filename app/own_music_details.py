@@ -19,6 +19,8 @@ BRACKET = re.compile(r"\s*[(\[]([^()\[\]]*)[)\]]\s*$")
 # A bracket with only these words, and at least one of the first group, describes the video and not the song.
 VIDEO_WORDS = {"video", "audio", "clip", "visualizer", "visualiser", "lyric", "lyrics", "hd", "hq", "uhd", "4k", "mv", "m/v", "download", "dl"}
 OTHER_WORDS = {"official", "music", "full", "with", "free", "remaster", "remastered", "and", "&", "+"}
+# Some uploads are named after the file.
+FILE_ENDING = re.compile(r"(?<=\S)(?<!\s[-–—])\.(?:mp3|m4a|aac|ogg|opus|flac|wav|aiff?|wma)$", re.IGNORECASE)
 NOT_IN_NAMES = re.compile(r'[/\\:*?"<>|]')
 LONGEST_NAME = 180
 
@@ -34,11 +36,12 @@ def names(value: object) -> str:
 
 
 def without_video_notes(title: str) -> str:
+    title = FILE_ENDING.sub("", title)
     while match := BRACKET.search(title):
         words, rest = set(match[1].casefold().split()), title[:match.start()].strip()
         if not words & VIDEO_WORDS or words - VIDEO_WORDS - OTHER_WORDS or not rest or rest[-1] in "-–—":
             return title
-        title = rest
+        title = FILE_ENDING.sub("", rest)
     return title
 
 

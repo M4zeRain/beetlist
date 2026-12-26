@@ -658,7 +658,7 @@ def own_music_import(request, key):
 @require_safe
 def own_music_match(request, key, number):
     tracks = [name for name in request.GET.get("tracks", "").split(",") if name]
-    return authenticated_json(request, own_music_page.match_response, CONFIG_FILE, key, number, tracks)
+    return authenticated_json(request, own_music_page.match_response, CONFIG_FILE, key, number, tracks, request.GET.getlist("file"))
 
 
 @never_cache

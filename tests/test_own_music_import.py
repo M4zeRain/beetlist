@@ -20,6 +20,7 @@ import local_playlist_tracks
 import orphan_maintenance
 import own_music
 import own_music_import
+import own_music_match
 import own_music_library
 import own_music_prepare
 import playlist_config
@@ -162,6 +163,32 @@ class ImportTests(ImportCase):
         own_music_prepare.finish_next()
         self.assertEqual(own_music.load_import(record["key"])["status"], "done")
         self.assertTrue(all(path.is_file() for path in paths))
+
+    def test_a_chosen_library_song_with_another_name_is_replaced_and_keeps_its_place(self):
+        old = self.owned("Old/The Dragon Hunter Theme Song.flac", 7, title="The Dragon Hunter Theme Song")
+        entry = {"id": "a" * 32, "beets_id": 7, "after": None, "occurrence": 1, "change": 1}
+        with playlist_config.open_settings(self.config, mode="rw") as db, db:
+            db.execute("UPDATE playlists SET config = json_set(config, '$.local_entries', json(?))", (json.dumps([entry]),))
+        export = self.saved(local=[{"id": entry["id"], "beets_id": 7, "path": str(old), "title": "The Dragon Hunter Theme Song"}])
+        write_song(self.inbox / "song.flac", title="The Dragon Hunters Song", artist="Artist")
+        [record] = self.scan()
+        [near] = own_music_match.Catalog(self.config).propose(record["songs"][0])["files"]
+        self.assertEqual((near["path"], near["chosen"]), (str(old), False))
+        choice = {"tracks": [], "files": [str(old)], "choice": "use", "replaces": [str(old)]}
+        record = self.carry_out(self.ready_import({"1": choice}))
+        self.assertEqual((record["status"], record["error"]), ("imported", None))
+        self.assertFalse(old.exists())
+        self.assertEqual(self.rows("SELECT id, title FROM items"), [(7, "The Dragon Hunters Song")])
+        [line] = self.lines(export)
+        self.assertTrue(line.endswith("The Dragon Hunters Song.flac"), line)
+
+    def test_the_library_file_is_named_after_the_names_that_the_user_entered(self):
+        write_song(self.inbox / "Artist - Radio Song (HD).mp3.flac", title="Radio Song (HD).mp3", artist="Artist")
+        [record] = self.scan()
+        self.ask(record, "tags", songs={"1": {"title": "Theme Song"}})
+        record = self.carry_out(self.ready_import())
+        [path] = [Path(song["library_path"]) for song in record["songs"]]
+        self.assertEqual((record["status"], path.stem.endswith("Theme Song"), "mp3" in path.name), ("imported", True, False), path)
 
     def test_a_replaced_file_goes_to_the_trash_and_its_places_stay(self):
         old = self.owned("Old/Song 1.flac", 7, spotify_track_id=FIRST)

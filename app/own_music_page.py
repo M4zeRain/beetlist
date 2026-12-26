@@ -98,6 +98,7 @@ def summary(record: dict) -> dict:
     songs = record["songs"]
     return {**{name: record.get(name) for name in RECORD_FIELDS}, "requested": requested(record["key"]), "songs": len(songs),
             "imported": sum(bool(song.get("item_id")) for song in songs) if record.get("begun") else 0,
+            "site": ((record.get("goal") or {}).get("link") or {}).get("site"),
             "names": [[song["title"] or song["name"], song["artist"], song["album"]] for song in songs[:1]]}
 
 
@@ -211,9 +212,9 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
         return UNAVAILABLE
 
 
-def match_response(config_file: Path, key: str, number: int, track_ids: list[str]) -> tuple[int, dict]:
-    """Return what a song does if it is used for these tracks."""
-    if len(track_ids) > 20 or not all(TRACK_ID.fullmatch(track_id) for track_id in track_ids):
+def match_response(config_file: Path, key: str, number: int, track_ids: list[str], files: list[str] = ()) -> tuple[int, dict]:
+    """Return what a song does if it is used for these tracks and replaces these library songs."""
+    if max(len(track_ids), len(files)) > 20 or not all(TRACK_ID.fullmatch(track_id) for track_id in track_ids):
         return 400, {"error": "Invalid tracks."}
     try:
         record = find_import(key)
@@ -223,21 +224,32 @@ def match_response(config_file: Path, key: str, number: int, track_ids: list[str
         catalog = Catalog(config_file)
         if any(track_id not in catalog.tracks for track_id in track_ids):
             return 409, {"error": "This track is no longer in a playlist."}
-        return 200, shown_match(catalog.propose(song, track_ids, wanted=wanted_track(record)))
+        if any(path not in catalog.files for path in files):
+            return 409, {"error": "This song is no longer in the library."}
+        return 200, shown_match(catalog.propose(song, track_ids, wanted=wanted_track(record), files=files))
     except UNREADABLE:
         return UNAVAILABLE
 
 
 def track_search(config_file: Path, query: str) -> tuple[int, dict]:
-    """Find playlist tracks by name, so that the user can correct a match."""
+    """Find playlist tracks and other library songs by name, so that the user can correct a match."""
     terms = search_text(query[:160]).split()
+
+    def fits(*names: str) -> bool:
+        return bool(terms) and all(term in search_text(" ".join(names)) for term in terms)
+
     try:
-        found = [track for track in Catalog(config_file).tracks.values()
-                 if terms and all(term in search_text(" ".join((track["title"], *track["artists"], track["album"]))) for term in terms)]
+        catalog = Catalog(config_file)
+        found = [track for track in catalog.tracks.values() if fits(track["title"], *track["artists"], track["album"])]
+        # A file of a playlist track is found through the track.
+        files = [file for file in catalog.files.values() if not file["track_ids"] and fits(file["title"], file["artist"], file["album"])]
     except UNREADABLE:
         return 503, {"error": "The saved tracks can't be read."}
     found.sort(key=lambda track: (bool(track["paths"]), search_text(track["title"])))
-    return 200, {"total": len(found), "tracks": shown_match({"tracks": [{**track, "clear": False, "wanted": False} for track in found[:MAX_FOUND]]})["tracks"]}
+    files.sort(key=lambda file: search_text(file["title"]))
+    # Library songs come first, because there are few of them.
+    files, total = files[:MAX_FOUND], len(files) + len(found)
+    return 200, {"total": total, "files": files, "tracks": shown_match({"tracks": [{**track, "clear": False, "wanted": False} for track in found[:MAX_FOUND - len(files)]]})["tracks"]}
 
 
 def checked_request(config_file: Path, record: dict, body: dict) -> dict:
@@ -253,11 +265,11 @@ def checked_request(config_file: Path, record: dict, body: dict) -> dict:
         decision, catalog = valid_decision(record, body), Catalog(config_file)
         for number, choice in decision["songs"].items():
             plan = catalog.plan(find_song(record, int(number)), choice)
-            if plan is None or not plan["replaces"]:
+            if plan is None:
                 continue
-            if set(plan["replaces"]) != set(choice["replaces"]):
+            if set(plan["replaces"]) != set(choice["replaces"] if choice["choice"] == "use" else []):
                 raise LookupError("The library changed in the meantime. Look at the songs again.")
-            if not trash_is_managed():
+            if plan["replaces"] and not trash_is_managed():
                 raise LookupError("The trash isn't set up, so BeetList can't replace a file. Choose Keep both or Skip this song.")
         return {"action": action, **decision}
     return {"action": action}

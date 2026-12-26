@@ -2,6 +2,7 @@
 
 import os
 import re
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,9 +17,11 @@ from track_replacements import is_reported_copy, library_copy_id, reported_libra
 
 CLEAR_SECONDS = 3
 CHOICES = ("use", "both", "skip")
+NEAR_TITLE, NEAR_FILES = 0.8, 3
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 LOSSLESS_SUFFIXES = {".flac", ".wav", ".aif", ".aiff"}
 GUEST = re.compile(r"\s*(?:[(\[](?:feat|ft|with)\b[^)\]]*[)\]]|\b(?:feat|ft|featuring)\.?\s.*$)", re.IGNORECASE)
+BRACKETS = re.compile(r"\s*(?:\([^)]*\)|\[[^\]]*\])")
 CREDITS = re.compile(r"\s*(?:[,;/&]|\b(?:feat|ft|featuring|and|with|x)\b\.?)\s*", re.IGNORECASE)
 
 __all__ = ["CHOICES", "Catalog", "library_copy_id"]
@@ -70,6 +73,16 @@ def compare(song: dict, title: str, artist: str, length: float | None, isrc: str
         return None
     near = length is None or song["length"] is None or abs(length - song["length"]) <= CLEAR_SECONDS
     return near and plain_title(own) == plain_title(title)
+
+
+@lru_cache(maxsize=50_000)
+def near_title(first: str, second: str) -> bool:
+    """Whether two titles could be spellings of one song. Other numbers mean another song."""
+    if re.findall(r"\b\d+\b", words(core_title(first))) != re.findall(r"\b\d+\b", words(core_title(second))):
+        return False
+    # Web pages add notes such as “(Official Video)”.
+    pairs = [(words(core_title(first)), words(core_title(second))), (words(BRACKETS.sub("", first)), words(BRACKETS.sub("", second)))]
+    return any(one and two and SequenceMatcher(None, one, two, autojunk=False).ratio() >= NEAR_TITLE for one, two in pairs)
 
 
 def wanted_track(record: dict) -> str | None:
@@ -152,13 +165,19 @@ class Catalog:
                 found.append({**track, "clear": clear})
         return sorted(found, key=lambda track: not track["clear"])
 
-    def current_files(self, song: dict, track_ids: list[str]) -> list[dict]:
-        """Return the files that the song would replace or stand beside."""
-        paths = [path for track_id in track_ids for path in self.tracks[track_id]["paths"]]
+    def near_files(self, song: dict) -> list[dict]:
+        """Return library songs without a playlist track that could be this one under another name."""
+        title, artist = text(song["title"]), text(song["artist"])
+        return [file for file in self.files.values() if not file["track_ids"] and title and file["title"]
+                and (same_artist(artist, file["artist"]) or same_artist(file["artist"], artist)) and near_title(title, file["title"])][:NEAR_FILES]
+
+    def current_files(self, song: dict, track_ids: list[str], files: list[str] = ()) -> list[dict]:
+        """Return the files that the song would replace or stand beside. The user can choose some."""
+        paths = [*files, *(path for track_id in track_ids for path in self.tracks[track_id]["paths"])]
         paths += [path for path, file in self.files.items() if compare(song, file["title"], file["artist"], file["length"], file["isrc"])]
         return [self.files[path] for path in dict.fromkeys(paths)]
 
-    def propose(self, song: dict, track_ids: list[str] | None = None, *, wanted: str | None = None) -> dict:
+    def propose(self, song: dict, track_ids: list[str] | None = None, *, wanted: str | None = None, files: list[str] = ()) -> dict:
         """Return the tracks a song fits, the files it would replace, and what BeetList suggests. The user can want it for a certain track."""
         tracks = self.matching_tracks(song)
         wanted = wanted if wanted in self.tracks else None
@@ -169,7 +188,9 @@ class Catalog:
                    if track_id in self.tracks and all(track["track_id"] != track_id for track in tracks)]
         tracks = [{**track, "wanted": track["track_id"] == wanted} for track in tracks]
         same = set(song.get("same_audio") or ())
-        current = [{**file, "same": file["path"] in same} for file in self.current_files(song, [name for name in chosen if name in self.tracks])]
+        known = {file["path"] for file in self.current_files(song, [name for name in chosen if name in self.tracks])}
+        current = [{**file, "same": file["path"] in same} for file in self.current_files(song, [name for name in chosen if name in self.tracks], files)]
+        near = [*(self.files[path] for path in files), *(file for file in self.near_files(song) if file["path"] not in known and file["path"] not in files)]
         warnings = []
         if current and not song["lossless"] and any(file["lossless"] for file in current):
             warnings.append("lossy")
@@ -180,11 +201,13 @@ class Catalog:
             choice = "skip"
         elif any(file["reported"] for file in current):
             choice = "use"
-        elif current and wanted in chosen and "lossy" not in warnings and all(file["path"] in self.tracks[wanted]["paths"] for file in current):
+        elif current and "lossy" not in warnings and all(
+                file["path"] in files or wanted in chosen and file["path"] in self.tracks[wanted]["paths"] for file in current):
             choice = "use"
         elif current and song["lossless"] and all(file["lossless"] is False for file in current):
             choice = "use"
-        return {"tracks": tracks, "chosen": chosen, "current": current, "choice": choice, "warnings": warnings}
+        return {"tracks": tracks, "chosen": chosen, "files": [{**file, "chosen": file["path"] in files} for file in near],
+                "current": current, "choice": choice, "warnings": warnings}
 
     def plan(self, song: dict, decision: dict) -> dict | None:
         """Turn a decision into what happens to the playlists and old files. None leaves the song out."""
@@ -193,7 +216,11 @@ class Catalog:
         chosen = list(dict.fromkeys(decision["tracks"]))
         if any(track_id not in self.tracks for track_id in chosen):
             raise ValueError("A chosen track is no longer in a playlist.")
-        current = self.current_files(song, chosen)
+        # Approvals from before this choice have no files.
+        files = list(dict.fromkeys(decision.get("files", ())))
+        if any(path not in self.files for path in files):
+            raise ValueError("A chosen song is no longer in the library.")
+        current = self.current_files(song, chosen, files)
         if current and decision["choice"] not in CHOICES:
             raise ValueError("You have this song already, so choose what to do with it.")
         proposed = [track["track_id"] for track in self.matching_tracks(song)]

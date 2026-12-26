@@ -68,6 +68,12 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self.found(title="Song"), ("Song", "", None))
         self.assertEqual(self.found(), ("", "", None))
 
+    def test_a_file_name_as_the_title_loses_its_ending(self):
+        for title, expected in {"The Cure - The Dragon Hunter Song (HD).mp3": "The Dragon Hunter Song", "A - Song.WAV": "Song", "A - Song.flac (Official Audio)": "Song",
+                                "A - Track No.1": "Track No.1", "A - .mp3": ".mp3", "A - The mp3": "The mp3"}.items():
+            with self.subTest(title):
+                self.assertEqual(self.found(title=title)[0], expected)
+
     def test_notes_about_the_video_are_left_out(self):
         for title, expected in {
             "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)": "Never Gonna Give You Up",

@@ -171,6 +171,42 @@ class MatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "playlist"):
             catalog.plan(song, {"tracks": [THIRD], "choice": "use"})
 
+    def test_a_song_with_almost_the_same_name_is_offered(self):
+        near = self.library("near.m4a", title="The Dragon Hunter Song (HD).mp3", codec="AAC", seconds=190)
+        video = self.library("video.m4a", title="The Dragon Hunter Song (Official Video) [Remastered in 4K]", codec="AAC", seconds=195)
+        length = self.library("length.mp3", title="The Dragon Hunters Song", seconds=120)
+        for name, values in {"other": {"title": "Taking Off"}, "artist": {"title": "The Dragon Hunters Song", "artist": "Someone"},
+                             "number": {"title": "The Dragon Hunters Song 2"}}.items():
+            self.library(name + ".mp3", **values)
+        used = self.library("used.mp3", title="The Dragon Hunter Song")
+        self.playlist(self.track(title="Quite another name"), found=[(self.track(title="Quite another name"), used)])
+        song = self.song(title="The Dragon Hunters Song")
+        found = own_music_match.Catalog(self.config).propose(song)
+        self.assertEqual((found["current"], found["choice"]), ([], None))
+        # Songs of a playlist track are offered with that track.
+        self.assertEqual({file["path"]: file["chosen"] for file in found["files"]}, {near: False, video: False, length: False})
+
+    def test_a_chosen_library_song_is_replaced(self):
+        path = self.library("old.m4a", title="Some name", artist="Uploader", codec="AAC")
+        catalog, song = own_music_match.Catalog(self.config), self.song()
+        self.assertEqual(catalog.propose(song)["files"], [])
+        found = catalog.propose(song, [], files=[path])
+        self.assertEqual(([file["path"] for file in found["current"]], found["choice"]), ([path], "use"))
+        self.assertEqual([(file["path"], file["chosen"]) for file in found["files"]], [(path, True)])
+        decision = {"tracks": [], "files": [path], "choice": "use"}
+        self.assertEqual(catalog.plan(song, decision), {"track_ids": [], "replaces": [path], "declined": []})
+        self.assertEqual(catalog.plan(song, {**decision, "choice": "both"})["replaces"], [])
+        with self.assertRaisesRegex(ValueError, "choose"):
+            catalog.plan(song, {**decision, "choice": None})
+        with self.assertRaisesRegex(ValueError, "library"):
+            catalog.plan(song, {**decision, "files": [str(self.media / "gone.mp3")]})
+
+    def test_a_chosen_better_file_is_not_replaced_without_a_decision(self):
+        path = self.library("old.flac", title="Some name", codec="FLAC")
+        lossy = self.song(lossless=False, format="MP3")
+        found = own_music_match.Catalog(self.config).propose(lossy, [], files=[path])
+        self.assertEqual((found["choice"], found["warnings"]), (None, ["lossy"]))
+
     def test_an_unticked_track_stays_missing(self):
         self.playlist(self.track())
         catalog = own_music_match.Catalog(self.config)

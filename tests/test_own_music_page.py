@@ -150,6 +150,28 @@ class PageTests(PageCase):
         for number, tracks, expected in ((9, [FIRST], 404), (1, ["no"], 400), (1, [SECOND], 409)):
             self.assertEqual(own_music_page.match_response(self.config, record["key"], number, tracks)[0], expected)
 
+    def test_a_library_song_without_a_playlist_can_be_chosen(self):
+        self.enterContext(patch.object(own_music_page, "trash_is_managed", return_value=True))
+        old = self.owned("Artist/Old.mp3", 7, title="Radio rip")
+        used = self.owned("Artist/Used.mp3", 8, title="Radio hit")
+        self.saved(tracks=[(FIRST, "Radio hit")], files={FIRST: used})
+        self.album(songs=1)
+        [record] = self.scan()
+        code, found = own_music_page.track_search(self.config, "radio")
+        self.assertEqual((code, found["total"], [track["track_id"] for track in found["tracks"]], [file["path"] for file in found["files"]]),
+                         (200, 2, [FIRST], [str(old)]))
+        code, match = own_music_page.match_response(self.config, record["key"], 1, [], [str(old)])
+        self.assertEqual((code, match["choice"], match["current"][0]["path"]), (200, "use", str(old)))
+        for files, expected in (([str(self.media / "gone.mp3")], 409), ([str(old)] * 21, 400)):
+            self.assertEqual(own_music_page.match_response(self.config, record["key"], 1, [], files)[0], expected)
+        view = self.view(record)
+        choice = {"tracks": [], "files": [str(old)], "choice": "use", "replaces": [str(old)]}
+        self.act(record, "approve", code=400, **self.approval(view, songs={"1": {**choice, "files": "x"}}))
+        self.act(record, "approve", code=409, **self.approval(view, songs={"1": {**choice, "files": []}}))
+        self.act(record, "approve", **self.approval(view, songs={"1": choice}))
+        own_music_prepare.process_requests(self.config)
+        self.assertEqual(own_music.load_import(record["key"])["decision"]["songs"]["1"], choice)
+
     def test_an_approval_reaches_the_library(self):
         self.saved(tracks=[(FIRST, "Song 1")])
         self.album(songs=2)
@@ -331,6 +353,14 @@ class UpgradeChoiceTests(PageCase):
 
 
 class LinkPageTests(PageCase):
+    def test_an_import_says_which_site_it_was_downloaded_from(self):
+        for name in ("a", "b"):
+            write_song(self.inbox / f"{name}.flac", title=name, artist="Artist")
+        first, _ = self.scan()
+        own_music.save_import({**first, "goal": {"link": {"url": "https://soundcloud.com/x/y", "site": "SoundCloud", "artist_from": "page"}}})
+        self.assertEqual(sorted((row["source"], row["site"]) for row in self.page()["imports"]),
+                         sorted([(first["source"], "SoundCloud"), ("b.flac" if first["source"] == "a.flac" else "a.flac", None)]))
+
     def start(self, url="https://soundcloud.com/artist/song", goal=None):
         return own_music_page.start_link({"url": url, "goal": goal})
 
