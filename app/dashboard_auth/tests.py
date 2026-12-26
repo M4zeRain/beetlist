@@ -459,6 +459,20 @@ class DashboardAuthTests(TestCase):
                 self.assertEqual(self.client.get(endpoint, {"path": "gone.flac"}, secure=True).status_code, 404)
                 self.assertIsNone(self.client.get("/api/track-file", {"path": "gone.flac"}, secure=True).json()["audio"])
 
+    def test_the_cover_in_a_library_song_is_served_as_a_picture_only(self):
+        endpoint = "/api/track-cover"
+        with self.library_songs("song.flac") as library, patch("own_music_page.embedded_picture", return_value=b"\xff\xd8\xffjpeg") as picture:
+            (library / "private.flac").write_bytes(b"not in the report")
+            self.assertEqual(self.client.get(endpoint, {"path": "song.flac"}, secure=True).status_code, 401)
+            self.post_login(self.password)
+            response = self.client.get(endpoint, {"path": "song.flac"}, secure=True)
+            self.assertEqual((response.status_code, response["Content-Type"], response.content), (200, "image/jpeg", b"\xff\xd8\xffjpeg"))
+            for path, code in (("private.flac", 404), ("../state/.track-files.json", 400), ("", 400)):
+                self.assertEqual(self.client.get(endpoint, {"path": path}, secure=True).status_code, code)
+            for data in (b"<svg onload=alert(1)>", b""):
+                picture.return_value = data
+                self.assertEqual(self.client.get(endpoint, {"path": "song.flac"}, secure=True).status_code, 404)
+
     def test_long_audio_is_sent_in_parts(self):
         with self.library_songs("song.flac") as library, patch("dashboard_auth.ranged_files.PART_SIZE", 10):
             self.post_login(self.password)

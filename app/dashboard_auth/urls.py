@@ -691,6 +691,23 @@ def own_music_audio(request, key, number):
 
 @never_cache
 @require_safe
+def track_cover(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    path = request.GET.get("path", "")
+    if not is_library_path(path):
+        return JsonResponse({"error": "Choose a saved library copy."}, status=400)
+    try:
+        cover = own_music_page.library_cover(path)
+    except (OSError, ValueError):
+        return JsonResponse({"error": "This library copy is unavailable."}, status=503)
+    if cover is None:
+        return JsonResponse({"error": "This song has no cover."}, status=404)
+    return HttpResponse(cover[0], content_type=cover[1])
+
+
+@never_cache
+@require_safe
 def own_music_cover(request, key, number):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -1060,6 +1077,7 @@ urlpatterns = [
     path("api/tracks", tracks, name="track-search"),
     path("api/track-file", track_file_details, name="track-file-details"),
     path("api/track-audio", track_audio, name="track-audio"),
+    path("api/track-cover", track_cover, name="track-cover"),
     re_path(r"^api/track-artwork/(?P<name>[a-f0-9]{64}\.jpg)$", track_artwork, name="track-artwork"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",

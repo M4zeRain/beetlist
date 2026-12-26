@@ -18,6 +18,8 @@ from track_replacements import is_reported_copy, library_copy_id, reported_libra
 CLEAR_SECONDS = 3
 CHOICES = ("use", "both", "skip")
 NEAR_TITLE, NEAR_FILES = 0.8, 3
+# What an import can edit.
+METADATA = ("title", "artist", "album", "albumartist", "track", "disc", "year")
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 LOSSLESS_SUFFIXES = {".flac", ".wav", ".aif", ".aiff"}
 GUEST = re.compile(r"\s*(?:[(\[](?:feat|ft|with)\b[^)\]]*[)\]]|\b(?:feat|ft|featuring)\.?\s.*$)", re.IGNORECASE)
@@ -145,6 +147,7 @@ class Catalog:
         metadata = details.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
         codec, tags = text(metadata.get("codec")), metadata.get("tags")
+        tags = tags if isinstance(tags, dict) else names
         kind = codec or Path(path).suffix[1:].upper()
         # Without details, only an .m4a file could be either.
         lossless = (codec.casefold() not in LOSSY_FORMATS if codec
@@ -153,7 +156,8 @@ class Catalog:
             "path": path, "library_path": os.path.relpath(path, MEDIA_DIR), "title": text(names.get("title")), "artist": text(names.get("artist")),
             "album": text(names.get("album")), "format": kind, "lossless": lossless, "length": seconds(metadata.get("duration_seconds")),
             "bit_depth": metadata.get("bit_depth"), "sample_rate": metadata.get("sample_rate_hz"), "bitrate": metadata.get("bitrate_bps"),
-            "size": details.get("size_bytes"), "isrc": text(tags.get("isrc")) if isinstance(tags, dict) else "",
+            "size": details.get("size_bytes"), "isrc": text(tags.get("isrc")),
+            "tags": {name: tags[name] for name in METADATA if tags.get(name)},
             "playlists": [], "track_ids": [], "reported": False}
         return self.files[path]
 

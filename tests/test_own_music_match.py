@@ -201,6 +201,16 @@ class MatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "library"):
             catalog.plan(song, {**decision, "files": [str(self.media / "gone.mp3")]})
 
+    def test_the_metadata_of_the_library_song_is_shown(self):
+        path = self.library("old.mp3")
+        self.files[path]["metadata"]["tags"] = {"title": "Song", "albumartist": "Various", "year": 2005, "track": 20, "isrc": "X", "genre": "Pop"}
+        state_store.save_track_file_report(self.files)
+        [current] = self.propose()["current"]
+        self.assertEqual(current["tags"], {"title": "Song", "albumartist": "Various", "year": 2005, "track": 20})
+        # A file that was not read yet has the names that beets knows.
+        state_store.save_track_file_report({})
+        self.assertEqual(self.propose()["current"][0]["tags"], {"title": "Song", "artist": "Artist", "album": "Album"})
+
     def test_a_chosen_better_file_is_not_replaced_without_a_decision(self):
         path = self.library("old.flac", title="Some name", codec="FLAC")
         lossy = self.song(lossless=False, format="MP3")

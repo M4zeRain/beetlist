@@ -13,7 +13,7 @@ import own_music
 import own_music_archive
 import own_music_link
 import own_music_upload
-from library_audio import open_file
+from library_audio import open_file, open_song, reported_paths
 from own_music_match import TRACK_ID, Catalog, wanted_track
 from own_music_prepare import ACTIONS, cover_image, originals_failed, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
 from own_music_settings import load_settings
@@ -33,6 +33,7 @@ SONG_FIELDS = ("id", "name", "title", "artist", "album", "albumartist", "track",
                "bitrate", "length", "size", "group", "problem", "converted")
 RECORD_FIELDS = ("key", "source", "kind", "status", "problem", "detail", "error", "found_at", "updated_at", "finished_at", "originals", "size")
 MAX_FOUND = 30
+LARGEST_PICTURE = MAX_PROVIDER_COVER_BYTES * 4
 # What the page can ask for in each state of an import.
 FITTING = {"approve": {"waiting"}, "tags": {"waiting"}, "remove": own_music.UNDECIDED, "cancel": {"approved", "ready", "failed"}, "retry": {"failed"}}
 UNAVAILABLE = 503, {"error": "The import folder can't be read."}
@@ -358,17 +359,30 @@ def import_cover(key: str, number: int) -> tuple[bytes, str] | None:
             places.append((own_music.song_path(record, song), True))
         if song.get("group") and (image := cover_image(record, own_music.disc_parent(song["name"]))):
             places.append((own_music.song_path(record, image), False))
-    largest = MAX_PROVIDER_COVER_BYTES * 4
     for path, embedded in places:
         file = open_file(folder, path.relative_to(folder).as_posix())
         if file is None:
             continue
         with file:
-            data = embedded_picture(file) if embedded else file.read(largest + 1)
-        kind = next((name for start, name in PICTURES.items() if data.startswith(start)), None)
-        if kind and len(data) <= largest:
-            return data, kind
+            data = embedded_picture(file) if embedded else file.read(LARGEST_PICTURE + 1)
+        if picture := usable_picture(data):
+            return picture
     return None
+
+
+def usable_picture(data: bytes) -> tuple[bytes, str] | None:
+    """Return a picture with its type. Files can hold anything there."""
+    kind = next((name for start, name in PICTURES.items() if data.startswith(start)), None)
+    return (data, kind) if kind and len(data) <= LARGEST_PICTURE else None
+
+
+def library_cover(library_path: str) -> tuple[bytes, str] | None:
+    """Return the cover inside a library song."""
+    file = open_song(library_path) if library_path in reported_paths() else None
+    if file is None:
+        return None
+    with file:
+        return usable_picture(embedded_picture(file))
 
 
 # Links

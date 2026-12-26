@@ -168,7 +168,7 @@ You can also start from the place that needs a song:
 - **More → Use my own file** beside a missing, incorrect or lossy track on **Tracks** uploads a file for that track. Its box is ticked when you decide about the import, also if the names differ.
 - **Add songs → Upload a song file** in **Compare** uploads songs for that playlist. **Choose the place** on the import then opens the playlist.
 
-**Names and cover** on an import also changes the cover, with a JPEG or PNG image of up to 5 MB. BeetList saves it in the library copies.
+**Edit metadata** on an import also changes the cover, with a JPEG or PNG image of up to 5 MB. BeetList saves it in the library copies.
 
 ### Decide about each song
 
@@ -177,6 +177,7 @@ You can also start from the place that needs a song:
 | **Use for the missing track** | Your file fills a track that a playlist is missing. BeetList ticks it when title, artist and length agree, or when the recording code (ISRC) is the same. Tick a less certain match yourself. **More → Match to another song** finds any other track of your playlists. |
 | **You have this song already** | **Compare** plays both files and shows their quality. **Use my file** replaces the old file in every playlist and moves it to the trash, which needs [trash automation](deployment.md#enable-dashboard-actions). **Keep both** adds your file beside it, and playlists stay with the old one. **Skip this song** leaves yours out. |
 | **Same song as … in your library** | The names are similar, but BeetList isn’t sure. Tick it if it’s the same song, and then choose as above. If the names differ more, **More → Match to another song** also finds library songs that no playlist uses. |
+| **Your new file’s metadata is used** | With **Use my file**, the title, artist, album and cover come from your new file, and the page shows what would change. **Keep the library’s metadata** fills in the details of the old file, with its cover if uploads are allowed. Check them and select **Save**. |
 | **This file has no title or artist yet** | **Enter names** suggests names from the file name. |
 
 **Add to playlist** gives a song [its place in a playlist](#add-your-own-songs-to-a-playlist) before the import. The song joins the playlist as soon as its file is in the library.

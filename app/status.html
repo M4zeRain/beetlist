@@ -1633,12 +1633,12 @@
           <h3 id="help-add-music" tabindex="-1">Add music you bought or ripped</h3>
           <p><strong>Add music</strong> on Tracks shows the import folder. Copy songs, album folders or ZIP files into it. They show up under <strong>Waiting for you</strong> about a minute after the last file is copied. Nothing goes into your library before you select <strong>Add songs to library</strong>.</p>
           <p data-uploads>If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue. If BeetList can’t take over an upload, its row says why.</p>
-          <p data-links><strong>Add a song from a link</strong> downloads one song from YouTube, SoundCloud or Bandcamp through YTPTube. You can close the page meanwhile. The song then waits for you like a copied file. BeetList fills in the names that the page has. If the page doesn’t name an artist, correct the names under <strong data-uploads>Names and cover</strong><strong data-no-uploads>Edit names</strong> before you add the song.</p>
+          <p data-links><strong>Add a song from a link</strong> downloads one song from YouTube, SoundCloud or Bandcamp through YTPTube. You can close the page meanwhile. The song then waits for you like a copied file. BeetList fills in the names that the page has. If the page doesn’t name an artist, correct the names under <strong>Edit metadata</strong> before you add the song.</p>
           <ul>
             <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another one under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out. If your old copy has another name, tick <strong>Same song as</strong>, or find it under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
-            <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.<span data-uploads> With uploads it is called <strong>Names and cover</strong>, and you can change the cover too.</span></li>
+            <li><strong>Edit metadata</strong>: correct titles, artists and albums<span data-uploads>, and change the cover</span>. BeetList saves this in the library copy, and your own files stay as they are. <strong>Use my file</strong> also takes the metadata of your new file, and the page shows what would change. <strong>Keep the library’s metadata</strong> fills in what the old file has.</li>
             <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows where a song was downloaded.</li>
             <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
@@ -2059,7 +2059,7 @@
       </form>
       <div class="place-foot">
         <p class="muted" id="tags-result" role="status"></p>
-        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save names</button></div>
+        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save</button></div>
       </div>
     </dialog>
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
@@ -7347,7 +7347,6 @@
     const musicCardList = document.querySelector("#music-cards");
     const musicMessage = document.querySelector("#music-message");
     const showMusicMessage = toaster(document.querySelector("#music-toast"));
-    const namesLabel = uploadsEnabled ? "Names and cover" : "Edit names";
     const musicFormats = { WAVE: "WAV", OGG: "Ogg Vorbis", OPUS: "Opus" };
     const musicChoiceNames = { use: "Use my file", both: "Keep both", skip: "Skip this song" };
     const musicOptions = {
@@ -8302,7 +8301,7 @@
         card.state.setAttribute("role", "status");
         card.approve = musicButton("", "", () => approveMusic(card), "music-approve");
         const actions = element("div", undefined, "playlist-actions");
-        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "danger"), musicButton(namesLabel, `${namesLabel}: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
+        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "danger"), musicButton("Edit metadata", `Edit metadata: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
         actions.lastChild.dataset.control = "names";
         if (view.songs.filter(song => song.match).length > 1) {
           actions.append(musicButton("Add to playlist", `Add all songs to a playlist: ${title}`, () => musicWindow(card, null, "place", () => placeMusic(card, view.songs))));
@@ -8388,6 +8387,7 @@
       text.append(element("strong", song.title || song.name), element("span", [song.title && song.artist, album.endsWith(song.album) ? "" : song.album, musicFacts(song, false)].filter(Boolean).join(" · "), "muted"));
       if (song.problem) text.append(element("span", musicSongProblems[song.problem] ?? musicSongProblems.unreadable, "review-warning"));
       if (choice) text.append(...musicMatchLines(card, song, choice));
+      if (choice?.choice === "use" && choice.match.current.length) text.append(musicMetadataLine(card, song, choice.match.current[0]));
       for (const place of song.places) {
         const line = element("div", undefined, "music-place");
         line.append(element("span", `Will be number ${number.format(place.number)} in “${place.name}”`),
@@ -8407,15 +8407,29 @@
           musicWindow(card, song, "more", run);
         });
         controls.append(select, listen, moreMenu(name, [act("Match to another song", () => openMusicMatch(card, song)),
-          act("Add to playlist", () => placeMusic(card, [song])), act(namesLabel, () => openMusicTags(card, [song]))]));
+          act("Add to playlist", () => placeMusic(card, [song])), act("Edit metadata", () => openMusicTags(card, [song]))]));
         item.toggleAttribute("data-skipped", choice.choice === "skip");
       } else if (song.problem === "names") {
         controls.append(musicButton("Enter names", `Enter names: ${name}`, () => musicWindow(card, song, "names", () => openMusicTags(card, [song])), "music-enter"));
         controls.lastChild.dataset.control = "names";
       }
-      if (!musicReport.can_change) for (const node of controls.querySelectorAll("select, button")) node.disabled = !["listen"].includes(node.dataset.control);
+      if (!musicReport.can_change) for (const node of [...controls.querySelectorAll("select, button"), ...text.querySelectorAll("[data-control=metadata]")]) node.disabled = !["listen"].includes(node.dataset.control);
       item.append(element("span", number.format(song.track || song.id), "music-song-number"), text, controls);
       return item;
+    }
+
+    // The old file goes away with its metadata, so say what changes.
+    function musicMetadataLine(card, song, file) {
+      const changed = Object.keys(tagNames).filter(name => file.tags[name] && file.tags[name] !== song[name]);
+      const line = element("div", undefined, "music-place");
+      const change = name => `${tagNames[name].toLowerCase()} ${song[name] ? `“${song[name]}”` : "empty"} instead of “${file.tags[name]}”`;
+      line.append(element("span", changed.length ? `Your new file’s metadata is used: ${changed.map(change).join(", ")}.` : "Your new file’s metadata is used. Its names and numbers match the song in your library."));
+      if (changed.length) {
+        const keep = musicButton("Keep the library’s metadata", `Keep the library’s metadata for ${musicSongName(song)}`, () => musicWindow(card, song, "metadata", () => openMusicTags(card, [song], file)));
+        keep.dataset.control = "metadata";
+        line.append(keep);
+      }
+      return line;
     }
 
     function musicMatchLines(card, song, { match, tracks, files, choice }) {
@@ -8648,10 +8662,8 @@
     let tagging;
     if (uploadsEnabled) {
       document.querySelector("#tags-cover").hidden = false;
-      document.querySelector("#tags-save").textContent = "Save";
     }
     for (const part of document.querySelectorAll("[data-uploads]")) part.hidden = !uploadsEnabled;
-    for (const part of document.querySelectorAll("[data-no-uploads]")) part.hidden = uploadsEnabled;
     for (const part of document.querySelectorAll("[data-links]")) part.hidden = !linksEnabled;
 
     function showTagsCover(address) {
@@ -8667,6 +8679,23 @@
       const [found] = chosenFiles(tagsCoverFile);
       if (found && tagging) tagging.checking = chooseCover(tagging, found.file);
     });
+
+    // A library song without a usable cover is no reason to stop the save.
+    async function fillLibraryCover(current, file) {
+      let fits = false;
+      try {
+        const response = await fetch("/api/track-cover?" + new URLSearchParams({ path: file.library_path }), { signal: AbortSignal.timeout(10000) });
+        const data = response.ok && await response.blob();
+        const picture = data && new File([data], "cover", { type: data.type });
+        // The user can choose another one in the meantime.
+        if (tagging !== current || current.cover) return true;
+        fits = picture && await chooseCover(current, picture);
+      } catch {
+        // The other details are filled in without it.
+      }
+      if (tagging === current) tagsResult.textContent = `Filled in from the song in your library${fits ? ", with its cover" : ". The cover of your new file stays"}. Select Save to use it.`;
+      return true;
+    }
 
     // Show an image that BeetList can use. Return whether it can.
     async function chooseCover(current, file) {
@@ -8718,14 +8747,14 @@
       return input;
     }
 
-    function openMusicTags(card, songs) {
+    function openMusicTags(card, songs, current) {
       const single = songs.length === 1;
       const values = songs.map(song => {
         const guess = song.problem === "names" ? namesFromFile(song) : {};
-        return { ...song, title: song.title || guess.title, artist: song.artist || guess.artist, track: song.track ?? guess.track };
+        return { ...song, title: song.title || guess.title, artist: song.artist || guess.artist, track: song.track ?? guess.track, ...current?.tags };
       });
       tagging = { card, songs, values };
-      document.querySelector("#tags-heading").textContent = (uploadsEnabled ? "Names and cover" : "Names") + (single ? " of this song" : " of these songs");
+      document.querySelector("#tags-heading").textContent = "Edit metadata" + (single ? "" : ` of ${number.format(songs.length)} songs`);
       showTagsCover(songs[0].cover && songs[0].cover_url);
       document.querySelector("#tags-cover-text").textContent = single || !songs[0].cover ? "" : `Cover of “${songs[0].title || songs[0].name}”.`
         + " A new cover is for all of these songs.";
@@ -8744,8 +8773,9 @@
           element("p", song.name, "muted"));
         return item;
       })));
-      tagsResult.textContent = "";
+      tagsResult.textContent = current ? "Filled in from the song in your library. Select Save to use it." : "";
       tagsDialog.showModal();
+      if (current && uploadsEnabled) tagging.checking = fillLibraryCover(tagging, current);
       tagsForm.scrollTop = 0;
       tagsFields.querySelector("input").focus();
     }
@@ -8781,7 +8811,7 @@
           if (musicCards.has(card.row.key) && card.view) showMusicState(card);
           showMusicMessage("The cover was uploaded.");
         }
-        if (Object.keys(changes).length && !await askMusic(card.row, { action: "tags", songs: changes })) problem = "Could not save the names. Try again.";
+        if (Object.keys(changes).length && !await askMusic(card.row, { action: "tags", songs: changes })) problem = "Could not save the metadata. Try again.";
       } catch (error) {
         problem = musicError(error, "Could not save the cover. Try again.");
       }
