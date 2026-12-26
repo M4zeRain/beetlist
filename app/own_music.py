@@ -1,0 +1,377 @@
+"""Find the music a user puts into the import folder, and keep one record for each import."""
+
+import logging
+import os
+import re
+import shutil
+import subprocess
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from time import monotonic
+from uuid import uuid4
+
+from mediafile import FileTypeError, MediaFile, UnreadableFileError
+from mutagen import MutagenError
+
+from own_music_archive import MAX_FILES, MAX_TOTAL_BYTES, ImportProblem, unpack
+from rejected_audio import content_digest
+from state_store import _read_json, _timestamp, _write_json
+
+
+LOG = logging.getLogger(__name__)
+SETTLE_SECONDS = 60
+RETRY_AFTER = 300
+DECODE_TIMEOUT = 600
+# The formats beets names, and whether they are lossless.
+FORMATS = {"FLAC": True, "ALAC": True, "WAVE": True, "AIFF": True, "MP3": False, "AAC": False, "OGG": False, "Opus": False}
+AUDIO = frozenset({".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".aif", ".aiff"})
+# Audio that beets or the players can't use. It is listed, so that a song doesn't go missing without a word.
+OTHER_AUDIO = frozenset({".aac", ".wma", ".ape", ".wv", ".mpc", ".dsf", ".dff", ".m4p", ".m4b", ".aax", ".aa", ".ac3", ".dts", ".mka", ".tta"})
+IMAGES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+UNFINISHED = frozenset({".part", ".partial", ".crdownload", ".download", ".tmp", ".temp", ".!sync", ".!ut", ".filepart", ".aria2", ".opdownload"})
+DISC = re.compile(r"(?:cd|dis[ck])[ ._-]*\d{1,2}\b.*", re.IGNORECASE)
+KEY = re.compile(r"[a-f0-9]{32}")
+# Before an approval, a record only describes what is in the folder.
+UNDECIDED = {"waiting", "problem"}
+
+
+def root() -> Path | None:
+    folder = os.environ.get("BEETLIST_OWN_MUSIC_DIR")
+    return Path(folder) if folder else None
+
+
+def inbox() -> Path:
+    return root() / "inbox"
+
+
+def imported_folder() -> Path:
+    return root() / "imported"
+
+
+def work_folder(key: str) -> Path:
+    if not KEY.fullmatch(key):
+        raise ValueError("Invalid import.")
+    return root() / "work" / key
+
+
+def create_folders() -> None:
+    for name in ("inbox", "imported", "work"):
+        (root() / name).mkdir(exist_ok=True)
+
+
+def has_ffmpeg() -> bool:
+    return shutil.which("ffmpeg") is not None
+
+
+def load_import(key: str) -> dict | None:
+    record = _read_json(work_folder(key) / "import.json")
+    return record if isinstance(record, dict) and record.get("key") == key else None
+
+
+def load_imports() -> list[dict]:
+    """Return every import, oldest first."""
+    folder = root() and root() / "work"
+    if not folder or not folder.is_dir():
+        return []
+    records = []
+    for path in folder.iterdir():
+        if KEY.fullmatch(path.name):
+            try:
+                records.append(load_import(path.name))
+            except (OSError, ValueError):
+                LOG.warning("Could not read the record of the import %s", path.name)
+    return sorted((record for record in records if record), key=lambda record: (record["found_at"], record["source"]))
+
+
+def save_import(record: dict) -> dict:
+    record = {**record, "updated_at": _timestamp()}
+    _write_json(work_folder(record["key"]) / "import.json", record)
+    return record
+
+
+def load_status() -> dict:
+    try:
+        return _read_json(root() / "work/status.json") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def forget_import(key: str) -> None:
+    """Delete BeetList's own copies and notes. The user's files are elsewhere."""
+    shutil.rmtree(work_folder(key))
+
+
+def song_path(record: dict, song: dict) -> Path:
+    """Return the file as the user supplied it, or its unpacked copy."""
+    if record["kind"] == "zip":
+        return work_folder(record["key"]) / "unpacked" / song["file"]
+    return inbox() / record["source"] if record["kind"] == "file" else inbox() / record["source"] / song["file"]
+
+
+# Finding files
+
+
+def files_below(folder: Path) -> tuple[list[Path], list[Path]]:
+    """Return the regular files and the folders in a folder. Links and hidden names don't count."""
+    files, folders = [], []
+    for entry in os.scandir(folder):
+        if entry.name.startswith(".") or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            folders.append(Path(entry.path))
+        elif entry.is_file():
+            files.append(Path(entry.path))
+    return sorted(files), sorted(folders)
+
+
+def is_audio(path: Path) -> bool:
+    return path.suffix.lower() in AUDIO | OTHER_AUDIO
+
+
+def find_sources(folder: Path) -> Iterator[tuple[Path, str, list[Path]]]:
+    """Return each album folder, ZIP file and loose song, with the files that belong to it."""
+    files, folders = files_below(folder)
+    for path in files:
+        if path.suffix.lower() == ".zip":
+            yield path, "zip", [path]
+        elif folder == inbox() and is_audio(path):
+            yield path, "file", [path]
+        elif folder == inbox() and path.suffix.lower() in UNFINISHED:
+            yield path, "file", [path]
+    found = [source for child in folders for source in find_sources(child)]
+    if folder == inbox():
+        yield from found
+        return
+    mine = [path for path in files if path.suffix.lower() != ".zip"]
+    for child in folders:
+        child_source = next((source for source in found if source[0] == child and source[1] == "folder"), None)
+        if child_source and DISC.fullmatch(child.name):
+            mine += child_source[2]
+            found.remove(child_source)
+        elif not any(source[0].is_relative_to(child) for source in found):
+            mine += files_in(child)
+    yield from found
+    if any(is_audio(path) for path in mine) or any(path.suffix.lower() in UNFINISHED for path in mine):
+        yield folder, "folder", sorted(mine)
+
+
+def files_in(folder: Path) -> list[Path]:
+    files, folders = files_below(folder)
+    return files + [path for child in folders for path in files_in(child)]
+
+
+def signature(source: Path, files: list[Path]) -> list[list]:
+    """Describe the files, so that a change is noticed."""
+    rows = []
+    for path in files:
+        info = path.stat()
+        rows.append([source.name if path == source else str(path.relative_to(source)), info.st_size, info.st_mtime_ns])
+    return rows
+
+
+# Reading songs
+
+
+def decoded_seconds(path: Path) -> float:
+    """Decode the whole file, because a damaged one can have good tags."""
+    output = subprocess.run(
+        ["nice", "-n", "15", "ffmpeg", "-nostdin", "-v", "error", "-nostats", "-progress", "pipe:1", "-threads", "2",
+         "-protocol_whitelist", "file,pipe", "-i", f"file:{path}", "-map", "0:a:0", "-f", "null", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=DECODE_TIMEOUT, text=True,
+    ).stdout
+    times = re.findall(r"^out_time_us=(\d+)$", output, re.MULTILINE)
+    return int(times[-1]) / 1_000_000 if times else 0.0
+
+
+def is_protected(path: Path, audio: MediaFile) -> bool:
+    codec = str(getattr(audio.mgfile.info, "codec", "")).casefold()
+    return path.suffix.lower() == ".m4a" and codec.startswith(("drm", "enca"))
+
+
+def read_song(path: Path) -> dict:
+    """Return the tags and audio details of a file, with the reason if it can't be imported."""
+    song = dict.fromkeys(("title", "artist", "album", "albumartist", "track", "disc", "year", "isrc", "format", "lossless",
+                          "bit_depth", "sample_rate", "bitrate", "length", "digest", "problem"))
+    song["size"] = path.stat().st_size
+    with path.open("rb"):
+        pass  # Tell missing permissions from a damaged file.
+    if path.suffix.lower() in OTHER_AUDIO:
+        return {**song, "problem": "protected" if path.suffix.lower() in {".m4p", ".aax", ".aa"} else "format"}
+    try:
+        audio = MediaFile(path)
+        song.update({name: getattr(audio, name) for name in ("title", "artist", "album", "albumartist", "track", "disc", "year", "isrc")})
+        song.update(format=audio.format, bit_depth=audio.bitdepth or None, sample_rate=audio.samplerate, bitrate=audio.bitrate,
+                    length=round(audio.length or 0, 3), lossless=FORMATS.get(audio.format, False))
+        if is_protected(path, audio):
+            return {**song, "problem": "protected"}
+    except FileTypeError:
+        return {**song, "problem": "format"}
+    except (UnreadableFileError, MutagenError, ValueError):
+        return {**song, "problem": "unreadable"}
+    if song["format"] not in FORMATS:
+        return {**song, "problem": "format"}
+    if not song["length"]:
+        return {**song, "problem": "unreadable"}
+    if has_ffmpeg():
+        try:
+            if decoded_seconds(path) < song["length"] - 2:
+                return {**song, "problem": "damaged"}
+            song["digest"] = content_digest(path)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {**song, "problem": "damaged"}
+    if not (song["title"] or "").strip() or not (song["artist"] or "").strip():
+        song["problem"] = "names"
+    return song
+
+
+def whole_discs(cues: list[Path]) -> set[str]:
+    """Return the audio files that hold several songs, as their cue sheets say."""
+    found = set()
+    for cue in cues:
+        text = cue.read_bytes()[:200_000].decode("utf-8", "replace")
+        names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', text, re.MULTILINE)
+        if len(names) == 1 and len(re.findall(r"^\s*TRACK\s+\d+", text, re.MULTILINE)) > 1:
+            # A converted rip often keeps the name of the old WAV file.
+            found |= {str(cue.parent / Path(names[0].replace("\\", "/")).stem), str(cue.with_suffix(""))}
+    return found
+
+
+def disc_parent(name: str) -> str:
+    parent = Path(name).parent
+    return str(parent.parent if DISC.fullmatch(parent.name) else parent)
+
+
+def group_songs(songs: list[dict]) -> None:
+    """Mark the songs that belong to one album. All others are imported on their own."""
+    for song in songs:
+        song["group"] = None
+    usable = [song for song in songs if song["problem"] is None and (song["album"] or "").strip()]
+
+    def folder(song):
+        return disc_parent(song["name"]), song["album"].strip().casefold()
+
+    def owner(song):
+        return *folder(song), (song["albumartist"] or song["artist"]).strip().casefold()
+
+    folders = {}
+    for song in songs:
+        folders.setdefault(disc_parent(song["name"]), set()).add((song["album"] or "").strip().casefold())
+    # Without an album artist, the songs of a compilation only share the folder and the album.
+    keys = [folder(song) if len(folders[disc_parent(song["name"])]) == 1 else owner(song) for song in usable]
+    sizes, numbers = Counter(keys), {}
+    for song, key in zip(usable, keys):
+        if sizes[key] > 1:
+            song["group"] = f"album-{numbers.setdefault(key, len(numbers) + 1)}"
+
+
+class Scanner:
+    """Look at the folder again and again, and read what has stopped changing."""
+
+    def __init__(self):
+        self.seen: dict[str, tuple[list, float]] = {}
+        self.retry: dict[str, float] = {}
+
+    def scan(self) -> None:
+        copying, present = [], set()
+        records = {record["source"]: record for record in load_imports() if record["status"] in UNDECIDED}
+        busy = {record["source"] for record in load_imports() if record["status"] not in UNDECIDED | {"done"}}
+        for source, kind, files in sorted(find_sources(inbox())):
+            name = str(source.relative_to(inbox()))
+            present.add(name)
+            if name in busy:
+                continue
+            try:
+                current = signature(source, files)
+            except FileNotFoundError:
+                continue
+            record = records.get(name)
+            if record and record["signature"] == current and not self.may_retry(record):
+                continue
+            if record and record["signature"] != current:
+                forget_import(record["key"])
+            known, since = self.seen.get(name, (None, 0))
+            if known != current:
+                self.seen[name] = known, since = current, monotonic()
+            if any(path.suffix.lower() in UNFINISHED for path in files) or monotonic() - since < SETTLE_SECONDS:
+                copying.append(name)
+                continue
+            self.save_status(copying, reading=name)
+            if record and record["signature"] == current:
+                forget_import(record["key"])
+            self.read(source, kind, files, name, current)
+        for name, record in records.items():
+            if name not in present:
+                forget_import(record["key"])
+        self.seen = {name: value for name, value in self.seen.items() if name in present}
+        self.save_status(copying)
+
+    def may_retry(self, record: dict) -> bool:
+        return record["problem"] in {"access", "no_space"} and monotonic() >= self.retry.get(record["source"], 0)
+
+    def save_status(self, copying: list[str], reading: str | None = None) -> None:
+        _write_json(root() / "work/status.json", {"checked_at": _timestamp(), "copying": copying, "reading": reading})
+
+    def read(self, source: Path, kind: str, files: list[Path], name: str, current: list) -> None:
+        key = uuid4().hex
+        record = {"key": key, "source": name, "kind": kind, "signature": current, "found_at": _timestamp(), "status": "waiting",
+                  "problem": None, "detail": None, "songs": [], "images": [], "ignored": [], "size": sum(row[1] for row in current)}
+        folder = work_folder(key)
+        folder.mkdir()
+        try:
+            record.update(self.contents(source, kind, files, folder))
+        except ImportProblem as problem:
+            record.update(status="problem", problem=problem.code)
+        except PermissionError as error:
+            record.update(status="problem", problem="access", detail=Path(error.filename or name).name)
+        except FileNotFoundError:
+            # The user is still moving files around.
+            shutil.rmtree(folder)
+            return
+        except OSError:
+            LOG.exception("Could not read %s from the import folder", name)
+            record.update(status="problem", problem="access", detail=name)
+        if record["status"] == "problem":
+            shutil.rmtree(folder / "unpacked", ignore_errors=True)
+            self.retry[name] = monotonic() + RETRY_AFTER
+        save_import(record)
+        LOG.info("Found %s in the import folder: %s", name, f"{len(record['songs'])} songs" if record["songs"] else record["problem"])
+
+    def contents(self, source: Path, kind: str, files: list[Path], folder: Path) -> dict:
+        if kind == "zip":
+            unpacked = folder / "unpacked"
+            unpacked.mkdir()
+            found, ignored = unpack(source, unpacked, AUDIO | OTHER_AUDIO | IMAGES)
+        else:
+            if len(files) > MAX_FILES:
+                raise ImportProblem("too_many")
+            if sum(path.stat().st_size for path in files) > MAX_TOTAL_BYTES:
+                raise ImportProblem("too_large")
+            named = [(path.name if path == source else str(path.relative_to(source)), path) for path in files]
+            found = [(name, path) for name, path in named if is_audio(path) or path.suffix.lower() in IMAGES]
+            ignored = [name for name, path in named if not is_audio(path) and path.suffix.lower() not in IMAGES | {".cue"}]
+        whole = whole_discs([path for path in files if path.suffix.lower() == ".cue"])
+        songs, images = [], []
+        for name, path in found:
+            file = path.name if kind != "folder" else name
+            if path.suffix.lower() in IMAGES:
+                images.append({"name": name, "file": file})
+                continue
+            song = {"name": name, "file": file, **read_song(path)}
+            if str(path.with_suffix("")) in whole and song["problem"] in (None, "names"):
+                song["problem"] = "cue"
+            songs.append(song)
+        if not songs:
+            raise ImportProblem("no_audio")
+        songs.sort(key=lambda song: (disc_parent(song["name"]), song["disc"] or 0, song["track"] or 0, song["name"].casefold()))
+        for number, song in enumerate(songs, 1):
+            song["id"] = number
+        group_songs(songs)
+        return {"songs": songs, "images": images, "ignored": sorted(ignored)}
+
+
+def start(config_file: Path):
+    """Handle the import folder beside the monitor's normal work."""
+    if root() is None:
+        return None
+    raise NotImplementedError
