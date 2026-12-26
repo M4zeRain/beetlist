@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import own_music
 import own_music_archive
+import state_store
 
 
 FIRST, SECOND, THIRD = "1" * 22, "2" * 22, "3" * 22
@@ -37,6 +38,7 @@ class OwnMusicCase(unittest.TestCase):
         self.own = self.root / "own-music"
         self.own.mkdir()
         self.enterContext(patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": str(self.own)}))
+        self.enterContext(patch.object(state_store, "STATE_DIR", self.root / "state"))
         self.enterContext(patch.object(own_music, "has_ffmpeg", return_value=False))
         # The tests must not depend on how full this computer is.
         self.enterContext(patch.object(own_music_archive, "free_bytes", return_value=100 * 1024 ** 3))

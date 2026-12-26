@@ -27,7 +27,6 @@ class PrepareCase(OwnMusicCase):
         self.requests.mkdir()
         self.media = self.root / "media"
         self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests), "BEETLIST_MANAGE_TRASH": "1"}))
-        self.enterContext(patch.object(state_store, "STATE_DIR", self.root / "state"))
         self.enterContext(patch.object(own_music_match, "MEDIA_DIR", self.media))
         yaml = self.root / "playlists.yaml"
         yaml.write_text("playlists: [{name: Road trip, playlist_id: road, m3u_name: road.m3u8}]")
