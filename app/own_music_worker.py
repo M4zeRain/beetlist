@@ -12,7 +12,7 @@ from mutagen import MutagenError
 import own_music
 import own_music_intake
 import own_music_prepare
-from own_music_match import Catalog
+from own_music_match import Catalog, wanted_track
 from rejected_audio import content_digest
 
 
@@ -41,7 +41,7 @@ def compare_next(config_file: Path) -> bool:
     for song in record["songs"]:
         same, found = [], []
         if song["problem"] is None:
-            found = [file["path"] for file in catalog.propose(song)["current"]]
+            found = [file["path"] for file in catalog.propose(song, wanted=wanted_track(record))["current"]]
             own = found and (song["digest"] or digest(own_music.song_path(record, song)))
             same = [path for path in found if own and digest(Path(path)) == own]
         songs.append({**song, "same_audio": same, "current_file": next(iter(same or found), None)})

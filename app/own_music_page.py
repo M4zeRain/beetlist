@@ -6,13 +6,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
 
+from mediafile import ImageType, MediaFile, UnreadableFileError
+from mutagen import MutagenError
+
 import own_music
+import own_music_archive
+import own_music_upload
 from library_audio import open_file
-from own_music_match import TRACK_ID, Catalog
-from own_music_prepare import ACTIONS, originals_failed, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
+from own_music_match import TRACK_ID, Catalog, wanted_track
+from own_music_prepare import ACTIONS, cover_image, originals_failed, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
 from own_music_settings import load_settings
+from own_music_upload import UploadProblem, WrongOffset
 from own_songs import playlist_version
 from playlist_additions import UNREADABLE, change_additions
+from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from snapshot_requests import snapshot_request_file
 from state_store import _read_json, load_playlist_state
@@ -29,6 +36,17 @@ FITTING = {"approve": {"waiting"}, "tags": {"waiting"}, "remove": own_music.UNDE
 UNAVAILABLE = 503, {"error": "The import folder can't be read."}
 NOT_FOUND = 404, {"error": "This import is gone. Its files were changed or removed."}
 CHANGED = "This import changed. Look at it again."
+
+
+PICTURES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}
+# The browser sends 8 MB at once.
+MAX_PIECE = 16 * 1024 * 1024
+UPLOAD_ERRORS = {
+    "name": "One of the names can't be used. Rename the file, or put the files into a ZIP file.",
+    "kind": "BeetList can't use one of these files.", "no_music": "There is no music among these files.",
+    "too_many_open": "Too many uploads are unfinished. Cancel one of them first.", "one_song": "Choose one song for this track.",
+    "cover": "Choose one JPEG or PNG image of up to 5 MB.", "no_space": "There is too little space. BeetList keeps 5 GB free.",
+    "busy": "Another window is sending this file.", "finished": "This upload is complete already.", "incomplete": "A part of the files is missing."}
 
 
 def requested(key: str) -> str | None:
@@ -65,7 +83,7 @@ def page_response(config_file: Path) -> tuple[int, dict]:
         return 200, {
             "set_up": True, "folder": f"{os.environ.get('BEETLIST_OWN_MUSIC_LABEL') or folder}/inbox",
             **{name: status.get(name) for name in ("checked_at", "copying", "reading")}, "can_change": snapshot_request_file() is not None,
-            "kept": kept_originals(), "settings": {**load_settings(config_file), "editable": is_settings_database(config_file)},
+            "kept": kept_originals(), "uploads": upload_overview(), "settings": {**load_settings(config_file), "editable": is_settings_database(config_file)},
             "imports": [summary(record) for record in own_music.load_imports() if record["status"] != own_music.OUTDATED]}
     except UNREADABLE:
         return UNAVAILABLE
@@ -100,8 +118,24 @@ def chosen_places(config_file: Path, record: dict) -> dict[int, list[dict]]:
 
 
 def shown_match(match: dict) -> dict:
-    return {**match, "tracks": [{**{name: track[name] for name in ("track_id", "title", "artists", "album", "length", "playlists", "clear")},
+    return {**match, "tracks": [{**{name: track[name] for name in ("track_id", "title", "artists", "album", "length", "playlists", "clear", "wanted")},
                                  "missing": not track["paths"]} for track in match["tracks"]]}
+
+
+def shown_goal(config_file: Path, record: dict) -> dict | None:
+    """Return the playlist that the user uploaded the songs for."""
+    wanted = (record.get("goal") or {}).get("playlist")
+    playlist = next((row for row in load_playlists(config_file) if configured_playlist_id(row) == wanted), None) if wanted else None
+    return playlist and {"playlist_id": wanted, "name": (load_playlist_state(wanted) or {}).get("name") or playlist["name"]}
+
+
+def cover_kind(record: dict, song: dict) -> str | None:
+    """Say where the cover of a song comes from."""
+    if song.get("cover"):
+        return "chosen"
+    if song.get("has_cover"):
+        return "file"
+    return "folder" if song.get("group") and cover_image(record, own_music.disc_parent(song["name"])) else None
 
 
 def import_response(config_file: Path, key: str) -> tuple[int, dict]:
@@ -115,9 +149,10 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
         for song in record["songs"]:
             place_id = own_music.waiting_id(key, song["id"])
             row = {**{name: song.get(name) for name in SONG_FIELDS}, "place_id": place_id, "places": places.get(place_id, []),
+                   "cover": cover_kind(record, song), "cover_url": f"/api/own-music/{key}/songs/{song['id']}/cover?of={song.get('cover') or 'file'}",
                    "audio_url": f"/api/own-music/{key}/songs/{song['id']}/audio"}
             if waiting and song["problem"] is None:
-                row["match"] = shown_match(catalog.propose(song))
+                row["match"] = shown_match(catalog.propose(song, wanted=wanted_track(record)))
                 if song.get("current_file"):
                     row["compared"] = song["current_file"]
                     row["comparison"] = audio_comparison(f"own:{key}:{song['id']}", own_music.song_path(record, song), row["audio_url"] + "?preview=1", None,
@@ -126,7 +161,7 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
                 decision = (record["decision"] or {}).get("songs", {}).get(str(song["id"]))
                 row["choice"], row["imported"] = decision and decision["choice"], bool(record.get("begun") and song.get("item_id"))
             songs.append(row)
-        return 200, {**summary(record), "songs": songs, "ignored": record["ignored"], "images": len(record["images"]),
+        return 200, {**summary(record), "songs": songs, "ignored": record["ignored"], "images": len(record["images"]), "goal": shown_goal(config_file, record),
                      "can_replace": trash_is_managed()}
     except UNREADABLE:
         return UNAVAILABLE
@@ -144,7 +179,7 @@ def match_response(config_file: Path, key: str, number: int, track_ids: list[str
         catalog = Catalog(config_file)
         if any(track_id not in catalog.tracks for track_id in track_ids):
             return 409, {"error": "This track is no longer in a playlist."}
-        return 200, shown_match(catalog.propose(song, track_ids))
+        return 200, shown_match(catalog.propose(song, track_ids, wanted=wanted_track(record)))
     except UNREADABLE:
         return UNAVAILABLE
 
@@ -158,7 +193,7 @@ def track_search(config_file: Path, query: str) -> tuple[int, dict]:
     except UNREADABLE:
         return 503, {"error": "The saved tracks can't be read."}
     found.sort(key=lambda track: (bool(track["paths"]), search_text(track["title"])))
-    return 200, {"total": len(found), "tracks": shown_match({"tracks": [{**track, "clear": False} for track in found[:MAX_FOUND]]})["tracks"]}
+    return 200, {"total": len(found), "tracks": shown_match({"tracks": [{**track, "clear": False, "wanted": False} for track in found[:MAX_FOUND]]})["tracks"]}
 
 
 def checked_request(config_file: Path, record: dict, body: dict) -> dict:
@@ -243,3 +278,91 @@ def open_import_song(key: str, number: int) -> tuple[BinaryIO, str] | None:
     folder = own_music.root()
     file = open_file(folder, own_music.song_path(record, song).relative_to(folder).as_posix())
     return file and (file, Path(song["name"]).name)
+
+
+def import_cover(key: str, number: int) -> tuple[bytes, str] | None:
+    """Return the picture that a song gets in the library, with its type."""
+    record = find_import(key)
+    song = record and find_song(record, number)
+    kind = song and cover_kind(record, song)
+    if not kind or record["status"] == "done":
+        return None
+    folder = own_music.root()
+    path = {"chosen": lambda: own_music.work_folder(key) / "covers" / song["cover"], "file": lambda: own_music.song_path(record, song),
+            "folder": lambda: own_music.song_path(record, cover_image(record, own_music.disc_parent(song["name"])))}[kind]()
+    file = open_file(folder, path.relative_to(folder).as_posix())
+    if file is None:
+        return None
+    with file:
+        if kind == "file":
+            try:
+                images = [image for image in MediaFile(file).images or () if image.data]
+            except (MutagenError, UnreadableFileError, ValueError):
+                return None
+            data = next((image.data for image in sorted(images, key=lambda image: image.type != ImageType.front)), b"")
+        else:
+            data = file.read(MAX_PROVIDER_COVER_BYTES * 4 + 1)
+    kind = next((name for start, name in PICTURES.items() if data.startswith(start)), None)
+    return (data, kind) if kind and len(data) <= MAX_PROVIDER_COVER_BYTES * 4 else None
+
+
+# Uploads
+
+
+def upload_overview() -> dict:
+    enabled = own_music_upload.is_enabled()
+    return {"enabled": enabled, "list": own_music_upload.load_uploads() if enabled else [], "max_file": own_music_archive.MAX_FILE_BYTES,
+            "max_total": own_music_archive.MAX_TOTAL_BYTES, "max_files": own_music_archive.MAX_FILES}
+
+
+def gigabytes(size: int) -> str:
+    return f"{size / 1024 ** 3:.3g} GB"
+
+
+def upload_answer(change, *args) -> tuple[int, dict]:
+    """Do something with an upload, and explain to the browser why it isn't possible."""
+    if not own_music_upload.is_enabled():
+        return 503, {"error": "Uploads aren't set up."}
+    try:
+        return change(*args)
+    except WrongOffset as problem:
+        return 409, {"error": "The upload is at another place.", "code": "offset", "received": problem.received}
+    except UploadProblem as problem:
+        text = UPLOAD_ERRORS.get(problem.code)
+        if problem.code == "too_large":
+            text = (f"An upload can have {gigabytes(own_music_archive.MAX_TOTAL_BYTES)}, and a file {gigabytes(own_music_archive.MAX_FILE_BYTES)}. "
+                    "Copy larger ones into the import folder.")
+        elif problem.code == "too_many":
+            text = f"An upload can have {own_music_archive.MAX_FILES} files. Copy more into the import folder."
+        return 409, {"error": text, "code": problem.code}
+    except LookupError:
+        return 404, {"error": "This upload is gone."}
+    except (KeyError, TypeError, ValueError):
+        return 400, {"error": "Invalid upload."}
+    except OSError as error:
+        # A connection that breaks off has no number, unlike a problem with the disk.
+        return (400, {"error": "The connection was lost."}) if error.errno is None else (503, {"error": "The upload can't be saved."})
+
+
+def start_upload(body: object) -> tuple[int, dict]:
+    if not isinstance(body, dict):
+        return 400, {"error": "Invalid upload."}
+    return upload_answer(lambda: (201, own_music_upload.start(body.get("files"), body.get("goal"))))
+
+
+def upload_response(upload_id: str) -> tuple[int, dict]:
+    return upload_answer(lambda: (200, own_music_upload.describe(*own_music_upload.open_upload(upload_id))))
+
+
+def receive_piece(upload_id: str, number: int, offset: str, stream: BinaryIO, length: int) -> tuple[int, dict]:
+    if not offset.isdecimal() or not offset.isascii() or length < 1:
+        return 400, {"error": "Invalid piece."}
+    if length > MAX_PIECE:
+        return 413, {"error": "The piece is too large."}
+    return upload_answer(lambda: (200, {"received": own_music_upload.receive(upload_id, number, int(offset), stream, length)}))
+
+
+def end_upload(upload_id: str, action: str) -> tuple[int, dict]:
+    if action == "cancel":
+        return upload_answer(lambda: (200, {"cancelled": own_music_upload.cancel(upload_id) is None}))
+    return upload_answer(lambda: (202, {"finished": own_music_upload.finish(upload_id) is None}))

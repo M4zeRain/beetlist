@@ -1,17 +1,24 @@
+import io
 import os
 import sqlite3
 from contextlib import closing
 from unittest.mock import patch
 
+from mediafile import Image, ImageType, MediaFile
+from mutagen.flac import FLAC
+
 from own_music_case import FIRST, SECOND, write_song
 from test_own_music_import import ImportCase
+from test_own_music_intake import IntakeCase, picture
 
 import local_playlist_tracks
 import own_music
+import own_music_archive
 import own_music_import
 import own_music_page
 import own_music_prepare
 import own_music_settings
+import own_music_upload
 import own_songs
 import playlist_additions
 import playlist_config
@@ -311,3 +318,108 @@ class SettingsTests(PageCase):
     def test_the_settings_are_the_defaults_of_the_next_import(self):
         own_music_settings.save_settings(self.config, {"convert": True, "delete_originals": False, "upgrade": True})
         self.assertEqual(self.page()["settings"], {"convert": True, "delete_originals": False, "upgrade": True, "editable": True})
+
+
+
+class UploadPageTests(IntakeCase, PageCase):
+    def start(self, code=201, goal=None, **files):
+        answer, result = own_music_page.start_upload({"files": [{"name": name.replace("_", "."), "size": size, "modified": 1} for name, size in files.items()],
+                                                      **({"goal": goal} if goal else {})})
+        self.assertEqual(answer, code, result)
+        return result
+
+    def piece(self, upload, data, offset=0, number=1):
+        return own_music_page.receive_piece(upload["id"], number, str(offset), io.BytesIO(data), len(data))
+
+    def test_the_page_offers_uploads_only_if_they_work(self):
+        view = self.page()["uploads"]
+        self.assertEqual(view, {"enabled": True, "list": [], "max_file": 2 * 1024 ** 3, "max_total": 10 * 1024 ** 3, "max_files": 500})
+        upload = self.start(a_flac=5)
+        [row] = self.page()["uploads"]["list"]
+        self.assertEqual((row["id"], row["name"], row["received"]), (upload["id"], "a.flac", [0]))
+        (self.own / "uploads").chmod(0o555)
+        view = self.page()["uploads"]
+        (self.own / "uploads").chmod(0o755)
+        self.assertEqual((view["enabled"], view["list"]), (False, []))
+        with patch.object(own_music_upload, "is_enabled", return_value=False):
+            self.assertEqual(self.start(503, a_flac=5), {"error": "Uploads aren't set up."})
+
+    def test_an_upload_from_start_to_finish(self):
+        upload = self.start(a_flac=5)
+        self.assertEqual(self.piece(upload, b"abc"), (200, {"received": 3}))
+        code, result = self.piece(upload, b"abc")
+        self.assertEqual((code, result["code"], result["received"]), (409, "offset", 3))
+        self.assertEqual(own_music_page.end_upload(upload["id"], "finish")[1]["code"], "incomplete")
+        self.assertEqual(self.piece(upload, b"de", 3), (200, {"received": 5}))
+        self.assertEqual(own_music_page.upload_response(upload["id"])[1]["received"], [5])
+        self.assertEqual(own_music_page.end_upload(upload["id"], "finish"), (202, {"finished": True}))
+        self.assertEqual(own_music_page.end_upload(upload["id"], "cancel")[0], 409)
+        other = self.start(b_flac=5)
+        self.assertEqual(own_music_page.end_upload(other["id"], "cancel"), (200, {"cancelled": True}))
+        for answer in (self.piece(other, b"a"), own_music_page.end_upload(other["id"], "finish"), own_music_page.upload_response(other["id"])):
+            self.assertEqual(answer[0], 404)
+
+    def test_the_answers_say_what_is_wrong(self):
+        for body in (None, [], {}, {"files": "x"}):
+            self.assertEqual(own_music_page.start_upload(body)[0], 400)
+        self.assertEqual(self.start(409, a_pdf=5)["code"], "kind")
+        with patch.object(own_music_archive, "MAX_TOTAL_BYTES", int(1.5 * 1024 ** 3)):
+            self.assertEqual(self.start(409, a_flac=2 * 1024 ** 3)["error"],
+                             "An upload can have 1.5 GB, and a file 2 GB. Copy larger ones into the import folder.")
+        upload = self.start(a_flac=5)
+        for offset in ("", "-1", "x", "1.5"):
+            self.assertEqual(own_music_page.receive_piece(upload["id"], 1, offset, io.BytesIO(b"a"), 1)[0], 400)
+        for length in (0, own_music_page.MAX_PIECE + 1):
+            self.assertIn(own_music_page.receive_piece(upload["id"], 1, "0", io.BytesIO(b""), length)[0], (400, 413))
+
+        class Gone(io.BytesIO):
+            def read(self, size=-1):
+                raise OSError("request data read error")
+
+        self.assertEqual(own_music_page.receive_piece(upload["id"], 1, "0", Gone(), 5)[0], 400)
+
+    def test_a_file_for_a_track_is_ticked_for_it(self):
+        self.saved(tracks=[(FIRST, "Quite another name")])
+        self.upload({"Song.flac": self.song()}, {"track": FIRST})
+        [record] = self.take()
+        [song] = self.view(record)["songs"]
+        self.assertEqual((song["match"]["chosen"], song["match"]["tracks"][0]["wanted"]), ([FIRST], True))
+        code, match = own_music_page.match_response(self.config, record["key"], 1, [])
+        self.assertEqual((code, match["chosen"], len(match["tracks"])), (200, [], 1))
+
+    def test_a_song_for_a_playlist_names_it(self):
+        self.saved(tracks=[(FIRST, "Song")])
+        self.upload({"Song.flac": self.song()}, {"playlist": "road"})
+        [record] = self.take()
+        self.assertEqual(self.view(record)["goal"], {"playlist_id": "road", "name": self.view(record)["goal"]["name"]})
+        own_music.save_import({**record, "goal": {"playlist": "gone"}})
+        self.assertIsNone(self.view(record)["goal"])
+
+    def test_the_cover_of_a_song(self):
+        self.upload({"A/1.flac": self.song(title="One", album="A"), "A/2.flac": self.song(title="Two", album="A"), "A/cover.png": picture("PNG")})
+        [record] = self.take()
+        key = record["key"]
+        self.assertEqual([song["cover"] for song in self.view(record)["songs"]], ["folder", "folder"])
+        self.assertEqual(own_music_page.import_cover(key, 1), (picture("PNG"), "image/png"))
+        self.upload({"mine.jpg": picture()}, {"cover": key, "songs": [1]})
+        self.take()
+        self.assertEqual([song["cover"] for song in self.view(record)["songs"]], ["chosen", "folder"])
+        self.assertEqual(own_music_page.import_cover(key, 1), (picture(), "image/jpeg"))
+        self.assertIsNone(own_music_page.import_cover(key, 9))
+        self.assertIsNone(own_music_page.import_cover("b" * 32, 1))
+
+    def test_the_cover_in_a_file(self):
+        path = write_song(self.root / "source/own.flac", title="Song", artist="Artist")
+        audio = MediaFile(path)
+        audio.images = [Image(picture(), type=ImageType.front)]
+        audio.save()
+        self.upload({"Song.flac": path.read_bytes(), "Else/None.flac": self.song()})
+        with_cover, without = sorted(self.take(), key=lambda record: record["source"], reverse=True)
+        self.assertEqual([self.view(record)["songs"][0]["cover"] for record in (with_cover, without)], ["file", None])
+        self.assertEqual(own_music_page.import_cover(with_cover["key"], 1), (picture(), "image/jpeg"))
+        self.assertIsNone(own_music_page.import_cover(without["key"], 1))
+        flac = FLAC(path)
+        flac.pictures[0].data = b"<svg onload=alert(1)>"
+        flac.save()
+        (self.inbox / "Song.flac").write_bytes(path.read_bytes())
+        self.assertIsNone(own_music_page.import_cover(with_cover["key"], 1))
