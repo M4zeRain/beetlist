@@ -317,7 +317,8 @@ class Library:
         if TRACK_ID.fullmatch(track_id or "") and row["status"] in ("resolved", "incorrect", "mixed"):
             actions.add("report")
         if self.can_add:
-            if any(path in self.song_ids for path in row["paths"]):
+            row["song_id"] = next((self.song_ids[path] for path in row["paths"] if path in self.song_ids), None)
+            if row["song_id"] is not None:
                 actions.add("add")
             if "entry_id" in row:
                 actions |= {"move", "remove"}
@@ -371,14 +372,6 @@ def track_rows(config_file: Path, playlist: str = "") -> tuple[list[dict], Libra
     for row in rows:
         library.judge(row)
     return rows, library, available
-
-
-def library_ids(config_file: Path, ids: list[str], playlist: str) -> list[int]:
-    """Return the beets item of every row that has one, in the given order."""
-    rows, library, _ = track_rows(config_file, playlist)
-    known = {row["id"]: row for row in rows}
-    found = (next((library.song_ids[path] for path in known[key]["paths"] if path in library.song_ids), None) for key in ids if key in known)
-    return list(dict.fromkeys(beets_id for beets_id in found if beets_id is not None))
 
 
 def matches(row: dict, terms: list[str], artist: list[str], album: list[str], file_format: str, library: Library) -> bool:
@@ -449,6 +442,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "files": [library.describe_file(path) for path in row["paths"]],
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
+        **({"song_id": row["song_id"]} if "add" in row["actions"] else {}),
         **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing") if name in row},
     } for row in rows]
 
@@ -476,7 +470,8 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
                       key=sort_key("title" if sort == "playlist" and not playlist else sort, library))
         if params.get("ids_only") == "1":
             offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
-            return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows)}
+            return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows),
+                         "songs": {row["id"]: row["song_id"] for row in rows if "add" in row["actions"]}}
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]

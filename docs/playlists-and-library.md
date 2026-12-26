@@ -93,7 +93,9 @@ You can put any song of your library at any place in BeetList’s version of a p
 
 1. On the **Tracks** page, select **Not in a playlist** or search for the song.
 2. Open **More** beside it and select **Add to playlist**. To add several songs in a row, tick them first and use the bar at the bottom.
-3. Choose the playlist, then the start, the end, or the song that comes before yours. The preview shows the new numbers.
+3. Choose the playlist, then the start, the end or the song that comes before yours, or type the number your song should have. The preview shows the new numbers.
+
+You can also start from the playlist. Open **Compare with Spotify** in its pencil menu and select **Add songs**. Tick up to 100 songs on the **Tracks** page, then select **Choose their place**. They go into the playlist in the order you ticked them.
 
 The monitor writes the new export within a few seconds, or after a download that is running.
 

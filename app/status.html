@@ -764,7 +764,15 @@
     #track-selection[hidden] { display: none; }
     #track-selected { font-weight: 650; font-variant-numeric: tabular-nums; }
     #track-select-clear { margin-inline-end: auto; }
+    #track-picking {
+      display: flex; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-block-end: .9rem; padding: .6rem .75rem;
+      background: var(--surface); border: 1px solid var(--accent); border-radius: .45rem;
+    }
+    #track-picking[hidden] { display: none; }
+    #track-picking strong { overflow-wrap: anywhere; }
+    #track-picking p { margin: .15rem 0 0; }
     .track-bulk { display: flex; flex-wrap: wrap; flex: 1 0 100%; gap: .5rem; }
+    .track-bulk[hidden] { display: none; }
     #track-search-limit { flex: 1 0 100%; }
     #track-search-limit[hidden] { display: none; }
     .track-dock button:disabled { opacity: .5; cursor: default; }
@@ -848,10 +856,12 @@
     #place-form { min-block-size: 0; margin-block-start: .6rem; }
     .place-body { display: grid; gap: .8rem; min-block-size: 0; padding: .2rem .6rem .2rem .2rem; overflow-y: auto; overscroll-behavior: contain; }
     #place-form label { display: grid; gap: .2rem; }
+    #place-form label[hidden] { display: none; }
     #place-form fieldset { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: 0; padding: 0; border: 0; }
     #place-form fieldset legend { margin-block-end: .3rem; }
     #place-form fieldset label { display: inline-flex; align-items: center; gap: .45rem; min-block-size: 1.8rem; }
     #place-form input[type="radio"] { accent-color: var(--accent); inline-size: 1.05rem; block-size: 1.05rem; margin: 0; }
+    #place-form input[type="number"] { inline-size: 5.5rem; box-sizing: border-box; min-block-size: 2rem; cursor: auto; }
     #place-form :is(input[type="search"], select) { inline-size: 100%; box-sizing: border-box; min-block-size: 2.2rem; cursor: auto; }
     #place-songs { block-size: 9.5rem; margin: .4rem 0 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid var(--line); border-radius: .45rem; }
     #place-songs button, .place-line { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); gap: .6rem; inline-size: 100%; box-sizing: border-box; padding: .3rem .6rem .3rem 0; }
@@ -977,6 +987,13 @@
       <ul class="playlists" id="playlist-list" aria-label="Playlists"></ul>
     </div>
     <section id="tracks-view" aria-label="Tracks" hidden>
+      <div id="track-picking" role="group" aria-labelledby="track-picking-name" hidden>
+        <div>
+          <strong id="track-picking-name"></strong>
+          <p class="muted">Tick songs, then choose their place. They stay ticked while you search, filter and change pages.</p>
+        </div>
+        <button type="button" id="track-picking-cancel">Cancel</button>
+      </div>
       <form id="tracks-form" role="search" aria-label="Search saved tracks">
         <div class="track-toolbar">
           <label class="muted">Title, artist or album <input type="search" name="q" maxlength="160"></label>
@@ -1031,6 +1048,7 @@
           <span id="track-selected" role="status"></span>
           <button type="button" id="track-select-clear">Clear</button>
           <button type="button" id="track-select-matching" hidden></button>
+          <button type="button" id="track-picking-place" hidden>Choose their place</button>
           <div class="track-bulk">
             <button type="button" data-bulk="look"></button>
             <button type="button" data-bulk="fine"></button>
@@ -1374,7 +1392,7 @@
 
         <section>
           <h3 id="help-own-songs" tabindex="-1">Your own songs in playlists</h3>
-          <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on Spotify never changes. On Tracks, open <strong>More</strong> beside a song and select <strong>Add to playlist</strong>, or select several songs first. Choose the start, the end, or the song before it. Type a number and press Enter to pick a place quickly. The preview shows the new numbers.</p>
+          <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on Spotify never changes. On Tracks, open <strong>More</strong> beside a song and select <strong>Add to playlist</strong>, or select several songs first. <strong>Add songs</strong> in <strong>Compare with Spotify</strong> starts from the playlist instead: tick songs on Tracks, then select <strong>Choose their place</strong>. Choose the start, the end or the song before it, or type the <strong>Number</strong> the song should have. The preview shows the new numbers.</p>
           <p>Your song follows the song before it. It moves along when songs are added or removed above it. If the song before it leaves the playlist, yours goes after the nearest earlier song that is left. A song without a file still counts as a place, so the numbers stay right when BeetList finds it. If your own file disappears, the song leaves the playlist file, keeps its place, and the bell tells you.</p>
           <p><strong>Compare with Spotify</strong> in a playlist’s pencil menu shows both versions side by side. <strong>Only differences</strong> hides songs that are the same.</p>
           <ul>
@@ -1720,7 +1738,7 @@
       <div class="compare-bar">
         <label class="muted">Show <select id="compare-show"></select></label>
         <button type="button" id="compare-check"></button>
-        <a id="compare-add" href="#tracks?show=unused">Add songs</a>
+        <a id="compare-add" href="#tracks">Add songs</a>
       </div>
       <p class="muted" id="compare-status" role="status"></p>
       <div class="compare-head muted" id="compare-head" aria-hidden="true"><span id="compare-source"></span><span></span><span>BeetList</span><span></span></div>
@@ -1742,6 +1760,7 @@
           <label><input type="radio" name="place" value="start"> Start</label>
           <label><input type="radio" name="place" value="after"> After a song</label>
           <label><input type="radio" name="place" value="end"> End</label>
+          <label id="place-number-label"><span></span> <input type="number" name="number" min="1" step="1" inputmode="numeric" autocomplete="off"></label>
         </fieldset>
         <div>
           <label class="muted">The song before it <input type="search" name="q" maxlength="160" autocomplete="off" placeholder="Title, artist or number" aria-controls="place-songs"></label>
@@ -5459,6 +5478,8 @@
         format: text("format", 16).replace(/[^\p{L}\p{N}]/gu, ""),
         sort: ["title", "artist", "quality", "playlist"].includes(values.sort) ? values.sort : "",
         page: Number.isSafeInteger(page) && page > 0 && page < 1e6 ? page : 1,
+        // The playlist that songs are chosen for.
+        pick: /^[A-Za-z0-9_-]+$/.test(values.pick ?? "") ? values.pick : "",
       };
       if (view.sort === defaultTrackSort(view) || (view.sort === "playlist" && !playlist)) view.sort = "";
       return view;
@@ -5504,7 +5525,7 @@
     }
 
     function showTracks(view, focusList = false) {
-      const scope = ({ page, sort, ...rest }) => JSON.stringify(rest);
+      const scope = ({ page, sort, ...rest }) => rest.pick || JSON.stringify(rest);
       const missingScope = ({ show, playlist }) => show === "missing" ? playlist : "";
       if (scope(view) !== scope(trackView)) clearTrackSelection();
       const missingChanged = missingScope(view) !== missingScope(trackView);
@@ -5526,6 +5547,7 @@
         if (elements[name].value.trim() !== trackView[name]) elements[name].value = trackView[name];
       }
       for (const button of trackShows.children) button.setAttribute("aria-pressed", String(button.dataset.show === trackView.show));
+      document.querySelector("#track-picking").hidden = !trackView.pick;
       showTrackFilters();
     }
 
@@ -5543,6 +5565,7 @@
         elements.playlist.replaceChildren(...options.map(([id, name]) => new Option(name, id)));
       }
       elements.playlist.value = trackView.playlist;
+      if (trackView.pick) document.querySelector("#track-picking-name").textContent = `Choosing songs for “${trackPlaylistName(trackView.pick)}”`;
 
       const active = [...trackFilterNames].filter(([name]) => trackView[name]);
       trackFiltersToggle.textContent = active.length ? `Filters (${active.length})` : "Filters";
@@ -5737,15 +5760,20 @@
         (flags.includes("looking") && !reason && !actions.includes("search"));
     }
 
+    function selectedTrack(track) {
+      const actions = track.actions.filter(action => trackView.pick ? action === "add" : action in trackBulkNames);
+      return { actions, song: track.song_id, name: songName(track) };
+    }
+
     function trackControls(row) {
       const { track } = row;
-      const offered = new Set(csrfInput ? track.actions : []);
+      const offered = new Set(csrfInput && !trackView.pick ? track.actions : []);
       const paths = [...new Set(track.files.map(file => file.library_path).filter(Boolean))];
       const spectra = track.files.map(file => file.spectrum_url).filter(Boolean);
       const main = [];
       const other = [];
       const act = name => () => actOnTracks(name, [track.id]);
-      if (csrfInput && track.review_ids.length) main.push(["review", "Review", () => openTrackReview(track)]);
+      if (csrfInput && !trackView.pick && track.review_ids.length) main.push(["review", "Review", () => openTrackReview(track)]);
       if (actionsEnabled && offered.has("source") && track.fallback_source.status !== "staged") {
         const label = { queued: "Fallback download queued", failed: "Edit or retry fallback URL" }[track.fallback_source.status] ?? "Add fallback URL";
         main.push(["source", label, () => openMissingSource(track, track.fallback_playlist_id)]);
@@ -5765,11 +5793,11 @@
         row.spectrum = !row.spectrum;
         renderTrackRow(row);
       }]);
-      if (offered.has("add")) other.push(["add", trackBulkNames.add, () => openPlace({ action: "add", ids: [track.id], track })]);
+      if (offered.has("add")) other.push(["add", trackBulkNames.add, () => openPlace({ action: "add", songs: [track.song_id], track })]);
       if (offered.has("names")) other.push(["names", "Other names", () => openTrackNames(track.names_url, refreshTrackRows)]);
       if (offered.has("again")) other.push(["again", "Allow refused files again", act("again"),
         "BeetList forgets which files it or you turned down for this track, and searches again."]);
-      for (const path of paths) other.push(["copy", paths.length > 1 ? "Copy path: " + path : "Copy file path", () => copyTrackPath(row, path)]);
+      if (!trackView.pick) for (const path of paths) other.push(["copy", paths.length > 1 ? "Copy path: " + path : "Copy file path", () => copyTrackPath(row, path)]);
       if (canReport && !reported) other.push(report);
       if (offered.has("delete")) other.push(["delete", trackBulkNames.delete, act("delete")]);
       return { primary: main.slice(0, 2), more: [...main.slice(2), ...other] };
@@ -5808,6 +5836,7 @@
         details.append(element("p", "Reported in: " + names.join(", "), "muted"));
       }
       if (track.shared_with.length) details.append(shortLine("p", "Also used by: " + track.shared_with.map(songAndAlbum).join(", "), "muted"));
+      if (track.playlists.some(playlist => playlist.id === trackView.pick)) details.append(element("p", "Already in this playlist", "muted"));
       const fine = track.flags.includes("fine");
       for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
       if (track.file_missing) details.append(element("p", "The file is gone from the library. The song keeps its place until the file is back.", "review-warning"));
@@ -5883,15 +5912,14 @@
       const cells = [details, actions, extra];
       if (csrfInput) {
         const check = element("label", undefined, "track-check");
-        const bulk = track.actions.filter(action => action in trackBulkNames);
-        if (bulk.length) {
+        if (selectedTrack(track).actions.length) {
           const box = element("input");
           box.type = "checkbox";
           box.checked = selectedTracks.has(track.id);
           box.dataset.control = "check";
           box.setAttribute("aria-label", "Select " + name);
           box.addEventListener("change", () => {
-            if (box.checked) selectedTracks.set(track.id, bulk);
+            if (box.checked) selectedTracks.set(track.id, selectedTrack(track));
             else selectedTracks.delete(track.id);
             showTrackSelection();
           });
@@ -5977,8 +6005,8 @@
       if (!row || row.shown === JSON.stringify(track) || (!force && row.item.querySelector(".track-more[open]"))) return;
       row.track = track;
       if (selectedTracks.has(track.id)) {
-        const bulk = track.actions.filter(action => action in trackBulkNames);
-        if (bulk.length) selectedTracks.set(track.id, bulk);
+        const chosen = selectedTrack(track);
+        if (chosen.actions.length) selectedTracks.set(track.id, chosen);
         else selectedTracks.delete(track.id);
       }
       renderTrackRow(row);
@@ -6043,11 +6071,14 @@
       trackSelection.hidden = !selectedTracks.size;
       document.querySelector("#track-selected").textContent = `${number.format(selectedTracks.size)} selected`;
       const total = trackReport?.total ?? 0;
-      trackSelectMatching.hidden = !(trackSelectPage.checked && total > trackRows.size && selectedTracks.size <= trackRows.size);
+      trackSelectMatching.hidden = trackView.pick || !(trackSelectPage.checked && total > trackRows.size && selectedTracks.size <= trackRows.size);
       trackSelectMatching.textContent = `Select all ${number.format(total)}`;
+      const place = document.querySelector("#track-picking-place");
+      place.hidden = !trackView.pick;
+      document.querySelector(".track-bulk").hidden = Boolean(trackView.pick);
       for (const button of trackBulkButtons) {
         const action = button.dataset.bulk;
-        const count = [...selectedTracks.values()].filter(actions => actions.includes(action)).length;
+        const count = [...selectedTracks.values()].filter(({ actions }) => actions.includes(action)).length;
         const tooMany = action === "search" && count > maxTrackSearches || action === "add" && count > maxAddedTracks;
         button.textContent = `${trackBulkNames[action]} (${number.format(count)})`;
         button.dataset.count = count;
@@ -6056,6 +6087,7 @@
           : `Select up to ${maxTrackSearches} tracks. These searches go ahead of the automatic ones.`;
       }
       const tooMany = trackBulkButtons.map(button => button.title).filter(Boolean).join(" ");
+      place.disabled = Boolean(tooMany);
       document.querySelector("#track-search-limit").textContent = tooMany;
       document.querySelector("#track-search-limit").hidden = !tooMany;
       if (focused && (trackSelection.hidden || document.activeElement.disabled || document.activeElement === document.body)) {
@@ -6065,7 +6097,8 @@
 
     trackSelectPage.addEventListener("change", () => {
       for (const { track, item } of selectableTracks()) {
-        if (trackSelectPage.checked) selectedTracks.set(track.id, track.actions.filter(action => action in trackBulkNames));
+        // A song that is already ticked keeps its turn.
+        if (trackSelectPage.checked) selectedTracks.set(track.id, selectedTrack(track));
         else selectedTracks.delete(track.id);
         item.querySelector("[data-control=check]").checked = trackSelectPage.checked;
       }
@@ -6078,7 +6111,7 @@
       try {
         const report = await fetchTracks(view, { ids_only: 1 }, AbortSignal.timeout(10000));
         if (!report || report.gone || view !== trackView || view !== listedView || !selectedTracks.size) return;
-        for (const [id, actions] of Object.entries(report.actions)) selectedTracks.set(id, actions);
+        for (const [id, actions] of Object.entries(report.actions)) selectedTracks.set(id, { actions, song: report.songs[id], name: selectedTracks.get(id)?.name });
         const others = report.total - Object.keys(report.actions).length;
         if (others > 0) showTrackMessage(`${number.format(others)} ${others === 1 ? "track has" : "tracks have"} nothing to do for several at once.`);
       } catch {
@@ -6092,16 +6125,32 @@
     for (const button of trackBulkButtons) {
       button.addEventListener("click", () => {
         const action = button.dataset.bulk;
-        const ids = [...selectedTracks].filter(([, actions]) => actions.includes(action)).map(([id]) => id);
+        if (action === "add") return placeSelectedTracks();
+        const ids = [...selectedTracks].filter(([, { actions }]) => actions.includes(action)).map(([id]) => id);
         const count = `${number.format(ids.length)} tracks`;
         const question = {
           look: `Look for a better copy of ${count}? BeetList tries one track at a time, and new files wait for your review unless you turned that off.`,
           fine: `Mark the copies of ${count} as fine?`,
         }[action];
-        if (action === "add") return openPlace({ action, ids });
         if (question && ids.length > maxTrackSearches && !window.confirm(question)) return;
         actOnTracks(action, ids);
       });
+    }
+
+    // Two rows can use the same file, which is one song of the library.
+    function placeSelectedTracks() {
+      const names = new Map();
+      for (const { actions, song, name } of selectedTracks.values()) if (actions.includes("add")) names.set(song, name);
+      const songs = [...names.keys()];
+      openPlace({ action: "add", songs, name: songs.length === 1 ? names.get(songs[0]) : "", ...(trackView.pick ? { playlistId: trackView.pick, from: "pick" } : {}) });
+    }
+    document.querySelector("#track-picking-place").addEventListener("click", placeSelectedTracks);
+    document.querySelector("#track-picking-cancel").addEventListener("click", () => finishPicking(trackView.pick));
+
+    function finishPicking(playlistId, message = "") {
+      clearTrackSelection();
+      window.location.hash = "playlists";
+      openComparison(playlistId, "added", message);
     }
 
     // Going down a list is faster than saving, so further actions wait for their turn.
@@ -6236,17 +6285,19 @@
       return result;
     }
 
-    function openComparison(playlistId, show = "different") {
+    function openComparison(playlistId, show = "different", message = "") {
       comparison?.request.abort();
       const service = playlistById(playlistId)?.source_name ?? "Spotify";
-      comparison = { playlistId, show, limit: compareStep, unfolded: new Set(), request: new AbortController(), message: "" };
+      comparison = { playlistId, show, limit: compareStep, unfolded: new Set(), request: new AbortController(), message };
       document.querySelector("#compare-heading").textContent = "Compare with " + service;
       document.querySelector("#compare-summary").textContent = playlistTitle(playlistById(playlistId));
       document.querySelector("#compare-source").textContent = service;
       compareCheck.textContent = "Check now";
       compareCheck.hidden = !actionsEnabled || playlistById(playlistId)?.enabled === false;
       compareShow.replaceChildren(new Option("Only differences", "different"));
-      compareStatus.textContent = "Loading…";
+      compareStatus.textContent = message || "Loading…";
+      document.querySelector("#compare-add").href = tracksAddress({ pick: playlistId });
+      document.querySelector("#compare-add").hidden = !csrfInput;
       compareList.replaceChildren();
       compareDialog.showModal();
       loadComparison();
@@ -6291,6 +6342,7 @@
       if (compareShow.options.length !== options.length) compareShow.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
       for (const [index, [, label]] of options.entries()) if (compareShow.options[index].text !== label) compareShow.options[index].text = label;
       compareShow.value = comparison.show;
+      document.querySelector("#compare-add").hidden = !csrfInput || view.saved && !view.editable;
       const text = comparison.message || (!view.saved ? `BeetList hasn’t saved this playlist yet. Check ${view.service} for it first.`
         : view.updating ? "BeetList will update the playlist file in a moment, or after the current download."
         : `${number.format(view.counts.source)} songs on ${view.service}, ${number.format(view.counts.total)} in BeetList`);
@@ -6334,7 +6386,7 @@
         }));
       }
       if (!nodes.length && view.saved) {
-        nodes.push(element("li", show === "added" ? "You haven’t added any songs to this playlist. Select Add songs, then Add to playlist in the menu of a song."
+        nodes.push(element("li", show === "added" ? "You haven’t added any songs to this playlist." + (view.editable && csrfInput ? " Add songs lets you choose them from your library." : "")
           : show === "different" ? `No differences. BeetList has every song in ${view.service}’s order.` : show === "all" ? "This playlist is empty." : "None.", "muted"));
       }
       compareList.replaceChildren(...nodes);
@@ -6431,6 +6483,7 @@
       refreshTrackRows();
     });
     document.querySelector("#compare-add").addEventListener("click", () => {
+      focusTrackSearch = true;
       compareDialog.close();
       settingsDialog.close();
     });
@@ -6489,11 +6542,15 @@
     const placeSave = document.querySelector("#place-save");
     let placing;
 
-    function openPlace({ action, ids, track, playlistId, from }) {
-      placing = { action, ids, from, entryId: track?.entry_id, name: track ? songName(track) : "", count: ids?.length ?? 1, track, scope: listedView.playlist };
+    const placeNumber = placeForm.elements.number;
+
+    function openPlace({ action, songs, track, name = "", playlistId, from }) {
+      placing = { action, songs, from, entryId: track?.entry_id, name: track ? songName(track) : name, count: songs?.length ?? 1, track };
       const moving = action === "move";
       document.querySelector("#place-heading").textContent = moving ? "Move song" : "Add to playlist";
-      document.querySelector("#place-song").textContent = placing.name || `${number.format(placing.count)} songs`;
+      document.querySelector("#place-song").textContent = (placing.name || `${number.format(placing.count)} songs`)
+        + (from === "pick" ? ` · ${trackPlaylistName(playlistId)}` : "");
+      document.querySelector("#place-number-label span").textContent = placing.count > 1 ? "First number" : "Number";
       placeSave.textContent = moving ? "Move" : "Add";
       placeForm.reset();
       placeForm.elements.place.value = moving ? "after" : "end";
@@ -6506,10 +6563,11 @@
         // The first playlist is chosen if browser storage is blocked.
       }
       const chosen = playlistId ?? last;
-      if (playlists.some(playlist => playlist.playlist_id === chosen)) placeForm.elements.playlist.value = chosen;
-      document.querySelector("#place-playlist-label").hidden = moving;
+      if (playlistId && !playlists.some(playlist => playlist.playlist_id === playlistId)) placeForm.elements.playlist.add(new Option(playlistId, playlistId));
+      if (chosen && [...placeForm.elements.playlist.options].some(option => option.value === chosen)) placeForm.elements.playlist.value = chosen;
+      document.querySelector("#place-playlist-label").hidden = Boolean(playlistId);
       placeDialog.showModal();
-      (moving ? placeForm.elements.q : placeForm.elements.playlist).focus();
+      (playlistId ? placeForm.elements.q : placeForm.elements.playlist).focus();
       loadPlaces();
     }
 
@@ -6529,10 +6587,17 @@
         if (index > 0 && !message) current.spot = view.rows[index - 1];
         if (index === 0 && !message) placeForm.elements.place.value = "start";
         showPlace(message, Boolean(message));
-        placeSongs.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "center" });
+        showChosenPlace();
       } catch (error) {
         if (!request.signal.aborted && current === placing) showPlace(error.name === "Error" && error.message ? error.message : "Could not load the playlist.", true);
       }
+    }
+
+    // Only the list scrolls, so that the rest of the window stays where it is.
+    function showChosenPlace() {
+      const chosen = placeSongs.querySelector("[aria-pressed=true]");
+      placeSongs.scrollTop = !chosen ? 0 : placeSongs.scrollTop + chosen.getBoundingClientRect().top - placeSongs.getBoundingClientRect().top
+        - (placeSongs.clientHeight - chosen.offsetHeight) / 2;
     }
 
     function plainText(text) {
@@ -6560,7 +6625,7 @@
       return line;
     }
 
-    function showPlace(message = "", failed = false) {
+    function showPlace(message = "", failed = false, typing = false) {
       const { rows, spot, count } = placing;
       const place = placeForm.elements.place.value;
       const songs = rows ? placeMatches().map(row => {
@@ -6587,14 +6652,16 @@
       const repeated = placing.action === "add" && count === 1 && placing.track?.playlists.some(playlist => playlist.id === placeForm.elements.playlist.value);
       placeResult.textContent = message || (repeated && place ? "This song is already in this playlist. Adding it makes it play twice." : "");
       placeResult.toggleAttribute("data-error", failed);
-      showPlacePreview();
+      showPlacePreview(typing);
     }
 
-    function showPlacePreview() {
+    function showPlacePreview(typing = false) {
       const { rows, spot, count, name } = placing;
       const place = placeForm.elements.place.value;
       const index = !rows ? -1 : place === "start" ? 0 : place === "end" ? rows.length : rows.indexOf(spot) + 1 || -1;
       placeSave.disabled = index < 0 || Boolean(placing.saving);
+      placeNumber.disabled = !rows;
+      if (!typing) placeNumber.value = index < 0 ? "" : index + 1;
       if (index < 0) {
         placePreview.replaceChildren(...(rows ? [placeLine("Choose the song before it.", "")] : []));
         return;
@@ -6610,7 +6677,17 @@
 
     placeForm.addEventListener("change", event => {
       if (event.target.name === "playlist") loadPlaces();
-      if (event.target.name === "place") showPlacePreview();
+      if (event.target.name === "place" || event.target.name === "number") showPlacePreview();
+    });
+    placeNumber.addEventListener("input", () => {
+      const wanted = Math.floor(placeNumber.valueAsNumber);
+      const { rows } = placing;
+      if (!rows || Number.isNaN(wanted)) return;
+      placing.spot = rows[Math.min(wanted, rows.length + 1) - 2];
+      placeForm.elements.place.value = wanted <= 1 ? "start" : wanted > rows.length ? "end" : "after";
+      placeForm.elements.q.value = "";
+      showPlace("", false, true);
+      showChosenPlace();
     });
     placeForm.elements.q.addEventListener("input", event => {
       if (!placing.rows || event.isComposing) return;
@@ -6638,7 +6715,7 @@
       event.preventDefault();
       const current = placing;
       if (placeSave.disabled) return;
-      const { action, ids, entryId, spot, scope, count, name } = current;
+      const { action, songs, entryId, spot, count, name } = current;
       const place = placeForm.elements.place.value;
       const playlistId = placeForm.elements.playlist.value;
       const target = place !== "after" ? place : spot.entry_id ? { entry_id: spot.entry_id } : { track_id: spot.track_id, position: spot.position };
@@ -6646,7 +6723,7 @@
       placeResult.toggleAttribute("data-error", false);
       placeResult.textContent = "Saving…";
       try {
-        const result = await changeAdditions(playlistId, { action, place: target, ...(action === "add" ? { ids, playlist: scope } : { entries: [entryId] }) });
+        const result = await changeAdditions(playlistId, { action, place: target, ...(action === "add" ? { songs } : { entries: [entryId] }) });
         if (!result) return;
         try {
           localStorage.setItem("beetlist-add-playlist", playlistId);
@@ -6658,14 +6735,15 @@
         const text = (action === "move" ? `Moved ${name} to ${number.format(result.numbers[0])}.`
           : `Added ${count === 1 ? name || "the song" : `${number.format(result.done)} songs`}${at} in ${title}.`)
           + (result.skipped ? ` ${number.format(result.skipped)} skipped: no longer in the library.` : "");
+        if (current === placing) placeDialog.close();
+        if (current.from === "pick" && trackView.pick === playlistId && !tracksView.hidden) return finishPicking(playlistId, text);
         if (current.from === "compare" && comparison) {
           comparison.message = text;
           compareStatus.textContent = text;
         } else {
           showTrackMessage(text);
-          if (action === "add" && ids.length > 1) clearTrackSelection();
+          if (action === "add" && !current.track) clearTrackSelection();
         }
-        if (current === placing) placeDialog.close();
         additionsChanged();
       } catch (error) {
         const text = error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.";
