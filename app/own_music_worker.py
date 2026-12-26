@@ -10,6 +10,7 @@ from time import monotonic
 from mutagen import MutagenError
 
 import own_music
+import own_music_fetch
 import own_music_intake
 import own_music_prepare
 from own_music_match import Catalog, wanted_track
@@ -54,6 +55,7 @@ def step(scanner: own_music.Scanner, config_file: Path) -> bool:
     parts = {
         "requests": lambda: own_music_prepare.process_requests(config_file), "originals": own_music_prepare.finish_next,
         "preparation": lambda: own_music_prepare.prepare_next(config_file), "uploads": lambda: own_music_intake.take_next(scanner),
+        "links": lambda: own_music_fetch.deliver_next(scanner),
         "search": lambda: scanner.scan(limit=1), "comparison": lambda: compare_next(config_file)}
     busy = False
     for name, part in parts.items():
@@ -83,6 +85,10 @@ def start(config_file: Path) -> threading.Thread | None:
     except OSError as error:
         LOG.warning("The import folder %s can't be used: %s", own_music.root(), error.strerror)
         return None
+    try:
+        own_music_fetch.start()
+    except OSError as error:
+        LOG.warning("Songs from links are off, because the import folder can't be written: %s", error.strerror)
     thread = threading.Thread(target=run, args=(config_file,), name="own-music", daemon=True)
     thread.start()
     return thread

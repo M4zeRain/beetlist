@@ -210,7 +210,7 @@ def put_into_inbox(incoming: Path, scanner: own_music.Scanner) -> None:
         if goal:
             own_music.save_goals({**own_music.load_goals(), place.name: goal})
         move_entry(entry, place, pending)
-        LOG.info("%s was uploaded", place.name)
+        LOG.info("%s arrived in the import folder", place.name)
     # If this doesn't work, the search for music only waits a minute, as it does for copied files.
     with suppress(OSError):
         scanner.skip_wait(list(places.values()))

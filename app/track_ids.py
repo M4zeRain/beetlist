@@ -1,4 +1,4 @@
-"""Read and write the Spotify track IDs an audio file belongs to, in every format BeetList accepts."""
+"""Read and write the Spotify track IDs an audio file belongs to, and the link it came from, in every format BeetList accepts."""
 
 import re
 from pathlib import Path
@@ -9,6 +9,7 @@ from mutagen.mp4 import MP4Tags
 
 
 NAME = "SPOTIFY_TRACK_ID"
+LINK_NAME = "BEETLIST_SOURCE_URL"
 MP4_PREFIX = "----:com.apple.iTunes:"
 # ID3v2.3 can't hold several values, so tag editors join them.
 SEPARATORS = re.compile(r"[\s,;/\0]+")
@@ -41,25 +42,43 @@ def read_ids(path: str | Path) -> tuple[list[str], str]:
         return [], ""
 
 
-def write_track_ids(path: Path, track_ids: list[str]) -> None:
-    """Replace the Spotify track IDs, and leave the audio and all other tags alone."""
-    track_ids = split_ids(*track_ids)
+def link_in(tags) -> str:
+    """Return the web address that BeetList saved in these tags."""
+    return next(iter(_values(tags, LINK_NAME)), "") if tags is not None else ""
+
+
+def read_link(path: Path) -> str:
+    audio = MutagenFile(path)
+    return link_in(audio.tags) if audio is not None else ""
+
+
+def _write_values(path: Path, name: str, values: list[str]) -> None:
     audio = MutagenFile(path)
     if audio is None:
         raise ValueError(f"{path.name} can't be tagged.")
     if audio.tags is None:
-        if not track_ids:
+        if not values:
             return
         audio.add_tags()
-    key = f"TXXX:{NAME}" if isinstance(audio.tags, ID3) else MP4_PREFIX + NAME if isinstance(audio.tags, MP4Tags) else NAME
-    if not track_ids:
+    key = f"TXXX:{name}" if isinstance(audio.tags, ID3) else MP4_PREFIX + name if isinstance(audio.tags, MP4Tags) else name
+    if not values:
         if key not in audio.tags:
             return
         del audio.tags[key]
     elif isinstance(audio.tags, ID3):
-        audio.tags.setall(key, [TXXX(encoding=3, desc=NAME, text=track_ids)])
+        audio.tags.setall(key, [TXXX(encoding=3, desc=name, text=values)])
     else:
-        audio.tags[key] = [value.encode() for value in track_ids] if isinstance(audio.tags, MP4Tags) else track_ids
+        audio.tags[key] = [value.encode() for value in values] if isinstance(audio.tags, MP4Tags) else values
     audio.save()
+
+
+def write_link(path: Path, link: str) -> None:
+    _write_values(path, LINK_NAME, [link])
+
+
+def write_track_ids(path: Path, track_ids: list[str]) -> None:
+    """Replace the Spotify track IDs, and leave the audio and all other tags alone."""
+    track_ids = split_ids(*track_ids)
+    _write_values(path, NAME, track_ids)
     if read_ids(path)[0] != track_ids:
         raise ValueError(f"{path.name} doesn't keep its track IDs.")

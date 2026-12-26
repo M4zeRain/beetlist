@@ -142,6 +142,19 @@ With an [import folder](deployment.md#add-an-import-folder), you can add music t
 
 BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuses files with copy protection, damaged files, and whole CDs in one file with a cue sheet. An import can have up to 500 files and 10 GB, with 2 GB for one file. You can [change the sizes](deployment.md#add-an-import-folder). BeetList always leaves 5 GB of the disk free.
 
+### Add a song from a link
+
+If BeetList is [connected to YTPTube](deployment.md#connect-ytptube), **Tracks → Add music** has the field **Add a song from a link**. Paste the link of one song on YouTube, SoundCloud or Bandcamp and select **Download**. If your installation allows [other web links](downloads-and-review.md#optional-yt-dlp-fallback), those work too. Playlists, albums and live streams don’t.
+
+The monitor downloads the song, so you can close the page. **From links** shows how far it is. **Cancel** stops a download, and a failed one says why and offers **Try again**. A finished song waits under **Waiting for you**, like a file that you copied into the import folder.
+
+- **Format.** BeetList keeps the format that the site gives, for example FLAC from Bandcamp or AAC from SoundCloud. Only WAV and AIFF become FLAC.
+- **Names.** Title, artist, album, year and cover come from the page, as far as it has them. If it doesn’t name an artist, BeetList takes the artist from the title or the uploader and says so. Correct the names before you add the song.
+- **For a playlist.** **Add songs → Download from a link** in **Compare** takes a song for that playlist. **Choose the place** on the import then opens the playlist.
+- **The link.** It is saved in the file, and **File details** shows it under **Downloaded from**.
+
+BeetList removes the download from YTPTube afterwards. YTPTube deletes the file only if `YTP_REMOVE_FILES` is `true` there. If YTPTube has an older finished entry for the same link, it drops that entry from its history, but its file stays.
+
 ### Upload in the browser
 
 If [uploads are allowed](deployment.md#allow-uploads), you can drop songs, album folders or ZIP files on **Tracks → Add music**, or choose them there. Several songs that you upload together without a folder become one import. Other files are left out. BeetList drops dots at the start of file and folder names, and replaces characters that some disks can’t store. The names inside the files stay as they are.

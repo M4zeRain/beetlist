@@ -11,6 +11,7 @@ from mutagen import MutagenError
 
 import own_music
 import own_music_archive
+import own_music_link
 import own_music_upload
 from library_audio import open_file
 from own_music_match import TRACK_ID, Catalog, wanted_track
@@ -25,6 +26,7 @@ from snapshot_requests import snapshot_request_file
 from state_store import _read_json, load_playlist_state
 from status_api import audio_comparison, search_text
 from track_manager import trash_is_managed
+from ytptube_fallback import manual_source_help
 
 
 SONG_FIELDS = ("id", "name", "title", "artist", "album", "albumartist", "track", "disc", "year", "format", "lossless", "bit_depth", "sample_rate",
@@ -58,6 +60,27 @@ TAKE_PROBLEMS = {
     "too_many": "It has more files than the monitor allows. Discard the upload, and upload fewer files at once.",
     "no_space": "There is too little space in the import folder. BeetList tries again every minute.",
     "failed": "BeetList couldn't move the files into the import folder, and tries again every minute. Check that it can write there. The log says more."}
+
+
+# Why a link gives no song. The page adds what YTPTube or the site said.
+LINK_PROBLEMS = {
+    "several": "This link has more than one song. Use the link of a single song.",
+    "live": "This is a live stream. BeetList can only take finished recordings.",
+    "page": "YTPTube couldn't read the page.",
+    "download": "The download failed.",
+    "cancelled": "The download was stopped in YTPTube.",
+    "refused": "YTPTube refused the download.",
+    "busy": "YTPTube is downloading this link for something else. Try again when it has finished.",
+    "lost": "The download is no longer in YTPTube. It was probably removed there.",
+    "unreachable": "YTPTube didn't answer for ten minutes. Check that it runs, and try again.",
+    "key": "YTPTube refused BeetList's key. Check the file that BEETLIST_YTPTUBE_API_KEY_FILE names.",
+    "setup": "BeetList's connection to YTPTube isn't set up correctly. The log says more.",
+    "not_allowed": "BeetList no longer allows links to this site.",
+    "format": "BeetList can't use the file that came from this site.",
+    "too_large": "The file is larger than BeetList allows.",
+    "no_space": "There is too little space. BeetList keeps 5 GB free.",
+    "name": "The disk can't hold the name of this song.",
+    "failed": "BeetList couldn't save the song. The log says more."}
 
 
 def requested(key: str) -> str | None:
@@ -94,7 +117,8 @@ def page_response(config_file: Path) -> tuple[int, dict]:
         return 200, {
             "set_up": True, "folder": f"{os.environ.get('BEETLIST_OWN_MUSIC_LABEL') or folder}/inbox",
             **{name: status.get(name) for name in ("checked_at", "copying", "reading")}, "can_change": snapshot_request_file() is not None,
-            "kept": kept_originals(), "uploads": upload_overview(), "settings": {**load_settings(config_file), "editable": is_settings_database(config_file)},
+            "kept": kept_originals(), "uploads": upload_overview(), "links": link_overview(),
+            "settings": {**load_settings(config_file), "editable": is_settings_database(config_file)},
             "imports": [summary(record) for record in own_music.load_imports() if record["status"] != own_music.OUTDATED]}
     except UNREADABLE:
         return UNAVAILABLE
@@ -140,6 +164,13 @@ def shown_goal(config_file: Path, record: dict) -> dict | None:
     return playlist and {"playlist_id": wanted, "name": (load_playlist_state(wanted) or {}).get("name") or playlist["name"]}
 
 
+def shown_link(record: dict) -> dict | None:
+    """Return the page that a song was downloaded from. Names that the user corrected need no warning."""
+    link = (record.get("goal") or {}).get("link")
+    edited = any({"title", "artist"} & (song.get("edited") or {}).keys() for song in record["songs"])
+    return link and {**link, "artist_from": "page" if edited else link["artist_from"]}
+
+
 def cover_kind(record: dict, song: dict) -> str | None:
     """Say where the cover of a song comes from."""
     if song.get("cover"):
@@ -174,6 +205,7 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
                 row["choice"], row["imported"] = decision and decision["choice"], bool(record.get("begun") and song.get("item_id"))
             songs.append(row)
         return 200, {**summary(record), "songs": songs, "ignored": record["ignored"], "images": len(record["images"]), "goal": shown_goal(config_file, record),
+                     "link": shown_link(record),
                      "can_replace": trash_is_managed()}
     except UNREADABLE:
         return UNAVAILABLE
@@ -325,6 +357,48 @@ def import_cover(key: str, number: int) -> tuple[bytes, str] | None:
         if kind and len(data) <= largest:
             return data, kind
     return None
+
+
+# Links
+
+
+def shown_download(link: dict) -> dict:
+    problem = link["problem"] and LINK_PROBLEMS.get(link["problem"], LINK_PROBLEMS["failed"])
+    if problem and link["step"] == "arrived":
+        problem += " BeetList tries again every minute."
+    return {**link, "problem": problem}
+
+
+def link_overview() -> dict:
+    enabled = own_music_link.is_enabled()
+    return {"enabled": enabled, "help": manual_source_help(), "list": [shown_download(link) for link in own_music_link.load_links()] if enabled else []}
+
+
+def start_link(body: object) -> tuple[int, dict]:
+    if not own_music_link.is_enabled():
+        return 503, {"error": "Downloads from links aren't set up."}
+    if not isinstance(body, dict):
+        return 400, {"error": manual_source_help()}
+    try:
+        goal = own_music_link.check_goal(body.get("goal"))
+    except ValueError:
+        return 400, {"error": "Invalid playlist."}
+    try:
+        return 202, shown_download(own_music_link.start(body.get("url"), goal))
+    except own_music_link.TooManyLinks:
+        return 409, {"error": f"BeetList takes {own_music_link.MAX_LINKS} links at once. Wait for some of them, or discard one."}
+    except ValueError:
+        return 400, {"error": manual_source_help()}
+    except OSError:
+        return UNAVAILABLE
+
+
+def cancel_link(link_id: str) -> tuple[int, dict]:
+    try:
+        own_music_link.cancel(link_id)
+    except (LookupError, OSError):
+        return UNAVAILABLE
+    return 200, {"cancelled": True}
 
 
 # Uploads

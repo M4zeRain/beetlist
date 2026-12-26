@@ -56,14 +56,14 @@ To use another downloader for the lossless providers, set `BEETLIST_DOWNLOADER_E
 
 BeetList uses yt-dlp through [YTPTube](https://github.com/arabcoders/ytptube), which runs as a separate service and keeps yt-dlp up to date. The connector uses YTPTube’s API, so other yt-dlp services need an adapter for their own API. The executable interface above is available for custom downloaders.
 
-Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, or [run it beside BeetList](deployment.md#run-ytptube-beside-beetlist). These are all the settings on the BeetList monitor:
+Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, or [run it beside BeetList](deployment.md#run-ytptube-beside-beetlist). With an [import folder](deployment.md#add-an-import-folder), the same connection also lets you [add songs from links](playlists-and-library.md#add-a-song-from-a-link). These are all the settings on the BeetList monitor:
 
 | Variable | Value |
 | --- | --- |
 | `BEETLIST_YTPTUBE_URL` | Base URL reachable from the monitor container. |
 | `BEETLIST_YTPTUBE_API_KEY_FILE` | Path inside the monitor to a private, read-only API key file. |
 | `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
-| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. The isolated connector keeps its downloads. Off by default. |
+| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. The isolated connector keeps its downloads. Off by default. Songs that you add from a link are always removed, on both. |
 | `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
 | `BEETLIST_YTPTUBE_ALLOW_WEB_URLS` | Set to `1` on both the monitor and dashboard to allow manual public HTTP(S) links from other sites. Defaults to off. |
 | `BEETLIST_YTPTUBE_WEB_URL` | Required on the monitor for URLs outside the default list. Base URL of a separately isolated YTPTube instance. |

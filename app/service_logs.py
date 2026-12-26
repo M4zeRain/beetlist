@@ -24,7 +24,7 @@ RAW_LIMIT = 200_000
 LEVELS = ("routine", "info", "warning", "error")
 PARTS = ("monitor", "downloader", "soulseek", "ytptube", "checks", "dashboard")
 MODULE_PARTS = {
-    "spotiflac_download": "downloader", "provider_cooldowns": "downloader", "ytptube_fallback": "ytptube",
+    "spotiflac_download": "downloader", "provider_cooldowns": "downloader", "ytptube_fallback": "ytptube", "own_music_fetch": "ytptube",
     "audio_checks": "checks", "audio_check_worker": "checks", "library_checks": "checks", "possible_transcodes": "checks",
 }
 

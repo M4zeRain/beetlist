@@ -309,6 +309,14 @@ def connection_settings(*, public_web: bool = False) -> tuple[str, str]:
     return base_url, key
 
 
+# Links that the user adds have downloads of their own, with names that begin like this.
+LINK_FILES = "beetlist-link-"
+
+
+def preset_name(*, public_web: bool = False) -> str:
+    return os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET" if public_web else "BEETLIST_YTPTUBE_PRESET") or "beetlist-opus"
+
+
 def matching_jobs(session: requests.Session, base_url: str, kind: str, preset: str, source: str) -> list[dict]:
     with request(session, "GET", f"{base_url}/api/history/", params={"type": kind, "per_page": 50}) as response:
         payload = response.json()
@@ -319,6 +327,7 @@ def matching_jobs(session: requests.Session, base_url: str, kind: str, preset: s
         item for item in items if isinstance(item, dict)
         and item.get("folder") == "beetlist"
         and item.get("preset") == preset
+        and not str(item.get("template") or "").startswith(LINK_FILES)
         and job_source_matches(item, source)
     ]
 
@@ -350,11 +359,9 @@ def download_from_source(track: dict, source: str, *, on_status: TransferStatus 
     source = manual_fallback_url(source)
     report_stage(on_status, "waiting", provider=fallback_provider(source))
     if known_fallback_url(source):
-        base_url, key = connection_settings()
-        preset = os.environ.get("BEETLIST_YTPTUBE_PRESET") or "beetlist-opus"
+        (base_url, key), preset = connection_settings(), preset_name()
     else:
-        base_url, key = connection_settings(public_web=True)
-        preset = os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET") or "beetlist-opus"
+        (base_url, key), preset = connection_settings(public_web=True), preset_name(public_web=True)
 
     with requests.Session() as session:
         session.trust_env = False

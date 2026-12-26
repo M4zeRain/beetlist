@@ -147,6 +147,42 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(next((folder / "uploads").glob("*/1")).read_bytes(), sound)
         self.assertEqual(self.client.get(f"/api/own-music/{'a' * 32}/songs/1/cover", secure=True).status_code, 404)
 
+    def test_links_can_only_be_added_by_signed_in_users(self):
+        import own_music
+        import own_music_link
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        requests, folder = root / "requests", root / "own"
+        for path in (requests, folder):
+            path.mkdir()
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": str(folder), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        own_music.create_folders()
+        start, marker = "/api/own-music/links", '<span id="music-links-enabled" hidden></span>'
+        cancel, song = f"{start}/{'a' * 32}/cancel", {"url": "https://soundcloud.com/artist/song"}
+
+        def post(url, body, token):
+            return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        for url in (start, cancel):
+            self.assertEqual(post(url, song, token).status_code, 401, url)
+        self.post_login(self.password)
+        self.assertNotContains(self.client.get("/", secure=True), marker)
+        own_music_link.report_readiness(True)
+        page = self.client.get("/", secure=True)
+        self.assertContains(page, marker)
+        for url in (start, cancel):
+            self.assertEqual(post(url, song, "").status_code, 403, url)
+        self.assertEqual(list(requests.iterdir()), [])
+        token = csrf_token(page)
+        self.assertEqual(post(start, "{", token).status_code, 400)
+        response = post(start, song, token)
+        self.assertEqual((response.status_code, len(list(requests.iterdir()))), (202, 1))
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(self.client.get(start, secure=True).status_code, 405)
+        self.assertEqual(post(f"{start}/{response.json()['id']}/cancel", {}, token).status_code, 200)
+        self.assertEqual(list(requests.iterdir()), [])
+
     def test_notices_are_shown_and_dismissed_only_when_signed_in(self):
         import service_problems
 
