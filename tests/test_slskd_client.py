@@ -42,6 +42,13 @@ class SlskdClientTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             self.client.search_results(self.search)
 
+    def test_only_a_finished_search_can_stay(self):
+        for state, kept in (("Completed, TimedOut", True), ("Completed, Errored", False), ("InProgress", False)):
+            self.fake.searches = {self.search: {"id": self.search, "searchText": "text", "state": state}}
+            self.client.delete_search(self.search, keep_finished=True)
+            self.assertEqual(self.search in self.fake.searches, kept, state)
+        self.client.delete_search(self.search, keep_finished=True)
+
     def test_a_download_uses_our_id_and_folder_and_is_removed(self):
         self.client.request_download(self.batch, PICK, "attempt-1")
         self.assertEqual(self.fake.bodies, [{
@@ -51,11 +58,13 @@ class SlskdClientTests(unittest.TestCase):
         self.fake.progress(600)
         transfer = self.client.transfer(self.batch)
         self.assertEqual((transfer["state"], transfer["bytes"]), ("InProgress", 600))
-        self.client.remove_transfer(transfer["username"], transfer["id"])
-        self.assertIsNone(self.client.transfer(self.batch))
         saved = self.fake.current()["transfers"][0]
+        self.client.end_transfer(transfer["username"], transfer["id"], keep=True)
+        self.assertEqual((saved["state"], saved["removed"]), ("Completed, Cancelled", False))
+        self.client.end_transfer(transfer["username"], transfer["id"], keep=False)
+        self.assertIsNone(self.client.transfer(self.batch))
         self.assertEqual((saved["state"], saved["removed"]), ("Completed, Cancelled", True))
-        self.client.remove_transfer("peer", "unknown")
+        self.client.end_transfer("peer", "unknown", keep=False)
         self.assertIsNone(self.client.transfer(str(uuid4())))
 
     def test_the_destination_folder_can_be_changed(self):

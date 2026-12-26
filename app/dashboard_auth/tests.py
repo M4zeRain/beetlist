@@ -612,7 +612,7 @@ class DashboardAuthTests(TestCase):
                      for kind, sources in download_sources.SOURCES.items()}
             self.assertEqual(defaults, {
                 "steps": steps, "upgrades": "automatic", "import_web": False, "review_soulseek": True, "review_soulseek_upgrades": True,
-                "downloads": True, "providers": [], "mornye": None,
+                "keep_slskd_history": False, "downloads": True, "providers": [], "mornye": None,
                 "connected": {"lossless": None, "soulseek": None, "web": None}, "editable": True})
             (root / "playlists" / ".download-sources.json").write_text(
                 '{"lossless": false, "soulseek": true, "web": true, "automatic_upgrades": false, "providers": ["ext:deezer"],'
@@ -624,7 +624,7 @@ class DashboardAuthTests(TestCase):
             choices = {"steps": steps, "upgrades": "never", "import_web": True}
             # An older page doesn't send the reviews, and they stay on.
             self.assertEqual(post(settings, choices).json(), {**shown, **choices})
-            choices.update(review_soulseek=False, review_soulseek_upgrades=False)
+            choices.update(review_soulseek=False, review_soulseek_upgrades=False, keep_slskd_history=True)
             self.assertEqual(post(settings, choices).json(), {**shown, **choices})
             self.assertEqual(self.client.get(settings, secure=True).json(), {**shown, **choices})
             for wrong in ({}, [], {**choices, "upgrades": "sometimes"}, {**choices, "review_soulseek": "no"}, {**choices, "steps": {"missing": []}}):

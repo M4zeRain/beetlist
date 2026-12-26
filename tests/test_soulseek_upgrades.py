@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -765,6 +766,58 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual(list(self.fake.searches), ["foreign"])
         self.assertEqual((foreign["state"], foreign["removed"]), ("Queued", False))
         self.assertTrue(self.original.is_file())
+
+    def keep_history(self):
+        sources = importlib.import_module("download_sources")
+        settings = replace(sources.load_settings(self.config), keep_slskd_history=True)
+        self.enterContext(patch.object(sources, "load_settings", return_value=settings))
+
+    def test_slskd_can_keep_what_is_finished(self):
+        self.keep_history()
+        self.start_download()
+        self.fake.fail()
+        self.step()
+        self.step()
+        self.fake.deliver(SILENCE_FLAC)
+        for _ in range(4):
+            work = self.step()
+        self.assertFalse(work)
+        self.assertEqual(self.folders(), [])
+        self.assertEqual(len(self.fake.searches), 1)
+        self.assertEqual([(row["state"], row["removed"]) for row in self.fake.transfers()],
+                         [("Completed, Errored", False), ("Completed, Succeeded", False)])
+
+    def test_unfinished_work_is_cancelled_even_if_slskd_keeps_its_history(self):
+        self.keep_history()
+        self.fake.search_running = True
+        self.step()
+        self.state_store.save_playlist_state("example", {"resolved": []})
+        self.step()
+        self.step()
+        self.assertEqual(self.fake.searches, {})
+        self.fake.search_running = False
+        self.save_track()
+        self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
+        self.start_download()
+        self.state_store.save_playlist_state("example", {"resolved": []})
+        self.step()
+        self.step()
+        self.assertEqual([(row["state"], row["removed"]) for row in self.fake.transfers()], [("Completed, Cancelled", False)])
+        self.assertEqual((self.folders(), self.queue.load()["cleanup"]), ([], []))
+
+    def test_an_older_download_of_the_same_file_is_not_taken_for_a_resumed_one(self):
+        self.keep_history()
+        self.offer("one")
+        self.start_download()
+        older = {**self.fake.current()["transfers"][0], "id": "older", "state": "Completed, Cancelled"}
+        self.fake.resumed = [older]
+        self.fake.restart(resume=False)
+        self.step()
+        self.step()
+        self.fake.resume()
+        self.step()
+        self.assertEqual((self.fake.resumed[1]["state"], self.fake.resumed[1]["removed"]), ("Completed, Cancelled", False))
+        self.assertFalse(older["removed"])
 
     def test_removal_is_finished_after_an_outage(self):
         self.start_download()

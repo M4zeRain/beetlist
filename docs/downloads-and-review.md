@@ -145,6 +145,8 @@ When it is Soulseek’s turn for a track, the track joins a queue. By default th
 
 **Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. During that wait, a retry of a missing track skips Soulseek. A lossy copy that you import keeps the wait. For an upgrade, **Search now** skips it. BeetList removes only its own searches, downloads and folders from slskd.
 
+**History in slskd.** BeetList normally removes its searches and downloads from slskd’s pages once it is done with them. To look at them there, tick **Keep BeetList’s searches and downloads in slskd’s history** under **Settings → Automation → Downloads**. BeetList still cancels downloads that it no longer wants, and still moves or deletes the files, so slskd can list a download without having its file. What BeetList removed earlier doesn’t come back, and turning the choice off later leaves the kept entries in slskd. slskd keeps them until you remove them, or until the periods under [`retention`](https://github.com/slskd/slskd/blob/master/docs/config.md#data-retention) in its own settings, such as `search` and `transfers.download`, have passed.
+
 **If slskd restarts during a download**, it starts that download again outside BeetList’s folder. BeetList cancels it. A small file can finish before that and stay in slskd’s normal download folder.
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
