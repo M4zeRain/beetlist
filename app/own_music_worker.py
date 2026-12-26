@@ -38,12 +38,12 @@ def compare_next(config_file: Path) -> bool:
         return False
     catalog, songs = Catalog(config_file), []
     for song in record["songs"]:
-        same = []
+        same, found = [], []
         if song["problem"] is None:
             found = [file["path"] for file in catalog.propose(song)["current"]]
             own = found and (song["digest"] or digest(own_music.song_path(record, song)))
             same = [path for path in found if own and digest(Path(path)) == own]
-        songs.append({**song, "same_audio": same})
+        songs.append({**song, "same_audio": same, "current_file": next(iter(same or found), None)})
     own_music.save_import({**record, "songs": songs})
     return True
 

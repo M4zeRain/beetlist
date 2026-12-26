@@ -9,6 +9,7 @@ from yaml import YAMLError
 import better_copies
 import download_sources
 import library_checks
+import own_music
 import service_problems
 import state_store
 from failure_backoff import now_utc
@@ -32,7 +33,7 @@ class Sources:
         self.config_file = config_file
         self.unreadable = set()
         # What a dismissal can be about, also while it isn't shown.
-        self.known = {"service": set(), "track": set(), "file": set(), "own": set()}
+        self.known = {"service": set(), "track": set(), "file": set(), "own": set(), "import": set()}
         self.problems = self.read("service", self.service_problems, {})
         self.sign_in_needed = True
         # Without a saved choice the notice is more useful than nothing.
@@ -43,6 +44,7 @@ class Sources:
             "lossless" in download_sources.reported_settings(config_file).enabled(kind) for kind in download_sources.SOURCES), True)
         self.hard_to_find = self.read("track", self.hard_tracks, [])
         self.songs_without_file = self.read("own", self.own_songs, {})
+        self.imports = self.read("import", self.waiting_imports, [])
         self.report_exists, self.findings = False, {}
         self.read("file", self.library_findings, None)
 
@@ -94,6 +96,12 @@ class Sources:
                 found.update((f"own:{entry_id}", playlist_id) for entry_id in absent)
         return found
 
+    def waiting_imports(self) -> list[str]:
+        """Return the music in the import folder that needs a decision."""
+        records = own_music.load_imports()
+        self.known["import"] = {f"import:{record['key']}" for record in records}
+        return sorted(f"import:{record['key']}" for record in records if record["status"] in (*own_music.UNDECIDED, "failed"))
+
     def library_findings(self) -> None:
         saved = library_report()
         if saved is None:
@@ -121,6 +129,8 @@ class Sources:
         if own := sorted(self.songs_without_file.keys() - dismissed):
             rows.append({"id": "own_songs", "kind": "own_songs", "count": len(own), "since": None, "keys": own,
                          "playlist_id": self.songs_without_file[own[0]]})
+        if imports := [key for key in self.imports if key not in dismissed]:
+            rows.append({"id": "own_music", "kind": "own_music", "count": len(imports), "since": None, "keys": imports})
         if files := sorted(self.findings.keys() - dismissed):
             codes = [self.findings[key] for key in files]
             rows.append({"id": "library_check", "kind": "library_check", "count": len(files), "since": None, "keys": files,

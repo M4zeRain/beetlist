@@ -141,9 +141,11 @@ def process_requests(config_file: Path) -> None:
 
 def handle(record: dict, request: dict) -> None:
     action, status = request["action"], record["status"]
+    # Once a song has a library entry, the import can only go forward.
+    begun = any(song.get("item_id") for song in record["songs"])
     if action == "retry" and status == "failed":
-        save_import({**record, "status": "ready", "error": None})
-    elif action == "cancel" and status in ("approved", "ready"):
+        save_import({**record, "status": "importing" if begun else "ready", "error": None})
+    elif action == "cancel" and not begun and status in ("approved", "ready", "failed"):
         back_to_waiting(record)
         LOG.info("The import of %s waits for you again", record["source"])
     elif action == "remove" and status in own_music.UNDECIDED:

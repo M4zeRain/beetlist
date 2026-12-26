@@ -8,6 +8,7 @@ import subprocess
 import threading
 from collections import Counter
 from collections.abc import Iterator
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -98,6 +99,11 @@ def load_status() -> dict:
         return _read_json(root() / "work/status.json") or {}
     except (OSError, ValueError):
         return {}
+
+
+def waiting_id(key: str, song_id: int) -> int:
+    """Stand for a song in a playlist until the library gives it a number. Those are always positive."""
+    return -1 - int(sha256(f"{key}:{song_id}".encode()).hexdigest()[:12], 16)
 
 
 def forget_import(key: str) -> None:

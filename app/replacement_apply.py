@@ -58,7 +58,7 @@ def copy_audio(source: Path, destination: Path, *, mode: int, overwrite: bool = 
     write_file(destination, write, mode=mode, overwrite=overwrite)
 
 
-def playlist_updates(original: Path, target: Path, track_id: str, *, shared: bool = False) -> tuple[dict, dict]:
+def playlist_updates(original: Path, target: Path, track_id: str, *, shared: bool = False, required: bool = True) -> tuple[dict, dict]:
     """Point the playlists at the new file. Only an approval for all songs may change those of another track."""
     states, exports = {}, {}
     referenced = False
@@ -111,7 +111,7 @@ def playlist_updates(original: Path, target: Path, track_id: str, *, shared: boo
             if current is not previous:
                 current.setdefault("memberships", {}).update(previous.get("memberships", {}))
         states[path] = saved
-    if not referenced:
+    if required and not referenced:
         raise ValueError("The reviewed copy is no longer referenced by a saved playlist.")
     return states, exports
 
