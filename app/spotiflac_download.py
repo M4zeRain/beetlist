@@ -1,3 +1,4 @@
+import logging
 import math
 import os
 import subprocess
@@ -13,11 +14,13 @@ import download_order
 from download_staging import STAGING_MARKER, clear_managed_staging
 from library_artwork import embed_provider_cover, embedded_artwork
 from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
-from provider_outcomes import PROVIDER_COVER_FILENAME, read_provider_outcomes, read_providers
+from provider_outcomes import PROVIDER_COVER_FILENAME, described, read_output, read_provider_outcomes, read_providers
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
-from service_logs import record_service_event
 from service_problems import failed, worked
 from state_store import set_active_stage
+
+
+LOG = logging.getLogger(__name__)
 
 
 def clear_download_dir() -> None:
@@ -73,7 +76,7 @@ def download_track(
 ) -> list[Path]:
     HOST_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     url = f"https://open.spotify.com/track/{spotify_track_id}"
-    print(f"Downloading: {url}")
+    LOG.debug("Asking the downloader for %s", spotify_track_id)
 
     with TemporaryDirectory(prefix="attempt-", dir=HOST_DOWNLOAD_DIR) as directory:
         attempt = Path(directory)
@@ -98,13 +101,18 @@ def download_track(
         try:
             subprocess.run(command, check=True, env=env)
         except OSError:
-            record_service_event("downloader_failed")
+            LOG.exception("The downloader could not be started")
             if not excluded_providers:
                 failed("downloader")
             raise
         except subprocess.CalledProcessError as error:
             failure = error
         outcomes, providers = read_provider_outcomes(attempt), read_providers(attempt)
+        silent = not outcomes and (names_providers or (failure is not None and not excluded_providers))
+        LOG.log(logging.WARNING if silent else logging.INFO, "%s · %s", spotify_track_id,
+                described(outcomes) or ("The downloader gave no result" if silent else
+                                        "No other provider gave a result" if failure else "The downloader finished"),
+                extra={"details": read_output(attempt)})
         # The rows for BeetList's own pauses come without asking anyone.
         answered = any(row["outcome"] != "provider_cooldown" or row["provider"] not in paused for row in outcomes)
         if answered or failure is None:
@@ -124,7 +132,6 @@ def download_track(
                 row["outcome"] == "provider_cooldown" and row["provider"] in paused for row in outcomes
             ):
                 raise ProvidersPaused(min(paused[row["provider"]] for row in outcomes)) from failure
-            record_service_event("downloader_failed")
             if error_file.is_file() and not error_file.is_symlink():
                 with error_file.open("r", encoding="utf-8", errors="replace") as report:
                     message = " ".join(report.read(512).split())
@@ -137,10 +144,8 @@ def download_track(
             if path.suffix.lower() in AUDIO_EXTS and path.stat().st_size > 0
         ]
         if not audio_files:
-            record_service_event("downloader_output_missing")
             raise RuntimeError("The downloader exited successfully but produced no new non-empty audio files")
         if len(audio_files) != 1:
-            record_service_event("downloader_output_ambiguous")
             raise RuntimeError(f"Expected one downloaded audio file, found {len(audio_files)}")
 
         audio = audio_files[0]
@@ -153,12 +158,8 @@ def download_track(
             validate_audio(audio, duration_ms)
         except DurationMismatch as error:
             if review_duration_mismatch is None:
-                record_service_event("downloader_duration_mismatch")
                 raise
             review_duration_mismatch(audio, error)
-        except RuntimeError:
-            record_service_event("downloader_invalid_audio")
-            raise
 
         if artwork in {"none", "other"} and embed_provider_cover(audio, sidecar_cover) and len(reported_downloads) == 1:
             reported_downloads[0]["cover_file_embedded"] = True

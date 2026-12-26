@@ -303,7 +303,7 @@ The bell counts the tracks waiting for review and the notices. The browser tab s
 | **Spotify needs you to sign in again** | Spotify refuses the saved sign-in, or it is missing. | Repeat the [Spotify sign-in](getting-started.md). |
 | **BeetList can’t reach slskd** | Soulseek work has been waiting for slskd for at least 30 minutes. | Check that slskd runs and that BeetList has the right address and API key. |
 | **BeetList can’t read the music library** | Soulseek work has been waiting for the library folder for at least 30 minutes. | Check the mount and its permissions. |
-| **The downloader isn’t working** | At least three Mornye downloads in a row ended without an answer from any provider. | Look at the logs of the monitor and the Mornye worker. |
+| **The downloader isn’t working** | At least three Mornye downloads in a row ended without an answer from any provider. | Open **Logs** and choose **Downloader** to see why. |
 | **This Mornye version doesn’t work with BeetList** | The downloader was built with a Mornye version that has other options, another report or another extension format. The lossless providers wait, and your other sources continue. | Go back to the usual version, [choose another one](deployment.md#choose-the-mornye-version), or update BeetList. |
 | **YTPTube isn’t working** | Automatic downloads for at least three tracks failed in YTPTube over half an hour or longer, with none working in between. A track without a match doesn’t count. | Check that YTPTube runs, and that it still has the API key and the [preset](deployment.md#connect-ytptube) that BeetList uses. If so, restart it to update yt-dlp, or [update YTPTube](deployment.md#run-ytptube-beside-beetlist). |
 | **Tracks are hard to find** | A missing track failed at least three times, and no file for it waits for review. BeetList keeps trying. | Under **Tracks → Missing**, add a fallback URL or another name. |
@@ -313,8 +313,19 @@ The bell counts the tracks waiting for review and the notices. The browser tab s
 
 For desktop pop-ups, turn on **Settings → Notifications → Show desktop pop-ups** and allow notifications when the browser asks. The setting is off by default and saved per browser. A pop-up appears for a new review or notice while BeetList is open in a tab that you aren’t looking at. The dashboard doesn’t use a push service, so nothing appears after you close the tab, and phones generally can’t show these pop-ups. Browsers allow them only over HTTPS or on `localhost`.
 
-## Service logs
+## Logs
 
-Open the **Logs** tab for recent monitor, downloader, and dashboard diagnostics. Filter by component or severity, and choose **Refresh** to fetch new entries. Use **View download history → Attempts** for provider outcomes on individual tracks.
+The **Logs** tab shows what every part of BeetList is doing in one list, newest first. Filter by part or level, or search all saved entries. Select an entry to see its full text and details, such as what the downloader wrote during an attempt, or which tracks a playlist check didn’t find. Checks that had nothing to do are only listed under **Show → Everything**.
 
-The monitor retains its most recent 200 diagnostic events, including downloader failures, in the playlist state directory. The dashboard retains its most recent 200 authenticated API failures beside its authentication database. The web view uses fixed diagnostic messages. Use the container logs when you need full process output.
+New entries wait behind a button, so the list doesn’t move while you read. **Download** saves the entries that match your filters as a text file, for example for a bug report. The file contains track names and folder paths, so read it before you share it.
+
+BeetList removes known secrets before it saves an entry: the keys, tokens, and passwords in its own settings and secret files, sign-in headers, passwords in links, and everything after `?` in a link.
+
+| File | Written by | Size |
+| --- | --- | --- |
+| `.service-log.jsonl` in the playlist state directory | Monitor | Up to 20 MB in four files |
+| `.service-log.jsonl` beside the dashboard’s account database | Dashboard | Up to 5 MB in four files |
+
+BeetList removes the oldest entries first. A problem that repeats within ten minutes, or within a minute in the dashboard, is saved once. If it comes back later, that entry says how often it repeated. If the disk is full, BeetList keeps working and notes later how many entries it couldn’t save.
+
+The downloader’s own output appears in the details only if the downloader image is as new as the monitor’s. It’s lost if the monitor stops during a download. The logs of the slskd and YTPTube containers aren’t included. The container logs of BeetList still show the same entries, except the routine ones.

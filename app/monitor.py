@@ -30,7 +30,7 @@ from playlist_config import (
     is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
 )
 from provider_cooldowns import all_paused_until
-from service_logs import record_service_event
+from service_logs import kept
 from service_problems import failed, worked
 from soulseek_upgrades import step as step_soulseek
 from snapshot_requests import (
@@ -38,6 +38,7 @@ from snapshot_requests import (
 )
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
+import state_store
 from state_store import (
     ReconciliationBusy, load_playlist_checks, load_playlist_state, load_spotify_backoff, reconciliation_lock,
     save_audio_interval_default, save_playlist_state,
@@ -88,12 +89,11 @@ def poll_once(
             playlists = load_enabled_playlists(config_file)
         except (OSError, ValueError, YAMLError):
             LOG.exception("Could not load playlists from %s", config_file)
-            record_service_event("playlists_unavailable")
             return False
 
     # Load Spotify settings only when there are playlists to check.
     if not playlists:
-        LOG.info("No enabled playlists found.")
+        LOG.debug("No enabled playlists found.")
         return not library_only
 
     from spotify_api import SignInNeeded, get_playlist_check
@@ -119,7 +119,6 @@ def poll_once(
                 if checked is not None:
                     checked(playlist_id)
                 LOG.info("Refreshing Spotify metadata and items for %s", name)
-                record_service_event("metadata_refresh")
                 sync_playlist(
                     playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
                     library_only=True, configured_library_only=configured_library_only,
@@ -153,11 +152,10 @@ def poll_once(
                                     save_playlist_state(playlist_id, state)
                                 if artwork is not None or metadata["images"] == []:
                                     refresh_spotify_cover(playlist_id, playlist["m3u_name"], artwork)
-                    LOG.info("Playlist %s has no reconciliation due", name)
+                    LOG.debug("Playlist %s has no reconciliation due", name)
                     outcome = "succeeded"
                     continue
-            LOG.info("Reconciling playlist %s", name)
-            record_service_event("reconciliation_started")
+            LOG.debug("Reconciling playlist %s", name)
             sync_playlist(
                 playlist_id, playlist["m3u_name"], library_only=library_only,
                 configured_library_only=configured_library_only,
@@ -165,7 +163,7 @@ def poll_once(
             )
             outcome = "succeeded"
         except ReconciliationBusy:
-            LOG.info("Playlist %s deferred while another reconciliation is running", name)
+            LOG.debug("Playlist %s deferred while another reconciliation is running", name)
             succeeded = False
             if attempted_metadata and deferred is not None:
                 deferred(playlist_id)
@@ -176,7 +174,6 @@ def poll_once(
             if isinstance(error, SignInNeeded):
                 failed("spotify_sign_in")
             LOG.exception("Playlist %s failed", name)
-            record_service_event("reconciliation_failed")
             succeeded = False
             outcome = "failed"
         finally:
@@ -215,10 +212,9 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
                 if isinstance(report, dict):
                     record_audio_successes(archive_success_entries(report["tracks"]), orphan_config, seed_archives=True)
         except ReconciliationBusy:
-            LOG.info("Orphan report deferred while another reconciliation is running")
+            LOG.debug("Orphan report deferred while another reconciliation is running")
         except Exception:
             LOG.exception("Could not publish the orphan report")
-            record_service_event("orphan_report_failed")
     if audio_quality:
         try:
             publish_audio_quality()
@@ -228,7 +224,6 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
         publish_track_files(config_file)
     except (OSError, ValueError, KeyError, TypeError, YAMLError):
         LOG.exception("Could not publish track file details")
-        record_service_event("track_report_failed")
 
 
 def scheduled_playlists(
@@ -240,7 +235,6 @@ def scheduled_playlists(
         playlists = load_enabled_playlists(config_file)
     except (OSError, ValueError, YAMLError):
         LOG.exception("Could not load playlists from %s", config_file)
-        record_service_event("playlists_unavailable")
         return [], now + interval
 
     due = []
@@ -328,8 +322,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.interval <= 0 or args.audio_interval <= 0:
         parser.error("Polling intervals must be positive")
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    record_service_event("monitor_started")
+    with kept(state_store.STATE_DIR):
+        LOG.info("The monitor started")
+        return run(args)
+
+
+def run(args: argparse.Namespace) -> int:
     if not args.once:
         start_audio_checks(args.config)
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
@@ -451,7 +449,6 @@ def main(argv: list[str] | None = None) -> int:
                         run_audio_jobs(args.config, automatic=automatic_audio, stage_upgrades=stage_upgrades)
                     except (OSError, KeyError, ValueError, YAMLError):
                         LOG.exception("Could not check for audio work")
-                        record_service_event("audio_jobs_failed")
                     if automatic_audio:
                         last_audio = now
                         next_audio = last_audio + audio_interval
@@ -561,7 +558,6 @@ def main(argv: list[str] | None = None) -> int:
                 except ValueError:
                     delay = args.interval
                 reason = spotify_rate_limit_reason(error.response)
-                record_service_event("metadata_rate_limited")
                 LOG.warning(
                     "Spotify rate limited this check (reason=%s). Wait at least %s seconds before retrying.",
                     reason,

@@ -48,6 +48,12 @@ class YTPTubeProblemTests(unittest.TestCase):
             except (OSError, ValueError, RuntimeError):
                 return None
 
+    def test_each_search_is_one_entry_in_the_log(self):
+        with self.assertLogs(connector.LOG, "INFO") as logged:
+            self.search("track1", bandcamp=requests.ConnectionError(), youtube=YOUTUBE, download=connector.YTPTubeHTTPError(502))
+        record, = logged.records
+        self.assertEqual(record.getMessage(), "track1 · Bandcamp: failed · SoundCloud: no match · YouTube: HTTP error 502")
+
     def test_failed_downloads_of_three_tracks_count(self):
         for number, error in enumerate((RuntimeError("job failed"), TimeoutError(), connector.YTPTubeHTTPError(502)), 1):
             self.search(f"track{number}", youtube=YOUTUBE, download=error)

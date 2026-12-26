@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from yaml import YAMLError
 
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, LogoutView
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.middleware.csrf import get_token
 from django.urls import path, re_path, reverse
 from django.views.decorators.cache import never_cache
@@ -40,7 +41,7 @@ from possible_transcodes import MAX_DECISIONS, decide, possible_transcodes_respo
 from playlist_activity import recent_playlist_changes
 from playlist_cover_cache import cover_details, local_cover_status
 from playlist_writer import PLAYLIST_DIR
-from service_logs import service_logs_response
+from service_log_view import InvalidFilter, log_text, service_logs_response
 from snapshot_requests import (
     audio_request_file, cover_delete_request_file, full_refresh_request_file, missing_search_file, request_pending, request_snapshot,
     snapshot_request_file, upgrade_retry_file,
@@ -111,7 +112,20 @@ def playlist_cover(request, playlist_id):
 @never_cache
 @require_safe
 def service_logs(request):
-    return authenticated_json(request, service_logs_response, dashboard_log_directory())
+    return authenticated_json(request, service_logs_response, CONFIG_FILE, dashboard_log_directory(), request.GET)
+
+
+@never_cache
+@require_safe
+def service_logs_download(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        lines = log_text(CONFIG_FILE, dashboard_log_directory(), request.GET)
+    except InvalidFilter as error:
+        return JsonResponse({"error": str(error)}, status=400)
+    return StreamingHttpResponse(lines, content_type="text/plain; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="beetlist-log-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.txt"'})
 
 
 @never_cache
@@ -780,6 +794,7 @@ urlpatterns = [
     path("favicon.svg", favicon, name="favicon"),
     path("api/status", status, name="status"),
     path("api/service-logs", service_logs, name="service-logs"),
+    path("api/service-logs/download", service_logs_download, name="service-logs-download"),
     path("api/playlists", add_playlist, name="add-playlist"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/delete-cover$",
             queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),

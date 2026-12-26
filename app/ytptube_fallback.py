@@ -3,6 +3,7 @@
 import argparse
 import ipaddress
 import json
+import logging
 import os
 import re
 import time
@@ -19,6 +20,7 @@ from mutagen.oggopus import OggOpus
 
 import service_problems
 from download_staging import STAGING_MARKER, new_staging_directory
+from provider_outcomes import described
 from runtime_paths import DOWNLOAD_DIR
 from library_artwork import embedded_artwork
 from rejected_audio import rejected_sources
@@ -27,6 +29,7 @@ from state_store import set_active_stage, update_active_audio
 from tag_writer import write_track_metadata
 
 
+LOG = logging.getLogger(__name__)
 SEARCH_MINIMUM_TOLERANCE_SECONDS = 5.0
 
 
@@ -400,7 +403,7 @@ def remove_finished_job(session: requests.Session, base_url: str, job_id: str) -
         with request(session, "DELETE", f"{base_url}/api/history/", json={"type": "done", "ids": [job_id], "remove_file": True}):
             pass
     except (requests.RequestException, YTPTubeHTTPError) as error:
-        print(f"YTPTube kept its copy of the finished download ({type(error).__name__}).")
+        LOG.warning("YTPTube kept its copy of the finished download (%s)", type(error).__name__)
 
 
 def normalized_words(value: str) -> str:
@@ -581,6 +584,7 @@ def download_discovered_fallback(track: dict, provider_outcomes: list[dict], *, 
     finally:
         # The search on Bandcamp doesn't use YTPTube, and no match is an answer too.
         outcomes = provider_outcomes[earlier:]
+        log_outcomes(track, outcomes)
         if any(row["outcome"] == "downloaded" for row in outcomes):
             # An earlier try may have stopped waiting for this file.
             service_problems.worked("ytptube", about=track["spotify_track_id"])
@@ -658,7 +662,16 @@ def download_fallback(
             result["outcome"] = "no_approved_source" if os.environ.get("BEETLIST_YTPTUBE_SOURCES_FILE") else "not_configured"
         return audio
 
-    return record_fallback_outcome(provider_outcomes, download)
+    earlier = len(provider_outcomes)
+    try:
+        return record_fallback_outcome(provider_outcomes, download)
+    finally:
+        log_outcomes(track, provider_outcomes[earlier:])
+
+
+def log_outcomes(track: dict, outcomes: list[dict]) -> None:
+    if any(row["outcome"] not in ("not_configured", "no_approved_source") for row in outcomes):
+        LOG.info("%s · %s", track["spotify_track_id"], described(outcomes))
 
 
 def record_fallback_outcome(provider_outcomes: list[dict], download, *, provider: str = "ytptube"):

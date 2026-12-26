@@ -29,7 +29,7 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "dashboard_auth.service_events.record_dashboard_errors",
+    "dashboard_auth.service_events.RecordErrors",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "axes.middleware.AxesMiddleware",
 ]
@@ -53,6 +53,24 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {"()": "service_logs.show_on_console"},
+        # Smaller than the monitor's log, because it only has problems.
+        "file": {"()": "service_logs.LogFile", "directory": Path(os.environ["BEETLIST_DASHBOARD_AUTH_DB"]).parent,
+                 "file_bytes": 1_250_000, "quiet_repeats": 60},
+    },
+    "root": {"handlers": ["console", "file"], "level": "INFO"},
+    "loggers": {
+        # RecordErrors names the failed requests.
+        "django": {"level": "CRITICAL"},
+        # Names and addresses of people who sign in stay out of the file that the dashboard shows.
+        "axes": {"handlers": ["console"], "propagate": False},
+    },
+}
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "dashboard"
