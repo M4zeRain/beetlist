@@ -548,6 +548,15 @@
     .track-file-player { display: grid; align-items: center; min-block-size: 3.5rem; }
     .track-file-player audio { inline-size: 100%; block-size: 2.5rem; }
     .track-file-player p { margin: 0; }
+    .track-file-edit { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin-block-start: .6rem; }
+    .track-file-edit[hidden] { display: none; }
+    .track-file-edit p { flex: 1 1 12rem; }
+    .track-file-edit button {
+      font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem;
+      color: var(--text); background: var(--surface); cursor: pointer;
+    }
+    .track-file-edit button:disabled { opacity: .5; cursor: default; }
+    .track-file-edit button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     @media (max-width: 40rem) { .track-file-top { grid-template-columns: minmax(0, 1fr); } #track-file-artwork { inline-size: 9rem; } }
     .track-file-details { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: .45rem .8rem; }
     @media (max-width: 40rem) { .track-file-details { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); } }
@@ -745,10 +754,10 @@
     .music-by-touch { display: none; }
     .music-row > progress { grid-column: 1 / -1; }
     .music-row .muted { font-variant-numeric: tabular-nums; }
-    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, #tags-cover-change), #match-dialog input, #match-list button, #music-link input {
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #music-link input {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
     }
-    #music-view button, #match-list button, #tags-cover-change { cursor: pointer; }
+    #music-view button, #match-list button, #tags-form button { cursor: pointer; }
     #music-view :is(button, select):hover:not(:disabled) { border-color: var(--muted); }
     #music-view :is(button, select):disabled { opacity: .5; cursor: default; }
     #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -795,7 +804,11 @@
     #tags-cover-picture { display: grid; place-items: center; inline-size: 6rem; block-size: 6rem; border: 1px solid var(--line); border-radius: .45rem; overflow: hidden; }
     #tags-cover-picture img { inline-size: 100%; block-size: 100%; object-fit: contain; }
     #tags-cover p { margin: 0 0 .4rem; }
-    #tags-cover[hidden], #tags-cover [hidden] { display: none; }
+    #tags-cover[hidden], #tags-cover [hidden], #tags-library[hidden], #tags-library [hidden], .tags-rename[hidden] { display: none; }
+    #tags-library { margin: 0; justify-content: start; }
+    .tags-rename { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .6rem; }
+    .tags-rename .muted { display: block; margin-block-start: .15rem; }
+    #tags-form .tags-rename input { inline-size: 1.05rem; block-size: 1.05rem; min-block-size: 0; margin: .1rem 0 0; padding: 0; accent-color: var(--accent); }
     #match-list { margin: .75rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; }
     #match-list li { padding: .2rem 0; }
     #match-list button { inline-size: 100%; text-align: start; }
@@ -1208,6 +1221,7 @@
             <button type="button" data-bulk="stop"></button>
             <button type="button" data-bulk="search"></button>
             <button type="button" data-bulk="add"></button>
+            <button type="button" data-bulk="edit"></button>
             <button type="button" data-bulk="allow_upgrades"></button>
             <button type="button" data-bulk="keep_file"></button>
             <button type="button" data-bulk="delete"></button>
@@ -1618,6 +1632,7 @@
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
+          <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too. <strong>Restore earlier metadata</strong> takes back the last change. <strong>Also rename the file</strong> uses the file names from your beets settings. Music players can lose the play counts of a renamed file.</p>
           <p><strong>Delete file</strong> removes a song that isn’t in any playlist from your library, with its lyrics files and its beets entry. It is under <strong>More</strong>, and in the bar for several songs. The song goes to the trash if trash automation is set up. Tick <strong>Delete permanently now</strong> to skip the trash. Before it deletes a song, the monitor checks again that no playlist, report, or review needs the file. A song that needs to stay remains in the list, and <strong>Logs</strong> says why.</p>
           <p>One file can serve several songs, for example a single and the same recording on an album. If you look for a better copy of such a file, BeetList shows the other songs first. The review of the new file then asks whether to <strong>Replace it for all songs that use it</strong> or <strong>Only for this song</strong>. The second choice is available when two songs share the file and you haven’t added the file to a playlist yourself.</p>
           <p>A track can use a different file in each playlist. With a playlist chosen under <strong>Filters</strong>, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.</p>
@@ -1749,6 +1764,10 @@
           <div class="track-file-player">
             <audio id="track-file-audio" controls preload="none" aria-label="Song player" hidden></audio>
             <p class="muted" id="track-file-audio-note" role="status" hidden></p>
+            <div class="track-file-edit" id="track-file-edit" hidden>
+              <button type="button">Edit metadata</button>
+              <p class="muted" role="status"></p>
+            </div>
           </div>
         </div>
         <dl class="track-file-details" id="track-file-fields"></dl>
@@ -2065,7 +2084,14 @@
         </div>
         <div class="tags-grid" id="tags-fields"></div>
         <ol id="tags-songs"></ol>
-        <p class="muted">BeetList saves this in the library copy. Your own files stay as they are.</p>
+        <div class="playlist-actions" id="tags-library" hidden>
+          <button type="button" id="tags-spotify">Use Spotify’s metadata</button>
+          <button type="button" id="tags-restore">Restore earlier metadata</button>
+        </div>
+        <label class="tags-rename" id="tags-rename" hidden><input type="checkbox" aria-describedby="tags-rename-help">
+          <span>Also rename the file<span class="muted" id="tags-rename-help">The new name comes from your beets settings, and your playlists follow. Music players can lose play counts and ratings of a renamed file.</span></span>
+        </label>
+        <p class="muted" id="tags-note"></p>
       </form>
       <div class="place-foot">
         <p class="muted" id="tags-result" role="status"></p>
@@ -3355,7 +3381,10 @@
     const trackFileArtwork = document.querySelector("#track-file-artwork");
     const trackFileAudio = document.querySelector("#track-file-audio");
     const trackFileAudioNote = document.querySelector("#track-file-audio-note");
+    const trackFileEdit = document.querySelector("#track-file-edit");
+    const [trackFileEditButton, trackFileEditNote] = trackFileEdit.children;
     let trackFileRequest;
+    let trackFileEditTimer;
 
     // Without an address, the player shows the note instead. Both use the same space.
     function setTrackFilePlayer(url, note = "") {
@@ -3384,8 +3413,47 @@
     trackFileDialog.addEventListener("close", () => {
       if (trackFileDialog.open) return;
       trackFileRequest?.abort();
+      window.clearTimeout(trackFileEditTimer);
       setTrackFilePlayer("");
       returnToTrack();
+    });
+
+    // The button stays where it is while the details load again.
+    function showTrackFileEdit(edit) {
+      window.clearTimeout(trackFileEditTimer);
+      trackFileEdit.hidden = !edit;
+      if (!edit) return;
+      trackFileEdit.dataset.song = edit.id;
+      trackFileEditButton.disabled = Boolean(edit.reason);
+      trackFileEditNote.textContent = edit.reason ? editReasons[edit.reason][0] : edit.failed ? editProblem(edit.failed) : "";
+      if (edit.reason === "editing") trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(edit.id), 3000);
+    }
+
+    // Wait for the monitor. A renamed file has another path afterwards.
+    async function followTrackFileEdit(id) {
+      if (!trackFileDialog.open || trackFileEdit.dataset.song !== String(id)) return;
+      let song;
+      try {
+        [song] = (await askSongs(`metadata?ids=${id}`)).songs;
+      } catch {
+        // The next round tries again.
+      }
+      if (!trackFileDialog.open || trackFileEdit.dataset.song !== String(id)) return;
+      if (!song || song.reason === "editing") {
+        trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(id), 3000);
+        return;
+      }
+      const option = trackFileCopy.selectedOptions[0];
+      option.value = option.textContent = song.name;
+      loadTrackFileDetails();
+      refreshTrackRows();
+    }
+    trackFileEditButton.addEventListener("click", async () => {
+      const id = Number(trackFileEdit.dataset.song);
+      trackFileEditButton.disabled = true;
+      const problem = await openSongTags([id]);
+      trackFileEditButton.disabled = false;
+      if (problem && trackFileEdit.dataset.song === String(id)) trackFileEditNote.textContent = problem;
     });
 
     function openTrackFileDetails(track, paths) {
@@ -3393,6 +3461,7 @@
       document.querySelector("#track-file-title").textContent = track.title;
       document.querySelector("#track-file-copy-label").hidden = paths.length === 1;
       trackFileCopy.replaceChildren(...paths.map(path => new Option(path, path)));
+      showTrackFileEdit();
       trackFileDialog.showModal();
       loadTrackFileDetails();
     }
@@ -3429,6 +3498,7 @@
           return;
         }
         if (response.status === 404) {
+          showTrackFileEdit();
           showSummary("This copy is no longer in the saved file report.");
           return;
         }
@@ -3436,6 +3506,7 @@
         const data = await response.json();
         if (signal.aborted || !trackFileDialog.open) return;
         const metadata = data.metadata;
+        showTrackFileEdit(csrfInput && data.edit);
         setTrackFilePlayer(data.audio ? `/api/track-audio?${new URLSearchParams({ path })}` : "",
           data.audio === null ? "To listen here, the dashboard needs read-only access to your library, which compose.dashboard.library.yaml adds."
             : data.audio ? "" : "This file can’t be opened right now.");
@@ -5752,11 +5823,12 @@
       ["added", "Added by you"], ["unused", "Not in a playlist"],
     ]);
     const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"], ["new", "New only"]]);
-    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist",
+    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist", edit: "Edit metadata",
       allow_upgrades: "Allow lossless upgrades", keep_file: "Keep my file", delete: "Delete file" };
-    const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move"]);
+    const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move", "edit"]);
     const maxTrackSearches = 10;
     const maxAddedTracks = 100;
+    const maxEditedTracks = 100;
     const trackOutcomes = {
       resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect", lossy: "Resolved · lossy",
       unknown: "No saved match result", mixed: "Results vary by playlist", library: "Not in a playlist",
@@ -5781,6 +5853,25 @@
       unreadable: "a saved playlist can't be read", review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
       in_playlist: "in a playlist", deleting: "already being deleted", delete_failed: "could not be deleted",
     };
+    // Why a song can't be edited now, or what went wrong with the last change. The second text is for several songs.
+    const editReasons = {
+      editing: ["BeetList is saving the last change.", "BeetList is saving an earlier change"],
+      deleting: ["This file is being deleted.", "already being deleted"],
+      reported: ["This file is reported as an incorrect track. You can edit it after that is settled.", "reported as incorrect"],
+      review: ["A new file for this song waits for your review. You can edit the song after your decision.", "a new file waits for review"],
+      unfinished: ["BeetList is still replacing this file. Try again in a few minutes.", "BeetList is still replacing the file"],
+      unread: ["BeetList hasn’t read this file’s metadata yet. Try again in a few minutes.", "not read yet"],
+      gone: ["This song has left your library.", "not in your library anymore"],
+      nothing: ["There is no earlier metadata to restore.", "nothing to restore"],
+      format: ["BeetList can’t write metadata into this file."],
+      sound: ["The changed copy didn’t sound exactly the same, so BeetList kept your file as it was."],
+      cover: ["The cover can’t be used. Choose another JPEG or PNG image."],
+      playlist_file: ["A playlist file differs from what BeetList saved, so it can’t follow a new file name. Check the playlist for changes, or save without renaming."],
+      library: ["The library folder is empty or not mounted."],
+      permission: ["BeetList isn’t allowed to change this file. Check the permissions of your library folder."],
+      error: ["Something went wrong. Logs says what."],
+    };
+    const editProblem = code => code === "name" ? "The metadata is saved, but the file could not be renamed. Logs says why." : `The last change wasn’t saved. ${(editReasons[code] ?? editReasons.error)[0]}`;
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
       search: "Search queued", again: "Refused files are allowed again", delete: "Deletion requested",
@@ -6103,8 +6194,8 @@
       return [kind, state].filter(Boolean).join(" · ");
     }
 
-    function trackIsBusy({ work, fallback_source: source, actions, flags, reason }) {
-      return reason === "deleting" || Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
+    function trackIsBusy({ work, fallback_source: source, actions, flags, reason, edit }) {
+      return reason === "deleting" || edit === "editing" || Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
         (flags.includes("looking") && !reason && !actions.includes("search"));
     }
 
@@ -6142,6 +6233,7 @@
         renderTrackRow(row);
       }]);
       if (offered.has("add")) other.push(["add", trackBulkNames.add, () => openPlace({ action: "add", songs: [track.song_id], track })]);
+      if (offered.has("edit")) other.push(["edit", trackBulkNames.edit, () => editTracks([track.song_id])]);
       if (offered.has("own_file")) other.push(["own_file", "Use my own file", () => pickMusic({ track: track.track_id })]);
       for (const name of ["allow_upgrades", "keep_file"]) if (offered.has(name)) other.push([name, trackBulkNames[name], act(name)]);
       if (offered.has("names")) other.push(["names", "Other names", () => openTrackNames(track.names_url, refreshTrackRows)]);
@@ -6197,6 +6289,7 @@
       const state = [fine ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
       if (state) details.append(element("p", state, "muted track-work"));
       if (reason) details.append(element("p", reason, "muted"));
+      if (track.edit) details.append(element("p", track.edit === "editing" ? "Changing the metadata…" : editProblem(track.edit), "muted"));
       if (track.missing) {
         appendRetry(track.missing, track.missing.paused, details);
         const attempt = track.missing.download_attempt;
@@ -6408,6 +6501,8 @@
         for (const track of report.tracks) updateTrackRow(track);
         const left = new Set(report.tracks.map(track => track.id));
         for (const row of trackRows.values()) if (row.track.reason === "deleting" && !left.has(row.track.id)) showDeletedRow(row);
+        // A song outside the playlists is listed by its file, so it comes back as another row after it was renamed.
+        if ([...trackRows.values()].some(row => row.track.edit === "editing" && !left.has(row.track.id))) return loadTracks(false, true);
         trackReport.unreadable = report.unreadable;
         showTrackCounts(report.counts);
         showTrackFilters();
@@ -6449,11 +6544,12 @@
       for (const button of trackBulkButtons) {
         const action = button.dataset.bulk;
         const count = [...selectedTracks.values()].filter(({ actions }) => actions.includes(action)).length;
-        const tooMany = action === "search" && count > maxTrackSearches || action === "add" && count > maxAddedTracks;
+        const tooMany = action === "search" && count > maxTrackSearches || action === "add" && count > maxAddedTracks || action === "edit" && count > maxEditedTracks;
         button.textContent = `${trackBulkNames[action]} (${number.format(count)})`;
         button.dataset.count = count;
         button.disabled = !count || tooMany || trackActionPending;
         button.title = !tooMany ? "" : action === "add" ? `You can add up to ${maxAddedTracks} tracks at once.`
+          : action === "edit" ? `You can edit up to ${maxEditedTracks} tracks at once.`
           : `Select up to ${maxTrackSearches} tracks. These searches go ahead of the automatic ones.`;
       }
       const tooMany = trackBulkButtons.map(button => button.title).filter(Boolean).join(" ");
@@ -6496,6 +6592,7 @@
       button.addEventListener("click", () => {
         const action = button.dataset.bulk;
         if (action === "add") return placeSelectedTracks();
+        if (action === "edit") return editTracks([...new Set([...selectedTracks.values()].filter(({ actions }) => actions.includes("edit")).map(({ song }) => song))]);
         const ids = [...selectedTracks].filter(([, { actions }]) => actions.includes(action)).map(([id]) => id);
         const count = `${number.format(ids.length)} tracks`;
         const question = {
@@ -6516,6 +6613,11 @@
     }
     document.querySelector("#track-picking-place").addEventListener("click", placeSelectedTracks);
     document.querySelector("#track-picking-cancel").addEventListener("click", () => finishPicking(trackView.pick));
+
+    async function editTracks(songs) {
+      const problem = await openSongTags(songs);
+      if (problem) showTrackMessage(problem, { error: true });
+    }
 
     function finishPicking(playlistId, message = "") {
       clearTrackSelection();
@@ -8687,13 +8789,15 @@
     const tagsFields = document.querySelector("#tags-fields");
     const tagsSongs = document.querySelector("#tags-songs");
     const tagsResult = document.querySelector("#tags-result");
-    const tagNames = { title: "Title", artist: "Artist", album: "Album", albumartist: "Album artist", track: "Track number", disc: "Disc", year: "Year" };
+    const tagNames = { title: "Title", artist: "Artist", album: "Album", albumartist: "Album artist", track: "Track number", disc: "Disc", year: "Year", genre: "Genre" };
     const tagsPicture = document.querySelector("#tags-cover-picture img");
     const tagsCoverFile = document.querySelector("#tags-cover-file");
     let tagging;
-    if (uploadsEnabled) {
-      document.querySelector("#tags-cover").hidden = false;
-    }
+    const tagsLibrary = document.querySelector("#tags-library");
+    const tagsSpotify = document.querySelector("#tags-spotify");
+    const tagsRestore = document.querySelector("#tags-restore");
+    const tagsRename = document.querySelector("#tags-rename");
+    const tagsSave = document.querySelector("#tags-save");
     for (const part of document.querySelectorAll("[data-uploads]")) part.hidden = !uploadsEnabled;
     for (const part of document.querySelectorAll("[data-links]")) part.hidden = !linksEnabled;
 
@@ -8746,8 +8850,13 @@
     }
 
     tagsDialog.addEventListener("close", () => {
+      const fromTracks = tagging?.library;
       showTagsCover();
       tagging = undefined;
+      if (!fromTracks) return;
+      // The button of the selection is gone once the selected songs were saved.
+      if (!trackReturn && !trackFileDialog.open && trackSelection.hidden) trackResults.focus({ preventScroll: true });
+      returnToTrack();
     });
 
     // Send the cover like a song. Return whether it arrived.
@@ -8784,19 +8893,32 @@
         const guess = song.problem === "names" ? namesFromFile(song) : {};
         return { ...song, title: song.title || guess.title, artist: song.artist || guess.artist, track: song.track ?? guess.track, ...current?.tags };
       });
-      tagging = { card, songs, values };
+      showTags({ card, songs, values, source: single ? songs[0].name : card.row.source, cover: songs[0].cover && songs[0].cover_url });
+      tagsResult.textContent = current ? "Filled in from the song in your library. Select Save to use it." : "";
+      if (current && uploadsEnabled) tagging.checking = fillLibraryCover(tagging, current);
+    }
+
+    // Show the form for songs of an import, or of the library.
+    function showTags({ songs, values, source, cover, library = false, ...rest }) {
+      const single = songs.length === 1;
+      tagging = { songs, values, library, ...rest };
       document.querySelector("#tags-heading").textContent = "Edit metadata" + (single ? "" : ` of ${number.format(songs.length)} songs`);
-      showTagsCover(songs[0].cover && songs[0].cover_url);
-      document.querySelector("#tags-cover-text").textContent = single || !songs[0].cover ? "" : `Cover of “${songs[0].title || songs[0].name}”.`
-        + " A new cover is for all of these songs.";
-      document.querySelector("#tags-source").textContent = single ? songs[0].name : card.row.source;
-      const shared = single ? ["title", "artist", "album", "albumartist", "track", "disc", "year"] : ["artist", "albumartist", "album", "year"];
+      document.querySelector("#tags-cover").hidden = !library && !uploadsEnabled;
+      showTagsCover(cover);
+      document.querySelector("#tags-cover-text").textContent = single ? "" : (cover ? `Cover of “${songs[0].title || songs[0].name}”. ` : "") + "A new cover is for all of these songs.";
+      document.querySelector("#tags-source").textContent = source;
+      const shared = [...(single ? ["title", "artist", "album", "albumartist", "track", "disc", "year"] : ["artist", "albumartist", "album", "year"]), ...(library ? ["genre"] : [])];
       tagsFields.replaceChildren(...shared.map(name => {
         const all = new Set(values.map(song => song[name] ?? ""));
         const label = element("label", tagNames[name], "muted");
         label.append(tagInput(name, all.size === 1 ? [...all][0] : "", { required: ["title", "artist"].includes(name) && all.size === 1, placeholder: all.size > 1 ? "Different, stays as it is" : "" }));
         return label;
       }));
+      const [artist, albumArtist] = ["artist", "albumartist"].map(name => tagsFields.querySelector(`[name=${name}]`));
+      // While both are the same, a corrected artist is meant for both.
+      let follows = Boolean(artist.value) && artist.value === albumArtist.value;
+      artist.addEventListener("input", () => { if (follows) albumArtist.value = artist.value; });
+      albumArtist.addEventListener("input", () => { follows = false; });
       tagsSongs.replaceChildren(...(single ? [] : values.map(song => {
         const item = element("li", undefined, "tags-song");
         item.dataset.song = song.id;
@@ -8804,11 +8926,108 @@
           element("p", song.name, "muted"));
         return item;
       })));
-      tagsResult.textContent = current ? "Filled in from the song in your library. Select Save to use it." : "";
+      const restorable = songs.filter(song => song.restorable).length;
+      tagsSpotify.hidden = !library || !single || !songs[0].spotify;
+      tagsRestore.hidden = !library || !restorable;
+      tagsRestore.textContent = "Restore earlier metadata" + (single ? "" : ` (${number.format(restorable)})`);
+      tagsLibrary.hidden = tagsSpotify.hidden && tagsRestore.hidden;
+      tagsRename.hidden = !library;
+      tagsRename.querySelector("input").checked = false;
+      tagsRename.querySelector("span").firstChild.data = single ? "Also rename the file" : "Also rename the files";
+      document.querySelector("#tags-note").textContent = library ? "Only the fields that you change are written into the file. The sound stays the same, and a better copy that replaces the file later gets your changes too."
+        : "BeetList saves this in the library copy. Your own files stay as they are.";
+      tagsResult.textContent = "";
+      tagsSave.disabled = false;
       tagsDialog.showModal();
-      if (current && uploadsEnabled) tagging.checking = fillLibraryCover(tagging, current);
       tagsForm.scrollTop = 0;
       tagsFields.querySelector("input").focus();
+    }
+
+    // Songs of the library
+
+    async function askSongs(path, options = {}) {
+      const response = await fetch(`/api/songs/${path}`, { signal: AbortSignal.timeout(20000), ...options,
+        headers: { ...options.headers, ...(options.method === "POST" ? { "X-CSRFToken": csrfInput.value } : {}) } });
+      if (response.status === 401) signInAgain();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw Object.assign(new Error(data.error || "Could not reach BeetList. Try again."), { told: true });
+      return data;
+    }
+    const postSongs = body => askSongs("metadata", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+    // "2 left as they are: a new file waits for review."
+    function skippedSongs(codes) {
+      if (!codes.length) return "";
+      const reasons = [...new Set(codes)].map(code => (editReasons[code] ?? editReasons.error).at(-1));
+      return `${number.format(codes.length)} ${codes.length === 1 ? "song stays as it is" : "songs stay as they are"}: ${reasons.join(", ")}.`;
+    }
+
+    // Open the form for library songs. Return why it didn't open.
+    async function openSongTags(ids) {
+      let found;
+      try {
+        found = (await askSongs(`metadata?ids=${ids.join(",")}`)).songs;
+      } catch (error) {
+        return error.told ? error.message : "Could not load the metadata. Try again.";
+      }
+      if (document.querySelector("#tags-dialog[open]")) return "";
+      const songs = found.filter(song => !song.reason);
+      if (!songs.length) return found.length === 1 ? editReasons[found[0].reason][0] : skippedSongs(ids.map(id => found.find(song => song.id === id)?.reason ?? "gone"));
+      const skipped = ids.filter(id => !songs.some(song => song.id === id)).map(id => found.find(song => song.id === id)?.reason ?? "gone");
+      showTags({ songs, values: songs, library: true, cover: songs[0].cover_url, source: songs.length === 1 ? songs[0].name : skippedSongs(skipped) });
+      return "";
+    }
+
+    tagsSpotify.addEventListener("click", () => {
+      const { spotify } = tagging.songs[0];
+      for (const [name, value] of Object.entries(spotify)) {
+        const input = tagsFields.querySelector(`[name=${name}]`);
+        if (!value || !input) continue;
+        input.value = value;
+        input.dispatchEvent(new Event("input"));
+      }
+      tagsResult.textContent = "Filled in from Spotify. Select Save to use it.";
+    });
+
+    tagsRestore.addEventListener("click", async () => {
+      const current = tagging;
+      const songs = current.songs.filter(song => song.restorable);
+      const answer = await askFirst({
+        heading: "Restore earlier metadata?", yes: "Restore",
+        content: [element("p", `${songs.length === 1 ? `“${songs[0].song}” gets` : `${number.format(songs.length)} songs get`} back what the last change replaced. ${songs.length === 1 ? "The file name stays as it is." : "The file names stay as they are."}`)],
+      });
+      if (answer && tagging === current) saveSongTags(current, { songs: Object.fromEntries(songs.map(song => [song.id, {}])), restore: true });
+    });
+
+    async function saveSongTags(current, change) {
+      tagsSave.disabled = tagsRestore.disabled = true;
+      tagsResult.textContent = "Saving…";
+      let problem = "";
+      try {
+        if (current.cover && !change.restore) {
+          const picture = await askSongs("cover", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: current.cover, signal: AbortSignal.timeout(120000) });
+          change.cover = picture.cover;
+        }
+        const { done, skipped } = await postSongs(change);
+        const left = skippedSongs(Object.values(skipped));
+        if (done) {
+          for (const [id, { song }] of selectedTracks) if (song in change.songs && !(song in skipped)) selectedTracks.delete(id);
+          for (const row of selectableTracks()) row.item.querySelector("[data-control=check]").checked = selectedTracks.has(row.track.id);
+          showTrackSelection();
+          showTrackMessage(`${done === 1 ? "BeetList changes the file now." : `BeetList changes ${number.format(done)} files now.`} ${left}`.trim());
+        } else {
+          problem = Object.keys(skipped).length === 1 ? (editReasons[Object.values(skipped)[0]] ?? editReasons.error)[0] : left;
+        }
+      } catch (error) {
+        problem = error.told ? error.message : "Could not save the metadata. Try again.";
+      }
+      tagsSave.disabled = tagsRestore.disabled = false;
+      if (tagging === current) {
+        tagsResult.textContent = problem;
+        if (!problem) tagsDialog.close();
+      }
+      if (!problem && trackFileDialog.open) loadTrackFileDetails();
+      if (!problem) refreshTrackRows();
     }
     document.querySelector("#tags-cancel").addEventListener("click", () => tagsDialog.close());
     tagsForm.addEventListener("submit", async event => {
@@ -8829,8 +9048,13 @@
         if (changed.length) changes[song.id] = Object.fromEntries(changed);
       }
       const { cover } = current;
-      if (!cover && !Object.keys(changes).length) return tagsDialog.close();
-      const save = document.querySelector("#tags-save");
+      const rename = current.library && tagsRename.querySelector("input").checked;
+      if (!cover && !rename && !Object.keys(changes).length) return tagsDialog.close();
+      if (current.library) {
+        if (cover || rename) for (const song of songs) changes[song.id] ??= {};
+        return saveSongTags(current, { songs: changes, rename });
+      }
+      const save = tagsSave;
       save.disabled = true;
       tagsResult.textContent = "Saving…";
       let problem = "";

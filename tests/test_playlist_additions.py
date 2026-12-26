@@ -214,7 +214,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
         self.assertEqual([(row["position"], row["title"]) for row in report["tracks"]],
                          [(1, "Title a"), (2, "Title b"), (3, "Own 1"), (4, "Title c"), (5, "Title d"), (6, "Title e")])
         row = report["tracks"][2]
-        self.assertEqual((row["entry_id"], row["status"], row["flags"], row["actions"]), (self.entry(1), "added", ["added"], ["add", "move", "remove"]))
+        self.assertEqual((row["entry_id"], row["status"], row["flags"], row["actions"]), (self.entry(1), "added", ["added"], ["add", "move", "remove", "edit"]))
         self.assertEqual(report["counts"]["added"], 1)
 
     def test_the_tracks_page_lists_the_whole_library(self):
@@ -228,7 +228,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
         unused = {row["id"]: row["song_id"] for row in rows.values() if not row["playlists"]}
         self.assertEqual(sorted(unused.values()), sorted(self.songs("Own 2", "Own 3")))
         answer = self.manager.manager_response(self.config, {"ids_only": "1", "show": "unused"})[1]
-        self.assertEqual((answer["actions"], answer["songs"]), ({row_id: ["add", "delete"] for row_id in unused}, unused))
+        self.assertEqual((answer["actions"], answer["songs"]), ({row_id: ["add", "edit", "delete"] for row_id in unused}, unused))
 
     def test_the_tracks_page_knows_when_beets_added_a_song(self):
         import sqlite3

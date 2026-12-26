@@ -9,8 +9,10 @@ from uuid import uuid4
 from failure_backoff import now_utc
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
+from song_deletion import files_of_unfinished_changes
 from song_details import valid_tags
 from state_store import _read_json
+from track_replacements import has_pending_replacement
 
 
 REQUEST_NAME = re.compile(r"edit-song-([0-9]{1,18})\.json")
@@ -47,6 +49,17 @@ def saved_requests() -> dict[int, dict]:
         if match and (request := saved_request(path)) is not None:
             found[int(match[1])] = request
     return found
+
+
+def reason_to_wait(path: Path, reviewed) -> str | None:
+    """Say what has to be finished before this file can change."""
+    if has_pending_replacement(path):
+        return "reported"
+    if path in reviewed:
+        return "review"
+    if path in files_of_unfinished_changes():
+        return "unfinished"
+    return None
 
 
 def request_edit(beets_id: int, song: dict, *, tags: dict, cover: str | None = None, rename: bool = False, restore: bool = False) -> bool:

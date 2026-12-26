@@ -21,6 +21,7 @@ import lossless_upgrades
 import own_music_match
 import possible_transcodes
 import song_edit_worker
+import song_edit_page
 import song_edits
 import state_store
 import status_api
@@ -45,7 +46,7 @@ CREATE TABLE album_attributes (id INTEGER PRIMARY KEY, entity_id INTEGER, key TE
 class EditCase(ImportCase):
     def setUp(self):
         super().setUp()
-        for module in (lossless_upgrades, own_music_match, possible_transcodes, song_edit_worker, status_api, track_files, track_manager, upgrade_review):
+        for module in (lossless_upgrades, own_music_match, possible_transcodes, song_edit_page, song_edit_worker, status_api, track_files, track_manager, upgrade_review):
             if hasattr(module, "MEDIA_DIR"):
                 self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
         self.enterContext(patch.object(song_edit_worker, "due_again", 0.0))

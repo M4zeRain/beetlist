@@ -36,10 +36,10 @@ from runtime_paths import MEDIA_DIR
 from snapshot_requests import snapshot_request_file
 from song_deletion import files_of_unfinished_changes, library_is_there
 from song_details import cover_source, earlier_tags, edit_tags, embed_cover, front_cover, library_values, write_tags
-from song_edits import request_file, requested_cover, saved_request, saved_requests
+from song_edits import reason_to_wait, request_file, requested_cover, saved_request, saved_requests
 from state_store import _read_json, _write_json, reconciliation_lock
 from track_ids import read_ids, write_track_ids
-from track_replacements import has_pending_replacement
+from track_files import publish_track_files
 from trash_retention import files_of_song
 
 
@@ -293,16 +293,6 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
     update_library(beets_id, path, list(names), lambda db: save_edits(db, beets_id, kept))
 
 
-def reason_to_wait(path: Path, reviewed) -> str | None:
-    if has_pending_replacement(path):
-        return "reported"
-    if path in reviewed:
-        return "review"
-    if path in files_of_unfinished_changes():
-        return "unfinished"
-    return None
-
-
 def can_move(path: Path) -> bool:
     try:
         playlist_updates(path, path.with_name(".new" + path.suffix), "", shared=True, required=False)
@@ -496,6 +486,8 @@ def process_edits(config_file: Path) -> int:
         if done:
             library_checks.rescan.set()
             publish_library_songs()
+            # The page shows the saved details as soon as the requests are gone.
+            publish_track_files(config_file)
             for file in finished:
                 file.unlink(missing_ok=True)
             remove_unused_covers()

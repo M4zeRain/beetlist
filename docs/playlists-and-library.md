@@ -58,9 +58,23 @@ Tick several tracks to look for better copies, mark files as fine, stop looking,
 
 A track can use a different file in each playlist. With a playlist chosen, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.
 
-Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
+Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them. [**Edit metadata**](#edit-metadata) changes what the file says.
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
+
+## Edit metadata
+
+To correct what a library song is called, select **Edit metadata** in **File details**, or under **More** on **Tracks**. You can change the title, artist, album, album artist, track number, disc, year, genre and cover. For several songs, tick them and select **Edit metadata** in the bar at the bottom. A field that differs between the songs stays as it is unless you fill it in. You can edit up to 100 songs at once.
+
+The dashboard only leaves a request. Within about 15 seconds, the monitor changes a copy of the file, checks that it sounds exactly the same, puts it in the place of the old one, and updates beets. It only writes the fields that you change. If the artist or album changes, it also removes hidden tags for the old one, such as the sort name and the MusicBrainz IDs, because players would keep showing the old name otherwise.
+
+- **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
+- **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too.
+- **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
+- **Restore earlier metadata** takes back the last change, with the cover. BeetList keeps one earlier version for each song.
+- **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings.
+
+A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces it. If a change fails, the song’s row says why, and your file stays as it was. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
 
 ## Delete songs
 

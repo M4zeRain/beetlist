@@ -109,9 +109,9 @@ class ChangeTests(EditCase):
 
     def test_what_a_song_waits_for(self):
         path = self.library_song(1, "Song.flac")
-        reasons = {"reported": patch.object(song_edit_worker, "has_pending_replacement", return_value=True),
+        reasons = {"reported": patch.object(song_edits, "has_pending_replacement", return_value=True),
                    "review": patch.object(song_edit_worker, "files_in_review", return_value={path}),
-                   "unfinished": patch.object(song_edit_worker, "files_of_unfinished_changes", return_value={path}),
+                   "unfinished": patch.object(song_edits, "files_of_unfinished_changes", return_value={path}),
                    "library": patch.object(song_edit_worker, "library_is_there", return_value=False)}
         for code, reason in reasons.items():
             with self.subTest(code), reason, self.assertLogs(song_edit_worker.LOG, "WARNING"):
