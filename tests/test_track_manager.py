@@ -119,13 +119,54 @@ class TrackManagerTests(unittest.TestCase):
             self.assertEqual((row["playlists"], row["flags"], row["actions"], row["reason"]), ([], flags, actions, "no_playlist"))
         self.assertEqual(self.titles(playlist="one"), ["Song A"])
 
-    def test_tracks_that_share_a_flac_cannot_be_searched(self):
+    def test_a_shared_flac_has_one_search_from_either_song(self):
         self.save("one", self.track("A", "a.flac"), self.track("B", "a.flac"))
         self.flag("a.flac")
         rows = self.rows(show="transcode")
         self.assertEqual(set(rows), {"Song A", "Song B"})
-        for row in rows.values():
-            self.assertEqual((row["reason"], row["actions"]), ("shared_file", ["fine", "report"]))
+        for title, other in (("Song A", "Song B"), ("Song B", "Song A")):
+            row = rows[title]
+            self.assertEqual((row["reason"], row["actions"]), (None, ["look", "fine", "report"]))
+            self.assertEqual([song["title"] for song in row["shared_with"]], [other])
+
+        # Nothing starts before the operator knows about the other song.
+        question = self.act("look", f"track:{track_id('B')}", code=409)
+        self.assertEqual([(row["title"], [song["title"] for song in row["shared_with"]]) for row in question["shared"]], [("Song B", ["Song A"])])
+        self.assertEqual(better_copies.saved_marks(self.config), {})
+        report = self.act("look", f"track:{track_id('B')}", shared=True)
+        self.assertEqual((report["done"], report["skipped"]), (1, {}))
+        self.assertEqual(better_copies.saved_marks(self.config), {track_id("B"): (self.media / "a.flac", "flac:a.flac")})
+        rows = self.rows()
+        self.assertEqual((rows["Song B"]["reason"], rows["Song B"]["actions"]), (None, ["stop", "report"]))
+        self.assertIn("looking", rows["Song B"]["flags"])
+        self.assertEqual((rows["Song A"]["reason"], rows["Song A"]["actions"]), ("shared_search", ["report"]))
+        self.assertEqual(self.act("look", f"track:{track_id('A')}")["skipped"], {f"track:{track_id('A')}": "shared_search"})
+
+    def test_two_songs_of_one_file_start_one_search(self):
+        self.save("one", self.track("A", "a.flac"), self.track("B", "a.flac"), self.track("C", "c.flac"))
+        self.flag("a.flac")
+        self.flag("c.flac")
+        ids = [f"track:{track_id(letter)}" for letter in "ABC"]
+        self.assertEqual(len(self.act("look", *ids, code=409)["shared"]), 1)
+        report = self.act("look", *ids, shared=True)
+        self.assertEqual((report["done"], report["skipped"]), (2, {ids[1]: "shared_search"}))
+        self.assertEqual(set(better_copies.saved_marks(self.config)), {track_id("A"), track_id("C")})
+
+    def test_a_lossy_file_waits_for_the_review_of_its_other_song(self):
+        self.save("one", self.track("A", "a.mp3"), self.track("B", "a.mp3"))
+        self.lossy("a.mp3")
+        self.assertIn("search", self.rows()["Song B"]["actions"])
+        self.act("search", f"track:{track_id('B')}", code=409)
+        self.assertEqual(self.queued(), [])
+        self.act("search", f"track:{track_id('B')}", shared=True)
+        self.assertEqual(self.queued(), ["retry-lossless-B"])
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / track_id("A")
+        folder.mkdir(parents=True)
+        (folder / "candidate.flac").write_bytes(b"new")
+        state_store._write_json(folder / "retry.json", {"status": "staged", "spotify_track_id": track_id("A"),
+                                                        "candidate": "candidate.flac", "current_path": str(self.media / "a.mp3")})
+        row = self.rows()["Song B"]
+        self.assertEqual((row["reason"], row["actions"]), ("shared_review", ["report"]))
 
     def test_only_the_marked_track_of_a_file_is_looked_for(self):
         self.save("one", self.track("A", "a.flac"))
@@ -509,7 +550,7 @@ class TrackManagerTests(unittest.TestCase):
                 self.assertEqual(row["actions"], ["stop", "report"] if others else ["stop"])
                 self.assertEqual(self.act("stop", row["id"])["done"], 1)
                 self.assertEqual((self.decided(), self.queued()), ((set(), set()), []))
-                self.assertEqual("look" in self.rows()[title]["actions"], len(others) == 1)
+                self.assertEqual("look" in self.rows()[title]["actions"], bool(others))
 
     def test_a_track_with_an_unusual_id_is_not_searched(self):
         self.save("one", self.track("A", "a.mp3", spotify_track_id="short"), self.track("B", "b.mp3"))
@@ -547,8 +588,8 @@ class TrackManagerTests(unittest.TestCase):
         self.flag("b.flac")
         self.flag("loose.flac")
         ids = [f"track:{track_id(letter)}" for letter in "ABC"] + ["track:gone", "file:" + sha256(b"loose.flac").hexdigest()[:24]]
-        report = self.act("look", *ids, ids[0])
-        self.assertEqual((report["done"], report["skipped"]), (1, {ids[1]: "shared_file", ids[2]: "shared_file", ids[3]: "changed", ids[4]: "no_playlist"}))
+        report = self.act("look", *ids, ids[0], shared=True)
+        self.assertEqual((report["done"], report["skipped"]), (2, {ids[2]: "shared_search", ids[3]: "changed", ids[4]: "no_playlist"}))
         self.assertEqual([row["id"] for row in report["tracks"]], [ids[0], ids[1], ids[2], ids[4]])
 
     def test_wrong_actions_are_refused(self):

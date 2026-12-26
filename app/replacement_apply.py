@@ -59,7 +59,8 @@ def copy_audio(source: Path, destination: Path, *, mode: int, overwrite: bool = 
     write_file(destination, write, mode=mode, overwrite=overwrite)
 
 
-def playlist_updates(original: Path, target: Path, track_id: str) -> tuple[dict, dict]:
+def playlist_updates(original: Path, target: Path, track_id: str, *, shared: bool = False) -> tuple[dict, dict]:
+    """Point the playlists at the new file. Only an approval for all songs may change those of another track."""
     states, exports = {}, {}
     referenced = False
     for path in state_store.STATE_DIR.glob("*.json"):
@@ -70,7 +71,7 @@ def playlist_updates(original: Path, target: Path, track_id: str) -> tuple[dict,
         local_matches = [row for row in saved.get("local_tracks", []) if row.get("path") in (str(original), str(target))]
         if not matches and not local_matches:
             continue
-        if any(row.get("spotify_track_id") != track_id for row in matches):
+        if not shared and any(row.get("spotify_track_id") != track_id for row in matches):
             raise ValueError("A different source track also uses this library path.")
         referenced = referenced or bool(matches)
         if original == target:
@@ -144,14 +145,35 @@ def save_playlists(states: dict, exports: dict) -> None:
         state_store._write_json(path, data)
 
 
+def file_users(original: Path) -> tuple[dict[str, dict], bool]:
+    """Return the source tracks whose saved playlist entries use this file, and whether the operator added it to a playlist too."""
+    tracks, added = {}, False
+    for path in sorted(state_store.STATE_DIR.glob("*.json")):
+        if path.name.startswith("."):
+            continue
+        saved = state_store._read_json(path) or {}
+        added = added or any(row.get("path") == str(original) for row in saved.get("local_tracks", []))
+        for row in saved.get("resolved", []):
+            if row.get("path") == str(original) and row.get("spotify_track_id"):
+                tracks.setdefault(row["spotify_track_id"], row)
+    return tracks, added
+
+
 def other_tracks(original: Path, track_id: str) -> set[str]:
-    """Return the other source tracks whose saved playlist entries use this file."""
-    found = set()
-    for path in state_store.STATE_DIR.glob("*.json"):
-        if not path.name.startswith("."):
-            found.update(row["spotify_track_id"] for row in (state_store._read_json(path) or {}).get("resolved", [])
-                         if row.get("path") == str(original) and row.get("spotify_track_id"))
-    return found - {track_id}
+    return file_users(original)[0].keys() - {track_id}
+
+
+def keep_identity(candidate: Path, original: Path, prepared: Path) -> str:
+    """Save a copy of the candidate that carries the old file's IDs, so that every song that uses the file still finds it."""
+    known = {name.upper(): value for name, value in read_extra_ids_from_file(original).items() if value}
+    with TemporaryDirectory(dir=prepared.parent) as folder:
+        tagged = Path(folder) / prepared.name
+        shutil.copyfile(candidate, tagged)
+        audio = FLAC(tagged)
+        audio.update({name: [value] for name, value in known.items()})
+        audio.save()
+        copy_audio(tagged, prepared, mode=0o600, overwrite=True)
+    return known.get("SPOTIFY_TRACK_ID", "")
 
 
 def shared_copy_path(original: Path, track_id: str, suffix: str) -> Path:
@@ -276,7 +298,9 @@ def apply_shared_candidate(candidate: Path, original: Path, track_id: str, appro
     return target
 
 
-def apply_candidate(candidate: Path, original: Path, archive: Path, track_id: str, approved_digest: str) -> Path:
+def apply_candidate(candidate: Path, original: Path, archive: Path, track_id: str, approved_digest: str, *,
+                    shared_as: str | None = None) -> Path:
+    """Replace a library file. For a file of several songs, shared_as names the track in the new file's tags."""
     suffix = candidate.suffix
     target = original if suffix == original.suffix.lower() else original.with_suffix(suffix)
     for path in {original, target, archive}:
@@ -287,8 +311,8 @@ def apply_candidate(candidate: Path, original: Path, archive: Path, track_id: st
     if audio_digest(candidate) != approved_digest:
         raise ValueError("The review candidate changed after approval.")
 
-    details = audio_details(candidate, track_id)
-    states, exports = playlist_updates(original, target, track_id)
+    details = audio_details(candidate, shared_as or track_id)
+    states, exports = playlist_updates(original, target, track_id, shared=shared_as is not None)
     with closing(open_library()) as db:
         with db:
             db.execute("BEGIN IMMEDIATE")

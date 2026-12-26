@@ -45,7 +45,7 @@ from track_replacements import (
     has_pending_replacement, is_reported_copy, library_copy_id, replacement_status, reported_library_copies,
     review_candidate_path, saved_requests,
 )
-from upgrade_review import review_duration_warning, staged_lossless_reviews, upgrade_approval_path
+from upgrade_review import review_duration_warning, sharing, staged_lossless_reviews, upgrade_approval_path
 
 
 FAVICON = Path(__file__).with_name("favicon.svg").read_bytes()
@@ -410,6 +410,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
+            tracks[-1].update(sharing(original, track_id) or {})
             tracks[-1]["can_keep_looking"] = tracks[-1]["approve_url"] is not None and is_settings_database(config_file) and any(
                 warning["code"] in ("transcode", "vinyl") for warning in tracks[-1]["comparison"]["warnings"])
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}

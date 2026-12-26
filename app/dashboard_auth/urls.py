@@ -60,7 +60,7 @@ from track_replacements import (
     approve_replacement, queue_replacement, reject_replacement, replacement_review, replacement_status, retry_playlist_replacements,
     save_replacement_source,
 )
-from upgrade_review import approve_lossless_upgrade, reject_lossless_upgrade, staged_lossless_reviews
+from upgrade_review import ChoiceNeeded, approve_lossless_upgrade, reject_lossless_upgrade, staged_lossless_reviews
 from ytptube_fallback import manual_fallback_url, manual_source_help, manual_web_urls_enabled
 
 
@@ -310,8 +310,10 @@ def approve_upgrade(request, track_id):
     except (AttributeError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid approval."}, status=400)
     try:
-        if not approve_lossless_upgrade(CONFIG_FILE, track_id, keep_looking=keep_looking):
+        if not approve_lossless_upgrade(CONFIG_FILE, track_id, keep_looking=keep_looking, scope=body.get("scope")):
             return JsonResponse({"error": "No enabled playlist uses this staged upgrade."}, status=409)
+    except ChoiceNeeded:
+        return JsonResponse({"error": "Other songs use this file too. Choose which songs get the new file."}, status=409)
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return JsonResponse({"error": "Could not queue approval for the upgrade."}, status=503)
     return JsonResponse({"status": "approved"}, status=202)
@@ -577,10 +579,10 @@ def manager_actions(request):
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
         body = json.loads(request.body)
-        action, ids, playlist = body["action"], body["ids"], body.get("playlist", "")
+        action, ids, playlist, shared = body["action"], body["ids"], body.get("playlist", ""), body.get("shared", False)
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
-    code, result = manager_action(CONFIG_FILE, action, ids, playlist)
+    code, result = manager_action(CONFIG_FILE, action, ids, playlist, shared=shared)
     return JsonResponse(result, status=code)
 
 

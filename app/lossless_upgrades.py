@@ -41,7 +41,7 @@ from state_store import ReconciliationBusy, _read_json, _write_json, active_audi
 from tag_writer import write_track_metadata
 from track_replacements import has_pending_replacement, library_copy_id
 from snapshot_requests import snapshot_request_file
-from upgrade_review import staged_lossless_reviews, upgrade_approval_path
+from upgrade_review import SHARED_REASON, sharing, staged_lossless_reviews, upgrade_approval_path
 from ytptube_fallback import download_fallback
 
 
@@ -433,12 +433,38 @@ def upgrade_archive_path(original: Path, approval_id: str) -> Path:
 
 
 def upgrade_started(approved: dict) -> bool:
-    """Return whether the old copy is already in the archive, so that the upgrade has to be finished."""
-    return upgrade_archive_path(Path(approved["original_path"]), approved["approval_id"]).exists()
+    """Return whether the new file is on its way into the library, so that the upgrade has to be finished."""
+    from replacement_apply import shared_copy_path
+
+    original = Path(approved["original_path"])
+    if approved.get("scope") == "one":
+        return shared_copy_path(original, approved["track_id"], ".flac").exists()
+    return upgrade_archive_path(original, approved["approval_id"]).exists()
+
+
+def ask_again(request: Path, retry_path: Path, retry: dict) -> None:
+    """Take an approval back, because other songs use the file since. The review then asks what happens to them."""
+    _write_json(retry_path, {**{key: value for key, value in retry.items() if key != "without_review"},
+                             "waits_because": SHARED_REASON})
+    request.unlink(missing_ok=True)
+
+
+def end_other_reviews(original: Path, track_id: str) -> None:
+    """Drop the files that wait for the other songs of a replaced file, because they were compared with the old one."""
+    for record_path in (STATE_ROOT / "lossless-upgrades").glob("*/retry.json"):
+        folder = record_path.parent
+        if folder.name == track_id or folder.is_symlink() or not re.fullmatch(r"[A-Za-z0-9]{22}", folder.name):
+            continue
+        record = _read_json(record_path) or {}
+        if record.get("status") == "staged" and record.get("current_path") == str(original):
+            if (request := upgrade_approval_path(folder.name)) is not None:
+                request.unlink(missing_ok=True)
+            (folder / "candidate.flac").unlink(missing_ok=True)
+            record_path.unlink()
 
 
 def apply_queued_upgrade(config_file: Path) -> bool:
-    from replacement_apply import apply_candidate
+    from replacement_apply import apply_candidate, apply_shared_candidate, audio_digest, keep_identity
 
     marker = snapshot_request_file()
     if marker is None:
@@ -465,6 +491,8 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                     raise ValueError("The reviewed upgrade is a symbolic link.")
                 retry = _read_json(retry_path) or {}
                 if retry.get("status") == "applied":
+                    if retry.get("archive_reason") == "separate_copy":
+                        candidate.unlink(missing_ok=True)
                     request.unlink(missing_ok=True)
                     continue
                 original = Path(approved["original_path"])
@@ -476,8 +504,15 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                         or not original.is_relative_to(MEDIA_DIR) or original.resolve() != original):
                     raise ValueError("The approved upgrade no longer matches the staged track.")
 
-                archive = upgrade_archive_path(original, approval_id)
-                if not archive.exists():
+                started = upgrade_started(approved)
+                if not started:
+                    shared = sharing(original, track_id)
+                    if shared is None:
+                        approved.pop("scope", None)
+                    elif approved.get("scope") not in shared["scopes"]:
+                        ask_again(request, retry_path, retry)
+                        LOG.info("The upgrade for %s waits for you again, because %s", track_id, SHARED_REASON)
+                        continue
                     review = next(staged_lossless_reviews(config_file, track_id=track_id, enabled_only=True), None)
                     # A mark can end while its review waits. The file's signature below still protects a changed copy.
                     if review is None or not (is_better_copy_search(original) and retry.get("original_signature")
@@ -497,13 +532,40 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 audio = FLAC(candidate)
                 title = next(iter(audio.get("title", [])), original.stem)
                 artists = audio.get("artist", [])
+                scope, prepared = approved.get("scope"), folder / "shared.flac"
+                archive = None if scope == "one" else upgrade_archive_path(original, approval_id)
+                if scope == "all" and not started:
+                    if audio_digest(candidate) != approved["approved_sha256"]:
+                        raise ValueError("The review candidate changed after approval.")
+                    approved["shared_as"] = keep_identity(candidate, original, prepared) or track_id
+                    approved["shared_sha256"] = audio_digest(prepared)
+                    # An interrupted change has to continue with the same file.
+                    _write_json(request, approved)
                 with active_audio("applying_upgrade", {"spotify_track_id": track_id, "title": title, "artists": artists}):
-                    target = apply_candidate(candidate, original, archive, track_id, approved["approved_sha256"])
-                _write_json(retry_path, {
-                    **retry, "without_review": bool(approved.get("automatic")), "status": "applied", "archived_at": now_utc().isoformat(),
-                    "archive_reason": "superseded_by_upgrade", "archived_path": str(archive),
-                    "replacement_path": str(target), "title": title, "artist": artists[0] if artists else "",
-                })
+                    if scope == "one":
+                        target = apply_shared_candidate(candidate, original, track_id, approved["approved_sha256"])
+                    elif scope == "all":
+                        target = apply_candidate(prepared, original, archive, track_id, approved["shared_sha256"],
+                                                 shared_as=approved["shared_as"])
+                        end_other_reviews(original, track_id)
+                    else:
+                        target = apply_candidate(candidate, original, archive, track_id, approved["approved_sha256"])
+                applied_at = now_utc().isoformat()
+                named = {"replacement_path": str(target), "title": title, "artist": artists[0] if artists else ""}
+                if scope == "one":
+                    # Nothing went to the trash, so its report can't tell the history about this upgrade.
+                    playlists = success_playlists(config_file, {track_id}, library_path=str(target))[track_id]
+                    record_audio_successes([success_entry(
+                        "upgrade", f"separate_upgrade:{approval_id}", {"spotify_track_id": track_id, "title": title, "artists": artists},
+                        applied_at, retry.get("providers") or [], playlist_ids=playlists or None, library_path=target)], config_file)
+                    _write_json(retry_path, {"spotify_track_id": track_id, "status": "applied", "archive_reason": "separate_copy", **named})
+                    candidate.unlink()
+                else:
+                    _write_json(retry_path, {
+                        **retry, "without_review": bool(approved.get("automatic")), "status": "applied", "archived_at": applied_at,
+                        "archive_reason": "superseded_by_upgrade", "archived_path": str(archive), **named,
+                    })
+                    prepared.unlink(missing_ok=True)
                 request.unlink(missing_ok=True)
                 LOG.info("Applied reviewed FLAC upgrade for %s", track_id)
                 return True
@@ -605,6 +667,14 @@ def keep_applied_record(folder: Path) -> None:
         path.rename(folder / f"applied-{sha256(str(record.get('archived_path')).encode()).hexdigest()[:32]}.json")
 
 
+def files_in_review(config_file: Path) -> dict[Path, set[str]]:
+    """Return the library files that a new one waits for, and for which of their songs."""
+    files = {}
+    for track_id, path, _ in staged_lossless_reviews(config_file):
+        files.setdefault(path, set()).add(track_id)
+    return files
+
+
 def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     """Report the upgrades. Without any source, only files that wait for review are left. The Compose default is only used without a saved mode."""
     settings, sources = download_sources.load_settings(config, automatic=automatic_enabled), download_sources.plan(config, "upgrade")
@@ -613,7 +683,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     rows = {}
     root = STATE_ROOT / "lossless-upgrades"
     with reconciliation_lock():
-        lossy_paths, marks = indexed_lossy_paths(), better_copies.saved_marks(config)
+        lossy_paths, marks, reviewed = indexed_lossy_paths(), better_copies.saved_marks(config), files_in_review(config)
         for playlist in load_enabled_playlists(config):
             identifier = configured_playlist_id(playlist)
             saved = load_playlist_state(identifier) or {}
@@ -632,7 +702,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                         rows[key]["playlists"].append(name)
                     continue
                 folder = root / track_id
-                if folder.is_symlink():
+                if folder.is_symlink() or track_id not in reviewed.get(Path(path), {track_id}):
                     continue
                 reason = upgrade_reason(Path(path), track_id, lossy_paths, marks)
                 if reason is None and not approval_waits(track_id, Path(path), folder):
@@ -672,6 +742,7 @@ def upgrade_candidates(
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
+    reviewed = files_in_review(config_file)
     # The saved wait is about them. Soulseek keeps its own.
     uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
     marked = []
@@ -702,7 +773,8 @@ def upgrade_candidates(
         if target is not None and target != (track_id, library_copy_id(path)):
             continue
         reason = upgrade_reason(path, track_id, lossy_paths, marks)
-        if reason is None or has_pending_replacement(path):
+        # The answer about this file decides for all of its songs.
+        if reason is None or has_pending_replacement(path) or track_id not in reviewed.get(path, {track_id}):
             continue
         if reason == "marked":
             marked.append((track, folder, retry))

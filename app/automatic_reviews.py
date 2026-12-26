@@ -17,7 +17,7 @@ from release_details import release_details
 from replacement_apply import other_tracks
 from soulseek_match import contains_name, is_plain, words
 from state_store import _read_json, _write_json, reconciliation_lock
-from upgrade_review import approve_lossless_upgrade, upgrade_approval_path
+from upgrade_review import SHARED_REASON, approve_lossless_upgrade, upgrade_approval_path
 
 
 LOG = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ def needs_review(track: dict, audio: Path, *, plain_name: bool, found_as: str | 
     if names_another_song(track, audio):
         return "its tags name another title or artist"
     if current is not None and other_tracks(current, track["spotify_track_id"]):
-        return "another track uses your current copy too"
+        return SHARED_REASON
     try:
         measured = measure(audio, release_format=True)
         alike = similarity(fingerprint(current), fingerprint(audio)) if current is not None else None

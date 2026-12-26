@@ -642,6 +642,16 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(pending["count"], 1)
             item, = pending["tracks"]
             self.assertEqual((item["kind"], item["download_url"], item["approve_url"]), ("upgrade", endpoint, approval_url))
+            # Another song of the same file has to be decided about first.
+            songs = [{"spotify_track_id": key, "title": "What If?", "path": str(original)} for key in (track_id, "V" * 22)]
+            save_playlist_state("something", {"resolved": songs})
+            [item] = self.client.get("/api/review-queue", secure=True).json()["tracks"]
+            self.assertEqual((item["scopes"], [song["title"] for song in item["shared_with"]]), (["all", "one"], ["What If?"]))
+            for body in ({}, {"scope": "both"}, {"scope": ["all"]}):
+                response = self.client.post(approval_url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=csrf)
+                self.assertEqual((response.status_code, "Choose which songs" in response.json()["error"]), (409, True))
+            self.assertEqual(list(requests.glob("approve-upgrade-*.json")), [])
+            save_playlist_state("something", {"resolved": songs[:1]})
             for _ in range(2):
                 response = self.client.post(approval_url, secure=True, HTTP_X_CSRFTOKEN=csrf)
                 self.assertEqual(response.status_code, 202)

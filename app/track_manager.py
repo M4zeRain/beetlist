@@ -188,7 +188,7 @@ class Library:
             if isinstance(row.get("track_id"), str) and {"kind", "status", "playlist_refs"} <= row.keys():
                 self.work[row["track_id"]].append(row)
         owners, upgradable = self.read(lambda: track_owners(config_file), (None, None))
-        staged = self.read(lambda: {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}, None)
+        staged = self.read(lambda: {track_id: path for track_id, path, _ in staged_lossless_reviews(config_file)}, None)
         # Another track can use the same file, so nothing may change a file while its tracks aren't known.
         self.known = owners is not None and staged is not None
         self.owners = {media_path(path): users for path, users in (owners or {}).items()}
@@ -196,7 +196,8 @@ class Library:
         # A track has one search at a time, whichever of its files it is for. One that can't run gives way to another.
         self.searched = {row["track_id"]: row["path"] for row in findings.values()
                          if row["status"] == "looking" and (row["path"], row["track_id"]) in self.upgradable}
-        self.staged = staged or set()
+        self.staged = staged or {}
+        self.reviewed = {path: track_id for track_id, path in self.staged.items()}
         upgrades = self.read(lambda: download_sources.usable(config_file, "upgrade"), ())
         self.can_look = bool(upgrades)
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
@@ -263,16 +264,20 @@ class Library:
                     row["flags"].add("looking")
                 elsewhere = status == "open" and self.searched.get(track_id, path) != path
                 reason = ("old_search" if left_over else finding["reason"] or (
-                    "shared_file" if searched and not looking else "other_copy" if elsewhere else None)) or reason
+                    "shared_search" if searched and not looking else "other_copy" if elsewhere else None)) or reason
                 if self.editable and not waiting:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
                     if looking or left_over:
                         offered = {"stop"}
-                    elif not self.can_look or not TRACK_ID.fullmatch(track_id or "") or elsewhere or row["findings"]["look"]:
+                    elif (not self.can_look or (path, track_id) not in self.upgradable or not TRACK_ID.fullmatch(track_id or "")
+                          or elsewhere or row["findings"]["look"] or self.reviewed.get(path, track_id) != track_id):
                         offered = offered - {"look"}
                     for name in offered:
                         row["findings"][name].append(key)
                     actions |= offered
+            if self.reviewed.get(path, track_id) != track_id:
+                reason = "shared_review"
+                continue
             if track_id is None or not (lossy or looking) or waiting:
                 if lossy and not row["playlists"]:
                     reason = "no_playlist" if self.known else "unreadable"
@@ -298,6 +303,9 @@ class Library:
                 if lossy and self.editable and self.has_soulseek:
                     actions.add("names")
                     row["names_url"] = f"/api/tracks/{track_id}/names/{library_copy_id(path)}"
+        others = {other: song for path in row["paths"] for other, song in self.owners.get(path, {}).items() if track_id and other != track_id}
+        row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album"))}
+                              for song in others.values()]
         row["review_ids"] = self.reviews.get(track_id, []) if track_id else []
         if row["review_ids"]:
             row["flags"].add("review")
@@ -414,7 +422,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
     add_missing_details(library.config_file, rows)
     return [{
         **{name: row[name] for name in ("id", "track_id", "title", "artists", "album", "position", "status", "playlists", "reported_in",
-                                        "review_ids", "reason")},
+                                        "review_ids", "reason", "shared_with")},
         "flags": [name for name in FILTERS if name in row["flags"]],
         "files": [library.describe_file(path) for path in row["paths"]],
         "work": library.current_work(row),
@@ -460,10 +468,11 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         return 503, {"error": "The track list is unavailable"}
 
 
-def manager_action(config_file: Path, action: object, ids: object, playlist: object = "") -> tuple[int, dict]:
+def manager_action(config_file: Path, action: object, ids: object, playlist: object = "", *, shared: object = False) -> tuple[int, dict]:
     """Do one thing for several rows, with only the files that the chosen playlist uses.
 
-    Every row is judged again, because it can have changed since the page showed it.
+    Every row is judged again, because it can have changed since the page showed it. A search for a file of several songs
+    starts only once the operator knows about them, which the page says with shared.
     """
     if (not isinstance(action, str) or action != "search" and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
@@ -484,12 +493,24 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
                 continue
             skipped[key] = "changed" if row is None else row["reason"] or (
                 "review" if row["review_ids"] else "queued" if row["queued"] else "changed")
+        # Songs that share a file also share its search, so the first one of them stands for all.
+        chosen = {}
+        for row in list(fitting) if action == "look" else ():
+            if chosen.keys() >= set(row["findings"]["look"]):
+                fitting.remove(row)
+                skipped[row["id"]] = "shared_search"
+            for finding in row["findings"]["look"]:
+                chosen.setdefault(finding, row["track_id"])
+        asks = [row for row in fitting if row["shared_with"] and "looking" not in row["flags"]] if action in ("look", "search") else []
+        if asks and shared is not True:
+            return 409, {"error": "Other songs use this file too.", "shared": [
+                {name: row[name] for name in ("title", "artists", "album", "shared_with")} for row in asks]}
         if action == "search":
             for row in fitting:
                 for request in row["searches"]:
                     request_snapshot(request)
         elif fitting:
-            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]])
+            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]], chosen)
         rows, library, _ = track_rows(config_file, playlist)
         known = {row["id"]: row for row in rows}
         return 200, {"done": len(fitting), "skipped": skipped,

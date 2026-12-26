@@ -830,6 +830,11 @@
       #compare-dialog[open] { display: block; height: auto; overflow-y: auto; }
       #compare-list { overflow: visible; padding-inline-end: 0; }
     }
+    #ask-dialog { width: min(32rem, calc(100% - 2rem)); }
+    #ask-tick { display: block; margin-block-end: 1rem; }
+    .song-list { margin-block: .5rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+    .review-scope { display: grid; gap: .5rem; margin: 0 0 1rem; }
+    .review-scope legend { padding-inline: .25rem; }
     #place-dialog { width: min(36rem, calc(100% - 2rem)); }
     #place-dialog[open], #place-form { display: flex; flex-direction: column; }
     #place-form { min-block-size: 0; margin-block-start: .6rem; }
@@ -1731,6 +1736,19 @@
         <div class="place-foot">
           <p class="muted" id="place-result" role="status"></p>
           <div class="playlist-actions"><button type="submit" id="place-save"></button></div>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="ask-dialog" aria-labelledby="ask-heading" aria-describedby="ask-content">
+      <header class="dialog-heading">
+        <h2 id="ask-heading"></h2>
+      </header>
+      <div class="missing-policy" id="ask-content"></div>
+      <form method="dialog" class="missing-policy">
+        <label id="ask-tick" hidden><input type="checkbox" name="tick"> <span></span></label>
+        <div class="playlist-actions">
+          <button type="submit" value="" autofocus>Cancel</button>
+          <button type="submit" value="yes" id="ask-yes"></button>
         </div>
       </form>
     </dialog>
@@ -3805,6 +3823,24 @@
       transcode: "It is a possible transcode too, but it reaches higher frequencies than your copy.",
       vinyl: "It is possibly from vinyl, but it reaches higher frequencies than your copy.",
     };
+    // Other songs use the current file too, so the operator chooses which of them get the new one.
+    function reviewScopes(track) {
+      const choice = element("fieldset", undefined, "review-scope notice");
+      choice.append(element("legend", "Other songs use this file too"), songList(track.shared_with.map(songName)));
+      const labels = { all: "Replace it for all songs that use it", one: "Only for this song. The other song keeps the current file." };
+      for (const scope of track.scopes) {
+        const label = element("label");
+        const input = element("input");
+        input.type = "radio";
+        input.name = "review-scope";
+        input.value = scope;
+        input.checked = scope === track.suggested_scope;
+        label.append(input, " " + labels[scope]);
+        choice.append(label);
+      }
+      return choice;
+    }
+
     function offeredNote(track) {
       return element("p", ["BeetList found no clearly better copy. This is the most promising file that it found.",
         track.offered_because === "different" && track.comparison.warnings.length > 1
@@ -4046,6 +4082,7 @@
       const details = [];
       if (track.offered_because) details.push(offeredNote(track));
       else if (track.waits_because) details.push(element("p", `BeetList left this file for your review: ${track.waits_because}.`, "notice"));
+      if (track.scopes) details.push(reviewScopes(track));
       // The comparison lists the library path when it has a column for the current copy.
       if (track.file && !track.comparison.current) details.push(element("p", "Current file: " + track.file, "muted orphan-file"));
       if (track.duration_warning) details.push(durationWarningNotice(track.duration_warning));
@@ -4094,7 +4131,15 @@
     async function savePendingReview(track, decision, endpoint, warning, keepLooking) {
       if (reviewSaving || !endpoint) return;
       const approving = decision === "approve";
+      const scope = approving && track.scopes ? reviewDetails.querySelector("[name=review-scope]:checked")?.value : undefined;
+      if (approving && track.scopes && !scope) {
+        reviewNotice.textContent = "Choose which songs get the new file.";
+        reviewDetails.querySelector("[name=review-scope]").focus();
+        return;
+      }
       const prompt = approving ? ["Approve this candidate for the monitor to import or apply?",
+        scope && (scope === "all" ? "The new file replaces the current one for: " : "Only this song gets the new file. These keep the current one: ") +
+          track.shared_with.map(songName).join(", "),
         keepLooking && "BeetList will use this file and keep looking for a better one.", sharedFileNote(track.other_tracks)].filter(Boolean).join("\n\n") :
         track.source ? "Discard this file? BeetList will skip its source in future searches." :
         track.kind === "fallback" ? "Discard this file? BeetList won't offer the same audio again for this track." :
@@ -4109,7 +4154,7 @@
       let following;
       let saved = false;
       try {
-        const payload = keepLooking ? { keep_looking: true } : approving ? track.approval : track.rejection;
+        const payload = !approving ? track.rejection : track.approval ?? { ...(keepLooking && { keep_looking: true }), ...(scope && { scope }) };
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
@@ -5213,6 +5258,48 @@
     const trackBulkButtons = [...trackSelection.querySelectorAll("[data-bulk]")];
     const showTrackMessage = toaster(document.querySelector("#tracks-toast"));
 
+    // Ask before a change. The answer is null, or whether the box was ticked.
+    const askDialog = document.querySelector("#ask-dialog");
+    function askFirst({ heading, content, yes, tick }) {
+      document.querySelector("#ask-heading").textContent = heading;
+      document.querySelector("#ask-content").replaceChildren(...content);
+      document.querySelector("#ask-yes").textContent = yes;
+      const label = document.querySelector("#ask-tick");
+      const box = label.querySelector("input");
+      label.hidden = !tick;
+      label.querySelector("span").textContent = tick ?? "";
+      box.checked = false;
+      askDialog.returnValue = "";
+      askDialog.showModal();
+      return new Promise(resolve => {
+        askDialog.addEventListener("close", () => resolve(askDialog.returnValue === "yes" ? { ticked: box.checked } : null), { once: true });
+      });
+    }
+
+    function songList(names, shown = 5) {
+      const list = element("ul", undefined, "song-list");
+      list.append(...names.slice(0, shown).map(name => element("li", name)));
+      if (names.length > shown) list.append(element("li", `and ${number.format(names.length - shown)} more`, "muted"));
+      return list;
+    }
+
+    function songName(song) {
+      return [song.title || "Unknown track", ...song.artists, song.album].filter(Boolean).join(" · ");
+    }
+
+    function askAboutSharedFiles(rows) {
+      const single = rows.length === 1;
+      return askFirst({
+        heading: single ? "Other songs use this file too" : "Some of these files have several songs",
+        content: [
+          element("p", single ? `A better copy of “${rows[0].title}” can also replace the file for:` : "A better copy can also replace the file for the other songs:"),
+          songList(single ? rows[0].shared_with.map(songName) : rows.map(row => `${row.title}: also ${row.shared_with.map(songName).join(", ")}`)),
+          element("p", "You decide that when you review the new file.", "muted"),
+        ],
+        yes: single ? "Look for a better copy" : "Look for better copies",
+      });
+    }
+
     const trackShowNames = new Map([
       ["", "All"], ["missing", "Missing"], ["incorrect", "Incorrect"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"],
       ["vinyl", "Possible vinyl"], ["looking", "Looking"], ["review", "To review"], ["fine", "Marked as fine"],
@@ -5230,14 +5317,16 @@
     };
     const trackReasons = {
       no_playlist: "BeetList can only look for tracks in an enabled playlist.",
-      shared_file: "More than one track uses this file, so BeetList can't replace it.",
+      shared_search: "BeetList already looks for a better copy of this file through another song.",
+      shared_review: "A new file for this copy waits for your review with another song.",
       replacement: "This file is already reported as an incorrect track.",
       other_copy: "BeetList looks for a better copy of one file of this track at a time.",
       old_search: "BeetList was looking for a better copy, but that track is no longer in your playlists.",
       unreadable: "A saved playlist can't be read, so BeetList can't tell which tracks use this file.",
     };
     const trackSkipReasons = {
-      no_playlist: "not in an enabled playlist", shared_file: "more than one track uses the file", replacement: "reported as incorrect",
+      no_playlist: "not in an enabled playlist", shared_search: "BeetList already looks through another song of the same file",
+      shared_review: "a new file waits for review with another song", replacement: "reported as incorrect",
       other_copy: "another file of the track is looked for", old_search: "the search is for a track that left your playlists",
       unreadable: "a saved playlist can't be read", review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
     };
@@ -5628,6 +5717,7 @@
         const names = track.playlists.filter(playlist => track.reported_in.includes(playlist.id)).map(playlist => playlist.name);
         details.append(element("p", "Reported in: " + names.join(", "), "muted"));
       }
+      if (track.shared_with.length) details.append(shortLine("p", "Also used by: " + track.shared_with.map(songName).join(", "), "muted"));
       const fine = track.flags.includes("fine");
       for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
       if (track.file_missing) details.append(element("p", "The file is gone from the library. The song keeps its place until the file is back.", "review-warning"));
@@ -5959,12 +6049,12 @@
       showTrackMessage(parts.join(" · "), { error: failed.length > 0 });
     }
 
-    async function saveTrackAction({ action, ids, playlist }) {
+    async function saveTrackAction({ action, ids, playlist }, shared = false) {
       try {
         const response = await fetch("/api/manager/actions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-          body: JSON.stringify({ action, ids, playlist }),
+          body: JSON.stringify({ action, ids, playlist, shared }),
           signal: AbortSignal.timeout(20000),
         });
         if (response.status === 401) {
@@ -5973,6 +6063,9 @@
           return { action, ids, done: 0, skipped: {} };
         }
         const result = await response.json();
+        if (response.status === 409 && result.shared && !shared) {
+          return await askAboutSharedFiles(result.shared) ? await saveTrackAction({ action, ids, playlist }, true) : { action, ids, done: 0, skipped: {} };
+        }
         if (!response.ok) throw new Error(result.error);
         // The rows of another playlist's view can hold other files.
         const sameView = playlist === listedView.playlist;
