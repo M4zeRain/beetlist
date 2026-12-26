@@ -44,6 +44,8 @@ class MonitorTests(unittest.TestCase):
         root = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
 
+        stack.enter_context(patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(root / "library.db")}))
+
         self.monitor = importlib.import_module("monitor")
         self.state = importlib.import_module("state_store")
         self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
@@ -388,6 +390,20 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(checks, [(0, "first"), (0, "last"), (elapsed, "first")])
                 self.assertEqual(self.state.load_spotify_check_outcomes()["first"]["outcome"], "succeeded")
                 self.assertFalse(marker.exists() or claimed.exists())
+
+    def test_playlist_files_are_rebuilt_while_spotify_is_paused(self):
+        requests = self.config.parent / "requests"
+        requests.mkdir()
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.monitor, "startup_backoff", return_value=3600),
+            patch.object(self.monitor, "refresh_reports"),
+            patch.object(self.monitor, "process_export_requests", side_effect=[self.state.ReconciliationBusy("busy"), None]) as process,
+            patch.object(self.monitor.time, "monotonic", side_effect=iter(range(0, 100000, 20))),
+            patch.object(self.monitor.time, "sleep", side_effect=[None, KeyboardInterrupt]),
+        ):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+        self.assertEqual(process.call_args_list, [call(self.config)] * 2)
 
     def test_the_monitor_writes_the_dashboards_log(self):
         self.lookup_snapshot.side_effect = [HTTPError("fake error"), {"snapshot_id": "current"}]

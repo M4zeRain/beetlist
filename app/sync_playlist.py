@@ -17,7 +17,7 @@ from fallback_reviews import (
     TRACK_ID, approved_for_import, approved_import, decision_for, defer_approval, link_queued, rejected_sources, remove_review,
     review_candidate, review_folder, review_record, soulseek_details, stage_review,
 )
-from local_playlist_tracks import configured_local_entries, export_tracks, local_export_state
+from local_playlist_tracks import configured_local_entries, export_with_own_songs
 from lyrics_sidecar import process_resolved_tracks as process_lyrics_for_tracks
 from lossless_upgrades import queue_upgrade
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
@@ -304,6 +304,11 @@ def sync_playlist(
             finish_run_status(status, "completed", resolved=resolved, missing=missing)
 
 
+def own_entries(config_file: Path, playlist_id: str) -> list[dict]:
+    """Read the operator's songs right before the export, because they can change while a check downloads."""
+    return configured_local_entries(config_file).get(playlist_id, []) if is_settings_database(config_file) else []
+
+
 def url_queued(track_id: str) -> bool:
     try:
         return bool(TRACK_ID.fullmatch(track_id)) and link_queued(track_id)
@@ -399,9 +404,8 @@ def _reconcile_playlist(
         queued_ids.update(missing_ids - previous_ids)
 
     retry_limit = audio_settings_for_history(config_file).retry_limit
-    local_entries = configured_local_entries(config_file).get(playlist_id, []) if is_settings_database(config_file) else []
     if library_only or snapshot_only or dry_run or not missing:
-        export, local_tracks = export_tracks(playlist_tracks, resolved, local_entries)
+        export, own_songs = export_with_own_songs(old_state, own_entries(config_file, playlist_id), playlist_tracks, resolved)
         playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
         if refresh_cover:
             refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
@@ -415,7 +419,7 @@ def _reconcile_playlist(
             "library_only": configured_library_only,
             "tracks": playlist_tracks,
             "resolved": resolved,
-            **local_export_state(old_state, local_entries, local_tracks),
+            **own_songs,
             "missing": missing,
             "m3u_path": str(playlist_path),
             **({"new_missing_downloads": sorted(queued_ids)} if queued_ids else {}),
@@ -623,7 +627,7 @@ def _reconcile_playlist(
     )
     LOG.debug("%s: lyrics %s", meta["name"], lyric_stats)
 
-    export, local_tracks = export_tracks(playlist_tracks, resolved, local_entries)
+    export, own_songs = export_with_own_songs(old_state, own_entries(config_file, playlist_id), playlist_tracks, resolved)
     playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
     if refresh_cover:
         refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
@@ -641,7 +645,7 @@ def _reconcile_playlist(
         "library_only": configured_library_only,
         "tracks": playlist_tracks,
         "resolved": resolved,
-        **local_export_state(old_state, local_entries, local_tracks),
+        **own_songs,
         "missing": missing,
         "m3u_path": str(playlist_path),
         **({"new_missing_downloads": sorted(queued_ids & missing_ids)} if queued_ids & missing_ids else {}),

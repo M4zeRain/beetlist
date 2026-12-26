@@ -181,6 +181,18 @@ def save_track_file_report(report: dict[str, Any]) -> None:
     _write_json(STATE_DIR / ".track-files.json", report)
 
 
+def load_library_songs() -> dict[int, dict]:
+    """Return the names and the file of every library song, by its beets ID."""
+    saved = _read_json(STATE_DIR / ".library-songs.json")
+    songs = saved.get("songs") if isinstance(saved, dict) else None
+    return {int(key): song for key, song in songs.items() if key.isdecimal() and isinstance(song, dict)
+            and all(isinstance(song.get(name), str) for name in ("path", "title", "artist", "album"))} if isinstance(songs, dict) else {}
+
+
+def save_library_songs(songs: dict[int, dict]) -> None:
+    _write_json(STATE_DIR / ".library-songs.json", {"songs": songs})
+
+
 def load_playlist_poll_default() -> int | None:
     data = _read_json(STATE_DIR / ".spotify-poll-default.json")
     seconds = data.get("interval_seconds") if isinstance(data, dict) else None
