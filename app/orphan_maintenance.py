@@ -10,6 +10,7 @@ import shutil
 from audio_formats import AUDIO_EXTS, LYRIC_EXTS, lyrics_sidecar_paths
 from local_playlist_tracks import local_library_paths
 from orphan_settings import load_orphan_grace_days
+from own_music import IMPORT_PREFIX
 from own_music_library import owned_files
 from playlist_config import configured_playlist_id, load_playlists
 from state_store import playlist_track_ids, reconciliation_lock
@@ -121,7 +122,7 @@ def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
 def library_audio_files() -> list[Path]:
     results: list[Path] = []
     for path in MEDIA_DIR.rglob("*"):
-        if path.is_file() and path.suffix.lower() in AUDIO_EXTS:
+        if path.is_file() and path.suffix.lower() in AUDIO_EXTS and not path.relative_to(MEDIA_DIR).parts[0].startswith(IMPORT_PREFIX):
             results.append(path)
     return results
 

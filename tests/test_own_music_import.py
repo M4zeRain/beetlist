@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ import local_playlist_tracks
 import orphan_maintenance
 import own_music
 import own_music_import
+import own_music_library
 import own_music_prepare
 import playlist_config
 import playlist_writer
@@ -46,8 +48,8 @@ class ImportCase(PrepareCase):
         for folder in (self.trash, self.playlists, self.media):
             folder.mkdir()
         states = self.root / "state"
-        for module in (local_playlist_tracks, orphan_maintenance, own_music_import, replacement_apply, song_deletion, sync_playlist,
-                       track_replacements, trash_retention, beets_query, playlist_writer):
+        for module in (local_playlist_tracks, orphan_maintenance, own_music, own_music_import, own_music_library, replacement_apply,
+                       song_deletion, sync_playlist, track_replacements, trash_retention, beets_query, playlist_writer):
             if hasattr(module, "MEDIA_DIR"):
                 self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
             if hasattr(module, "TRASH_DIR"):
@@ -76,10 +78,10 @@ class ImportCase(PrepareCase):
                 for path in files:
                     audio = MediaFile(path)
                     db.execute("INSERT INTO items (path, title, artist, album, album_id, added) VALUES (?, ?, ?, ?, ?, 1)",
-                               (os.fsencode(path), audio.title, audio.artist, audio.album, album))
+                               (os.fsencode(path.relative_to(self.media)), audio.title, audio.artist, audio.album, album))
                 return
-            self.assertEqual(args[:2], ("move", "-c"))
-            for query in args[2:]:
+            self.assertEqual(args[0], "move")
+            for query in args[1:]:
                 if query == ",":
                     continue
                 item = int(query.removeprefix("id:"))
@@ -89,7 +91,7 @@ class ImportCase(PrepareCase):
                 while target.exists():
                     target, number = target.with_stem(f"{title}.{number}"), number + 1
                 target.parent.mkdir(exist_ok=True)
-                shutil.copyfile(source, target)
+                (self.media / source).replace(target)
                 db.execute("UPDATE items SET path = ? WHERE id = ?", (os.fsencode(target.relative_to(self.media)), item))
 
     def rows(self, query, *values):
@@ -117,6 +119,9 @@ class ImportCase(PrepareCase):
             "missing": [row for row in rows if row["spotify_track_id"] not in files], "m3u_path": str(export),
             **({"local_tracks": list(local)} if local else {})})
         return export
+
+    def library_files(self):
+        return sorted(path for path in self.media.rglob("*") if path.is_file())
 
     def ready_import(self, songs=None, **options):
         [record] = self.scan()
@@ -299,7 +304,7 @@ class ImportTests(ImportCase):
         self.assertEqual(self.synced, ["road"])
 
     def test_a_restart_at_any_step_goes_on(self):
-        steps = ("run_beets", "save_items", "move_into_place", "copy_covers", "note_old_entries", "save_playlists", "archive_song", "take_over_entry",
+        steps = ("copy_to_library", "run_beets", "save_items", "move_into_place", "note_old_entries", "copy_covers", "save_playlists", "archive_song", "take_over_entry",
                  "close_report", "save_imported_ids", "affected_playlists", "publish_library_songs", "record_audio_successes", "sync_playlist")
         for step in steps:
             for after in (False, True):
@@ -336,6 +341,115 @@ class ImportTests(ImportCase):
                     self.assertFalse(old.exists())
                     self.assertEqual(len(list(self.trash.glob("orphaned/*/Song 1.flac"))), 1)
                     self.assertTrue(all(Path(song["library_path"]).is_file() for song in record["songs"]))
+                    self.assertEqual(self.library_files(), sorted(Path(song["library_path"]) for song in record["songs"]))
+                    self.assertEqual([path for path in self.media.iterdir() if path.name.startswith(".")], [])
+
+
+class TakenBackTests(ImportCase):
+    """An import that fails before it replaces a file leaves the library as it was."""
+
+    def fail_at(self, step, record, error=None, *, after=False):
+        real = getattr(own_music_import, step)
+
+        def stop(*args, **kwargs):
+            if after:
+                real(*args, **kwargs)
+            raise error or OSError(errno.EIO, "Input/output error")
+
+        with patch.object(own_music_import, step, side_effect=stop), self.assertLogs(own_music_import.LOG, "ERROR"):
+            return self.carry_out(record)
+
+    def test_every_step_before_a_file_is_replaced_is_taken_back(self):
+        old = self.owned("Old/Song 1.flac", 7, spotify_track_id=FIRST)
+        self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        self.album()
+        record = self.ready_import({"1": {"tracks": [FIRST], "choice": "use", "replaces": [str(old)]}})
+        for step in ("copy_to_library", "run_beets", "save_items", "move_into_place", "note_old_entries"):
+            for after in (False, True):
+                with self.subTest(step=step, after=after):
+                    failed = self.fail_at(step, record, after=after)
+                    self.assertEqual((failed["status"], failed["error"]), ("failed", "unknown"))
+                    self.assertEqual([path for path in self.media.rglob("*") if path.is_dir()], [self.media / "Old"])
+                    self.assertEqual(self.library_files(), [old])
+                    self.assertEqual(self.rows("SELECT id FROM items"), [(7,)])
+                    self.assertFalse(any("item_id" in song or "library_path" in song or "old_ids" in song for song in failed["songs"]))
+                    self.assertEqual(self.ask(record, "retry")["status"], "ready")
+        self.assertEqual(self.ask(record, "cancel")["status"], "waiting")
+
+    def test_a_failure_while_files_are_replaced_can_only_go_forward(self):
+        old = self.owned("Old/Song 1.flac", 7, spotify_track_id=FIRST)
+        self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        self.album(songs=1)
+        record = self.ready_import({"1": {"tracks": [FIRST], "choice": "use", "replaces": [str(old)]}})
+        self.assertTrue(self.fail_at("archive_song", record)["begun"])
+        self.assertEqual(self.ask(record, "cancel")["status"], "failed")
+        self.assertEqual(self.ask(record, "retry")["status"], "importing")
+        self.assertEqual(self.carry_out(record)["status"], "imported")
+
+    def test_the_replaced_file_does_not_compete_with_the_new_one(self):
+        old = self.owned("Old/Song 1.flac", 7, spotify_track_id=FIRST)
+        self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        self.album(songs=1)
+        record = self.ready_import({"1": {"tracks": [FIRST], "choice": "use", "replaces": [str(old)]}})
+        failed = self.fail_at("archive_song", record)
+        new = failed["songs"][0]["library_path"]
+        self.assertEqual(self.found_by_playlists(), [new])
+        own_music.save_import({**failed, "status": "imported", "in_library": True})
+        self.assertEqual(self.found_by_playlists(), [str(old), new])
+
+    def found_by_playlists(self):
+        """Return the files that beets lists and BeetList uses."""
+        lines = [f"Artist\t\t{title}\tAlbum\t$own_music_declined\t{self.media / os.fsdecode(path)}"
+                 for path, title in self.rows("SELECT path, title FROM items ORDER BY path DESC")]
+        with patch.object(beets_query.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "\n".join(lines))):
+            return [item["path"] for item in beets_query.load_library_items()]
+
+    def test_playlists_do_not_use_an_unfinished_import(self):
+        self.album(songs=1)
+        record = self.ready_import()
+        for step in ("save_items", "note_old_entries"):
+            with patch.object(own_music_import, step, side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                own_music_import.import_next(self.config)
+            self.assertEqual(len(self.rows("SELECT * FROM items")), 1)
+            self.assertEqual(self.found_by_playlists(), [])
+        self.assertEqual(self.carry_out(record)["status"], "imported")
+        self.assertEqual(len(self.found_by_playlists()), 1)
+
+    def test_a_library_that_cannot_be_written_is_not_touched(self):
+        self.album(songs=1)
+        record = self.ready_import()
+        self.media.chmod(0o555)
+        self.addCleanup(self.media.chmod, 0o755)
+        with self.assertLogs(own_music_import.LOG, "ERROR"):
+            failed = self.carry_out(record)
+        self.assertEqual((failed["status"], failed["error"]), ("failed", "permission"))
+        self.assertEqual(self.ask(record, "cancel")["status"], "waiting")
+
+    def test_what_beets_says_names_the_reason(self):
+        for output, code in (("[Errno 13] Permission denied: b'/music'", "permission"), ("[Errno 30] Read-only file system", "permission"),
+                             ("[Errno 28] No space left on device", "no_space"), ("anything else", "beets")):
+            self.assertEqual(own_music_import.error_code(subprocess.CalledProcessError(1, "beet", output)), code)
+
+    def test_a_failure_to_take_it_back_is_tried_again(self):
+        self.album(songs=1)
+        record = self.ready_import()
+        with patch.object(own_music_import, "undo_library", side_effect=[record, OSError(errno.EIO, "Input/output error")]):
+            self.fail_at("note_old_entries", record)
+        self.assertEqual(len(self.library_files()), 1)
+        self.assertEqual(self.ask(record, "retry")["status"], "ready")
+        self.assertEqual(self.carry_out(record)["status"], "imported")
+        self.assertEqual(len(self.library_files()), 1)
+
+    def test_cancelling_waits_until_everything_is_taken_back(self):
+        self.album(songs=1)
+        record = self.ready_import()
+        with patch.object(own_music_import, "undo_library", side_effect=[record, OSError(errno.EIO, "Input/output error")]):
+            self.fail_at("note_old_entries", record)
+        with state_store.reconciliation_lock():
+            self.assertEqual(self.ask(record, "cancel")["status"], "failed")
+        own_music_prepare.process_requests(self.config)
+        self.assertEqual(own_music.load_import(record["key"])["status"], "waiting")
+        self.assertEqual((self.library_files(), self.rows("SELECT * FROM items")), ([], []))
 
 
 @unittest.skipIf(shutil.which("beet") is None or shutil.which("ffmpeg") is None, "beets or FFmpeg is not installed")

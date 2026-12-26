@@ -44,7 +44,7 @@ def requested(key: str) -> str | None:
 def summary(record: dict) -> dict:
     songs = record["songs"]
     return {**{name: record.get(name) for name in RECORD_FIELDS}, "requested": requested(record["key"]), "songs": len(songs),
-            "imported": sum(bool(song.get("item_id")) for song in songs),
+            "imported": sum(bool(song.get("item_id")) for song in songs) if record.get("begun") else 0,
             "names": [[song["title"] or song["name"], song["artist"], song["album"]] for song in songs[:1]]}
 
 
@@ -120,7 +120,7 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
                     row["comparison"] = audio_comparison(f"own:{key}:{song['id']}", own_music.song_path(record, song), row["audio_url"] + "?preview=1", None)
             elif not waiting:
                 decision = (record["decision"] or {}).get("songs", {}).get(str(song["id"]))
-                row["choice"], row["imported"] = decision and decision["choice"], bool(song.get("item_id"))
+                row["choice"], row["imported"] = decision and decision["choice"], bool(record.get("begun") and song.get("item_id"))
             songs.append(row)
         return 200, {**summary(record), "songs": songs, "ignored": record["ignored"], "images": len(record["images"]),
                      "can_replace": trash_is_managed()}

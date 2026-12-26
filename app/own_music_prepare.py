@@ -17,10 +17,11 @@ from own_music import (
     CHANGES, IMAGES, KEY, arrange, disc_parent, find_sources, imported_folder, inbox, load_import, load_imports, save_import, signature, song_path,
     work_folder,
 )
+from own_music_library import undo_library
 from own_music_match import CHOICES, TRACK_ID, Catalog
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
-from state_store import _read_json
+from state_store import ReconciliationBusy, _read_json, reconciliation_lock
 from track_ids import read_ids, write_track_ids
 
 
@@ -130,6 +131,8 @@ def process_requests(config_file: Path) -> None:
                 with CHANGES:
                     if record := load_import(match[1]):
                         handle(record, request)
+        except ReconciliationBusy:
+            continue
         except (KeyError, TypeError, ValueError, AttributeError):
             LOG.warning("Left out a damaged request for an import")
         file.unlink(missing_ok=True)
@@ -141,8 +144,11 @@ def process_requests(config_file: Path) -> None:
 
 def handle(record: dict, request: dict) -> None:
     action, status = request["action"], record["status"]
-    # Once a song has a library entry, the import can only go forward.
-    begun = any(song.get("item_id") for song in record["songs"])
+    # Once files are replaced, the import can only go forward.
+    begun = bool(record.get("begun"))
+    if record.get("leftovers") and action in ("retry", "cancel"):
+        with reconciliation_lock():
+            record = undo_library(record)
     if action == "retry" and status == "failed":
         save_import({**record, "status": "importing" if begun else "ready", "error": None})
     elif action == "cancel" and not begun and status in ("approved", "ready", "failed"):

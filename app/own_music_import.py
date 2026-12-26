@@ -21,10 +21,11 @@ from beets_query import DECLINED
 from download_history import record_audio_successes, success_entry, success_playlists
 from failure_backoff import now_utc
 from local_playlist_tracks import configured_local_entries, exportable_file, publish_library_songs
-from own_music import CHANGES, IMAGES, load_import, load_imports, save_import, work_folder
+from own_music import CHANGES, IMAGES, library_folder, load_import, load_imports, save_import, work_folder
+from own_music_library import delete_rows, rows_of, undo_library
 from own_music_prepare import COVER_NAMES, Outdated, back_to_waiting, make_plans, request_file
 from playlist_config import configured_playlist_id, imported_ids, load_enabled_playlists, load_playlists, playlist_library_only
-from replacement_apply import open_library, playlist_updates, save_playlists
+from replacement_apply import copy_audio, open_library, playlist_updates, save_playlists
 from runtime_paths import BEET_CMD, BEETS_CONFIG, MEDIA_DIR, TRASH_DIR
 from song_deletion import files_of_unfinished_changes
 from state_store import ReconciliationBusy, _write_json, reconciliation_lock
@@ -37,6 +38,10 @@ LOG = logging.getLogger(__name__)
 # The files are added where they are, and moved once BeetList knows which entry belongs to which file.
 IMPORT_SETTINGS = {"move": False, "copy": False, "link": False, "hardlink": False, "reflink": False, "delete": False, "incremental": False,
                    "duplicate_action": "keep", "singletons": False, "resume": False, "group_albums": False, "flat": False}
+
+
+# What beets prints for a problem that the user can solve.
+BEETS_ERRORS = {"permission": ("permission denied", "read-only file system"), "no_space": ("no space left", "quota exceeded")}
 
 
 class SettingsLoader(yaml.SafeLoader):
@@ -62,7 +67,7 @@ def run_beets(record: dict, *args: str) -> None:
                                 stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     if result.returncode:
         LOG.error("Beets could not import %s (exit code %s).", record["source"], result.returncode, extra={"details": result.stdout})
-        raise subprocess.CalledProcessError(result.returncode, args[0])
+        raise subprocess.CalledProcessError(result.returncode, args[0], result.stdout)
     LOG.debug("Beets handled the files of an import", extra={"details": result.stdout})
 
 
@@ -73,37 +78,14 @@ def chosen_songs(record: dict) -> list[dict]:
     return [song for song in record["songs"] if song.get("plan")]
 
 
-def rows_of(db: sqlite3.Connection, path: Path) -> list[tuple[int, int | None]]:
-    names = (os.fsencode(path), os.fsencode(os.path.relpath(path, MEDIA_DIR)))
-    return db.execute("SELECT id, album_id FROM items WHERE CAST(path AS BLOB) IN (?, ?) ORDER BY id", names).fetchall()
-
-
-def delete_rows(db: sqlite3.Connection, rows: list[tuple[int, int | None]]) -> None:
-    for item_id, album_id in rows:
-        db.execute("DELETE FROM item_attributes WHERE entity_id = ?", (item_id,))
-        db.execute("DELETE FROM items WHERE id = ?", (item_id,))
-        if album_id is not None and db.execute("SELECT 1 FROM items WHERE album_id = ?", (album_id,)).fetchone() is None:
-            db.execute("DELETE FROM album_attributes WHERE entity_id = ?", (album_id,))
-            db.execute("DELETE FROM albums WHERE id = ?", (album_id,))
-
-
-def forget_prepared(record: dict) -> None:
-    """Take back what an interrupted or failed import added. Those entries still point to the prepared copies."""
-    ready = work_folder(record["key"]) / "ready"
-    with closing(open_library()) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        for song in chosen_songs(record):
-            delete_rows(db, rows_of(db, ready / song["ready"]))
-
-
 def save_items(record: dict) -> dict:
     """Mark the new library entries, and note which song has which."""
-    ready, songs = work_folder(record["key"]) / "ready", []
+    folder, songs = library_folder(record["key"]), []
     with closing(open_library()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         for song in record["songs"]:
             if song.get("plan"):
-                rows = rows_of(db, ready / song["ready"])
+                rows = rows_of(db, folder / song["ready"])
                 if len(rows) != 1:
                     raise subprocess.CalledProcessError(0, "beet", f"{song['name']} has {len(rows)} library entries")
                 marks = {"own_music": record["key"], DECLINED: " ".join(song["plan"]["declined"]),
@@ -115,17 +97,25 @@ def save_items(record: dict) -> dict:
     return save_import({**record, "songs": songs})
 
 
+def copy_to_library(record: dict) -> None:
+    """Copy the prepared files into the library's storage, where nothing uses them yet. An interrupted copy never gets a final name."""
+    ready, folder = work_folder(record["key"]) / "ready", library_folder(record["key"])
+    folder.mkdir()
+    for song in chosen_songs(record):
+        target = folder / song["ready"]
+        target.parent.mkdir(exist_ok=True)
+        shutil.copyfile(ready / song["ready"], target)
+        # The originals can go later, so the copy must have reached the disk.
+        with target.open("rb+") as file:
+            os.fsync(file.fileno())
+
+
 def add_to_library(record: dict) -> dict:
-    """Let beets add the prepared files, with every song or none."""
-    forget_prepared(record)
-    ready = work_folder(record["key"]) / "ready"
-    try:
-        for folder in sorted({Path(song["ready"]).parts[0] for song in chosen_songs(record)}):
-            run_beets(record, "import", "-A", "-C", "-q", *(["-s"] if folder == "songs" else []), str(ready / folder))
-        return save_items(record)
-    except Exception:
-        forget_prepared(record)
-        raise
+    """Let beets add the files where they are."""
+    folder = library_folder(record["key"])
+    for name in sorted({Path(song["ready"]).parts[0] for song in chosen_songs(record)}):
+        run_beets(record, "import", "-A", "-C", "-q", *(["-s"] if name == "songs" else []), str(folder / name))
+    return save_items(record)
 
 
 def current_path(db: sqlite3.Connection, item_id: int) -> Path:
@@ -136,19 +126,16 @@ def current_path(db: sqlite3.Connection, item_id: int) -> Path:
 
 
 def move_into_place(record: dict) -> dict:
-    """Copy the files to the places that the user's beets settings give them."""
-    def paths():
-        with closing(open_library()) as db:
-            return {song["item_id"]: current_path(db, song["item_id"]) for song in chosen_songs(record)}
-
-    outside = [item_id for item_id, path in paths().items() if not path.is_relative_to(MEDIA_DIR)]
-    if outside:
-        query = [part for item_id in outside for part in (",", f"id:{item_id}")][1:]
-        run_beets(record, "move", "-c", *query)
-    found, folders = paths(), {}
+    """Give the files the names that come from the user's beets settings."""
+    items = [song["item_id"] for song in chosen_songs(record)]
+    run_beets(record, "move", *[part for item_id in items for part in (",", f"id:{item_id}")][1:])
+    with closing(open_library()) as db:
+        found, folders = {item_id: current_path(db, item_id) for item_id in items}, {}
+    unnamed = library_folder(record["key"])
     for path in found.values():
-        if ".." in path.parts or not path.is_relative_to(MEDIA_DIR) or not exportable_file(path, folders):
+        if ".." in path.parts or not path.is_relative_to(MEDIA_DIR) or path.is_relative_to(unnamed) or not exportable_file(path, folders):
             raise ValueError("Beets did not put a file into the library.")
+    shutil.rmtree(unnamed, ignore_errors=True)
     return save_import({**record, "songs": [
         {**song, "library_path": str(found[song["item_id"]])} if song.get("plan") else song for song in record["songs"]]})
 
@@ -164,7 +151,7 @@ def copy_covers(record: dict) -> None:
         if cover is None or target == MEDIA_DIR or not target.is_relative_to(MEDIA_DIR):
             continue
         if not any(path.stem.casefold() in COVER_NAMES and path.suffix.lower() in IMAGES for path in target.iterdir()):
-            shutil.copyfile(cover, target / cover.name)
+            copy_audio(cover, target / cover.name, mode=0o644, overwrite=True)
 
 
 # Files that the new ones replace
@@ -307,13 +294,29 @@ def take_over(key: str, config_file: Path) -> dict | None:
         return save_import({**record, "status": "importing", "error": None, "started_at": record.get("started_at") or now_utc().isoformat()})
 
 
+def add_songs(record: dict, config_file: Path) -> dict:
+    """Add the songs beside the files they replace. If one step fails, the library is as it was before."""
+    # An interrupted import starts over.
+    record = undo_library(record)
+    try:
+        copy_to_library(record)
+        record = move_into_place(add_to_library(record))
+        # From here on files are replaced, so it can only go forward.
+        return save_import({**note_old_entries(record, config_file), "begun": True})
+    except Exception:
+        record = load_import(record["key"])
+        try:
+            undo_library(record)
+        except Exception:
+            LOG.exception("Could not take back what the import of %s added", record["source"])
+            save_import({**record, "leftovers": True})
+        raise
+
+
 def into_library(record: dict, config_file: Path) -> dict:
-    if any("item_id" not in song for song in chosen_songs(record)):
-        record = add_to_library(record)
-    if any("library_path" not in song for song in chosen_songs(record)):
-        record = move_into_place(record)
+    if not record.get("begun"):
+        record = add_songs(record, config_file)
     copy_covers(record)
-    record = note_old_entries(record, config_file)
     for song in chosen_songs(record):
         for path in song["plan"]["replaces"]:
             replace_file(record, song, Path(path))
@@ -364,10 +367,12 @@ def finish(record: dict, config_file: Path) -> None:
 
 def error_code(error: Exception) -> str:
     if isinstance(error, subprocess.CalledProcessError):
-        return "beets"
+        said = str(error.output).casefold()
+        found = (code for code, texts in BEETS_ERRORS.items() if any(text in said for text in texts))
+        return next(found, "beets")
     if isinstance(error, sqlite3.Error):
         return "library_db"
-    if isinstance(error, PermissionError):
+    if isinstance(error, PermissionError) or isinstance(error, OSError) and error.errno == errno.EROFS:
         return "permission"
     if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
         return "no_space"

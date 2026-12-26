@@ -3,6 +3,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from own_music import IMPORT_PREFIX, files_in_doubt
 from runtime_paths import BEET_CMD, MEDIA_DIR
 from track_ids import read_ids, split_ids
 
@@ -32,7 +33,7 @@ def _excluded_paths() -> set[Path]:
 
 
 def beet_list(query_parts: list[str]) -> list[dict[str, Any]]:
-    excluded_paths = _excluded_paths()
+    excluded_paths = _excluded_paths() | files_in_doubt()
     fmt = f"$artist{DELIM}$albumartist{DELIM}$title{DELIM}$album{DELIM}${DECLINED}{DELIM}$path"
     cmd = BEET_CMD + ["ls", "-f", fmt] + query_parts
     result = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, check=True)
@@ -51,7 +52,7 @@ def beet_list(query_parts: list[str]) -> list[dict[str, Any]]:
         path_obj = Path(path)
         if excluded_paths and Path(os.path.abspath(path_obj)) in excluded_paths:
             continue
-        if not path_obj.exists():
+        if not path_obj.exists() or any(part.startswith(IMPORT_PREFIX) for part in path_obj.parts):
             continue
 
         track_ids, isrc = read_ids(path_obj)

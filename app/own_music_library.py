@@ -1,13 +1,15 @@
-"""Remember which library files the user supplied, and which of them may be replaced by lossless ones."""
+"""Look after the library entries of files that the user supplied."""
 
 import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from own_music import library_folder, save_import
 from replacement_apply import open_library as open_writable, write_file
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import snapshot_request_file
@@ -42,6 +44,47 @@ def owned_files() -> set[Path]:
 def files_to_leave_alone() -> set[Path]:
     """Return the imported files that BeetList must not look for better ones for, unless the user asks."""
     return {path for path, upgrades in owned_songs().values() if not upgrades}
+
+
+def rows_of(db: sqlite3.Connection, path: Path) -> list[tuple[int, int | None]]:
+    names = (os.fsencode(path), os.fsencode(os.path.relpath(path, MEDIA_DIR)))
+    return db.execute("SELECT id, album_id FROM items WHERE CAST(path AS BLOB) IN (?, ?) ORDER BY id", names).fetchall()
+
+
+def delete_rows(db: sqlite3.Connection, rows: list[tuple[int, int | None]]) -> None:
+    for item_id, album_id in rows:
+        db.execute("DELETE FROM item_attributes WHERE entity_id = ?", (item_id,))
+        db.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        if album_id is not None and db.execute("SELECT 1 FROM items WHERE album_id = ?", (album_id,)).fetchone() is None:
+            db.execute("DELETE FROM album_attributes WHERE entity_id = ?", (album_id,))
+            db.execute("DELETE FROM albums WHERE id = ?", (album_id,))
+
+
+def undo_library(record: dict) -> dict:
+    """Take everything back that an import added to the library. This fits only until it replaces the first file."""
+    if record.get("begun"):
+        raise ValueError("This import replaced files already.")
+    folder = library_folder(record["key"])
+    with closing(open_writable()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("""SELECT id, album_id, path FROM items WHERE instr(CAST(path AS BLOB), ?) > 0
+                             OR id IN (SELECT entity_id FROM item_attributes WHERE key = ? AND value = ?)""",
+                          (os.fsencode(folder.name), OWNED, record["key"])).fetchall()
+        for *_, saved in rows:
+            path = MEDIA_DIR / os.fsdecode(saved)
+            if ".." in path.parts or not path.is_relative_to(MEDIA_DIR):
+                continue
+            path.unlink(missing_ok=True)
+            for parent in path.parents:
+                if parent == MEDIA_DIR or not parent.is_dir() or next(parent.iterdir(), None) is not None:
+                    break
+                parent.rmdir()
+        if folder.is_dir():
+            shutil.rmtree(folder)
+        delete_rows(db, [row[:2] for row in rows])
+    songs = [{name: value for name, value in song.items() if name not in ("item_id", "library_path", "old_ids", "heir", "placed")}
+             for song in record["songs"]]
+    return save_import({**{name: value for name, value in record.items() if name != "leftovers"}, "songs": songs})
 
 
 def request_file(beets_id: int) -> Path | None:

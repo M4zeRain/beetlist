@@ -18,6 +18,7 @@ from mutagen import MutagenError
 
 from own_music_archive import MAX_FILES, MAX_TOTAL_BYTES, ImportProblem, unpack
 from rejected_audio import content_digest
+from runtime_paths import MEDIA_DIR
 from state_store import _read_json, _timestamp, _write_json
 
 
@@ -36,6 +37,8 @@ DISC = re.compile(r"(?:cd|dis[ck])[ ._-]*\d{1,2}\b.*", re.IGNORECASE)
 KEY = re.compile(r"[a-f0-9]{32}")
 # Before an approval, a record only describes what is in the folder.
 UNDECIDED = {"waiting", "problem"}
+# A folder in the library for files that beets has yet to give their names.
+IMPORT_PREFIX = ".beetlist-import-"
 # Held while a request is carried out, and while the import takes over a record.
 CHANGES = threading.Lock()
 
@@ -57,6 +60,13 @@ def work_folder(key: str) -> Path:
     if not KEY.fullmatch(key):
         raise ValueError("Invalid import.")
     return root() / "work" / key
+
+
+def library_folder(key: str) -> Path:
+    """Return where an import puts its files first, so that beets only has to rename them."""
+    if not KEY.fullmatch(key):
+        raise ValueError("Invalid import.")
+    return MEDIA_DIR / f"{IMPORT_PREFIX}{key}"
 
 
 def create_folders() -> None:
@@ -109,6 +119,17 @@ def waiting_id(key: str, song_id: int) -> int:
 def waiting_songs() -> dict[int, dict]:
     """Return the songs that aren't in the library yet, by the number that stands for each of them."""
     return {waiting_id(record["key"], song["id"]): song for record in load_imports() if record["status"] != "done" for song in record["songs"]}
+
+
+def files_in_doubt() -> set[Path]:
+    """Return the library files that playlists must not use, because an import stopped halfway."""
+    found = set()
+    for record in load_imports():
+        if record["status"] in ("importing", "failed") and not record.get("in_library"):
+            for song in record["songs"]:
+                # Until the first file is replaced the new files can still go, and after that the old ones do.
+                found |= {*(song.get("plan") or {}).get("replaces", ())} if record.get("begun") else {song.get("library_path")} - {None}
+    return {Path(path) for path in found}
 
 
 def forget_import(key: str) -> None:
