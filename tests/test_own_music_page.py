@@ -94,6 +94,18 @@ class PageTests(PageCase):
         self.assertNotIn("digest", first)
         self.assertEqual(view["can_replace"], False)
 
+    def test_the_comparison_names_the_library_file_it_is_about(self):
+        old = self.owned("Artist/Old.flac", 7, title="Song 1")
+        self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        self.album(songs=2)
+        [record] = self.scan()
+        first, second = record["songs"]
+        own_music.save_import({**record, "songs": [{**first, "current_file": str(old)}, second]})
+        first, second = self.view(record)["songs"]
+        self.assertEqual((first["compared"], first["match"]["current"][0]["path"]), (str(old), str(old)))
+        self.assertEqual(first["comparison"]["candidate"]["audio_url"], f"/api/own-music/{record['key']}/songs/1/audio?preview=1")
+        self.assertNotIn("compared", second)
+
     def test_another_track_can_be_chosen(self):
         old = self.owned("Artist/Other.flac", 7, title="Other name")
         self.saved(tracks=[(FIRST, "Other name")], files={FIRST: old})

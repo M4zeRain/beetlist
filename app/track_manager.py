@@ -324,8 +324,8 @@ class Library:
         row["new"] = "missing" in row["flags"] and f"track:{track_id}" in self.unseen or any(
             f"file:{self.found[path][0]}" in self.unseen for path in row["paths"] if path in self.found)
         others = {other: song for path in row["paths"] for other, song in self.owners.get(path, {}).items() if track_id and other != track_id}
-        row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album"))}
-                              for song in others.values()]
+        row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album")),
+                               "playlists": song["playlists"]} for song in others.values()]
         row["review_ids"] = self.reviews.get(track_id, []) if track_id else []
         if row["review_ids"]:
             row["flags"].add("review")

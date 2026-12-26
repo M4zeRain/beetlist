@@ -359,7 +359,7 @@ def finish(record: dict, config_file: Path) -> None:
     with reconciliation_lock():
         record_audio_successes(entries, config_file)
         save_import({**record, "status": "imported"})
-    LOG.info("Added %s songs from %s to the library", len(songs), record["source"])
+    LOG.info("Added %s %s from %s to the library", len(songs), "song" if len(songs) == 1 else "songs", record["source"])
 
 
 def error_code(error: Exception) -> str:

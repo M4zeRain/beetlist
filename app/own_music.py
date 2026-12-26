@@ -367,7 +367,7 @@ class Scanner:
             self.retry[name] = monotonic() + RETRY_AFTER
         save_import(record)
         self.changed.discard(name)
-        LOG.info("Found %s in the import folder: %s", name, f"{len(record['songs'])} songs" if record["songs"] else record["problem"])
+        LOG.info("Found %s in the import folder: %s", name, f"{len(record['songs'])} song{'' if len(record['songs']) == 1 else 's'}" if record["songs"] else record["problem"])
 
     def contents(self, source: Path, kind: str, files: list[Path], folder: Path) -> dict:
         if kind == "zip":

@@ -116,6 +116,7 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
             if waiting and song["problem"] is None:
                 row["match"] = shown_match(catalog.propose(song))
                 if song.get("current_file"):
+                    row["compared"] = song["current_file"]
                     row["comparison"] = audio_comparison(f"own:{key}:{song['id']}", own_music.song_path(record, song), row["audio_url"] + "?preview=1", None)
             elif not waiting:
                 decision = (record["decision"] or {}).get("songs", {}).get(str(song["id"]))
