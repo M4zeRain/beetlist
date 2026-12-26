@@ -340,6 +340,13 @@ class DashboardAuthTests(TestCase):
             self.assertIn("RuntimeError: broken", row["details"])
             self.assertIn("urls.py", row["details"])
 
+    def test_a_visitor_cannot_fill_the_log_with_wrong_host_names(self):
+        with self.service_log():
+            for number in range(3):
+                self.assertEqual(self.client.get("/login/", secure=True, HTTP_HOST=f"wrong{number}.example").status_code, 400)
+            self.post_login(self.password)
+            self.assertEqual(self.client.get("/api/service-logs", secure=True).json()["entries"], [])
+
     def test_a_failing_log_view_does_not_fill_the_log(self):
         with self.service_log(), patch("dashboard_auth.urls.service_logs_response", return_value=(503, {"error": "unreadable"})):
             self.post_login(self.password)

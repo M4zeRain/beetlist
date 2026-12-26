@@ -42,6 +42,7 @@ from ytptube_fallback import download_discovered_fallback, fallback_provider
 
 
 LOG = logging.getLogger(__name__)
+MISSING_SHOWN = 20
 
 
 def get_playlist(playlist_id):
@@ -64,12 +65,15 @@ def log_matches(name: str, matches: list[int]) -> None:
     LOG.debug("%s: matched %s tracks by Spotify ID, %s by ISRC, %s by album, %s by title, %s by a slow search, %s ambiguous", name, *matches)
 
 
-def log_result(name: str, resolved: list[dict], missing: list[dict], failures: dict, note: str = "") -> None:
+def log_result(name: str, resolved: list[dict], missing: list[dict], failures: dict, note: str = "", handled: set[str] = frozenset()) -> None:
     total = len(resolved) + len(missing)
     rows = []
-    for track in missing:
+    # The tracks of this pass first. The Tracks page has the full list, and repeating it for every pass would fill the log.
+    for track in sorted(missing, key=lambda track: track["spotify_track_id"] not in handled)[:MISSING_SHOWN]:
         error = failures.get(track["spotify_track_id"], {}).get("last_error")
         rows.append(f"Missing: {track_label(track)}" + (f" ({error})" if error else ""))
+    if len(missing) > MISSING_SHOWN:
+        rows.append(f"… and {len(missing) - MISSING_SHOWN} more")
     LOG.info("%s: %s %s, %s found%s%s", name, total, "track" if total == 1 else "tracks", len(resolved),
              f", {len(missing)} missing" if missing else "", note, extra={"details": "\n".join(rows)})
     if shared := find_duplicate_resolved_paths(resolved):
@@ -218,7 +222,9 @@ def main() -> None:
     lyrics_dry_run = "--lyrics-dry-run" in flags
     refresh = "--refresh" in flags
 
-    logging.basicConfig(level=logging.INFO, handlers=[show_on_console(form="%(message)s")])
+    # Somebody who runs this by hand wants to follow each step.
+    logging.basicConfig(level=logging.INFO, handlers=[show_on_console(logging.DEBUG, "%(message)s", sys.stdout)])
+    LOG.setLevel(logging.DEBUG)
     playlist_cfg = get_configured_playlist(playlist_name)
     try:
         sync_playlist(
@@ -502,6 +508,7 @@ def _reconcile_playlist(
                                "outcome": "downloaded"}],
             })
             continue
+        LOG.debug("Downloading %s (%s of %s)", track_label(track), index, len(download_candidates))
         transfer = {
             "spotify_track_id": track["spotify_track_id"],
             "title": track["title"],
@@ -621,7 +628,7 @@ def _reconcile_playlist(
     if refresh_cover:
         refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
     LOG.debug("%s: playlist written to %s", meta["name"], playlist_path)
-    log_result(meta["name"], resolved, missing, failures)
+    log_result(meta["name"], resolved, missing, failures, handled=state_store.playlist_track_ids(download_candidates))
 
     missing_ids = state_store.playlist_track_ids(missing)
     # A track that continued its round after Soulseek already had its turn with the URL.

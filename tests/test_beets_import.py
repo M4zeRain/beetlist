@@ -1,3 +1,5 @@
+import os
+import pty
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +25,18 @@ class BeetsOutputTests(TestCase):
         self.assertEqual(logged.records[0].getMessage(), "Beets could not import the files (exit code 3).")
         self.assertIn("first", logged.records[0].details)
         self.assertIn("no permission", logged.records[0].details)
+
+    def test_a_question_of_beets_can_be_answered_in_a_terminal(self):
+        main, terminal = pty.openpty()
+        self.addCleanup(os.close, main)
+        with open(terminal, "r+b", buffering=0) as window, patch.object(sys, "stdin", window), patch.object(beets_import.subprocess, "run") as run:
+            self.run_import("")
+        self.assertEqual(run.call_args.kwargs, {"check": True})
+
+    def test_a_question_without_a_terminal_ends_the_import(self):
+        with self.assertLogs("beets_import", "ERROR") as logged, self.assertRaises(subprocess.CalledProcessError):
+            self.run_import("input('Keep all? ')")
+        self.assertIn("Keep all?", logged.records[0].details)
 
     def test_a_successful_import_is_a_routine_line(self):
         with self.assertLogs("beets_import", "DEBUG") as logged:

@@ -1,8 +1,10 @@
 import json
 import logging
 import os
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -125,7 +127,8 @@ class WritingTests(ServiceLogCase):
             log.info("Lost")
             log.info("Lost too")
         log.info("Back")
-        self.assertEqual([entry["text"] for entry in self.entries()], ["2 log entries could not be saved.", "Back"])
+        log.info("Next")
+        self.assertEqual([entry["text"] for entry in self.entries()], ["2 log entries could not be saved.", "Back", "Next"])
 
     def test_a_removed_folder_is_not_created_again(self):
         log = self.log()
@@ -158,6 +161,16 @@ class WritingTests(ServiceLogCase):
         self.assertEqual([entry["text"] for entry in self.entries()].count("Road trip: 2 tracks, 2 found"), 3)
         self.assertEqual([entry["text"] for entry in self.entries()].count("Could not load playlists"), 2)
 
+    def test_two_processes_lose_nothing_when_the_file_is_replaced(self):
+        code = ("import logging, sys, service_logs\n"
+                "log = service_logs.LogFile(sys.argv[1], file_bytes=3000, older_files=200)\n"
+                "for n in range(300): log.handle(logging.LogRecord('monitor', 20, '', 0, f'{sys.argv[2]} {n}', (), None))\n")
+        writers = [subprocess.Popen([sys.executable, "-c", code, str(self.folder), name],
+                                    env={**os.environ, "PYTHONPATH": str(Path(service_logs.__file__).parent)}) for name in "ab"]
+        self.assertEqual([writer.wait(30) for writer in writers], [0, 0])
+        texts = [json.loads(line)["text"] for path in self.folder.glob(".service-log*.jsonl") for line in path.read_text().splitlines()]
+        self.assertEqual(sorted(texts), sorted(f"{name} {n}" for name in "ab" for n in range(300)))
+
     def test_only_this_user_can_read_the_file(self):
         self.log().info("Private")
         self.assertEqual((self.folder / service_logs.LOG_FILE).stat().st_mode & 0o777, 0o600)
@@ -177,6 +190,12 @@ class SecretTests(ServiceLogCase):
             f"api_key={secret}", f"apiKey: {secret}", f'{{"access_token": "{secret}", "x": 1}}', f"X-API-Key: {secret}", f"password={secret}",
             f"client_secret = '{secret}'", f"refresh-token:{secret}", f"signature={secret}", f"Bearer {secret}",
             f"eyJhbGciOi.eyJ{secret}.abc{secret}",
+            f'"{{\\"access_token\\":\\"{secret}\\"}}"', f'{{"token":"{secret}', f"X-Api-Key {secret}", f"('X-API-Key', '{secret}')",
+            f"{{b'x-api-key': b'{secret}'}}", f"https://user:p@{secret}@host/", f"https://user:pa/{secret}@host/", f"https://{secret}@host/",
+            f"Authorization Basic {secret}", f"--password {secret}", f"password is {secret}", f"code={secret}", f"sp_dc={secret}",
+            f"PHPSESSID={secret}", f"session={secret}", f"auth={secret}", f"pwd={secret}", f"sig={secret}", f"private_key={secret}",
+            f"SECRET_KEY = '{secret}'", f"token%3D{secret}", f"Location%20https%3A%2F%2Fx%2F%3Faccess_token%3D{secret}",
+            f"'/api/x?sig={secret}'", f"(/api/x?sig={secret})", f"password: \"it's {secret}\"", f"https://www.youtube.com/watch?v=dQw4w9WgXcQ&key={secret}",
         ):
             with self.subTest(text):
                 self.assertNotIn(secret, service_logs.redact(text))
@@ -186,12 +205,22 @@ class SecretTests(ServiceLogCase):
     def test_ordinary_text_is_untouched(self):
         for text in (
             "INFO: [ext:qobuz-web] Trying: Artist — Track", "Imported https://artist.bandcamp.com/track/song",
-            "[signed_session:qobuz] no new verification for 5 min", "Could not read /mnt/media/What? No.flac",
+            "[signed_session:qobuz] no new verification for 5 min", "Could not read /music/What? No.flac", "Could not read /music/Pixies/Why?.flac",
+            "Spotify authorization failed for Road trip", "The x-api-key header was refused", "Artist - Key: Song", "['Token', 'Second Artist']",
+            "Artist - Token: Reprise", "X - Cookie: The Song", "My Secret: Part 2", "Invalid token: 401", "bearer token expired", "exit code=3",
+            "https://www.youtube.com/@channel", "Searching https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             "Road trip: 312 tracks, 311 found, 1 missing", "Searching Soulseek for 7JvJgOihD7NlCslxjqE4Cb",
             "Tokens of Love by The Secret Sisters",
         ):
             with self.subTest(text):
                 self.assertEqual(service_logs.redact(text), text)
+
+    def test_long_text_without_spaces_is_quick(self):
+        for text in ("https://", "eyJ-", "a:b@", "/a?", "token=", "\\\"", "x-api-key"):
+            with self.subTest(text):
+                started = time.perf_counter()
+                service_logs.redact(text * (service_logs.RAW_LIMIT // len(text)))
+                self.assertLess(time.perf_counter() - started, 3)
 
     def test_configured_secrets_are_removed_wherever_they_appear(self):
         key, client, token, shown = "slskdKey12345678", "clientSecret1234", "refreshValue1234", "dashboardSecret1234"
@@ -245,6 +274,8 @@ class KeptLogTests(ServiceLogCase):
         with patch("sys.stderr") as console, service_logs.kept(self.folder):
             logging.getLogger("audio_jobs").debug("Nothing due")
             logging.getLogger("audio_jobs").info("1 missing", extra={"details": "Artist - Song"})
+            logging.getLogger("audio_jobs").info("Raw", extra={"details": "Authorization: Bearer s3cr3tValue99"})
         shown = "".join(call.args[0] for call in console.write.call_args_list)
         self.assertNotIn("Nothing due", shown)
         self.assertIn("INFO 1 missing\nArtist - Song", shown)
+        self.assertNotIn("s3cr3tValue99", shown)

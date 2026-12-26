@@ -1,5 +1,6 @@
 import logging
 import subprocess
+import sys
 from pathlib import Path
 
 from library_artwork import reuse_library_cover
@@ -11,7 +12,12 @@ IMPORT = [*BEET_CMD, "import", "-A", "-s", "--move"]
 
 
 def run_import(paths: list[str]) -> None:
-    result = subprocess.run([*IMPORT, *paths], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    if sys.stdin is not None and sys.stdin.isatty():
+        # Beets can ask what to do with a duplicate, and somebody is there to answer.
+        subprocess.run([*IMPORT, *paths], check=True)
+        return
+    result = subprocess.run([*IMPORT, *paths], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace")
     if result.returncode:
         LOG.error("Beets could not import the files (exit code %s).", result.returncode, extra={"details": result.stdout})
         raise subprocess.CalledProcessError(result.returncode, result.args)

@@ -108,8 +108,11 @@ def download_track(
         except subprocess.CalledProcessError as error:
             failure = error
         outcomes, providers = read_provider_outcomes(attempt), read_providers(attempt)
-        LOG.log(logging.INFO if outcomes else logging.WARNING, "%s · %s", spotify_track_id,
-                described(outcomes) or "The downloader gave no result", extra={"details": read_output(attempt)})
+        silent = not outcomes and (names_providers or (failure is not None and not excluded_providers))
+        LOG.log(logging.WARNING if silent else logging.INFO, "%s · %s", spotify_track_id,
+                described(outcomes) or ("The downloader gave no result" if silent else
+                                        "No other provider gave a result" if failure else "The downloader finished"),
+                extra={"details": read_output(attempt)})
         # The rows for BeetList's own pauses come without asking anyone.
         answered = any(row["outcome"] != "provider_cooldown" or row["provider"] not in paused for row in outcomes)
         if answered or failure is None:

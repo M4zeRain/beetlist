@@ -64,8 +64,12 @@ LOGGING = {
                  "file_bytes": 1_250_000, "quiet_repeats": 60},
     },
     "root": {"handlers": ["console", "file"], "level": "INFO"},
-    # RecordErrors names the failed requests. These two would add names and addresses of people who sign in.
-    "loggers": {name: {"level": "CRITICAL"} for name in ("django", "axes")},
+    "loggers": {
+        # RecordErrors names the failed requests.
+        "django": {"level": "CRITICAL"},
+        # Names and addresses of people who sign in stay out of the file that the dashboard shows.
+        "axes": {"handlers": ["console"], "propagate": False},
+    },
 }
 
 LOGIN_URL = "login"

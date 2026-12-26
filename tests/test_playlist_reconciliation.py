@@ -106,6 +106,14 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual([record.getMessage() for record in logged.records], ["Playlist: 1 track, 1 found"])
         self.assertFalse(getattr(logged.records[0], "details", ""))
 
+    def test_many_missing_tracks_do_not_fill_the_log(self):
+        missing = [{"spotify_track_id": str(n), "artists": ["Artist"], "title": f"Song {n}"} for n in range(500)]
+        with self.assertLogs(self.sync.LOG, "INFO") as logged:
+            self.sync.log_result("Playlist", [], missing, {"400": {"last_error": "no provider has it"}}, handled={"400"})
+        rows = logged.records[0].details.splitlines()
+        self.assertEqual(rows[:2], ["Missing: Artist - Song 400 (no provider has it)", "Missing: Artist - Song 0"])
+        self.assertEqual((len(rows), rows[-1]), (21, "… and 480 more"))
+
     def test_a_failed_download_and_an_import_name_the_track(self):
         self.download.side_effect = RuntimeError("no provider has it")
         with self.assertLogs(self.sync.LOG, "INFO") as logged:
@@ -124,11 +132,12 @@ class PlaylistReconciliationTests(unittest.TestCase):
         environment = {**os.environ, "PYTHONPATH": str(APP_DIR)}
         code = ("import sync_playlist as s, logging\n"
                 "s.get_configured_playlist = lambda name: {'playlist_id': 'x', 'm3u_name': 'x.m3u8'}\n"
-                "s.sync_playlist = lambda *a, **k: s.LOG.info('Road trip: 2 tracks, 1 found, 1 missing', extra={'details': 'Missing: A - B'})\n"
+                "s.sync_playlist = lambda *a, **k: (s.LOG.debug('Road trip: playlist written to x.m3u8'),\n"
+                "    s.LOG.info('Road trip: 2 tracks, 1 found, 1 missing', extra={'details': 'Missing: A - B'}))\n"
                 "import sys; sys.argv = ['sync_playlist.py', 'x']; s.main()")
         shown = subprocess.run([sys.executable, "-c", code], env={**environment, "SPOTIFY_CLIENT_ID": "x", "SPOTIFY_CLIENT_SECRET": "x"},
                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(shown.stderr, "Road trip: 2 tracks, 1 found, 1 missing\nMissing: A - B\n")
+        self.assertEqual(shown.stdout, "Road trip: playlist written to x.m3u8\nRoad trip: 2 tracks, 1 found, 1 missing\nMissing: A - B\n")
 
     def test_local_beets_entry_survives_refresh_and_protects_the_last_reference(self):
         import sqlite3

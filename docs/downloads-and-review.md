@@ -326,6 +326,6 @@ BeetList removes known secrets before it saves an entry: the keys, tokens, and p
 | `.service-log.jsonl` in the playlist state directory | Monitor | Up to 20 MB in four files |
 | `.service-log.jsonl` beside the dashboard’s account database | Dashboard | Up to 5 MB in four files |
 
-BeetList removes the oldest entries first. The same problem within ten minutes is saved once with a count. If the disk is full, BeetList keeps working and notes later how many entries it couldn’t save.
+BeetList removes the oldest entries first. A problem that repeats within ten minutes, or within a minute in the dashboard, is saved once. If it comes back later, that entry says how often it repeated. If the disk is full, BeetList keeps working and notes later how many entries it couldn’t save.
 
 The downloader’s own output appears in the details only if the downloader image is as new as the monitor’s. It’s lost if the monitor stops during a download. The logs of the slskd and YTPTube containers aren’t included. The container logs of BeetList still show the same entries, except the routine ones.

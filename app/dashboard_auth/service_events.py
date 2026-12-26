@@ -5,6 +5,8 @@ import logging
 import os
 from pathlib import Path
 
+from django.core.exceptions import SuspiciousOperation
+
 
 LOG = logging.getLogger(__name__)
 
@@ -33,5 +35,8 @@ class RecordErrors:
         return response
 
     def process_exception(self, request, exception):
+        if isinstance(exception, SuspiciousOperation):
+            # A visitor's malformed request, such as an unknown host name. Anyone could fill the log with these.
+            return
         request.error_recorded = True
         LOG.error("%s %s failed", request.method, request.path, exc_info=exception)

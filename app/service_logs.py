@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TextIO
 
 
 LOG_FILE = ".service-log.jsonl"
@@ -32,16 +33,35 @@ SECRET_NAME = re.compile(r"(?i)(?:key|secret|token|password)$")
 SECRET_FILE = re.compile(r"(?i)(?:key|secret|token|password|env)_file$")
 MIN_SECRET = 8
 HIDDEN = "***"
+# Bounded, because a long text without spaces would make the search very slow.
+LINK = r"https?://[^\s?#\"'<>]{1,2000}+"
+NAMES = (r"(?:(?:api|access|private|secret|session)[_-]?key|session[_-]?id|token|secret|passw(?:or)?d|passwd|signature|(?<![\w-])sp_dc"
+         r"|phpsessid|(?<![\w-])(?:session|auth|pwd|sig))")
+EQUALS = r"(?:=|%3[Dd])"
+# "Artist - Token: Reprise" is a title. A real value is long or has digits.
+LIKELY = r"(?=[^\s\"',;&})\]]{0,200}?\d|\S{16})[^\s\"',;&})\]]{8,}"
 SECRET_PATTERNS = (
     # Everything after these names, because a header can hold several values.
-    (re.compile(r"(?i)(\b(?:proxy-)?(?:authorization|(?:set-)?cookie)[\"']?\s*[:=]\s*)[^\n]+"), r"\1" + HIDDEN),
-    (re.compile(r"(?i)(\bbearer\s+)[^\s\"',]+"), r"\1" + HIDDEN),
-    (re.compile(r"\beyJ[\w-]*\.[\w-]+\.[\w-]+"), HIDDEN),
-    (re.compile(r"(://)[^\s/@]+@"), r"\1" + HIDDEN + "@"),
-    (re.compile(r"(https?://[^\s?#\"'<>]+)[?#][^\s\"'<>)]+"), r"\1?" + HIDDEN),
-    (re.compile(r"(?<!\S)(/[^\s?\"'<>]*)\?[^\s\"'<>)]+"), r"\1?" + HIDDEN),
-    (re.compile(r"(?i)((?:api[_-]?key|access[_-]?key|session[_-]?id|token|secret|passw(?:or)?d|signature)[\"']?\s*[:=]\s*)"
-                r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;&})\]]+)"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(\b(?:proxy-)?authorization(?:\\{0,4}[\"']?\s*[:=,]\s*|\s+(?=basic|bearer)))[^\n]+"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(\b(?:set-)?cookie\\{0,4}[\"']?\s*[:=,]\s*)[^\n=]{1,200}=[^\n]*"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(\b(?:bearer|basic)\s+)" + LIKELY), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(\bx-api-key\\{0,4}[\"']?\s*[:=,]\s*b?\\{0,4}[\"']?)[^\s\"'\\]+"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(\bx-api-key\s+)" + LIKELY), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(--(?:password|token|secret|api-?key)\s+)\S+"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(\bpassword is\s+)" + LIKELY), r"\1" + HIDDEN),
+    (re.compile(r"(?<![A-Za-z0-9_-])eyJ[\w-]*\.[\w-]+\.[\w-]+"), HIDDEN),
+    # A password can contain "@" and "/", but a link can have an "@" in its path too.
+    (re.compile(r"(://)(?:[^\s\"'<>/@:]{0,200}:[^\s\"'<>]{0,500}|[^\s\"'<>/@]{1,500})@"), r"\1" + HIDDEN + "@"),
+    # The video of a YouTube link is worth keeping.
+    (re.compile(r"(" + LINK + r"(?:\?v=[\w-]{11}(?![\w-]))?+)[?#&][^\s\"'<>)]+"), r"\1?" + HIDDEN),
+    (re.compile(r"(?<![^\s\"'(\[])(/[^\s?\"'<>]{0,2000}+)\?(?=[^\s\"'<>)=]{0,200}=)[^\s\"'<>)]+"), r"\1?" + HIDDEN),
+    # In quotes, which can be escaped, or cut off before the end.
+    (re.compile(r"(?i)(" + NAMES + r"(?:\\{0,4}[\"'])?\s{0,20}[:=]\s{0,20}b?)(?P<quote>\\{0,4}[\"'])(?:(?!(?P=quote))(?:\\.|[^\n]))+"),
+     r"\1\g<quote>" + HIDDEN),
+    (re.compile(r"(?i)(" + NAMES + r"\s{0,20}" + EQUALS + r"\s{0,20})[^\s\"',;&})\]]+"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)((?:(?:api|access|private|secret|session)[_-]?key|passw(?:or)?d|passwd|session[_-]?id)(?:\\{0,4}[\"'])?\s{0,20}:\s{0,20})[^\s\"',;&})\]]+"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)((?:token|secret|signature)(?:\\{0,4}[\"'])?\s{0,20}:\s{0,20})" + LIKELY), r"\1" + HIDDEN),
+    (re.compile(r"(?i)((?<![\w-])code" + EQUALS + r")" + LIKELY), r"\1" + HIDDEN),
 )
 _file_secrets: dict[Path, tuple[tuple[int, int], set[str]]] = {}
 
@@ -106,11 +126,11 @@ def cleaned(text: str, limit: int) -> str:
 
 
 class ConsoleFormatter(logging.Formatter):
-    """Show the details too. The container's log has no other place for them."""
+    """Show the details too, because the container's log has no other place for them. People also share that log."""
 
     def format(self, record: logging.LogRecord) -> str:
         details = getattr(record, "details", None)
-        return super().format(record) + (f"\n{details}" if details else "")
+        return redact(super().format(record) + (f"\n{details}" if details else ""))
 
 
 class LogFile(logging.Handler):
@@ -210,8 +230,8 @@ class LogFile(logging.Handler):
         return os.open(self.path(), os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
 
 
-def show_on_console(level: int = logging.INFO, form: str = "%(levelname)s %(message)s") -> logging.Handler:
-    console = logging.StreamHandler(sys.stderr)
+def show_on_console(level: int = logging.INFO, form: str = "%(levelname)s %(message)s", stream: TextIO | None = None) -> logging.Handler:
+    console = logging.StreamHandler(stream or sys.stderr)
     console.setLevel(level)
     console.setFormatter(ConsoleFormatter(form))
     return console

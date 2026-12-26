@@ -78,6 +78,10 @@ class SpotiFLACDownloadTests(unittest.TestCase):
         self.assertEqual((record.levelname, record.getMessage()),
                          ("WARNING", "7JvJgOihD7NlCslxjqE4Cb · The downloader gave no result"))
 
+    def test_another_downloader_that_works_is_no_warning(self):
+        record, = self.logged_attempt([], audio=True)
+        self.assertEqual((record.levelname, record.getMessage()), ("INFO", "7JvJgOihD7NlCslxjqE4Cb · The downloader finished"))
+
     def test_a_linked_or_huge_output_file_is_harmless(self):
         providers = importlib.import_module("provider_outcomes")
         attempt = self.staging / "attempt"

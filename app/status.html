@@ -4313,6 +4313,7 @@
     let logSearchTimer;
     let latestLog = null;
     let oldestLog = null;
+    let shownLogs = null;
 
     function logAddress(options = {}) {
       const params = new URLSearchParams({ level: logLevel.value, ...options });
@@ -4381,6 +4382,8 @@
     function startLogRequest() {
       logRequest?.abort();
       logRequest = new AbortController();
+      logList.removeAttribute("aria-busy");
+      olderLogs.disabled = false;
       return logRequest;
     }
 
@@ -4389,12 +4392,16 @@
       const request = startLogRequest();
       document.querySelector("#download-logs").href = "/api/service-logs/download?" + logAddress();
       logList.setAttribute("aria-busy", "true");
+      // Older entries belong to the filters that are still shown.
+      olderLogs.disabled = true;
+      const filters = logAddress().toString();
       if (!logList.childElementCount) logMessage.textContent = "Loading…";
       try {
         const result = await readLogs();
         if (!result) return;
         latestLog = result.latest;
         oldestLog = result.older;
+        shownLogs = filters;
         logList.replaceChildren();
         delete logList.dataset.day;
         addLogs(result.entries);
@@ -4406,11 +4413,16 @@
       } catch {
         if (request.signal.aborted) return;
         logMessage.textContent = "Could not load the log. BeetList tries again soon.";
-        latestLog = null;
+        if (shownLogs !== filters) {
+          logList.replaceChildren();
+          newLogs.hidden = olderLogs.hidden = true;
+          latestLog = null;
+        }
       } finally {
         if (logRequest === request) {
           logRequest = null;
           logList.removeAttribute("aria-busy");
+          olderLogs.disabled = false;
         }
       }
     }
@@ -4446,8 +4458,10 @@
       } catch {
         if (!request.signal.aborted) logMessage.textContent = "Could not load older entries. Try again.";
       } finally {
-        olderLogs.disabled = false;
-        if (logRequest === request) logRequest = null;
+        if (logRequest === request) {
+          logRequest = null;
+          olderLogs.disabled = false;
+        }
       }
     }
 
