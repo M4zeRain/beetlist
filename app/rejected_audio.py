@@ -23,6 +23,10 @@ def content_digest(path: Path) -> str:
         checksum = FLAC(path).info.md5_signature
         if checksum:
             return f"flac:{checksum:032x}"
+    return packet_digest(path)
+
+
+def packet_digest(path: Path) -> str:
     output = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", f"file:{path}",
          "-map", "0:a:0", "-c", "copy", "-f", "md5", "pipe:1"],

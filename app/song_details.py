@@ -1,15 +1,19 @@
 """Read and write the names and numbers in audio files, in every format that beets knows."""
 
+import unicodedata
 from pathlib import Path
 
-from mediafile import MediaFile
+from mediafile import Image, ImageType, MediaFile
 
+from library_artwork import ARTWORK_SOURCE, is_primary_artwork, set_artwork_source
 from soulseek_match import words
 
 
 TEXT_FIELDS = ("title", "artist", "album", "albumartist", "genre")
 NUMBER_FIELDS = ("track", "disc", "year")
 FIELDS = (*TEXT_FIELDS, *NUMBER_FIELDS)
+# Control characters, line and paragraph separators, and halves of characters.
+NO_NAME = {"Cc", "Zl", "Zp", "Cs"}
 # Players prefer these to the visible name, so an old one would hide a change.
 OTHER_SPELLINGS = {
     "artist": ("artists", "artist_sort", "artists_sort", "artist_credit", "artists_credit"),
@@ -23,6 +27,23 @@ IDENTIFIERS = {
 }
 # How beets keeps several values in one column.
 SEPARATOR = "\\␀"
+
+
+def valid_tags(tags: object) -> dict:
+    if not isinstance(tags, dict):
+        raise ValueError("Invalid tags.")
+    found = {}
+    for name in TEXT_FIELDS:
+        if name in tags:
+            if not isinstance(tags[name], str) or len(tags[name]) > 500 or any(unicodedata.category(letter) in NO_NAME for letter in tags[name]):
+                raise ValueError("A name has characters that can't be saved.")
+            found[name] = tags[name].strip()
+    for name in NUMBER_FIELDS:
+        if tags.get(name) is not None:
+            if type(tags[name]) is not int or not 0 <= tags[name] <= 9999:
+                raise ValueError("A number is too large.")
+            found[name] = tags[name] or None
+    return found
 
 
 def tags_to_write(audio: MediaFile, changes: dict) -> dict:
@@ -71,3 +92,26 @@ def library_values(path: Path, names) -> dict:
             value = SEPARATOR.join(value)
         found[name] = value or (0 if name in (*NUMBER_FIELDS, "month", "day") else "")
     return found
+
+
+def front_cover(path: Path) -> bytes | None:
+    images = [image for image in MediaFile(path).images or () if image.data and is_primary_artwork(image)]
+    return min(images, key=lambda image: image.type != ImageType.front).data if images else None
+
+
+def embed_cover(path: Path, data: bytes | None, source: str | None = "user") -> None:
+    """Replace the front cover, or remove it, and keep other pictures such as the back."""
+    audio = MediaFile(path)
+    others = [image for image in audio.images or () if not is_primary_artwork(image)]
+    audio.images = [*([Image(data, type=ImageType.front)] if data else []), *others]
+    if source:
+        set_artwork_source(audio, source)
+    elif ARTWORK_SOURCE in audio.mgfile:
+        del audio.mgfile[ARTWORK_SOURCE]
+    audio.save()
+
+
+def cover_source(path: Path) -> str | None:
+    """Return the note about where a cover came from. Automatic covers can be replaced by better ones."""
+    value = MediaFile(path).mgfile.get(ARTWORK_SOURCE)
+    return value[0] if isinstance(value, list) and value and isinstance(value[0], str) else None

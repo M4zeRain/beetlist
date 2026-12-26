@@ -60,7 +60,7 @@ def import_settings() -> str:
     return yaml.safe_dump({**settings, "import": {**(settings.get("import") or {}), **IMPORT_SETTINGS}}, allow_unicode=True, sort_keys=False)
 
 
-def run_beets(record: dict, *args: str) -> None:
+def run_beets(record: dict, *args: str, purpose: str = "import") -> None:
     # The settings can hold passwords, so they stay out of the folder that the dashboard reads.
     with NamedTemporaryFile("w", encoding="utf-8", prefix="beetlist-", suffix=".yaml") as settings:
         settings.write(import_settings())
@@ -68,9 +68,9 @@ def run_beets(record: dict, *args: str) -> None:
         result = subprocess.run([BEET_CMD[0], "-c", settings.name, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     if result.returncode:
-        LOG.error("Beets could not import %s (exit code %s).", record["source"], result.returncode, extra={"details": result.stdout})
+        LOG.error("Beets could not %s %s (exit code %s).", purpose, record["source"], result.returncode, extra={"details": result.stdout})
         raise subprocess.CalledProcessError(result.returncode, args[0], result.stdout)
-    LOG.debug("Beets handled the files of an import", extra={"details": result.stdout})
+    LOG.debug("Beets handled a file command", extra={"details": result.stdout})
 
 
 # Library entries

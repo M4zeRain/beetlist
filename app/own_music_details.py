@@ -6,7 +6,7 @@ from pathlib import Path
 
 from mediafile import Image, ImageType, MediaFile
 
-from own_music_prepare import NO_NAME
+from song_details import NO_NAME
 from track_ids import write_link
 
 

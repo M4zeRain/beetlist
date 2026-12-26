@@ -3,6 +3,7 @@
 import os
 import shutil
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from hashlib import file_digest
@@ -20,6 +21,10 @@ from track_ids import read_ids, write_track_ids
 
 
 COPY_PREFIX = ".beetlist-replacement-"
+# What the operator changed in a song. Beets saves both with it.
+EDITS, EDITS_DUE = "beetlist_edits", "beetlist_edits_due"
+edits_due = threading.Event()
+edits_due.set()
 ITEM_TAGS = ("title", "artist", "album", "albumartist", "track", "disc", "year", "month", "day", "isrc")
 
 
@@ -135,6 +140,15 @@ def audio_details(candidate: Path, track_id: str) -> dict:
 def open_library() -> sqlite3.Connection:
     database = Path(os.environ.get("BEETLIST_BEETS_DB") or Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db")
     return sqlite3.connect(database.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)
+
+
+def ask_for_edits(db: sqlite3.Connection, item_id: int) -> None:
+    """Note that a new file still needs what the operator changed in the old one."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_attributes'").fetchone() and db.execute(
+            "SELECT 1 FROM item_attributes WHERE entity_id = ? AND key = ?", (item_id, EDITS)).fetchone():
+        db.execute("DELETE FROM item_attributes WHERE entity_id = ? AND key = ?", (item_id, EDITS_DUE))
+        db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (?, ?, '1')", (item_id, EDITS_DUE))
+        edits_due.set()
 
 
 def save_playlists(states: dict, exports: dict) -> None:
@@ -343,6 +357,7 @@ def apply_candidate(candidate: Path, original: Path, archive: Path, track_id: st
                 new_path = str(target_path) if isinstance(stored_path, str) else os.fsencode(target_path)
             values = {"path": new_path, **details, "mtime": target.stat().st_mtime}
             db.execute(f"UPDATE items SET {', '.join(f'{name}=?' for name in values)} WHERE id=?", (*values.values(), item_id))
+            ask_for_edits(db, item_id)
 
     save_playlists(states, exports)
     if target != original and original.exists():

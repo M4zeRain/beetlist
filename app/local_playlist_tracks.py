@@ -19,6 +19,7 @@ from own_music_library import owned_songs
 from own_songs import current_places, is_exported, save_order
 from playlist_places import arranged, settle
 from playlist_writer import write_m3u8
+from replacement_apply import EDITS
 from runtime_paths import MEDIA_DIR, PLAYLIST_CONFIG
 from snapshot_requests import queued_export_requests, request_snapshot
 from state_store import load_library_songs, load_playlist_state, reconciliation_lock, save_library_songs, save_playlist_state
@@ -82,19 +83,29 @@ def local_library_paths(entries: list[dict]) -> dict[int, Path]:
     return paths
 
 
+def restorable_songs(connection: sqlite3.Connection) -> set[int]:
+    """Return the songs whose last change of metadata can be taken back."""
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_attributes'").fetchone() is None:
+        return set()
+    return {row[0] for row in connection.execute(
+        "SELECT entity_id FROM item_attributes WHERE key = ? AND json_valid(value) AND json_type(value, '$.earlier') = 'object'", (EDITS,))}
+
+
 def publish_library_songs() -> None:
     """Save the names of all library songs for the dashboard, which can't read the beets database."""
     if not library_database().is_file():
         return
     songs, folders, own = {}, {}, owned_songs()
     with open_library() as connection:
+        restorable = restorable_songs(connection)
         for item_id, saved, title, artist, album, added in connection.execute("SELECT id, path, title, artist, album, added FROM items ORDER BY id"):
             path = playable_path(saved)
             if exportable_file(path, folders):
                 title, artist, album = (value if isinstance(value, str) else "" for value in (title, artist, album))
                 songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album,
                                   "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None,
-                                  **({"own": {"upgrades": own[item_id][1]}} if item_id in own else {})}
+                                  **({"own": {"upgrades": own[item_id][1]}} if item_id in own else {}),
+                                  **({"restorable": True} if item_id in restorable else {})}
     try:
         saved = load_library_songs()
     except (OSError, ValueError):
