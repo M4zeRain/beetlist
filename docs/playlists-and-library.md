@@ -97,7 +97,7 @@ A song you added follows the song before it:
 
 Numbers in the dashboard count songs without a file too, so they don’t change when BeetList finds the file. A player skips those songs, so its own numbers can be lower.
 
-If the file of a song you added disappears, the export leaves it out and the bell shows a notice. The song returns to its place when the file is back. While a song is in a playlist, it isn’t an orphan. Removing it from the playlist leaves its file in the library. If the song also lost a streaming playlist earlier, the orphan grace period can begin once you remove it from the last playlist.
+If the file of a song you added disappears, the export leaves it out and the bell shows a notice. The song returns to its place when the file is back. The monitor looks for such changes about every five minutes when it isn’t downloading. While a song is in a playlist, it isn’t an orphan. Removing it from the playlist leaves its file in the library. If the song also lost a streaming playlist earlier, the orphan grace period can begin once you remove it from the last playlist.
 
 ### Compare with Spotify
 

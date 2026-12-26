@@ -109,6 +109,15 @@ class OwnSongsTests(unittest.TestCase):
             self.sync.sync_playlist("playlist-id", "playlist.m3u8", library_only=True, refresh=True, config_file=self.config)
         self.assertEqual(self.exported(), "ab1de")
 
+    def test_a_choice_while_the_cover_loads_uses_the_new_list(self):
+        self.fetch.return_value = [item(name) for name in "cde"]
+        meta = {"id": "playlist-id", "name": "Playlist", "snapshot_id": "new", "images": []}
+        shown = []
+        with (patch.object(self.sync, "get_playlist", return_value=meta), redirect_stdout(StringIO()),
+              patch.object(self.sync, "refresh_spotify_cover", side_effect=lambda *_, **__: shown.extend(self.saved()["tracks"]))):
+            self.sync.sync_playlist("playlist-id", "playlist.m3u8", library_only=True, refresh=True, config_file=self.config)
+        self.assertEqual([track["spotify_track_id"] for track in shown], list("cde"))
+
     def test_an_interrupted_check_keeps_the_place(self):
         self.add(1, position=3)
         self.rebuild()

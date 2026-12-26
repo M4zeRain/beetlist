@@ -23,7 +23,7 @@ from playlist_config import configured_playlist_id, is_settings_database, load_p
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
-from state_store import load_library_songs, load_playlist_state, load_track_file_report
+from state_store import library_songs_file, load_library_songs, load_playlist_state, load_track_file_report
 from status_api import (
     TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, positive_int, review_queue_response,
     saved_text, saved_track_rows, search_text, track_identity,
@@ -164,6 +164,8 @@ class Library:
         self.unavailable = set()
         self.file_report = self.read(load_track_file_report, {})
         self.songs = self.read(load_library_songs, {}, "unused")
+        if not library_songs_file().is_file():
+            self.unavailable.add("unused")
         self.song_ids = {media_path(song["path"]): beets_id for beets_id, song in self.songs.items()}
         self.details = {media_path(path): row for path, row in self.file_report.items() if isinstance(row, dict)}
         self.inventory, _ = lossy_inventory()

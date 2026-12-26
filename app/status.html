@@ -6061,25 +6061,32 @@
     async function loadComparison() {
       const current = comparison;
       window.clearTimeout(current.timer);
+      // An older answer may not replace a newer one.
+      current.request.abort();
+      const request = current.request = new AbortController();
       try {
-        const view = await fetchVersion(current.playlistId, current.request.signal);
-        if (!view || current !== comparison) return;
+        const view = await fetchVersion(current.playlistId, request.signal);
+        if (!view || request.signal.aborted) return;
         const changed = JSON.stringify(view.rows) !== JSON.stringify(current.view?.rows) || view.editable !== current.view?.editable;
         current.view = view;
         current.failed = false;
         showComparisonFacts();
         if (changed) showComparisonRows();
       } catch (error) {
-        if (current !== comparison || current.request.signal.aborted) return;
+        if (request.signal.aborted) return;
         current.failed = true;
         compareStatus.textContent = current.view ? "Could not update this list. It shows the previous one." : error.name === "Error" && error.message || "Could not load the playlist.";
       }
-      if (current === comparison) current.timer = window.setTimeout(loadComparison, current.view?.updating || current.checking ? 5000 : 30000);
+      current.timer = window.setTimeout(() => {
+        if (!current.checking) current.message = "";
+        loadComparison();
+      }, current.view?.updating || current.checking || current.message ? 5000 : 30000);
     }
 
     function showComparisonFacts() {
       const { view, playlistId } = comparison;
-      const checked = view.checked_at ? `${view.service}’s list from ${returnTime(view.checked_at)}` : "";
+      const checked = !view.checked_at ? "" : view.check_failed ? `The check at ${returnTime(view.checked_at)} failed, so this list is older`
+        : `${view.service}’s list from ${returnTime(view.checked_at)}`;
       if (comparison.checking && view.checked_at !== comparison.checking.before) {
         comparison.checking = undefined;
         comparison.message = "";
@@ -6255,18 +6262,19 @@
       }
     });
 
+    function reportAddition(text, options) {
+      if (!comparison) return showTrackMessage(text, options);
+      comparison.message = text;
+      compareStatus.textContent = text;
+    }
+
     async function removeAddition(playlistId, entryId, name) {
-      const report = (text, options) => {
-        if (!comparison) return showTrackMessage(text, options);
-        comparison.message = text;
-        compareStatus.textContent = text;
-      };
-      report("Saving…", { stays: true });
+      reportAddition("Saving…", { stays: true });
       try {
         if (!await changeAdditions(playlistId, { action: "remove", entries: [entryId] })) return;
-        report(`Removed ${name}. The file stays in your library.`);
+        reportAddition(`Removed ${name}. The file stays in your library.`);
       } catch (error) {
-        report(error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.", { error: true });
+        reportAddition(error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.", { error: true });
       }
       additionsChanged();
     }
@@ -6346,7 +6354,9 @@
       }
       const terms = query.split(/\s+/);
       const named = rows.filter(row => terms.every(term => plainText(songName(row) + " " + row.album).includes(term)));
-      const numbered = /^\d+$/.test(query) ? rows.filter(row => String(row.number).startsWith(query)) : [];
+      // The page shows large numbers with a separator.
+      const wanted = query.replace(/[\s.,’']/g, "");
+      const numbered = /^\d+$/.test(wanted) ? rows.filter(row => String(row.number).startsWith(wanted)) : [];
       return [...new Set([...numbered, ...named])].slice(0, 50);
     }
 
@@ -6464,9 +6474,9 @@
         if (current === placing) placeDialog.close();
         additionsChanged();
       } catch (error) {
-        if (current !== placing) return;
-        current.saving = false;
         const text = error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.";
+        if (current !== placing) return reportAddition(text, { error: true });
+        current.saving = false;
         if (error.changed) return loadPlaces(text);
         placeResult.toggleAttribute("data-error", true);
         placeResult.textContent = text;

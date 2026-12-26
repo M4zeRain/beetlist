@@ -45,6 +45,7 @@ class TrackManagerTests(unittest.TestCase):
         for module in (possible_transcodes, status_api, track_manager, upgrade_review):
             self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
         self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
+        state_store.save_library_songs({})
         self.checked, self.inventory, self.files = {}, [], {}
 
     # Saved reports

@@ -1,5 +1,6 @@
 """Show BeetList's version of a playlist beside the source, and place the operator's own songs in it."""
 
+import logging
 import re
 import sqlite3
 from collections import Counter
@@ -7,16 +8,19 @@ from pathlib import Path
 
 from yaml import YAMLError
 
-from local_playlist_tracks import change_entries, entry_place, is_reconciled, next_change, source_files, with_songs
-from own_songs import current_places, is_exported, playlist_version
+from local_playlist_tracks import NotEditable, change_entries, entry_place, is_reconciled, next_change, source_files, with_songs
+from own_songs import current_places, is_exported, playlist_version, save_order
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
-from playlist_places import arranged
+from playlist_places import arranged, insert
 from snapshot_requests import export_request_file, request_pending, request_snapshot, snapshot_request_file
-from state_store import load_library_songs, load_playlist_checks, load_playlist_state, load_track_file_report
+from state_store import (
+    load_library_songs, load_playlist_checks, load_playlist_state, load_spotify_check_outcomes, load_track_file_report,
+)
 from status_api import epoch_timestamp, saved_text
 from track_manager import library_ids
 
 
+LOG = logging.getLogger(__name__)
 SERVICE = "Spotify"
 MAX_SONGS = 100
 UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
@@ -29,6 +33,14 @@ class NotPossible(Exception):
 def saved_playlist(config_file: Path, playlist_id: str) -> tuple[dict, dict] | None:
     playlist = next((row for row in load_playlists(config_file) if configured_playlist_id(row) == playlist_id), None)
     return None if playlist is None else (playlist, load_playlist_state(playlist_id) or {})
+
+
+def library_songs() -> dict[int, dict]:
+    """Return the names of the library songs. The monitor writes a damaged list again."""
+    try:
+        return load_library_songs()
+    except (OSError, ValueError):
+        return {}
 
 
 def file_tags(path: str, report: dict) -> dict:
@@ -60,15 +72,18 @@ def playlist_version_response(config_file: Path, playlist_id: str) -> tuple[int,
             return 404, {"error": "Playlist not found"}
         playlist, state = found
         checked = load_playlist_checks().get(playlist_id)
+        last = load_spotify_check_outcomes().get(playlist_id)
+        failed = isinstance(last, dict) and last.get("outcome") in ("failed", "rate_limited") and (checked is None or last["at"] >= checked)
         view = {"name": state.get("name") or playlist["name"], "service": SERVICE, "saved": is_reconciled(state), "editable": False,
-                "updating": False, "checked_at": epoch_timestamp(checked) if type(checked) in (int, float) else None, "rows": [], "counts": {}}
+                "updating": False, "checked_at": epoch_timestamp(checked) if type(checked) in (int, float) else None, "check_failed": failed,
+                "rows": [], "counts": {}}
         if not view["saved"]:
             return 200, view
         source, entries = state["tracks"], playlist.get("local_entries", [])
         files = source_files(source, state["resolved"])
         uses = Counter(file["path"] for file in files if file is not None)
         report = load_track_file_report()
-        for row in playlist_version(entries, state, load_library_songs()):
+        for row in playlist_version(entries, state, library_songs()):
             if "position" in row:
                 row |= compared_song(source[row["position"] - 1], files[row["position"] - 1], uses, report)
             else:
@@ -80,7 +95,7 @@ def playlist_version_response(config_file: Path, playlist_id: str) -> tuple[int,
                           **{mark: marks[mark] for mark in ("added", "missing", "other_version", "same_file")}}
         marker = export_request_file(playlist_id)
         view["editable"] = marker is not None and is_settings_database(config_file) and playlist.get("enabled", True)
-        view["updating"] = request_pending(marker) or not is_exported(entries, state)
+        view["updating"] = view["editable"] and (request_pending(marker) or not is_exported(entries, state))
         return 200, view
     except UNREADABLE:
         return 503, {"error": "The saved playlist can't be read."}
@@ -126,6 +141,9 @@ def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple
     if snapshot_request_file() is None:
         return 503, {"error": "The monitor can't be asked to change the playlist."}
     try:
+        # This takes a moment in a large library, so the playlist is read after it.
+        songs = library_ids(config_file, names, scope) if action == "add" else []
+        library = library_songs() if songs else {}
         found = saved_playlist(config_file, playlist_id)
         if found is None:
             return 404, {"error": "Playlist not found"}
@@ -133,42 +151,46 @@ def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple
         if not is_reconciled(state):
             return 409, {"error": f"BeetList hasn't saved this playlist yet. Check {SERVICE} for it first."}
         source = state["tracks"]
-        songs = library_ids(config_file, names, scope) if action == "add" else []
-        library = load_library_songs() if songs else {}
         if action == "add" and not songs:
             raise NotPossible("This song is no longer in the library." if len(names) == 1 else "These songs are no longer in the library.")
+        order = []
 
-        def change(entries: list[dict]) -> tuple[list[dict], list[dict]]:
+        def change(entries: list[dict]) -> list[dict]:
             known = {entry["id"]: entry for entry in entries}
             chosen = [known[name] for name in names if name in known] if action != "add" else []
             if action != "add" and not chosen:
                 raise NotPossible("This song is no longer one of your additions.")
+            places = current_places(entries, state)
+            order[:] = [place for place in places if place["id"] not in names]
             if action == "remove":
                 entries[:] = [entry for entry in entries if entry not in chosen]
-                return chosen, []
-            position, after_entry = chosen_place(place, source, current_places(entries, state))
-            if action == "add":
-                added = with_songs(entries, songs, source, position, after_entry)
-                for entry in added:
-                    # The name is for a song that later leaves the library.
-                    entry.update({name: value for name, value in library.get(entry["beets_id"], {}).items() if name != "path"})
-                return added, entries
-            for entry in chosen:
-                for name in ("position", "after_entry"):
-                    entry.pop(name, None)
-                entry.update(entry_place(source, position, after_entry), change=next_change(entries))
-                after_entry = entry["id"]
-            return chosen, entries
+            else:
+                position, after_entry = chosen_place(place, source, places)
+                if action == "add":
+                    chosen = with_songs(entries, songs, source, position, after_entry)
+                    for entry in chosen:
+                        # The name is for a song that later leaves the library.
+                        entry.update({name: value for name, value in library.get(entry["beets_id"], {}).items() if name != "path"})
+                for entry in chosen:
+                    if action == "move":
+                        for name in ("position", "after_entry"):
+                            entry.pop(name, None)
+                        entry.update(entry_place(source, position, after_entry), change=next_change(entries))
+                        after_entry = entry["id"]
+                    insert(order, entry, source)
+            save_order(entries, order, state)
+            return chosen
 
-        changed, entries = change_entries(config_file, playlist_id, change)
-        request_snapshot(export_request_file(playlist_id))
-        own = {entry["id"] for entry in changed}
-        numbers = [number for number, (_, spot) in enumerate(arranged(source, current_places(entries, state)), 1)
-                   if spot is not None and spot["id"] in own]
+        changed = change_entries(config_file, playlist_id, change)
+        try:
+            request_snapshot(export_request_file(playlist_id))
+        except OSError:
+            # The choice is saved. The monitor also finds it when it checks the playlist files.
+            LOG.exception("Could not ask the monitor to update a playlist file")
+        own = {entry["id"] for entry in changed} if action != "remove" else set()
+        numbers = [number for number, (_, spot) in enumerate(arranged(source, order), 1) if spot is not None and spot["id"] in own]
         return 200, {"done": len(changed), "skipped": len(names) - len(changed), "numbers": numbers}
-    except NotPossible as problem:
+    except (NotEditable, NotPossible) as problem:
         return 409, {"error": str(problem)}
-    except ValueError as error:
-        return 409, {"error": str(error)}
     except UNREADABLE:
         return 503, {"error": "Could not save the change."}

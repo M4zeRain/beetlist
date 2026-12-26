@@ -22,7 +22,7 @@ from download_history import (
     archive_success_entries, audio_settings_for_history, record_audio_successes, trim_download_history, trim_success_history,
 )
 from failure_backoff import RETRY_LIMIT, now_utc, should_retry
-from local_playlist_tracks import process_export_requests, publish_library_songs
+from local_playlist_tracks import process_export_requests, publish_library_songs, repair_exports
 from orphan_status import publish_report
 from playlist_artwork import spotify_artwork_reference
 from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
@@ -223,8 +223,14 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
             LOG.exception("Could not publish the audio quality inventory")
     try:
         publish_library_songs()
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error, TypeError, ValueError):
         LOG.exception("Could not publish the names of the library songs")
+    try:
+        repair_exports(config_file)
+    except ReconciliationBusy:
+        LOG.debug("Playlist files not checked for own songs while another reconciliation is running")
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError, YAMLError):
+        LOG.exception("Could not check the playlist files for own songs")
     try:
         publish_track_files(config_file)
     except (OSError, ValueError, KeyError, TypeError, YAMLError):

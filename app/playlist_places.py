@@ -56,7 +56,9 @@ def insert(places: list[dict], entry: dict, source: list[dict]) -> None:
     if before is not None:
         index = before + 1
     elif neighbours:
-        index = neighbours[0] if position is not None and "change" in entry else neighbours[-1] + 1
+        # An empty link asks for the first place, also at the end of the playlist.
+        first = entry.get("after_entry") == "" or position is not None and "change" in entry
+        index = neighbours[0] if first else neighbours[-1] + 1
     else:
         index = sum(comes_before(place["position"], position) for place in places)
     places.insert(index, {"id": entry["id"], "change": entry.get("change", 0), "position": position})

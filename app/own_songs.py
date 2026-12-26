@@ -10,6 +10,24 @@ def current_places(entries: list[dict], state: dict) -> list[dict]:
     return settle(entries, state.get("local_places"), state["tracks"], state["tracks"])
 
 
+def save_order(entries: list[dict], places: list[dict], state: dict) -> None:
+    """Link every choice that the monitor doesn't know yet to the own song before it.
+
+    The monitor repeats these choices one after another, so a removed or moved song may not be part of them.
+    """
+    known = {entry["id"]: entry for entry in entries}
+    settled = {(place["id"], place["change"]) for place in state.get("local_places", [])}
+    change = max((entry.get("change", 0) for entry in entries), default=0)
+    before = None
+    for place in places:
+        entry = known[place["id"]]
+        if (entry["id"], entry.get("change", 0)) not in settled:
+            change += 1
+            follows = before is not None and before["position"] == place["position"]
+            entry.update(change=change, after_entry=before["id"] if follows else "")
+        before = place
+
+
 def without_file(entries: list[dict], state: dict) -> set[str]:
     """Return the own songs that had no file when the export was last written."""
     exported = {track["id"] for track in state.get("local_tracks", [])}

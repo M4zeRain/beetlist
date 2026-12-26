@@ -407,8 +407,6 @@ def _reconcile_playlist(
     if library_only or snapshot_only or dry_run or not missing:
         export, own_songs = export_with_own_songs(old_state, own_entries(config_file, playlist_id), playlist_tracks, resolved)
         playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
-        if refresh_cover:
-            refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
         if not dry_run and not missing:
             last_reconciled_snapshot = meta["snapshot_id"]
         save_playlist_state(playlist_id, {
@@ -428,6 +426,9 @@ def _reconcile_playlist(
             "failures": {key: value for key, value in failures.items() if key in missing_ids}
             if not dry_run else failures,
         }, previous=old_state, remember_paths=not dry_run)
+        # The dashboard places songs in the saved list, so a slow image doesn't hold up the save.
+        if refresh_cover:
+            refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
         if not dry_run:
             if cached_only and not library_only:
                 for track_id in state_store.playlist_track_ids(resolved) & (download_ids or set()):
@@ -629,8 +630,6 @@ def _reconcile_playlist(
 
     export, own_songs = export_with_own_songs(old_state, own_entries(config_file, playlist_id), playlist_tracks, resolved)
     playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)
-    if refresh_cover:
-        refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
     LOG.debug("%s: playlist written to %s", meta["name"], playlist_path)
     log_result(meta["name"], resolved, missing, failures, handled=state_store.playlist_track_ids(download_candidates))
 
@@ -653,6 +652,8 @@ def _reconcile_playlist(
         **total_state,
         "failures": {key: value for key, value in failures.items() if key in missing_ids},
     }, previous=old_state, remember_paths=True)
+    if refresh_cover:
+        refresh_spotify_cover(playlist_id, m3u_name, artwork, force=refresh)
     if turns_used:
         soulseek_queue.end_next_turns(turns_used)
     resolved_ids = state_store.playlist_track_ids(resolved)
