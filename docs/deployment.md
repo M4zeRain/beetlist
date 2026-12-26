@@ -139,9 +139,9 @@ docker compose --env-file deploy.env -f compose.deploy.yaml logs --tail 100 beet
 
 ### Choose the Mornye version
 
-BeetList builds the downloader from the Mornye version that it was tested with, currently 2.3.7. When a provider changes, a newer Mornye can fix it before the next BeetList version. [compose.mornye-version.yaml](../compose.mornye-version.yaml) builds the downloader on your machine from the version that you choose. You need the source of your BeetList release.
+BeetList builds the downloader from the Mornye version that it was tested with, currently 2.4.0. When a provider changes, a newer Mornye can fix it before the next BeetList version. [compose.mornye-version.yaml](../compose.mornye-version.yaml) builds the downloader on your machine from the version that you choose. You need the source of your BeetList release.
 
-1. Set `BEETLIST_MORNYE_IMAGE` in `deploy.env`. `ghcr.io/mornyeapp/mornye-python:latest` is the newest one. For a fixed version, use the tag with the first seven characters of its commit, such as `sha-0c31287`, which is Mornye 2.3.7. [Mornye images](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+1. Set `BEETLIST_MORNYE_IMAGE` in `deploy.env`. `ghcr.io/mornyeapp/mornye-python:latest` is the newest one. For a fixed version, use the tag with the first seven characters of its commit, such as `sha-1cad2ad`, which is Mornye 2.4.0. [Mornye images](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
 2. Add the file after the base file, build the downloader, and start it. Keep your other overlays.
 
    ```bash

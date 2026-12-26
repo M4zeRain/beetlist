@@ -24,7 +24,7 @@ Keep published version tags fixed and issue a new version for updated content. `
 | --- | --- |
 | `runtime` | Python and beets 2.14.1, installed with pip. Retain the beets copyright and MIT license text. Inventory and check the bundled extras, dependencies, and base image separately. This image also installs Debian's FFmpeg and its libraries for audio checks. Retain their copyright files and include their exact source packages. [beets 2.14.1 license](https://github.com/beetbox/beets/blob/v2.14.1/LICENSE) |
 | `dashboard` | The same Python base without FFmpeg, plus Django, Django Axes, and Gunicorn. Include these packages in its dependency inventory and verify the favicon, status page, and templates on a clean build. |
-| `downloader` | A small BeetList worker on top of the pinned Mornye-Python image. The source license at the pinned revision is MIT. Check the notices and redistribution terms for components in the inherited image as well. [Mornye-Python source license](https://raw.githubusercontent.com/mornyeapp/Mornye-Python/0c31287/LICENSE) |
+| `downloader` | A small BeetList worker on top of the pinned Mornye-Python image. The source license at the pinned revision is MIT. Check the notices and redistribution terms for components in the inherited image as well. [Mornye-Python source license](https://raw.githubusercontent.com/mornyeapp/Mornye-Python/1cad2ad/LICENSE) |
 
 Keep the provider bundles as operator-supplied mounts for the initial release. The upstream registry declares LGPL-3.0-only terms and says third-party components keep their own notices. At the pinned hashes, the TIDAL, Qobuz, Deezer, and Amazon archives contain `LICENSE`, `COPYING`, and `NOTICE`. The pinned `utilities.sflx` contains none of those files and its manifest has no license field. Clarify the terms for that specific artifact before bundling or mirroring it. [Mornye extension registry and licensing](https://github.com/mornyeapp/Mornye-Extension#license)
 
@@ -36,7 +36,7 @@ The runtime, dashboard, and headless downloader candidate share a Python 3.12 sl
 
 The runtime and dashboard builds use [constraints-release.txt](../constraints-release.txt) to pin direct and transitive Python package versions. The initial pins come from matching AMD64 and ARM64 inventories. Update the constraints when refreshing those dependencies, then run both architecture checks and compare the resulting inventories.
 
-The Mornye base is pinned to the upstream image index for source revision `0c31287`, which is Mornye 2.3.7. The index has AMD64 and ARM64 entries. When you change the pin, change the source revision and checksum of the headless candidate in the `Dockerfile` too. Registry metadata confirms the architectures of the upstream images. Verify a fresh BeetList build and worker smoke check on each architecture before advertising support. [Mornye image registry](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
+The Mornye base is pinned to the upstream image index for source revision `1cad2ad`, which is Mornye 2.4.0. The index has AMD64 and ARM64 entries. When you change the pin, change the source revision and checksum of the headless candidate in the `Dockerfile` too. Registry metadata confirms the architectures of the upstream images. Verify a fresh BeetList build and worker smoke check on each architecture before advertising support. [Mornye image registry](https://github.com/mornyeapp/Mornye-Python/pkgs/container/mornye-python)
 
 Run the build-only checks on a Docker host with Bash:
 

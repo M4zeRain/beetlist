@@ -1,5 +1,5 @@
-# Mornye 2.3.7. Pin the image index so BuildKit can select the AMD64 or ARM64 image of this revision.
-ARG MORNYE_IMAGE=ghcr.io/mornyeapp/mornye-python:sha-0c31287@sha256:f1f479b6d128c3497b79636ea2fbea9c5f45f62e40c3b1202e83b8ca0a9e8bfa
+# Mornye 2.4.0. Pin the image index so BuildKit can select the AMD64 or ARM64 image of this revision.
+ARG MORNYE_IMAGE=ghcr.io/mornyeapp/mornye-python:sha-1cad2ad@sha256:d90aa4d16c9b09a03374ff58239a51b1a2c9f422c64e22bbb13e6549e8e3083b
 
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-base
 
@@ -63,7 +63,7 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 FROM python-base AS mornye-headless-wheel
 
 WORKDIR /build
-ADD --checksum=sha256:f7cd99f4f97deb72836e3eaee1a9906ec926965bdec5ff25ec5cc736688c3189 https://codeload.github.com/mornyeapp/Mornye-Python/tar.gz/0c312873c1dc470dda980d35994b861f2a57a0b5 /tmp/mornye.tar.gz
+ADD --checksum=sha256:ce620248c9cd257a7fb020e2648ef72b65a85909846b5e3021d118f6d1c1d51d https://codeload.github.com/mornyeapp/Mornye-Python/tar.gz/1cad2ad4e1f0155753e0c345dbd4d4621d83910a /tmp/mornye.tar.gz
 # Mornye declares pywebview for its desktop mode. Keep the rest of its dependency metadata.
 RUN tar -xzf /tmp/mornye.tar.gz --strip-components=1 \
     && test "$(grep -Fxc '    "pywebview>=5.0.0",' pyproject.toml)" = 1 \
