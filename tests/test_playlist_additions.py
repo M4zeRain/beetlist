@@ -115,6 +115,9 @@ class PlaylistAdditionsTests(unittest.TestCase):
                      {"action": "drop", "entries": [entry]}, [], None):
             with self.subTest(body=body):
                 self.assertEqual(self.additions.change_additions(self.config, "playlist-id", body)[0], 400)
+        # A page from before an update sends its rows instead.
+        code, result = self.additions.change_additions(self.config, "playlist-id", {"action": "add", "ids": ["row"], "playlist": "", "place": "end"})
+        self.assertEqual((code, "Reload" in result["error"]), (409, True))
         self.assertEqual(self.additions.change_additions(self.config, "other", {"action": "remove", "entries": [entry]})[0], 404)
         self.assertEqual(self.additions.playlist_version_response(self.config, "other")[0], 404)
 

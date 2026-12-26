@@ -211,6 +211,8 @@ class Library:
         self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
         self.can_delete = self.known and snapshot_request_file() is not None
         self.deletions = self.read(song_deletion.saved_requests, {})
+        self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
+        self.can_delete = self.can_delete and self.unfinished is not None
         # The folder of the accounts holds the dismissed notices.
         self.unseen = self.read(lambda: unseen_tracks(config_file, accounts), set()) if accounts else set()
         self.review_refused = better_copies.review_refused(config_file)
@@ -333,7 +335,8 @@ class Library:
         self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
         deletion = self.deletions.get(row.get("deletes"))
-        if deletion is not None and not row["playlists"]:
+        # beets can give the number of a deleted song to a new one.
+        if deletion is not None and not row["playlists"] and media_path(deletion["path"]) in row["paths"]:
             row["reason"] = "delete_failed" if deletion.get("failed") else "deleting"
             if not deletion.get("failed"):
                 row["actions"] = set()
@@ -346,7 +349,7 @@ class Library:
         if path not in self.song_ids or path in self.owners:
             return
         row["deletes"] = self.song_ids[path]
-        if self.can_delete and path not in self.reviewed and not has_pending_replacement(path):
+        if self.can_delete and path not in self.reviewed and path not in self.unfinished and not has_pending_replacement(path):
             actions.add("delete")
 
     def current_work(self, row: dict) -> dict | None:
@@ -555,6 +558,8 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
                 return 409, {"error": "Choose how to delete these songs.", "deletion": about_deletion(config_file, fitting, library)}
             if delete == "trash" and not trash_is_managed():
                 return 409, {"error": "The trash isn't set up, so songs can only be deleted permanently."}
+            # The monitor may only read the settings.
+            better_copies.forget_files(config_file, {path for row in fitting for path in row["paths"]})
             for row in fitting:
                 song_deletion.request_deletion(row["deletes"], library.songs[row["deletes"]], permanent=delete == "permanent")
         elif action == "search":

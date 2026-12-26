@@ -103,6 +103,18 @@ def reset(config_file: Path, path: Path, *, track_id: str | None = None) -> None
             db.execute("DELETE FROM accepted_copies WHERE path = ?", (str(path),))
 
 
+def forget_files(config_file: Path, paths: set[Path]) -> None:
+    """Forget what was decided about files that leave the library."""
+    marks = [track_id for track_id, (path, _) in saved_marks(config_file).items() if path in paths]
+    accepted = [str(path) for path in map(Path, accepted_copies(config_file)) if path in paths]
+    if marks or accepted:
+        with open_settings(config_file, mode="rw") as db, db:
+            if marks:
+                db.executemany("DELETE FROM better_copy_marks WHERE track_id = ?", [(name,) for name in marks])
+            if accepted:
+                db.executemany("DELETE FROM accepted_copies WHERE path = ?", [(name,) for name in accepted])
+
+
 def is_marked(path: Path, saved: tuple[Path, str] | None) -> bool:
     """New tags or artwork don't end a mark, but other audio does."""
     if saved is None or saved[0] != path:

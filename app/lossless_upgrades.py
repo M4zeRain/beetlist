@@ -508,7 +508,9 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                 if not started:
                     shared = sharing(original, track_id)
                     if shared is None:
-                        approved.pop("scope", None)
+                        if approved.pop("scope", None):
+                            # After an interruption, the saved scope would ask for a file that was never prepared.
+                            _write_json(request, approved)
                     elif approved.get("scope") not in shared["scopes"]:
                         ask_again(request, retry_path, retry)
                         LOG.info("The upgrade for %s waits for you again, because %s", track_id, SHARED_REASON)

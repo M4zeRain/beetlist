@@ -205,7 +205,7 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
             "status": "in_trash",
             "storage_location": "library_trash",
             "size_bytes": file_stat.st_size,
-            "orphaned_at": record.get("orphaned_at") if record else orphaned_at.isoformat() if orphaned_at else None,
+            "orphaned_at": (None if info["archive_reason"] == "deleted_by_user" else record["orphaned_at"]) if record else orphaned_at.isoformat() if orphaned_at else None,
             "eligible_at": None,
         })
     tracks.extend(replacement_archives(history))

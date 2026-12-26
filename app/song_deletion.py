@@ -6,21 +6,21 @@ import re
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from yaml import YAMLError
 
-import better_copies
 import library_checks
 from failure_backoff import now_utc
 from local_playlist_tracks import exportable_file, library_database, local_library_paths, open_library, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
 from orphan_maintenance import playlist_states, saved_playlist_paths
-from playlist_config import is_settings_database
+from replacement_apply import shared_copy_path
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from snapshot_requests import snapshot_request_file
 from state_store import _read_json, _write_json, reconciliation_lock
-from track_replacements import has_pending_replacement
+from track_replacements import has_pending_replacement, saved_requests as saved_replacements
 from trash_retention import archive_song, files_of_song, prepare_orphan_trash
 
 
@@ -41,17 +41,22 @@ def request_file(beets_id: int) -> Path | None:
     return None if marker is None else marker.with_name(f"delete-song-{beets_id}.json")
 
 
+def saved_request(file: Path) -> dict | None:
+    try:
+        request = _read_json(file)
+        return request if (
+            isinstance(request, dict) and type(request.get("permanent")) is bool and isinstance(request.get("path"), str)
+            and datetime.fromisoformat(request["requested_at"]).utcoffset() is not None) else None
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def saved_requests() -> dict[int, dict]:
     marker = snapshot_request_file()
     found = {}
     for path in sorted(marker.parent.glob("delete-song-*.json")) if marker is not None else ():
         match = REQUEST_NAME.fullmatch(path.name)
-        try:
-            request = _read_json(path) if match else None
-        except (OSError, ValueError):
-            continue
-        if (isinstance(request, dict) and type(request.get("permanent")) is bool
-                and all(isinstance(request.get(name), str) for name in ("path", "requested_at"))):
+        if match and (request := saved_request(path)) is not None:
             found[int(match[1])] = request
     return found
 
@@ -61,7 +66,7 @@ def request_deletion(beets_id: int, song: dict, *, permanent: bool) -> None:
     file = request_file(beets_id)
     if file is None:
         raise OSError("The monitor can't be asked to delete songs.")
-    earlier = saved_requests().get(beets_id, {})
+    earlier = saved_request(file) or {}
     if earlier.get("path") != song["path"]:
         earlier = {}
     _write_json(file, {
@@ -69,6 +74,20 @@ def request_deletion(beets_id: int, song: dict, *, permanent: bool) -> None:
         "requested_at": earlier.get("requested_at") or now_utc().isoformat(),
         **({"started_at": earlier["started_at"]} if "started_at" in earlier else {}),
     })
+
+
+def files_of_unfinished_changes() -> set[Path]:
+    """Return where approved upgrades and replacements put their files. Until the playlists name such a file, it looks unused."""
+    marker = snapshot_request_file()
+    jobs = [_read_json(request) or {} for request in marker.parent.glob("approve-upgrade-*.json")] if marker is not None else []
+    jobs += [job for _, job in saved_replacements() if job.get("status") == "approved"]
+    files = set()
+    for job in jobs:
+        if job:
+            original = Path(job["original_path"])
+            for suffix in (".flac", ".opus"):
+                files |= {original.with_suffix(suffix), shared_copy_path(original, job["track_id"], suffix)}
+    return files
 
 
 def reason_to_keep(config_file: Path, beets_id: int, path: Path) -> str | None:
@@ -84,6 +103,8 @@ def reason_to_keep(config_file: Path, beets_id: int, path: Path) -> str | None:
         return "it is reported as an incorrect track"
     if path in files_in_review(config_file):
         return "a new file for it waits for review"
+    if path in files_of_unfinished_changes():
+        return "it belongs to a change that isn't finished"
     return None
 
 
@@ -120,6 +141,10 @@ def delete_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
         LOG.info("Did not delete %s, because the library entry has another file now or the file is gone", title)
         file.unlink(missing_ok=True)
         return False
+    if not request.get("started_at") and path.stat().st_ctime > datetime.fromisoformat(request["requested_at"]).timestamp():
+        LOG.info("Did not delete %s, because the file changed since", title)
+        file.unlink(missing_ok=True)
+        return False
     if path.exists() and (reason := reason_to_keep(config_file, beets_id, path)):
         LOG.info("Did not delete %s, because %s", title, reason)
         file.unlink(missing_ok=True)
@@ -135,14 +160,10 @@ def delete_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
             member.unlink(missing_ok=True)
     else:
         prepare_orphan_trash(TRASH_DIR)
-        archive_song(path, request["requested_at"], {"reason": "deleted_by_user", **{
+        # Earlier versions of BeetList expect the time that every orphan has.
+        archive_song(path, request["requested_at"], {"reason": "deleted_by_user", "orphaned_at": request["requested_at"], **{
             name: request.get(name) for name in ("title", "artist", "album")}}, trash_dir=TRASH_DIR)
     forget_library_entry(path)
-    if is_settings_database(config_file):
-        for track_id, (marked, _) in better_copies.saved_marks(config_file).items():
-            if marked == path:
-                better_copies.unmark(config_file, track_id)
-        better_copies.reset(config_file, path)
     LOG.info("Deleted %s %s", title, "permanently" if request["permanent"] else "to the trash")
     return True
 
@@ -162,10 +183,18 @@ def process_deletions(config_file: Path) -> int:
                 if delete_song(config_file, beets_id, request, file):
                     finished.append(file)
             except FAILED as error:
+                # Keep what the deletion already noted.
+                request = saved_request(file) or request
+                if request.get("started_at") and not Path(request["path"]).exists():
+                    # The page no longer lists this song, so nobody could try again there. The next pass does.
+                    if not request.get("unfinished"):
+                        LOG.warning("The file of %s is deleted. The rest follows when the library database can be changed", request.get("title") or "a song",
+                                    exc_info=True)
+                        _write_json(file, {**request, "unfinished": True})
+                    continue
                 LOG.warning("Could not delete %s: %s", request.get("title") or "a song", error if isinstance(error, NotDeletable) else type(error).__name__,
                             exc_info=not isinstance(error, NotDeletable))
-                # Keep what the deletion already noted.
-                _write_json(file, {**(saved_requests().get(beets_id) or request), "failed": True})
+                _write_json(file, {**request, "failed": True})
         if finished:
             library_checks.rescan.set()
             publish_library_songs()

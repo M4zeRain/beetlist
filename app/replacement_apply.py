@@ -146,18 +146,22 @@ def save_playlists(states: dict, exports: dict) -> None:
         state_store._write_json(path, data)
 
 
-def file_users(original: Path) -> tuple[dict[str, dict], bool]:
-    """Return the source tracks whose saved playlist entries use this file, and whether the operator added it to a playlist too."""
-    tracks, added = {}, False
+def users_of_files() -> dict[str, tuple[dict[str, dict], bool]]:
+    """Return the source tracks whose saved playlist entries use each file, and whether the operator added it to a playlist too."""
+    tracks, added = {}, set()
     for path in sorted(state_store.STATE_DIR.glob("*.json")):
         if path.name.startswith("."):
             continue
         saved = state_store._read_json(path) or {}
-        added = added or any(row.get("path") == str(original) for row in saved.get("local_tracks", []))
+        added |= {row["path"] for row in saved.get("local_tracks", []) if row.get("path")}
         for row in saved.get("resolved", []):
-            if row.get("path") == str(original) and row.get("spotify_track_id"):
-                tracks.setdefault(row["spotify_track_id"], row)
-    return tracks, added
+            if row.get("path") and row.get("spotify_track_id"):
+                tracks.setdefault(row["path"], {}).setdefault(row["spotify_track_id"], row)
+    return {path: (tracks.get(path, {}), path in added) for path in tracks.keys() | added}
+
+
+def file_users(original: Path) -> tuple[dict[str, dict], bool]:
+    return users_of_files().get(str(original), ({}, False))
 
 
 def other_tracks(original: Path, track_id: str) -> set[str]:

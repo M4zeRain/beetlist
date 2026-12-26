@@ -284,6 +284,30 @@ class SharedUpgradeTests(unittest.TestCase):
         self.save_playlist(self.first)
         self.assertNotIn("scopes", self.review())
 
+    def test_an_interrupted_change_is_finished_after_the_other_song_left(self):
+        self.stage()
+        self.approve("all")
+        self.save_playlist(self.first)
+        actual = replacement_apply.copy_audio
+
+        def interrupted(source, destination, **options):
+            actual(source, destination, **options)
+            raise KeyboardInterrupt
+        with patch.object(replacement_apply, "copy_audio", side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        self.assertTrue(self.apply())
+        new = self.original.with_suffix(".flac").name
+        self.assertEqual((self.paths(), self.items()), ([new], [(7, new, "FLAC")]))
+
+    def test_more_reviews_do_not_read_the_playlists_more_often(self):
+        reads = []
+        for count, track in enumerate((self.first, self.second), 1):
+            self.stage(track)
+            with patch.object(state_store, "_read_json", wraps=state_store._read_json) as read:
+                self.assertEqual(len(status_api.review_queue_response(self.config)[1]["tracks"]), count)
+            reads.append(sum(call.args[0].name == "example.json" for call in read.call_args_list))
+        self.assertEqual(reads[0], reads[1])
+
     def test_a_second_review_of_the_same_file_ends(self):
         self.stage()
         self.stage(self.second)

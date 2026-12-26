@@ -25,12 +25,15 @@ class ChoiceNeeded(ValueError):
     """Other songs use the file too, and nobody chose what happens to them."""
 
 
-def sharing(original: Path, track_id: str) -> dict | None:
-    """Return the other songs that use a file, and what an approval can do about them. None if there are no others."""
-    from replacement_apply import file_users
+def sharing(original: Path, track_id: str, users: dict | None = None) -> dict | None:
+    """Return the other songs that use a file, and what an approval can do about them. None if there are no others.
 
-    tracks, added = file_users(original)
-    track = tracks.pop(track_id, {})
+    For several files, read their users once.
+    """
+    from replacement_apply import users_of_files
+
+    known, added = (users_of_files() if users is None else users).get(str(original), ({}, False))
+    track, tracks = known.get(track_id, {}), {name: row for name, row in known.items() if name != track_id}
     if not tracks:
         return None
 

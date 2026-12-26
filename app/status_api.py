@@ -30,6 +30,7 @@ from playlist_config import (
 from provider_cooldowns import public_pauses
 from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
+from replacement_apply import users_of_files
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
@@ -392,6 +393,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 })
 
         inventory, _ = lossy_inventory()
+        users = None
         eligible_upgrades = {track_id for track_id, _, _ in staged_lossless_reviews(config_file, enabled_only=True)}
         for track_id, original, candidate in staged_lossless_reviews(config_file):
             approval = upgrade_approval_path(track_id)
@@ -414,7 +416,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
-            tracks[-1].update(sharing(original, track_id) or {})
+            users = users_of_files() if users is None else users
+            tracks[-1].update(sharing(original, track_id, users) or {})
             tracks[-1]["can_keep_looking"] = tracks[-1]["approve_url"] is not None and is_settings_database(config_file) and any(
                 warning["code"] in ("transcode", "vinyl") for warning in tracks[-1]["comparison"]["warnings"])
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}

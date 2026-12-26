@@ -1,9 +1,10 @@
 import json
 import os
 import sqlite3
+import time
 import unittest
 from contextlib import closing
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -22,10 +23,12 @@ import state_store
 import status_api
 import track_files
 import track_manager
+import track_replacements
 import trash_retention
 import upgrade_review
 from failure_backoff import now_utc
 from orphan_settings import save_orphan_grace_days
+from playlist_additions import change_additions
 
 
 def track_id(letter):
@@ -174,6 +177,9 @@ class SongDeletionTests(unittest.TestCase):
         self.assertEqual((row["title"], row["artists"], row["archive_reason"], row["status"], row["original_file"], row["orphaned_at"]),
                          ("Song", ["Artist"], "deleted_by_user", "in_trash", "Song.flac", None))
         self.assertNotIn("delete_at", row)
+        # BeetList 0.8 needs this time for every file in the trash, if someone goes back to it.
+        [record] = (self.trash / "orphaned").glob("*/archive.json")
+        self.assertIsNotNone(datetime.fromisoformat(json.loads(record.read_text())["orphaned_at"]).utcoffset())
         save_orphan_grace_days(self.config, 14, {"orphan_trash_days": 3, "incorrect_copy_days": None, "superseded_copy_days": None})
         [row] = orphan_status.publish_report(config_file=self.config, maintain=True)["tracks"]
         self.assertIn("delete_at", row)
@@ -337,14 +343,109 @@ class SongDeletionTests(unittest.TestCase):
         self.assertEqual(self.items(), [1])
         self.assertTrue(song.exists())
 
-    def test_marks_of_a_deleted_file_are_forgotten(self):
+    def test_a_busy_library_database_does_not_leave_a_deleted_song_behind(self):
+        for permanent in (False, True):
+            with self.subTest(permanent=permanent):
+                self.setUp()
+                song, _ = self.song(1, "Song.flac"), self.song(2, "Other.flac")
+                self.queue(1, song, permanent=permanent)
+                with patch.object(song_deletion, "forget_library_entry", side_effect=sqlite3.OperationalError("database is locked")):
+                    with self.assertLogs("song_deletion", "WARNING") as logs:
+                        self.assertEqual((self.run_monitor(), self.run_monitor()), (0, 0))
+                self.assertEqual((song.exists(), self.items(), len(logs.records)), (False, [1, 2], 1))
+                self.assertEqual(self.run_monitor(), 1)
+                self.assertEqual((self.items(), list(self.requests.iterdir())), ([2], []))
+                self.doCleanups()
+
+    def approve(self, kind, original):
+        job = {"track_id": track_id("A"), "original_path": str(original), "status": "approved", "approval_id": "a" * 32}
+        if kind == "upgrade":
+            name = f"approve-upgrade-{job['track_id']}.json"
+        else:
+            (self.requests / "queue").mkdir(exist_ok=True)
+            self.enterContext(patch.object(track_replacements, "replacement_queue", return_value=self.requests / "queue"))
+            name = f"queue/replacement-{track_replacements.library_copy_id(original)}.json"
+        (self.requests / name).write_text(json.dumps(job))
+
+    def unused(self):
+        [row] = track_manager.manager_response(self.config, {"show": "unused"})[1]["tracks"]
+        return row["actions"]
+
+    def test_the_new_file_of_an_unfinished_change_stays(self):
+        for kind in ("upgrade", "replacement"):
+            for name in ("Song.flac", f"Song [{track_id('A')}].flac"):
+                with self.subTest(kind, name=name):
+                    self.setUp()
+                    # beets knows the new file already, but the playlist still names the old one.
+                    old, new = self.media / "Song.mp3", self.song(1, name)
+                    self.save(old)
+                    self.assertIn("delete", self.unused())
+                    self.approve(kind, old)
+                    self.assertNotIn("delete", self.unused())
+                    self.queue(1, new)
+                    with self.assertLogs("song_deletion", "INFO"):
+                        self.assertEqual(self.run_monitor(), 0)
+                    self.assertEqual((new.exists(), self.items(), list(self.requests.glob("delete-*"))), (True, [1], []))
+                    self.doCleanups()
+
+    def test_a_file_that_was_replaced_after_the_click_stays(self):
         song = self.song(1, "Song.flac")
+        self.queue(1, song, permanent=True)
+        time.sleep(.02)
+        other = self.media / "new"
+        other.write_bytes(b"other audio")
+        other.replace(song)
+        with self.assertLogs("song_deletion", "INFO"):
+            self.assertEqual(self.run_monitor(), 0)
+        self.assertEqual((song.read_bytes(), list(self.requests.iterdir())), (b"other audio", []))
+
+    def test_an_old_request_says_nothing_about_another_song_with_its_number(self):
+        song = self.song(1, "Song.flac")
+        self.queue(1, self.media / "Earlier.flac")
+        self.assertIsNone(self.rows()["Song"]["reason"])
+        self.assertIn("delete", self.rows()["Song"]["actions"])
+        self.assertTrue(song.exists())
+
+    def test_many_songs_do_not_read_every_waiting_request(self):
+        song = self.song(1, "Song.flac")
+        for number in range(2, 30):
+            self.queue(number, song)
+        with patch.object(song_deletion, "_read_json", wraps=song_deletion._read_json) as read:
+            self.queue(1, song)
+        self.assertLessEqual(read.call_count, 1)
+
+    def test_a_song_that_is_being_deleted_cannot_be_added_to_a_playlist(self):
+        first, second = self.song(1, "First.flac"), self.song(2, "Second.flac")
+        self.save()
+        self.queue(1, first)
+
+        def add(*songs):
+            return change_additions(self.config, "one", {"action": "add", "songs": list(songs), "place": "end"})
+
+        self.assertEqual(add(1)[0], 409)
+        code, result = add(1, 2)
+        self.assertEqual((code, result["done"], result["skipped"]), (200, 1, 1))
+        self.run_monitor()
+        self.assertEqual((first.exists(), second.exists()), (False, True))
+
+    def test_the_monitor_needs_no_write_access_to_the_settings(self):
+        song = self.song(1, "Song.flac")
+        better_copies.accept(self.config, song, "digest")
+        self.queue(1, song)
+        with patch.object(better_copies, "open_settings", side_effect=lambda config, mode="ro": (
+                self.fail("The monitor wrote to the settings.") if mode != "ro" else playlist_config.open_settings(config, mode=mode))):
+            self.assertEqual(self.run_monitor(), 1)
+        self.assertEqual((song.exists(), self.items()), (False, []))
+
+    def test_marks_of_a_deleted_file_are_forgotten(self):
+        song, other = self.song(1, "Song.flac"), self.song(2, "Other.flac")
+        self.save()
+        better_copies.accept(self.config, other, "digest")
         better_copies.accept(self.config, song, "digest")
         better_copies.mark(self.config, track_id("Z"), song, "digest")
         better_copies.accept(self.config, song, "digest")
-        self.queue(1, song)
-        self.run_monitor()
-        self.assertEqual((better_copies.accepted_copies(self.config), better_copies.saved_marks(self.config)), ({}, {}))
+        self.ask("Song", delete="permanent")
+        self.assertEqual((better_copies.accepted_copies(self.config), better_copies.saved_marks(self.config)), ({str(other): "digest"}, {}))
 
     def test_a_long_list_is_deleted_in_several_passes(self):
         for number in (1, 2, 3):
