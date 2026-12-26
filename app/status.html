@@ -988,7 +988,7 @@
         <a id="download-logs" href="/api/service-logs/download" download>Download</a>
       </div>
       <div class="log-bar">
-        <p class="muted" id="log-message" role="status"></p>
+        <p class="muted"><span id="log-message" role="status"></span> <span id="log-checked"></span></p>
         <button type="button" id="new-logs" hidden>New entries</button>
       </div>
       <ol id="log-list" aria-label="Log entries, newest first" tabindex="-1"></ol>
@@ -4304,6 +4304,7 @@
     const logSearch = document.querySelector("#log-search");
     const logList = document.querySelector("#log-list");
     const logMessage = document.querySelector("#log-message");
+    const logChecked = document.querySelector("#log-checked");
     const newLogs = document.querySelector("#new-logs");
     const olderLogs = document.querySelector("#older-logs");
     const logParts = Object.fromEntries([...logPart.options].filter(option => option.value).map(option => [option.value, option.text]));
@@ -4314,6 +4315,7 @@
     let latestLog = null;
     let oldestLog = null;
     let shownLogs = null;
+    const logCheckFailed = "Could not check for new entries.";
 
     function logAddress(options = {}) {
       const params = new URLSearchParams({ level: logLevel.value, ...options });
@@ -4346,7 +4348,7 @@
           more.append(about);
         }
         if (entry.details) {
-          const output = element("pre", entry.details);
+          const output = element("pre", localTimes(entry));
           output.tabIndex = 0;
           output.setAttribute("role", "region");
           output.setAttribute("aria-label", "Details");
@@ -4368,6 +4370,17 @@
         }
         logList.append(logEntry(entry));
       }
+    }
+
+    // Not part of the status message, or a screen reader would announce every check.
+    function showLogCheck() {
+      logChecked.textContent = `Checked ${clockTime.format(new Date())}`;
+    }
+
+    // The downloader notes UTC times.
+    function localTimes(entry) {
+      if (entry.part !== "downloader") return entry.details;
+      return entry.details.replace(/^\d\d:\d\d:\d\d(?= )/gm, time => clockTime.format(new Date(`${entry.at.slice(0, 10)}T${time}Z`)));
     }
 
     async function readLogs(options) {
@@ -4409,7 +4422,8 @@
         olderLogs.hidden = !oldestLog;
         const filtered = logPart.value || logSearch.value.trim() || logLevel.value !== "routine";
         logMessage.textContent = result.unavailable ? "Some entries are missing, because BeetList can’t read one of its log files." :
-          result.entries.length ? `Updated ${clockTime.format(new Date())}` : filtered ? "No entries match." : "Nothing is logged yet.";
+          result.entries.length ? "" : filtered ? "No entries match." : "Nothing is logged yet.";
+        showLogCheck();
       } catch {
         if (request.signal.aborted) return;
         logMessage.textContent = "Could not load the log. BeetList tries again soon.";
@@ -4434,10 +4448,13 @@
       try {
         const result = await readLogs({ after: latestLog });
         if (!result) return;
+        if (logMessage.textContent === logCheckFailed) logMessage.textContent = "";
+        showLogCheck();
         newLogs.hidden = !result.new;
         if (result.new) newLogs.textContent = result.new === 1 ? "1 new entry" : `${number.format(result.new)}${result.new >= 200 ? "+" : ""} new entries`;
       } catch {
         // The next check tries again.
+        if (!request.signal.aborted) logMessage.textContent = logCheckFailed;
       } finally {
         if (logRequest === request) logRequest = null;
       }

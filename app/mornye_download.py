@@ -260,7 +260,7 @@ class StageReport:
 
 
 class SavedOutput:
-    """Keep the lines of one download for BeetList's log. The monitor removes secrets when it takes them over."""
+    """Keep the lines of one download with their UTC times for BeetList's log. The monitor removes secrets when it takes them over."""
 
     LEFT_OUT = "The rest was left out.\n"
 
@@ -271,7 +271,7 @@ class SavedOutput:
         message = message.strip()
         if not message or self.left <= 0 or TRANSFER.search(message):
             return
-        line = f"{time.strftime('%H:%M:%S')} {message}\n"
+        line = f"{time.strftime('%H:%M:%S', time.gmtime())} {message}\n"
         self.left -= len(line.encode("utf-8", "replace"))
         try:
             self.file.write(line if self.left > 0 else self.LEFT_OUT)
