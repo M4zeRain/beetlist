@@ -1,7 +1,7 @@
-"""Open library songs for the dashboard's player. The dashboard needs the library mounted read-only for this."""
+"""Open songs for the dashboard's player. The dashboard needs their folder mounted read-only for this."""
 
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import BinaryIO
 
@@ -32,10 +32,15 @@ def reported_paths() -> frozenset[str]:
 
 
 def open_song(library_path: str) -> BinaryIO | None:
-    """Open a song of the saved report. Return None if it isn't a regular file, or if a link leads to it."""
-    *folders, name = PurePosixPath(library_path).parts
+    """Open a song of the saved report."""
+    return open_file(MEDIA_DIR, library_path)
+
+
+def open_file(root: Path, path: str) -> BinaryIO | None:
+    """Open a file below a folder. Return None if it isn't a regular file, or if a link leads to it."""
+    *folders, name = PurePosixPath(path).parts
     try:
-        folder = os.open(MEDIA_DIR, FOLDER)
+        folder = os.open(root, FOLDER)
         try:
             for part in folders:
                 inner = os.open(part, FOLDER | os.O_NOFOLLOW, dir_fd=folder)

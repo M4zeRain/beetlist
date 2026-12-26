@@ -1,0 +1,11 @@
+# Import music that you bought or ripped yourself from a folder. The dashboard needs compose.dashboard.own-music.yaml for its Add music page.
+services:
+  beetlist:
+    environment:
+      BEETLIST_OWN_MUSIC_DIR: /own-music
+    volumes:
+      - type: bind
+        source: ${BEETLIST_OWN_MUSIC_HOST_DIR:?Set the folder for music that you add yourself}
+        target: /own-music
+        bind:
+          create_host_path: false

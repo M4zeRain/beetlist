@@ -106,6 +106,11 @@ def waiting_id(key: str, song_id: int) -> int:
     return -1 - int(sha256(f"{key}:{song_id}".encode()).hexdigest()[:12], 16)
 
 
+def waiting_songs() -> dict[int, dict]:
+    """Return the songs that aren't in the library yet, by the number that stands for each of them."""
+    return {waiting_id(record["key"], song["id"]): song for record in load_imports() if record["status"] != "done" for song in record["songs"]}
+
+
 def forget_import(key: str) -> None:
     """Delete BeetList's own copies and notes. The user's files are elsewhere."""
     shutil.rmtree(work_folder(key))

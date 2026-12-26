@@ -2,12 +2,14 @@
 
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from audio_quality import LOSSY_FORMATS
 from playlist_config import configured_playlist_id, load_playlists
 from runtime_paths import MEDIA_DIR
-from soulseek_match import core_title, words
+import soulseek_match
+from soulseek_match import core_title
 from state_store import load_library_songs, load_playlist_state, load_track_file_report
 from track_replacements import is_reported_copy, library_copy_id, reported_library_copies
 
@@ -20,6 +22,10 @@ GUEST = re.compile(r"\s*(?:[(\[](?:feat|ft|with)\b[^)\]]*[)\]]|\b(?:feat|ft|feat
 CREDITS = re.compile(r"\s*(?:[,;/&]|\b(?:feat|ft|featuring|and|with|x)\b\.?)\s*", re.IGNORECASE)
 
 __all__ = ["CHOICES", "Catalog", "library_copy_id"]
+
+
+# Each song is compared with every track and file.
+words = lru_cache(maxsize=50_000)(soulseek_match.words)
 
 
 def readable(source, fallback):
@@ -42,10 +48,15 @@ def plain_title(title: str) -> str:
     return words(GUEST.sub("", title) or title)
 
 
+@lru_cache(maxsize=50_000)
+def credited(credit: str) -> frozenset[str]:
+    return frozenset({words(credit), *map(words, CREDITS.split(credit))})
+
+
 def same_artist(credit: str, artist: str) -> bool:
     """Whether the main artist of a track is in the credit of a file."""
     wanted = words(artist)
-    return bool(wanted) and wanted in {words(credit), *map(words, CREDITS.split(credit))}
+    return bool(wanted) and wanted in credited(credit)
 
 
 def compare(song: dict, title: str, artist: str, length: float | None, isrc: str) -> bool | None:

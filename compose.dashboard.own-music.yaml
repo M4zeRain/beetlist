@@ -1,0 +1,13 @@
+# Show the Add music page. The monitor needs compose.own-music.yaml, and makes every change.
+services:
+  dashboard:
+    environment:
+      BEETLIST_OWN_MUSIC_DIR: /own-music
+      BEETLIST_OWN_MUSIC_LABEL: ${BEETLIST_OWN_MUSIC_HOST_DIR:?Set the folder for music that you add yourself}
+    volumes:
+      - type: bind
+        source: ${BEETLIST_OWN_MUSIC_HOST_DIR:?Set the folder for music that you add yourself}
+        target: /own-music
+        read_only: true
+        bind:
+          create_host_path: false

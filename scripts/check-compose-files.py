@@ -11,9 +11,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 MONITOR_OVERLAYS = ("compose.soulseek.yaml", "compose.orphan-report.yaml", "compose.lossless-approval.yaml",
-                    "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml", "compose.ytptube.yaml")
+                    "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml", "compose.ytptube.yaml", "compose.own-music.yaml")
 DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml",
-                      "compose.dashboard.library.yaml")
+                      "compose.dashboard.library.yaml", "compose.dashboard.own-music.yaml")
 MORNYE_VERSION = "compose.mornye-version.yaml"
 BASES = {
     "compose.deploy.yaml": ({"beetlist", "downloader"}, (*MONITOR_OVERLAYS, MORNYE_VERSION)),
@@ -23,7 +23,7 @@ BASES = {
 MORNYE = "BEETLIST_MORNYE_BUNDLE_DIR"
 SETTINGS = {
     **{f"BEETLIST_{name}_HOST_DIR": f"/srv/{name.lower()}" for name in (
-        "CONFIG", "STATE", "BEETS", "MEDIA", "PLAYLIST", "TRASH", "DASHBOARD_ACCOUNT", "PLAYLIST_COVERS", "SLSKD_DOWNLOAD")},
+        "CONFIG", "STATE", "BEETS", "MEDIA", "PLAYLIST", "TRASH", "DASHBOARD_ACCOUNT", "PLAYLIST_COVERS", "SLSKD_DOWNLOAD", "OWN_MUSIC")},
     **{f"BEETLIST_{name}_HOST_FILE": f"/srv/{name.lower()}" for name in ("DASHBOARD_SECRET", "SLSKD_API_KEY", "YTPTUBE_API_KEY", "WIREGUARD")},
     "BEETLIST_DASHBOARD_HOSTS": "beetlist.test", "BEETLIST_DASHBOARD_PROXY_NETWORK": "proxy",
     "BEETLIST_SLSKD_URL": "http://slskd:5030", "BEETLIST_SLSKD_NETWORK": "slskd", MORNYE: "/srv/bundles",
@@ -64,6 +64,11 @@ def check(base: str, *overlays: str) -> str | None:
             return "The dashboard doesn't see the library where the monitor does."
         if not library["dashboard"].get("read_only"):
             return "The dashboard can change the library."
+    for overlay, service in (("compose.own-music.yaml", "beetlist"), ("compose.dashboard.own-music.yaml", "dashboard")):
+        if overlay in overlays:
+            [mount] = [mount for mount in found["services"][service]["volumes"] if mount["source"] == SETTINGS["BEETLIST_OWN_MUSIC_HOST_DIR"]]
+            if mount["target"] != "/own-music" or bool(mount.get("read_only")) != (service == "dashboard"):
+                return f"The import folder is wrong in the service {service}."
     if "--library-only" in (monitor.get("command") or ()):
         return "The monitor doesn't download."
     if "compose.soulseek.yaml" in overlays and "slskd" not in monitor["networks"]:

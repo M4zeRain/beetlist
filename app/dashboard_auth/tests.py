@@ -53,6 +53,52 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(lossy.status_code, 401)
             self.assertIn("no-store", lossy.headers["Cache-Control"])
 
+    def test_the_import_folder_is_only_for_signed_in_users(self):
+        import own_music
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config, requests, folder = root / "playlists.yaml", root / "requests", root / "own"
+        for path in (requests, folder):
+            path.mkdir()
+        config.write_text("playlists: [{name: One, playlist_id: one, m3u_name: One.m3u8}]")
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", config))
+        self.enterContext(patch("state_store.STATE_DIR", root / "state" / "playlists"))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": str(folder), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        own_music.create_folders()
+        key = "a" * 32
+        (folder / "work" / key).mkdir()
+        (folder / "inbox" / "Song.aiff").write_bytes(b"sound")
+        song = {"id": 1, "name": "Song.aiff", "file": "Song.aiff", "title": "Song", "artist": "Artist", "album": None, "problem": None, "length": 1}
+        own_music.save_import({"key": key, "source": "Song.aiff", "kind": "file", "status": "waiting", "found_at": "2026-01-01", "problem": None,
+                               "error": None, "decision": None, "songs": [song], "images": [], "ignored": []})
+        reads = ["/api/own-music", "/api/own-music/tracks?q=song", f"/api/own-music/{key}", f"/api/own-music/{key}/songs/1?tracks=",
+                 f"/api/own-music/{key}/songs/1/audio", "/api/settings/own-music"]
+        for url in reads:
+            response = self.client.get(url, secure=True)
+            self.assertEqual(response.status_code, 401, url)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+        token = csrf_token(self.client.get("/login/", secure=True))
+
+        def post(url, body):
+            return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        self.assertEqual(post(f"/api/own-music/{key}", {"action": "remove"}).status_code, 401)
+        self.post_login(self.password)
+        for url in reads:
+            response = self.client.get(url, secure=True)
+            self.assertEqual(response.status_code, 200, url)
+            response.close()
+        audio = self.client.get(f"/api/own-music/{key}/songs/1/audio?preview=1", secure=True)
+        self.assertEqual((audio.headers["Content-Type"], b"".join(audio.streaming_content)), ("audio/aiff", b"sound"))
+        self.assertEqual(self.client.post(f"/api/own-music/{key}", {"action": "remove"}, content_type="application/json", secure=True).status_code, 403)
+        self.assertFalse(list(requests.iterdir()))
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(post(f"/api/own-music/{key}", "{").status_code, 400)
+        self.assertEqual(post(f"/api/own-music/{key}", {"action": "remove"}).status_code, 202)
+        self.assertEqual(post("/api/own-music/originals", {}).status_code, 202)
+        # A YAML setup has no place for the settings.
+        self.assertEqual(post("/api/settings/own-music", {}).status_code, 503)
+
     def test_notices_are_shown_and_dismissed_only_when_signed_in(self):
         import service_problems
 
