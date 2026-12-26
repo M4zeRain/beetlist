@@ -42,6 +42,7 @@ from possible_transcodes import MAX_DECISIONS, decide, possible_transcodes_respo
 from playlist_activity import recent_playlist_changes
 from playlist_additions import change_additions, playlist_version_response
 from playlist_cover_cache import cover_details, local_cover_status
+from playlist_order import change_order
 from playlist_writer import PLAYLIST_DIR
 from service_log_view import InvalidFilter, log_text, service_logs_response
 from snapshot_requests import (
@@ -806,6 +807,18 @@ def add_playlist(request):
 
 @never_cache
 @require_POST
+def order_playlists(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, change_order, CONFIG_FILE, body)
+
+
+@never_cache
+@require_POST
 def update_playlist_settings(request, playlist_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -836,6 +849,7 @@ urlpatterns = [
     path("api/service-logs", service_logs, name="service-logs"),
     path("api/service-logs/download", service_logs_download, name="service-logs-download"),
     path("api/playlists", add_playlist, name="add-playlist"),
+    path("api/playlist-order", order_playlists, name="playlist-order"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/delete-cover$",
             queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/cover$", playlist_cover, name="playlist-cover"),

@@ -4,6 +4,8 @@
 
 With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. New playlists start in **Library only** and use the default metadata interval. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings. If the title has no usable characters, the generator suggests `playlist`. When an alias is already in use, BeetList offers the first available numbered suffix starting at `-2`. Select the suggestion to fill the alias field, then save.
 
+**Sort by** on **Playlists** lists playlists by **Oldest first** (the default), **Recently added**, **Name** or **My order**. With **My order**, select **Change order** to drag playlists or move them with the arrows, then **Save order**. New playlists go on top of your own order. The choice is saved in the SQLite settings for everyone who signs in, and the playlist menus on **Tracks** follow it. It doesn't change the order in which the monitor works through playlists.
+
 | Mode | Checks and audio jobs |
 | --- | --- |
 | **Sync enabled** | Checks the source, matches local audio, and queues eligible missing downloads and replacements. |

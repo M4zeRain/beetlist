@@ -1783,6 +1783,34 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post("[" * 100_000, token).status_code, 400)
         self.assertEqual(self.client.put(url, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
 
+    def test_the_playlist_order_needs_a_sign_in_and_a_csrf_token(self):
+        from playlist_config import import_playlist_settings
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        yaml, config = root / "playlists.yaml", root / "settings.sqlite3"
+        yaml.write_text("playlists: [{name: One, playlist_id: one, m3u_name: One.m3u8}, {name: Two, playlist_id: two, m3u_name: Two.m3u8}]")
+        import_playlist_settings(yaml, config)
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", config))
+        self.enterContext(patch("state_store.STATE_DIR", root / "state"))
+        url = "/api/playlist-order"
+
+        def post(body, token=None):
+            headers = {"HTTP_X_CSRFTOKEN": token} if token else {}
+            return self.client.post(url, body, content_type="application/json", secure=True, **headers)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        self.assertEqual(post({"sort": "newest"}, token).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(post({"sort": "newest"}).status_code, 403)
+        for body in ("{", "[" * 100_000, {}, {"sort": "random"}):
+            self.assertEqual(post(body, token).status_code, 400)
+        self.assertEqual(self.client.get(url, secure=True).status_code, 405)
+        response = post({"sort": "newest"}, token)
+        self.assertEqual((response.status_code, response.json()), (200, {"sort": "newest", "custom": False, "order": ["two", "one"]}))
+        status = self.client.get("/api/status", secure=True).json()
+        self.assertEqual([row["playlist_id"] for row in status["playlists"]], ["two", "one"])
+
     def test_rejects_missing_csrf_token(self):
         response = self.client.post("/login/", {"username": "operator", "password": self.password}, secure=True)
         self.assertEqual(response.status_code, 403)

@@ -80,7 +80,7 @@
       padding: .3rem .55rem;
       cursor: pointer;
     }
-    .theme-picker select, .queue-sort select {
+    .theme-picker select, .queue-sort select, #playlist-sorting select {
       font: inherit;
       color: var(--text);
       background: var(--surface);
@@ -88,7 +88,7 @@
       border-radius: .45rem;
       padding: .3rem .55rem;
     }
-    .theme-picker select:focus-visible, .queue-sort select:focus-visible {
+    .theme-picker select:focus-visible, .queue-sort select:focus-visible, #playlist-sorting select:focus-visible {
       outline: 2px solid var(--accent); outline-offset: 3px;
     }
     #open-review-queue { display: inline-flex; align-items: center; gap: .35rem; }
@@ -851,6 +851,33 @@
     .song-list { margin-block: .5rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
     .review-scope { display: grid; gap: .5rem; margin: 0 0 1rem; }
     .review-scope legend { padding-inline: .25rem; }
+    #playlist-sorting { display: flex; align-items: center; gap: .45rem; min-inline-size: 0; margin-inline-end: auto; }
+    #playlist-sorting[hidden] { display: none; }
+    #playlist-sorting label { display: flex; align-items: center; gap: .45rem; min-inline-size: 0; white-space: nowrap; }
+    #playlist-sorting select { flex: 0 1 auto; min-inline-size: 0; }
+    #playlist-sorting button { white-space: nowrap; }
+    #playlist-sorting :is(select, button) { box-sizing: border-box; block-size: 2.1rem; }
+    @media (max-width: 40rem) { #playlist-sorting { flex: 1 1 100%; } }
+    @media (max-width: 24rem) { #playlist-sorting, #playlist-sorting label { gap: .3rem; } #playlist-sorting :is(select, button) { padding-inline: .3rem; } }
+    #order-dialog { width: min(32rem, calc(100% - 2rem)); }
+    #order-list { margin: .8rem 0 .6rem; padding-block: 0; padding-inline-start: 0; list-style: none; overflow-anchor: none; }
+    #order-list li {
+      display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) auto auto; align-items: center; gap: .35rem;
+      padding-block: .25rem; border-block-end: 1px solid var(--line);
+    }
+    #order-list li[data-dragged] { background: var(--code-surface); box-shadow: inset .2rem 0 var(--accent); }
+    .order-handle { display: grid; place-items: center; block-size: 2.2rem; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
+    li[data-dragged] .order-handle { cursor: grabbing; }
+    @media (max-width: 30rem) { #order-list li { grid-template-columns: 1.5rem minmax(0, 1fr) auto auto; } }
+    .order-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #order-list button, #order-save {
+      font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: .45rem; cursor: pointer;
+    }
+    #order-list button { inline-size: 2.2rem; block-size: 2.2rem; padding: 0; }
+    #order-list button[aria-disabled="true"], #order-save:disabled { opacity: .5; cursor: default; }
+    #order-save { padding: .3rem .6rem; min-block-size: 2.2rem; }
+    #order-result { min-block-size: 1lh; margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+    #order-result[data-error] { color: var(--danger); }
     #place-dialog { width: min(36rem, calc(100% - 2rem)); }
     #place-dialog[open], #place-form { display: flex; flex-direction: column; }
     #place-form { min-block-size: 0; margin-block-start: .6rem; }
@@ -979,6 +1006,17 @@
     <p class="notice" id="notice" role="status">Loading BeetList status…</p>
     <div id="playlist-view">
       <div class="header-actions" id="browse-tracks">
+        <div id="playlist-sorting" hidden>
+          <label class="muted">Sort by
+            <select id="playlist-sort">
+              <option value="oldest">Oldest first</option>
+              <option value="newest">Recently added</option>
+              <option value="name">Name</option>
+              <option value="custom">My order</option>
+            </select>
+          </label>
+          <button id="open-order" type="button" aria-haspopup="dialog" hidden>Change order</button>
+        </div>
         <button id="open-track-search" type="button">Search tracks</button>
         <button id="open-add-playlist" type="button" aria-haspopup="dialog" hidden>Add playlist</button>
       </div>
@@ -1355,6 +1393,7 @@
         <section>
           <h3 id="help-modes" tabindex="-1">Playlist modes</h3>
           <p>On Playlists, select <strong>Add playlist</strong> and paste a Spotify playlist link or ID. The playlist starts in <strong>Library only</strong> with the default metadata refresh interval. Its original title appears after the first successful check. The export name and CLI alias default to the playlist ID. You can enter your own alias, generate one from the export name when adding the playlist, or use <strong>Generate from playlist name</strong> in playlist settings once its title is available. If an alias is already in use, BeetList offers the next available suffix. Select the suggested alias to fill the field, then confirm the change.</p>
+          <p><strong>Sort by</strong> on Playlists changes the order of the list: <strong>Oldest first</strong>, <strong>Recently added</strong>, <strong>Name</strong> or <strong>My order</strong>. With <strong>My order</strong>, select <strong>Change order</strong> to drag playlists or move them with the arrows, then <strong>Save order</strong>. New playlists go on top of your own order. The order is the same for everyone who signs in, and it doesn’t change which playlist BeetList works on first.</p>
           <p>Open the pencil menu on a playlist to change its mode. <strong>Save changes</strong> applies edits and keeps settings open. <strong>Cancel</strong> restores the saved settings and also keeps the dialog open. If you close the dialog with unsaved edits, BeetList asks whether to discard them or continue editing.</p>
           <ul>
             <li><strong>Sync enabled</strong> checks for playlist changes, matches tracks in your beets library, and retries eligible missing downloads.</li>
@@ -1750,6 +1789,20 @@
       <p class="muted" id="compare-status" role="status"></p>
       <div class="compare-head muted" id="compare-head" aria-hidden="true"><span id="compare-source"></span><span></span><span>BeetList</span><span></span></div>
       <ul class="scrolling-tracks" id="compare-list" aria-labelledby="compare-heading" tabindex="0"></ul>
+    </dialog>
+    <dialog class="scrolling-dialog" id="order-dialog" aria-labelledby="order-heading" aria-describedby="order-help">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="order-heading">Playlist order</h2>
+          <p class="muted" id="order-help">Drag a playlist by its handle, or use the arrows. New playlists go on top.</p>
+        </div>
+        <button type="button" id="order-cancel">Cancel</button>
+      </header>
+      <ol class="scrolling-tracks" id="order-list" aria-label="Playlists"></ol>
+      <div class="place-foot">
+        <p class="muted" id="order-result" role="status"></p>
+        <button type="button" id="order-save">Save order</button>
+      </div>
     </dialog>
     <dialog id="place-dialog" aria-labelledby="place-heading">
       <header class="dialog-heading">
@@ -7664,8 +7717,186 @@
       return card;
     }
 
+    // Playlist order
+
+    const playlistSorting = document.querySelector("#playlist-sorting");
+    const playlistSort = document.querySelector("#playlist-sort");
+    const orderButton = document.querySelector("#open-order");
+    const orderDialog = document.querySelector("#order-dialog");
+    const orderList = document.querySelector("#order-list");
+    const orderResult = document.querySelector("#order-result");
+    const orderSave = document.querySelector("#order-save");
+    let playlistOrder = { sort: "oldest", custom: false };
+    let orderSaving = false;
+    // Counts the saved orders, so that a status answer from before a save doesn't bring the old order back.
+    let ordersSaved = 0;
+
+    function showPlaylistOrder(playlists) {
+      playlistSorting.hidden = !scheduleEditable || playlists.length < 2;
+      if (!orderSaving) playlistSort.value = playlistOrder.sort;
+      orderButton.hidden = playlistOrder.sort !== "custom";
+    }
+
+    function renderPlaylists(playlists) {
+      const snapshot = JSON.stringify([scheduleEditable, playlists], (key, value) =>
+        key === "download" ? undefined : value);
+      if (snapshot === lastStatus) return;
+      const { playlistId, trackKind } = document.activeElement?.dataset ?? {};
+      list.replaceChildren(...playlists.map(playlistCard));
+      renderActivityRuns(playlists);
+      if (playlistId && trackKind) findPlaylistControl(playlistId, trackKind)?.focus({ preventScroll: true });
+      lastStatus = snapshot;
+    }
+
+    async function savePlaylistOrder(change) {
+      orderSaving = true;
+      try {
+        const response = await fetch("/api/playlist-order", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
+          body: JSON.stringify(change),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (response.status === 401) return signInAgain();
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        ordersSaved++;
+        playlistOrder = { sort: result.sort, custom: result.custom };
+        const places = new Map(result.order.map((id, place) => [id, place]));
+        trackPlaylists = trackPlaylists.toSorted((a, b) => (places.get(a.playlist_id) ?? -1) - (places.get(b.playlist_id) ?? -1));
+        renderPlaylists(trackPlaylists);
+        return true;
+      } finally {
+        orderSaving = false;
+        showPlaylistOrder(trackPlaylists);
+      }
+    }
+
+    function orderError(error) {
+      return error.name === "Error" && error.message ? error.message : "Could not save the order. Try again.";
+    }
+
+    playlistSort.addEventListener("change", async () => {
+      const sort = playlistSort.value;
+      addPlaylistFeedback.textContent = "";
+      playlistSort.disabled = orderButton.disabled = true;
+      try {
+        // The first own order starts from what the page shows.
+        await savePlaylistOrder(sort === "custom" && !playlistOrder.custom
+          ? { sort, order: trackPlaylists.map(playlist => playlist.playlist_id) } : { sort });
+      } catch (error) {
+        addPlaylistFeedback.textContent = orderError(error);
+      } finally {
+        playlistSort.disabled = orderButton.disabled = false;
+        playlistSort.focus({ preventScroll: true });
+      }
+    });
+
+    function orderRow(playlist) {
+      const row = element("li");
+      const name = playlistTitle(playlist);
+      row.dataset.id = playlist.playlist_id;
+      const handle = element("span", "⠿", "order-handle");
+      handle.setAttribute("aria-hidden", "true");
+      const label = element("span", name, "order-name");
+      label.title = name;
+      row.append(handle, label, ...[["up", "↑"], ["down", "↓"]].map(([direction, sign]) => {
+        const button = element("button", sign);
+        button.type = "button";
+        button.dataset.move = direction;
+        button.setAttribute("aria-label", `Move ${name} ${direction}`);
+        return button;
+      }));
+      return row;
+    }
+
+    // The buttons at the ends keep the focus, so they aren't really disabled.
+    function showOrderEnds() {
+      for (const button of orderList.querySelectorAll("button")) {
+        const row = button.closest("li");
+        button.setAttribute("aria-disabled", String(!(button.dataset.move === "up" ? row.previousElementSibling : row.nextElementSibling)));
+      }
+    }
+
+    function showOrderPlace(row) {
+      showOrderEnds();
+      orderResult.toggleAttribute("data-error", false);
+      orderResult.textContent = `${row.querySelector(".order-name").textContent}: ${number.format([...orderList.children].indexOf(row) + 1)} of ${number.format(orderList.children.length)}`;
+    }
+
+    orderButton.addEventListener("click", () => {
+      orderList.replaceChildren(...trackPlaylists.map(orderRow));
+      showOrderEnds();
+      orderResult.toggleAttribute("data-error", false);
+      orderResult.textContent = "";
+      orderSave.disabled = false;
+      orderDialog.showModal();
+      orderList.scrollTop = 0;
+    });
+
+    // The other rows move around the chosen one, which keeps its focus and its pointer.
+    orderList.addEventListener("click", event => {
+      const button = event.target.closest("button[data-move]");
+      if (!button || button.getAttribute("aria-disabled") === "true") return;
+      const row = button.closest("li");
+      if (button.dataset.move === "up") row.after(row.previousElementSibling);
+      else row.before(row.nextElementSibling);
+      row.scrollIntoView({ block: "nearest" });
+      showOrderPlace(row);
+    });
+
+    orderList.addEventListener("pointerdown", event => {
+      const handle = event.target.closest(".order-handle");
+      if (!handle || event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      const row = handle.closest("li");
+      let pointer = event.clientY;
+      let frame;
+      const middle = other => {
+        const box = other.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      const step = () => {
+        const box = orderList.getBoundingClientRect();
+        const edge = Math.min(48, box.height / 4);
+        const beyond = Math.min(0, pointer - box.top - edge) || Math.max(0, pointer - box.bottom + edge);
+        if (beyond) orderList.scrollTop += Math.sign(beyond) * Math.min(14, 1 + Math.abs(beyond) / 5);
+        const before = row.previousElementSibling;
+        while (row.previousElementSibling && pointer < middle(row.previousElementSibling)) row.after(row.previousElementSibling);
+        while (row.nextElementSibling && pointer > middle(row.nextElementSibling)) row.before(row.nextElementSibling);
+        if (row.previousElementSibling !== before) showOrderPlace(row);
+        frame = requestAnimationFrame(step);
+      };
+      const move = moved => { pointer = moved.clientY; };
+      handle.setPointerCapture(event.pointerId);
+      row.toggleAttribute("data-dragged", true);
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("lostpointercapture", () => {
+        cancelAnimationFrame(frame);
+        handle.removeEventListener("pointermove", move);
+        row.toggleAttribute("data-dragged", false);
+      }, { once: true });
+      frame = requestAnimationFrame(step);
+    });
+
+    document.querySelector("#order-cancel").addEventListener("click", () => orderDialog.close());
+    orderSave.addEventListener("click", async () => {
+      orderSave.disabled = true;
+      orderResult.toggleAttribute("data-error", false);
+      orderResult.textContent = "Saving…";
+      try {
+        if (await savePlaylistOrder({ sort: "custom", order: [...orderList.children].map(row => row.dataset.id) })) orderDialog.close();
+      } catch (error) {
+        orderResult.toggleAttribute("data-error", true);
+        orderResult.textContent = orderError(error);
+      } finally {
+        orderSave.disabled = false;
+      }
+    });
+
     async function refresh() {
       try {
+        const savedBefore = ordersSaved;
         const response = await fetch("/api/status", { signal: AbortSignal.timeout(6000) });
         if (response.status === 401) {
           signInAgain();
@@ -7673,6 +7904,7 @@
         }
         if (!response.ok) throw new Error("Status request failed");
         const payload = await response.json();
+        if (savedBefore !== ordersSaved) return;
         const {
           playlists, spotify_backoff: spotifyBackoff, spotify_request_usage: spotifyUsage,
         } = payload;
@@ -7694,15 +7926,9 @@
           const saved = playlists.find(playlist => playlist.playlist_id === settingsPlaylist.playlist_id);
           if (saved) showPlaylistCoverActions(saved.local_cover);
         }
-        const snapshot = JSON.stringify([scheduleEditable, playlists], (key, value) =>
-          key === "download" ? undefined : value);
-        if (snapshot !== lastStatus) {
-          const { playlistId, trackKind } = document.activeElement?.dataset ?? {};
-          list.replaceChildren(...playlists.map(playlistCard));
-          renderActivityRuns(playlists);
-          if (playlistId && trackKind) findPlaylistControl(playlistId, trackKind)?.focus({ preventScroll: true });
-          lastStatus = snapshot;
-        }
+        playlistOrder = payload.playlist_order;
+        showPlaylistOrder(playlists);
+        renderPlaylists(playlists);
         updated.textContent = "Updated " + clockTime.format(new Date());
         showNotice("");
       } catch {

@@ -35,6 +35,7 @@ from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
 import download_sources
+import playlist_order
 import soulseek_queue
 from state_store import (
     TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
@@ -219,8 +220,10 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
                 "cover_sidecar_from_spotify": cover_from_spotify}
                if local_cover is not None else {}),
         })
+    sort, custom = playlist_order.load_order(config_file)
     return {
-        "playlists": entries,
+        "playlists": playlist_order.arranged(entries, sort, custom),
+        "playlist_order": {"sort": sort, "custom": custom is not None},
         "lossy_tracks": len(quality) if quality is not None else None,
         "spotify_default_interval_seconds": default_interval,
         "spotify_schedule_editable": is_settings_database(config_file),
