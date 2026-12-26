@@ -113,14 +113,14 @@ If the file of a song you added disappears, the export leaves it out and the bel
 
 ### Compare with Spotify
 
-**Compare with Spotify** in a playlist’s pencil menu shows both versions beside each other. It uses the list from the last check, and **Check now** asks for a new one. The playlist card links to the same window when you have added songs. The window marks these differences:
+**Compare with Spotify** in a playlist’s pencil menu shows both versions beside each other. It uses the list from the last check, and **Check now** asks for a new one. The playlist card links to the same window when you have added songs. The window marks these differences. **Explain signs** explains them there too:
 
-| Mark | Meaning |
-| --- | --- |
-| **Added by you** | Only in BeetList’s version. Move or remove the song here. |
-| **No file yet** | On Spotify, but missing in your library or waiting for review. |
-| **Other version** | The recording code (ISRC) in the file differs from the one on Spotify. It is often the same song from another release. |
-| **Same file twice** | More than one song of the playlist uses this file. |
+| Sign | Mark | Meaning |
+| --- | --- | --- |
+| + | **Added by you** | Only in BeetList’s version. Move or remove the song here. |
+| – | **No file yet** | On Spotify, but missing in your library or waiting for review. |
+| ≠ | **Other version** | Your file holds another recording, for example a live version. Its recording code (ISRC) differs from the one on Spotify, and so does the title, the artist, or the length by more than three seconds. What differs is underlined. The same recording from another release isn’t marked. |
+| = | **Same file twice** | More than one song of the playlist uses this file. |
 
 ### Use the command line
 

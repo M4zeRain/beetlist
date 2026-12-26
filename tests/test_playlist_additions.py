@@ -150,9 +150,27 @@ class PlaylistAdditionsTests(unittest.TestCase):
         self.assertEqual([(row["number"], row.get("position"), row["marks"]) for row in view["rows"]], [
             (1, 1, ["other_version"]), (2, 2, ["missing"]), (3, 3, []), (4, None, ["added"]), (5, 4, ["same_file"]), (6, 5, ["same_file"])])
         self.assertEqual(view["counts"], {"source": 5, "total": 6, "added": 1, "missing": 1, "other_version": 1, "same_file": 2})
-        self.assertEqual(view["rows"][0]["file"], {"title": "Live a", "artist": "Artist", "album": ""})
+        self.assertEqual(view["rows"][0]["file"], {"title": "Live a", "artist": "Artist", "album": "", "length": None, "differs": ["title"]})
         self.assertNotIn(str(self.media), str(view))
         self.assertEqual((view["service"], view["name"]), ("Spotify", "Playlist"))
+
+    def test_another_release_of_the_same_recording_is_no_difference(self):
+        track = {"title": "Song", "artists": ["Artist", "Guest"], "album": "Single", "isrc": "AA", "duration_ms": 200_000, "spotify_track_id": "a"}
+
+        def compared(tags, length=200.4):
+            report = {"a.flac": {"metadata": {"tags": {"isrc": "XX", **tags}, "duration_seconds": length}}}
+            row = self.additions.compared_song(track, {"path": "a.flac"}, {"a.flac": 1}, report)
+            return row["marks"], row.get("file", {}).get("differs")
+        names = {"title": "Song", "artist": "Artist", "album": "Album"}
+        for tags in (names, names | {"title": "song (feat. Guest)"}, names | {"artist": "Artist, Guest"}, {}):
+            with self.subTest(tags=tags):
+                self.assertEqual(compared(tags), ([], None))
+        for tags, length, differs in ((names | {"title": "Song (Live)"}, 200, ["title"]), (names | {"artist": "Cover Band"}, 200, ["artist"]),
+                                      (names, 204, ["length"]), (names | {"title": "Song (Live)"}, 190, ["title", "length"])):
+            with self.subTest(differs=differs):
+                self.assertEqual(compared(tags, length), (["other_version"], differs))
+        self.assertEqual(compared(names, None), ([], None))
+        self.assertEqual(compared(names | {"isrc": "aa", "title": "Song (Live)"}), ([], None))
 
     def test_the_comparison_follows_the_export(self):
         self.add(1, 2, place=self.after("c"))

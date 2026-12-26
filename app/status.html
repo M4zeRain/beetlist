@@ -902,7 +902,10 @@
     .compare-bar .track-more-panel { inset-inline: auto 0; }
     .compare-bar .track-more-panel button { border-color: transparent; }
     .compare-bar button:disabled, .compare-row button:disabled { opacity: .5; cursor: default; }
-    #compare-status { min-block-size: 1lh; }
+    .compare-line { position: relative; display: flex; align-items: start; justify-content: space-between; gap: .6rem; }
+    #compare-status { min-block-size: 1lh; margin-block: .2rem 0; }
+    #compare-signs { flex-shrink: 0; }
+    #compare-signs > summary { min-block-size: 1.5rem; padding: .1rem .5rem; font-size: .8125rem; }
     #compare-list { flex: 1; margin: .4rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; font-size: .9rem; }
     .compare-row, .compare-head {
       display: grid; grid-template-columns: minmax(0, 1fr) 1.2rem minmax(0, 1fr) minmax(0, 15rem); align-items: center; gap: .2rem .7rem;
@@ -916,9 +919,14 @@
     .compare-song :is(strong, p) { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
     .compare-song p { font-size: .8125rem; font-weight: 400; }
     .compare-sign { text-align: center; font-weight: 700; color: var(--muted); }
-    .compare-row[data-mark="added"] .compare-sign { color: var(--success); }
-    .compare-row:is([data-mark="other_version"], [data-mark="same_file"]) .compare-sign { color: var(--warning); }
-    .compare-row[data-mark="missing"] .compare-sign { color: var(--danger); }
+    :is(.compare-row[data-mark="added"] .compare-sign, #compare-signs dt[data-mark="added"]) { color: var(--success); }
+    :is(.compare-row:is([data-mark="other_version"], [data-mark="same_file"]) .compare-sign, #compare-signs dt:is([data-mark="other_version"], [data-mark="same_file"])) { color: var(--warning); }
+    :is(.compare-row[data-mark="missing"] .compare-sign, #compare-signs dt[data-mark="missing"]) { color: var(--danger); }
+    .compare-song .differs { text-decoration: underline 2px var(--warning); text-underline-offset: .2em; }
+    #compare-signs .track-more-panel { inline-size: min(24rem, calc(100vw - 2rem)); max-inline-size: none; padding: .6rem .8rem; font-size: .875rem; }
+    #compare-signs dl { display: grid; grid-template-columns: 1rem minmax(0, 1fr); gap: .5rem; margin: 0; }
+    #compare-signs :is(dt, dd) { margin: 0; }
+    #compare-signs strong { display: block; font-weight: 600; }
     .compare-notes { display: flex; align-items: center; justify-content: space-between; gap: .3rem .5rem; font-size: .8125rem; }
     .compare-notes > span:last-child { display: flex; flex-shrink: 0; gap: .35rem; margin-inline-start: auto; }
     .compare-row :is(button, a) { padding: .2rem .5rem; font-size: .8125rem; }
@@ -928,7 +936,7 @@
     @media (max-width: 48rem) {
       .compare-head { display: none; }
       .compare-row { grid-template-columns: 1rem minmax(0, 1fr); }
-      .compare-sign { grid-column: 1; grid-row: 1; }
+      .compare-row > .compare-sign { grid-column: 1; grid-row: 1; }
       .compare-song, .compare-notes { grid-column: 2; }
       .compare-song { grid-template-columns: 2.4rem minmax(0, 1fr); }
       .compare-song.repeated, .compare-song.nothing { display: none; }
@@ -938,6 +946,8 @@
       .compare-notes:empty { display: none; }
       .compare-row :is(button, a) { padding-block: .4rem; }
       .compare-bar > :is(label, button, a, .track-more) { flex: 1 1 8rem; }
+      #compare-signs { position: static; }
+      #compare-signs .track-more-panel { inset-inline: 0; inline-size: auto; }
       .compare-fold button { padding-inline-start: 4.6rem; min-block-size: 2.4rem; }
       .compare-sign { align-self: start; }
     }
@@ -1619,11 +1629,11 @@
           <h3 id="help-own-songs" tabindex="-1">Your own songs in playlists</h3>
           <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on Spotify never changes. On Tracks, open <strong>More</strong> beside a song and select <strong>Add to playlist</strong>, or select several songs first. <strong>Add songs</strong> in <strong>Compare with Spotify</strong> starts from the playlist instead: tick songs on Tracks, then select <strong>Choose their place</strong>. Choose the start, the end or the song before it, or type the <strong>Number</strong> the song should have. The preview shows the new numbers.</p>
           <p>Your song follows the song before it. It moves along when songs are added or removed above it. If the song before it leaves the playlist, yours goes after the nearest earlier song that is left. A song without a file still counts as a place, so the numbers stay right when BeetList finds it. If your own file disappears, the song leaves the playlist file, keeps its place, and the bell tells you.</p>
-          <p><strong>Compare with Spotify</strong> in a playlist’s pencil menu shows both versions side by side. <strong>Only differences</strong> hides songs that are the same.</p>
+          <p><strong>Compare with Spotify</strong> in a playlist’s pencil menu shows both versions side by side. <strong>Only differences</strong> hides songs that are the same, and <strong>Explain signs</strong> explains the signs between the two versions.</p>
           <ul>
             <li><strong>Added by you</strong>: only in BeetList’s version. <strong>Move</strong> and <strong>Remove</strong> are here. Removing a song leaves its file in your library.</li>
             <li><strong>No file yet</strong>: on Spotify, but missing in your library or waiting for review.</li>
-            <li><strong>Other version</strong>: the recording code (ISRC) in the file differs from Spotify’s. It is often the same song from another release.</li>
+            <li><strong>Other version</strong>: your file holds another recording, for example a live version. Its recording code (ISRC) and its title, artist or length differ from Spotify’s. What differs is underlined. The same recording from another release isn’t marked.</li>
             <li><strong>Same file twice</strong>: more than one song of the playlist uses this file.</li>
           </ul>
           <p>The comparison uses the list from the last check. <strong>Check now</strong> asks for a new one.</p>
@@ -1985,7 +1995,7 @@
         <button type="button" id="compare-check"></button>
         <a id="compare-add" href="#tracks">Add songs</a>
       </div>
-      <p class="muted" id="compare-status" role="status"></p>
+      <div class="compare-line"><p class="muted" id="compare-status" role="status"></p></div>
       <div class="compare-head muted" id="compare-head" aria-hidden="true"><span id="compare-source"></span><span></span><span>BeetList</span><span></span></div>
       <ul class="scrolling-tracks" id="compare-list" aria-labelledby="compare-heading" tabindex="0"></ul>
     </dialog>
@@ -3437,8 +3447,7 @@
         }
         if (metadata.codec !== data.format) field("Codec", metadata.codec);
         if (metadata.duration_seconds) {
-          const seconds = Math.round(metadata.duration_seconds);
-          field("Duration", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+          field("Duration", trackLength(metadata.duration_seconds));
         }
         if (metadata.bitrate_bps) field("Bitrate", `${amount.format(metadata.bitrate_bps / 1000)} kbps`);
         if (metadata.sample_rate_hz) field("Sample rate", `${amount.format(metadata.sample_rate_hz / 1000)} kHz`);
@@ -6601,8 +6610,10 @@
     const compareCheck = document.querySelector("#compare-check");
     const compareStatus = document.querySelector("#compare-status");
     const compareMarks = new Map([
-      ["added", ["Added by you", "+"]], ["missing", ["No file yet", "–"]], ["other_version", ["Other version", "≠"]],
-      ["same_file", ["Same file twice", "="]],
+      ["added", ["Added by you", "+", "Only in BeetList’s version of the playlist."]],
+      ["missing", ["No file yet", "–", "Missing in your library, or waiting for review."]],
+      ["other_version", ["Other version", "≠", "Your file holds another recording. The underlined title, artist or length differs."]],
+      ["same_file", ["Same file twice", "=", "More than one song of the playlist uses this file."]],
     ]);
     const compareStep = 300;
     let comparison;
@@ -6664,6 +6675,18 @@
       comparePick.after(compareAdd);
     }
 
+    const compareLegend = element("dl");
+    for (const [mark, [label, sign, meaning]] of compareMarks) {
+      const term = element("dt", sign, "compare-sign");
+      term.dataset.mark = mark;
+      const about = element("dd");
+      about.append(element("strong", label), meaning);
+      compareLegend.append(term, about);
+    }
+    const compareSigns = moreMenu("", [compareLegend], "Explain signs");
+    compareSigns.id = "compare-signs";
+    compareDialog.querySelector(".compare-line").append(compareSigns);
+
     function openComparison(playlistId, show = "different", message = "") {
       comparison?.request.abort();
       const service = playlistById(playlistId)?.source_name ?? "Spotify";
@@ -6717,7 +6740,7 @@
       }
       document.querySelector("#compare-summary").textContent = [playlistTitle(playlistById(playlistId)) || view.name, checked].filter(Boolean).join(" · ");
       const options = [["different", "Only differences"],
-        ...[...compareMarks].map(([mark, [label]]) => [mark, `${label} (${number.format(view.counts[mark] ?? 0)})`]), ["all", "Everything"]];
+        ...[...compareMarks].map(([mark, [label, sign]]) => [mark, `${sign} ${label} (${number.format(view.counts[mark] ?? 0)})`]), ["all", "Everything"]];
       if (compareShow.options.length !== options.length) compareShow.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
       for (const [index, [, label]] of options.entries()) if (compareShow.options[index].text !== label) compareShow.options[index].text = label;
       compareShow.value = comparison.show;
@@ -6796,9 +6819,16 @@
       const side = element("div", undefined, "compare-song " + className);
       const text = element("div");
       if (song) {
-        text.append(shortLine("strong", song.title));
-        const more = [...song.artists, song.album].filter(Boolean).join(" · ");
-        if (more) text.append(shortLine("p", more, "muted"));
+        const differs = part => song.differs?.includes(part) ? "differs" : "";
+        const title = shortLine("strong", song.title);
+        if (differs("title")) title.replaceChildren(element("span", song.title, "differs"));
+        text.append(title);
+        const parts = [[song.length && trackLength(song.length), "length"], [song.artists.join(" · "), "artist"], [song.album, "album"]].filter(([part]) => part);
+        if (parts.length) {
+          const line = shortLine("p", parts.map(([part]) => part).join(" · "), "muted");
+          line.replaceChildren(...parts.flatMap(([part, name], index) => [index ? " · " : "", element("span", part, differs(name))]));
+          text.append(line);
+        }
       } else {
         text.append(element("span", "–", "muted"));
       }
@@ -6811,7 +6841,8 @@
       const item = element("li", undefined, "compare-row");
       const added = row.marks.includes("added");
       const missing = row.marks.includes("missing");
-      const other = row.file ? { title: row.file.title || row.title, artists: [row.file.artist].filter(Boolean), album: row.file.album } : undefined;
+      const other = row.file ? { title: row.file.title || row.title, artists: [row.file.artist].filter(Boolean), album: row.file.album,
+        length: row.length && row.file.length, differs: row.file.differs } : undefined;
       if (row.marks.length) item.dataset.mark = row.marks[0];
       const sign = element("span", row.marks.length ? compareMarks.get(row.marks[0])[1] : "", "compare-sign");
       sign.setAttribute("aria-hidden", "true");
