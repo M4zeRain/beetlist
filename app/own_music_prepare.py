@@ -26,6 +26,7 @@ from own_music_library import undo_library
 from own_music_match import CHOICES, TRACK_ID, Catalog
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
+from song_details import edit_tags
 from state_store import ReconciliationBusy, _read_json, reconciliation_lock
 from track_ids import read_ids, write_track_ids
 
@@ -314,13 +315,6 @@ def convert_to_flac(path: Path) -> Path | None:
         return None
     path.unlink()
     return target
-
-
-def edit_tags(path: Path, tags: dict) -> None:
-    audio = MediaFile(path)
-    for name, value in tags.items():
-        setattr(audio, name, value)
-    audio.save()
 
 
 def embed_cover(path: Path, cover: Path) -> None:
