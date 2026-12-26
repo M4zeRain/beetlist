@@ -10,8 +10,11 @@ from hashlib import sha256
 from pathlib import Path
 from stat import S_IMODE
 
+from yaml import YAMLError
+
 from audio_formats import lyrics_sidecar_paths
 from failure_backoff import now_utc
+from local_playlist_tracks import configured_local_entries, local_library_paths
 from orphan_maintenance import candidate_audio, orphan_candidates, sidecar_paths
 from replacement_apply import audio_digest, copy_audio
 from runtime_paths import MEDIA_DIR, TRASH_DIR
@@ -133,8 +136,12 @@ def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TR
     moved = 0
     for path, removed in due:
         try:
+            # The dashboard can add a song to a playlist while the files before it are copied.
+            chosen = [entry for entries in configured_local_entries(config_file).values() for entry in entries]
+            if path in local_library_paths(chosen).values():
+                continue
             moved += move_orphan(path, removed, trash_dir=trash_dir)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, sqlite3.Error, KeyError, ValueError, RuntimeError, YAMLError):
             LOG.exception("Could not move an eligible orphan into recoverable trash.")
     return moved
 

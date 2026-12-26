@@ -13,6 +13,7 @@ import service_problems
 import state_store
 from failure_backoff import now_utc
 from fallback_reviews import TRACK_ID, review_candidate
+from own_songs import without_file
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from runtime_paths import MEDIA_DIR
 
@@ -31,7 +32,7 @@ class Sources:
         self.config_file = config_file
         self.unreadable = set()
         # What a dismissal can be about, also while it isn't shown.
-        self.known = {"service": set(), "track": set(), "file": set()}
+        self.known = {"service": set(), "track": set(), "file": set(), "own": set()}
         self.problems = self.read("service", self.service_problems, {})
         self.sign_in_needed = True
         # Without a saved choice the notice is more useful than nothing.
@@ -41,6 +42,7 @@ class Sources:
         self.wants_lossless = self.read("service", lambda: any(
             "lossless" in download_sources.reported_settings(config_file).enabled(kind) for kind in download_sources.SOURCES), True)
         self.hard_to_find = self.read("track", self.hard_tracks, [])
+        self.songs_without_file = self.read("own", self.own_songs, {})
         self.report_exists, self.findings = False, {}
         self.read("file", self.library_findings, None)
 
@@ -78,6 +80,20 @@ class Sources:
         failures = state.get("failures", {})
         return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]
 
+    def own_songs(self) -> dict[str, str]:
+        """Return the operator's own songs whose file is gone, with their playlist."""
+        found = {}
+        for playlist in load_playlists(self.config_file):
+            entries, playlist_id = playlist.get("local_entries", []), configured_playlist_id(playlist)
+            if not entries:
+                continue
+            # A dismissal lasts until the file is back.
+            absent = without_file(entries, state_store.load_playlist_state(playlist_id) or {})
+            self.known["own"].update(f"own:{entry_id}" for entry_id in absent)
+            if playlist.get("enabled", True):
+                found.update((f"own:{entry_id}", playlist_id) for entry_id in absent)
+        return found
+
     def library_findings(self) -> None:
         saved = library_report()
         if saved is None:
@@ -102,6 +118,9 @@ class Sources:
                 rows.append({"id": key, "kind": name, "count": 1, "since": problem["since"], "keys": [key]})
         if tracks := [key for key in self.hard_to_find if key not in dismissed]:
             rows.append({"id": "hard_to_find", "kind": "hard_to_find", "count": len(tracks), "since": None, "keys": tracks})
+        if own := sorted(self.songs_without_file.keys() - dismissed):
+            rows.append({"id": "own_songs", "kind": "own_songs", "count": len(own), "since": None, "keys": own,
+                         "playlist_id": self.songs_without_file[own[0]]})
         if files := sorted(self.findings.keys() - dismissed):
             codes = [self.findings[key] for key in files]
             rows.append({"id": "library_check", "kind": "library_check", "count": len(files), "since": None, "keys": files,

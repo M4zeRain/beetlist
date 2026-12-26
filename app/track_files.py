@@ -110,7 +110,7 @@ def _publish_track_files(config_file: Path) -> None:
     paths = set()
     for playlist in load_playlists(config_file):
         state = load_playlist_state(configured_playlist_id(playlist)) or {}
-        for track in state.get("resolved") or ():
+        for track in [*(state.get("resolved") or ()), *state.get("local_tracks", ())]:
             path = track.get("path")
             if isinstance(path, str) and path:
                 paths.add(path)

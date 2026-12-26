@@ -70,6 +70,16 @@ def queued_forget_requests() -> list[tuple[str, Path]]:
     return [(match[1], path) for path in paths if path.is_file() and (match := FORGET_REFUSED_NAME.fullmatch(path.name))]
 
 
+def export_request_file(playlist_id: str) -> Path | None:
+    return _request_file("export-playlist", playlist_id)
+
+
+def queued_export_requests() -> list[tuple[str, Path]]:
+    request = snapshot_request_file()
+    paths = sorted(request.parent.glob("export-playlist-*")) if request is not None else []
+    return [(path.name.removeprefix("export-playlist-"), path) for path in paths if path.is_file()]
+
+
 def queued_upgrade_retries() -> list[tuple[str, str, Path]]:
     request = snapshot_request_file()
     if request is None:

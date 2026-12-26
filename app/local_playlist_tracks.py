@@ -1,20 +1,33 @@
 """Place existing beets items in an export without changing its source snapshot."""
 
 import argparse
-from collections import defaultdict
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from yaml import YAMLError
+
 from audio_formats import AUDIO_EXTS
-from playlist_config import configured_playlist_id, is_settings_database, load_playlists, open_settings
+from playlist_config import configured_playlist_id, is_settings_database, load_enabled_playlists, load_playlists, open_settings
+from own_songs import current_places, is_exported, save_order
+from playlist_places import arranged, settle
 from playlist_writer import write_m3u8
 from runtime_paths import MEDIA_DIR, PLAYLIST_CONFIG
-from state_store import load_playlist_state, reconciliation_lock, save_playlist_state
+from snapshot_requests import queued_export_requests, request_snapshot
+from state_store import load_library_songs, load_playlist_state, reconciliation_lock, save_library_songs, save_playlist_state
+
+
+LOG = logging.getLogger(__name__)
+
+
+class NotEditable(ValueError):
+    """The playlist settings don't allow own songs."""
 
 
 def configured_local_entries(config: Path) -> dict[str, list[dict]]:
@@ -25,75 +38,115 @@ def configured_local_entries(config: Path) -> dict[str, list[dict]]:
     }
 
 
+def library_database() -> Path:
+    return Path(os.environ.get("BEETLIST_BEETS_DB") or Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db")
+
+
+def open_library() -> closing:
+    return closing(sqlite3.connect(library_database().resolve().as_uri() + "?mode=ro", uri=True, timeout=5))
+
+
+def playable_path(saved: bytes | str | None) -> Path | None:
+    """Return the file of a library entry if it can be in a playlist, whether or not it is there now."""
+    if not saved:
+        return None
+    path = MEDIA_DIR / os.fsdecode(saved)
+    if (not path.is_relative_to(MEDIA_DIR) or ".." in path.parts or path.suffix.casefold() not in AUDIO_EXTS
+            or not str(path).isprintable()):
+        return None
+    return path
+
+
+def exportable_file(path: Path | None, folders: dict[Path, bool]) -> bool:
+    """Whether a file is there and not behind a link. The answer for each folder is kept in `folders`."""
+    if path is None or path.is_symlink() or not path.is_file():
+        return False
+    folder = path.parent
+    if folder not in folders:
+        folders[folder] = folder.resolve() == MEDIA_DIR.resolve() / folder.relative_to(MEDIA_DIR)
+    return folders[folder]
+
+
 def local_library_paths(entries: list[dict]) -> dict[int, Path]:
     item_ids = {entry["beets_id"] for entry in entries}
     if not item_ids:
         return {}
-    database = Path(os.environ.get("BEETLIST_BEETS_DB") or
-                    Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db")
-    paths = {}
-    root = MEDIA_DIR.resolve()
-    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as connection:
+    paths, folders = {}, {}
+    with open_library() as connection:
         for item_id in item_ids:
             row = connection.execute("SELECT path FROM items WHERE id = ?", (item_id,)).fetchone()
-            if row is None or not row[0]:
-                continue
-            path = MEDIA_DIR / os.fsdecode(row[0])
-            if not path.is_relative_to(MEDIA_DIR) or ".." in path.parts or path.suffix.casefold() not in AUDIO_EXTS:
-                continue
-            if (path.is_symlink() or not path.is_file() or path.resolve() != root / path.relative_to(MEDIA_DIR)
-                    or not str(path).isprintable()):
-                continue
-            paths[item_id] = path
+            path = playable_path(row[0]) if row else None
+            if exportable_file(path, folders):
+                paths[item_id] = path
     return paths
 
 
-def export_tracks(source: list[dict], resolved: list[dict], entries: list[dict]) -> tuple[list[dict], list[dict]]:
+def publish_library_songs() -> None:
+    """Save the names of all library songs for the dashboard, which can't read the beets database."""
+    if not library_database().is_file():
+        return
+    songs, folders = {}, {}
+    with open_library() as connection:
+        for item_id, saved, title, artist, album in connection.execute("SELECT id, path, title, artist, album FROM items ORDER BY id"):
+            path = playable_path(saved)
+            if exportable_file(path, folders):
+                title, artist, album = (value if isinstance(value, str) else "" for value in (title, artist, album))
+                songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album}
+    try:
+        saved = load_library_songs()
+    except (OSError, ValueError):
+        saved = None
+    if songs != saved:
+        save_library_songs(songs)
+
+
+def export_tracks(source: list[dict], resolved: list[dict], entries: list[dict], places: list[dict]) -> tuple[list[dict], list[dict]]:
     if not entries:
         return resolved, []
 
-    anchors = defaultdict(list)
-    for position, track in enumerate(source, 1):
-        anchors[track.get("spotify_track_id")].append(position)
-
+    files = source_files(source, resolved)
     items = local_library_paths(entries)
-    local_by_position = defaultdict(list)
-    local_tracks = []
-    end = len(source) + 1
-    for entry in entries:
-        item_id = entry["beets_id"]
-        path = items.get(item_id)
-        if path is None:
-            continue
-        anchor = entry["after"]
-        occurrence = entry["occurrence"]
-        if anchor == "":
-            position = 0
-        elif anchor is None or occurrence > len(anchors[anchor]):
-            position = end
-        else:
-            position = anchors[anchor][occurrence - 1]
-        local = {"id": entry["id"], "beets_id": item_id, "path": str(path), "title": path.stem}
-        local_by_position[position].append(local)
-        local_tracks.append(local)
-
-    export = list(local_by_position[0])
-    pending = iter(resolved)
-    current = next(pending, None)
-    for position, track in enumerate(source, 1):
-        if current is not None and all(current.get(key) == track.get(key)
-                                       for key in ("spotify_track_id", "title", "artists", "album", "isrc")):
-            export.append(current)
-            current = next(pending, None)
-        export.extend(local_by_position[position])
-    if current is not None:
-        raise ValueError("The saved matches no longer follow the source playlist. Reconcile the playlist first.")
-    export.extend(local_by_position[end])
+    chosen = {entry["id"]: entry["beets_id"] for entry in entries}
+    export, local_tracks = [], []
+    for position, place in arranged(source, places):
+        if place is None:
+            if files[position - 1] is not None:
+                export.append(files[position - 1])
+        elif path := items.get(chosen[place["id"]]):
+            local = {"id": place["id"], "beets_id": chosen[place["id"]], "path": str(path), "title": path.stem}
+            export.append(local)
+            local_tracks.append(local)
     return export, local_tracks
 
 
-def local_export_state(previous: dict | None, entries: list[dict], local: list[dict]) -> dict:
+def source_files(source: list[dict], resolved: list[dict]) -> list[dict | None]:
+    """Return the saved match of every source song, or None for a song without a file."""
+    pending = iter(resolved)
+    current = next(pending, None)
+    files = []
+    for track in source:
+        found = current is not None and all(current.get(key) == track.get(key)
+                                            for key in ("spotify_track_id", "title", "artists", "album", "isrc"))
+        files.append(current if found else None)
+        if found:
+            current = next(pending, None)
+    if current is not None:
+        raise ValueError("The saved matches no longer follow the source playlist. Reconcile the playlist first.")
+    return files
+
+
+def export_with_own_songs(
+    previous: dict | None, entries: list[dict], source: list[dict], resolved: list[dict],
+) -> tuple[list[dict], dict]:
+    """Return the files of the export, and what to save about the operator's songs together with the source list."""
     previous = previous or {}
+    before = previous.get("tracks")
+    places = settle(entries, previous.get("local_places"), before if isinstance(before, list) else source, source)
+    export, local = export_tracks(source, resolved, entries, places)
+    return export, local_export_state(previous, entries, local, places)
+
+
+def local_export_state(previous: dict, entries: list[dict], local: list[dict], places: list[dict]) -> dict:
     history = dict(previous.get("local_release_history", {}))
     known = dict(previous.get("local_last_seen", {}))
     known.update((track["id"], track["path"]) for track in previous.get("local_tracks", []))
@@ -101,67 +154,166 @@ def local_export_state(previous: dict | None, entries: list[dict], local: list[d
     configured = {entry["id"] for entry in entries}
     for entry_id in known.keys() - configured:
         history[known.pop(entry_id)] = datetime.now(timezone.utc).isoformat()
-    result = {"local_tracks": local, "local_last_seen": known} if entries or "local_tracks" in previous else {}
+    result = {"local_tracks": local, "local_last_seen": known, "local_places": places} if entries or "local_tracks" in previous else {}
     if history:
         result["local_release_history"] = history
     return result
 
 
+def entry_place(source: list[dict], position: int | None, after_entry: str | None = None) -> dict:
+    """Describe a place in the playlist settings: after a number of source songs, or at the end."""
+    place: dict = {"after": None, "occurrence": 1}
+    if position == 0:
+        place.update(after="", position=0)
+    elif position is not None:
+        anchor = source[position - 1].get("spotify_track_id")
+        copies = sum(track.get("spotify_track_id") == anchor for track in source[:position])
+        place.update(after=anchor, occurrence=copies, position=position)
+    if after_entry is not None:
+        place["after_entry"] = after_entry
+    return place
+
+
+def next_change(entries: list[dict]) -> int:
+    return max((entry.get("change", 0) for entry in entries), default=0) + 1
+
+
+def with_songs(
+    entries: list[dict], beets_ids: list[int], source: list[dict], position: int | None, after_entry: str | None = None,
+) -> list[dict]:
+    """Add library songs at one place, in the given order, and return their entries."""
+    added = []
+    for beets_id in beets_ids:
+        entry = {"id": uuid4().hex, "beets_id": beets_id, "change": next_change(entries), **entry_place(source, position, after_entry)}
+        entries.append(entry)
+        added.append(entry)
+        after_entry = entry["id"]
+    return added
+
+
+def change_entries(config: Path, playlist_id: str, change: Callable[[list[dict]], list[dict]]) -> list[dict]:
+    """Let a function edit the operator's songs of an enabled playlist, and return what it returns."""
+    if not is_settings_database(config):
+        raise NotEditable("Editing local entries requires SQLite playlist settings.")
+    with open_settings(config, mode="rw") as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT config FROM playlists WHERE spotify_id = ? AND COALESCE(json_extract(config, '$.enabled'), 1) = 1",
+                         (playlist_id,)).fetchone()
+        if row is None:
+            raise NotEditable("The playlist was disabled or removed.")
+        entries = json.loads(row[0]).get("local_entries", [])
+        result = change(entries)
+        db.execute("UPDATE playlists SET config = json_set(config, '$.local_entries', json(?)) WHERE spotify_id = ?",
+                   (json.dumps(entries), playlist_id))
+    return result
+
+
+def export_saved_playlist(playlist: dict, state: dict) -> None:
+    """Write the export again from the saved source matches and the operator's present songs."""
+    playlist_id = configured_playlist_id(playlist)
+    export, local = export_with_own_songs(state, playlist.get("local_entries", []), state["tracks"], state["resolved"])
+    source_url = "https://open.spotify.com/playlist/" + playlist_id
+    path = write_m3u8(playlist["m3u_name"], export, source_id=playlist_id, source_url=source_url)
+    save_playlist_state(playlist_id, {**state, "m3u_path": str(path), **local})
+
+
+def is_reconciled(state: dict | None) -> bool:
+    return isinstance(state, dict) and isinstance(state.get("tracks"), list) and isinstance(state.get("resolved"), list)
+
+
+def is_outdated(playlist: dict, state: dict) -> bool:
+    """Whether the playlist file lacks a choice of the operator, or an own file came, went, or moved."""
+    entries = playlist.get("local_entries", [])
+    if not entries and not state.get("local_tracks"):
+        return False
+    if not is_exported(entries, state):
+        return True
+    paths = local_library_paths(entries)
+    present = {entry["id"]: str(paths[entry["beets_id"]]) for entry in entries if entry["beets_id"] in paths}
+    return present != {track["id"]: track["path"] for track in state.get("local_tracks", [])}
+
+
+def repair_exports(config: Path) -> None:
+    """Write the playlist files again that don't have the operator's songs as chosen."""
+    if not is_settings_database(config) or not MEDIA_DIR.is_dir():
+        return
+    playlists = load_enabled_playlists(config)
+    with reconciliation_lock():
+        for playlist in playlists:
+            playlist_id = configured_playlist_id(playlist)
+            try:
+                state = load_playlist_state(playlist_id)
+                if state is not None and is_reconciled(state) and is_outdated(playlist, state):
+                    export_saved_playlist(playlist, state)
+                    LOG.info("Updated the playlist file of %s with your own songs", state.get("name") or playlist["name"])
+            except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
+                LOG.exception("Could not update the playlist file of %s", playlist_id)
+
+
+def process_export_requests(config: Path) -> None:
+    """Rebuild the exports whose own songs were changed in the dashboard."""
+    requests = queued_export_requests()
+    if not requests:
+        return
+    with reconciliation_lock():
+        for playlist_id, request in requests:
+            # A change that comes in from now on asks again.
+            request.unlink(missing_ok=True)
+            try:
+                playlists = load_enabled_playlists(config)
+            except (OSError, ValueError, YAMLError):
+                request_snapshot(request)
+                raise
+            playlist = next((row for row in playlists if configured_playlist_id(row) == playlist_id), None)
+            if playlist is None:
+                continue
+            try:
+                state = load_playlist_state(playlist_id)
+                # Without a saved list, the first check of the playlist places the songs.
+                if state is not None and is_reconciled(state):
+                    export_saved_playlist(playlist, state)
+                    LOG.info("Updated the playlist file of %s with your own songs", state.get("name") or playlist["name"])
+            except (OSError, sqlite3.Error, KeyError, TypeError, ValueError):
+                LOG.exception("Could not update the playlist file of %s", playlist_id)
+
+
 def edit_playlist(config: Path, alias: str, *, beets_id: int | None, after_position: int | None,
                   remove: str | None) -> str | None:
     if not is_settings_database(config):
-        raise ValueError("Editing local entries requires SQLite playlist settings.")
-    with reconciliation_lock():
-        playlist = next((row for row in load_playlists(config) if row["name"] == alias), None)
-        if playlist is None or playlist.get("enabled") is False:
-            raise ValueError("Choose an enabled playlist.")
-        playlist_id = configured_playlist_id(playlist)
-        state = load_playlist_state(playlist_id)
-        if not state or not isinstance(state.get("tracks"), list) or not isinstance(state.get("resolved"), list):
-            raise ValueError("Reconcile the source playlist before editing local entries.")
+        raise NotEditable("Editing local entries requires SQLite playlist settings.")
 
-        source = state["tracks"]
-        entries = list(playlist.get("local_entries", []))
-        entry_id = None
+    def chosen_playlist() -> dict:
+        playlist = next((row for row in load_enabled_playlists(config) if row["name"] == alias), None)
+        if playlist is None:
+            raise ValueError("Choose an enabled playlist.")
+        return playlist
+
+    def without_removed(entries: list[dict]) -> list[dict]:
+        removed = [entry for entry in entries if entry["id"] == remove]
+        if not removed:
+            raise ValueError("That local entry is not in this playlist.")
+        left = [place for place in current_places(entries, state) if place["id"] != remove]
+        entries[:] = [entry for entry in entries if entry["id"] != remove]
+        save_order(entries, left, state)
+        return removed
+
+    with reconciliation_lock():
+        playlist_id = configured_playlist_id(chosen_playlist())
+        state = load_playlist_state(playlist_id)
+        if state is None or not is_reconciled(state):
+            raise ValueError("Reconcile the source playlist before editing local entries.")
+        source, entry_id = state["tracks"], None
         if beets_id is not None:
             if not 0 < beets_id < 2**63:
                 raise ValueError("Choose a positive beets item ID.")
-            if after_position is None:
-                anchor, occurrence = None, 1
-            elif after_position == 0:
-                anchor, occurrence = "", 1
-            elif 0 < after_position <= len(source):
-                anchor = source[after_position - 1].get("spotify_track_id")
-                if not anchor:
-                    raise ValueError("That source track has no stable identifier.")
-                occurrence = sum(track.get("spotify_track_id") == anchor for track in source[:after_position])
-            else:
+            if after_position is not None and not 0 <= after_position <= len(source):
                 raise ValueError("Choose a position from the saved source playlist.")
-            entry_id = uuid4().hex
-            entries.append({"id": entry_id, "beets_id": beets_id, "after": anchor, "occurrence": occurrence})
+            if not local_library_paths([{"beets_id": beets_id}]):
+                raise ValueError("The beets item has no playable file inside the media library.")
+            entry_id = change_entries(config, playlist_id, lambda entries: with_songs(entries, [beets_id], source, after_position))[0]["id"]
         elif remove is not None:
-            remaining = [entry for entry in entries if entry["id"] != remove]
-            if len(remaining) == len(entries):
-                raise ValueError("That local entry is not in this playlist.")
-            entries = remaining
-
-        tracks, local = export_tracks(source, state["resolved"], entries)
-        if entry_id is not None and all(row["id"] != entry_id for row in local):
-            raise ValueError("The beets item has no playable file inside the media library.")
-        if beets_id is not None or remove is not None:
-            with open_settings(config, mode="rw") as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                result = db.execute(
-                    "UPDATE playlists SET config = json_set(config, '$.local_entries', json(?)) "
-                    "WHERE spotify_id = ? AND COALESCE(json_extract(config, '$.enabled'), 1) = 1",
-                    (json.dumps(entries), playlist_id),
-                )
-                if result.rowcount != 1:
-                    raise ValueError("The playlist was disabled or removed.")
-
-        source_url = "https://open.spotify.com/playlist/" + playlist_id
-        path = write_m3u8(playlist["m3u_name"], tracks, source_id=playlist_id, source_url=source_url)
-        save_playlist_state(playlist_id, {**state, "m3u_path": str(path), **local_export_state(state, entries, local)})
+            change_entries(config, playlist_id, without_removed)
+        export_saved_playlist(chosen_playlist(), state)
         return entry_id
 
 

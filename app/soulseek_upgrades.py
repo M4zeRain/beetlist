@@ -310,7 +310,8 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     tried = job.setdefault("tried", [])
     picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried))
     picks = picks[:PEERS_PER_ATTEMPT - len(tried)]
-    LOG.info("Soulseek has %d suitable files for %s", len(picks), job["track_id"])
+    if picks:
+        LOG.info("Soulseek has %d suitable %s for %s", len(picks), "file" if len(picks) == 1 else "files", job["track_id"])
     discard(state)
     job["picks"] = picks
     if picks:

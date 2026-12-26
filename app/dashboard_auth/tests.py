@@ -1655,6 +1655,42 @@ class DashboardAuthTests(TestCase):
             self.assertEqual({path.name for path in directory.iterdir()},
                              {"refresh-spotify", "refresh-spotify-fixture"})
 
+    def test_own_songs_need_sign_in_and_a_csrf_token(self):
+        from playlist_config import import_playlist_settings
+        from state_store import save_playlist_state
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        yaml, config = root / "playlists.yaml", root / "settings.sqlite3"
+        yaml.write_text("playlists: [{name: One, playlist_id: one, m3u_name: One.m3u8}]")
+        import_playlist_settings(yaml, config)
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", config))
+        self.enterContext(patch("state_store.STATE_DIR", root / "state"))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(root)}))
+        track = {"spotify_track_id": "a", "title": "First", "artists": ["A"], "album": "", "isrc": None}
+        save_playlist_state("one", {"name": "One", "tracks": [track], "resolved": [], "missing": [track], "local_tracks": [], "local_places": []})
+        url = "/api/playlists/one/version"
+
+        def post(body, token=None):
+            headers = {"HTTP_X_CSRFTOKEN": token} if token else {}
+            return self.client.post(url, body, content_type="application/json", secure=True, **headers)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        remove = {"action": "remove", "entries": ["unknown"]}
+        self.assertEqual(self.client.get(url, secure=True).status_code, 401)
+        self.assertEqual(post(remove, token).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        view = self.client.get(url, secure=True)
+        self.assertEqual(view.status_code, 200)
+        self.assertIn("no-store", view.headers["Cache-Control"])
+        self.assertEqual([(row["title"], row["marks"]) for row in view.json()["rows"]], [("First", ["missing"])])
+        self.assertEqual(self.client.get("/api/playlists/other/version", secure=True).status_code, 404)
+
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(post(remove).status_code, 403)
+        self.assertEqual(post(remove, token).status_code, 409)
+        self.assertEqual(post("[" * 100_000, token).status_code, 400)
+        self.assertEqual(self.client.put(url, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
+
     def test_rejects_missing_csrf_token(self):
         response = self.client.post("/login/", {"username": "operator", "password": self.password}, secure=True)
         self.assertEqual(response.status_code, 403)

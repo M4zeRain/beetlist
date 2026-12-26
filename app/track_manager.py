@@ -18,11 +18,12 @@ import soulseek_queue
 from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
+from own_songs import playlist_version
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
-from state_store import load_playlist_state, load_track_file_report
+from state_store import library_songs_file, load_library_songs, load_playlist_state, load_track_file_report
 from status_api import (
     TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, positive_int, review_queue_response,
     saved_text, saved_track_rows, search_text, track_identity,
@@ -31,12 +32,12 @@ from track_replacements import has_pending_replacement, library_copy_id, reporte
 from upgrade_review import staged_lossless_reviews
 
 
-FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine")
+FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
 SORTS = ("title", "artist", "quality", "playlist")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source")
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
-BULK_ACTIONS = ("look", "fine", "stop", "search")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "add")
 # The monitor calls the last step of a job something else.
 APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
 # Manual searches go ahead of the automatic ones, so a long list would hold up the downloads.
@@ -55,9 +56,9 @@ def library_path(path: Path) -> str | None:
     return path.relative_to(MEDIA_DIR).as_posix() if path.is_relative_to(MEDIA_DIR) else None
 
 
-def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[list[dict], bool, list[str]]:
-    """Return one row for each saved track in scope, whether any playlist was saved, and the playlists that can't be read."""
-    rows, available, unreadable = {}, False, []
+def playlist_rows(config_file: Path, playlist: str, file_report: dict, songs: dict) -> tuple[list[dict], list[dict], bool, list[str]]:
+    """Return one row for each saved track in scope, the operator's own songs, whether any playlist was saved, and what can't be read."""
+    rows, own, available, unreadable = {}, [], False, []
     reports = reported_library_copies()
     for entry in load_playlists(config_file):
         identifier = configured_playlist_id(entry)
@@ -76,6 +77,9 @@ def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[
         available = True
         title = state.get("name")
         name = title if isinstance(title, str) and title.strip() else entry["name"]
+        version = playlist_version(entry.get("local_entries", []), state, songs) if isinstance(state.get("tracks"), list) else []
+        numbers = {song["position"]: song["number"] for song in version if "position" in song}
+        own.extend(own_row(song, {"id": identifier, "name": name}) for song in version if "entry_id" in song)
         paths = defaultdict(list)
         resolved = state.get("resolved")
         for track in resolved if isinstance(resolved, list) else ():
@@ -86,7 +90,7 @@ def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[
             key = f"track:{track_id}" if track_id else f"entry:{identifier}:{position}"
             row = rows.setdefault(key, {
                 "id": key, "track_id": track_id, "title": track["title"], "artists": track["artists"], "album": track["album"],
-                "position": position if playlist else None, "status": track["status"], "playlists": [], "missing_in": [],
+                "position": numbers.get(position, position) if playlist else None, "status": track["status"], "playlists": [], "missing_in": [],
                 "reported_in": [], "paths": [], "flags": set()})
             if row["status"] != track["status"]:
                 row["status"] = "incorrect" if "incorrect" in (row["status"], track["status"]) else "mixed"
@@ -101,13 +105,36 @@ def playlist_rows(config_file: Path, playlist: str, file_report: dict) -> tuple[
             row["paths"].extend(path for path in paths.get(identity, ()) if path not in row["paths"])
     for row in rows.values():
         row["flags"].update(name for name, found in (("missing", row["missing_in"]), ("incorrect", row["reported_in"])) if found)
-    return list(rows.values()), available, unreadable
+    return list(rows.values()), own, available, unreadable
 
 
-def file_rows(owned: set[Path], inventory: dict, found: dict) -> list[dict]:
-    """Return the files that need attention although no playlist uses them."""
-    loose = {Path(path): {"title": row["title"], "artist": row["artist"]} for path, row in inventory.items()}
-    loose |= {row["path"]: {name: saved_text(row.get(name)) for name in ("title", "artist")} for _, row in found.values()}
+def own_row(song: dict, playlist: dict) -> dict:
+    """Return the row of a song that the operator added to this playlist."""
+    return {
+        "id": f"own:{song['entry_id']}", "track_id": None, "title": song["title"], "artists": song["artists"], "album": song["album"],
+        "position": song["number"], "status": "added", "playlists": [{**playlist, "added": True}], "missing_in": [], "reported_in": [],
+        "paths": [media_path(song["path"])] if song["path"] and not song["file_missing"] else [], "flags": {"added"},
+        "entry_id": song["entry_id"], "file_missing": song["file_missing"]}
+
+
+def add_own_songs(rows: list[dict], own: list[dict]) -> None:
+    """Name the playlists that the operator added a file to, on every row that shows this file."""
+    users = defaultdict(list)
+    for song in own:
+        for path in song["paths"]:
+            users[path].extend(song["playlists"])
+    for row in rows:
+        for playlist in (playlist for path in row["paths"] for playlist in users.get(path, ())):
+            row["flags"].add("added")
+            if all(known["id"] != playlist["id"] for known in row["playlists"]):
+                row["playlists"].append(playlist)
+
+
+def file_rows(owned: set[Path], inventory: dict, found: dict, songs: dict) -> list[dict]:
+    """Return the library's files that no source playlist uses."""
+    loose = {media_path(song["path"]): song for song in songs.values()}
+    loose |= {Path(path): {"title": row["title"], "artist": row["artist"]} for path, row in inventory.items() if Path(path) not in loose}
+    loose |= {row["path"]: {name: saved_text(row.get(name)) for name in ("title", "artist")} for _, row in found.values() if row["path"] not in loose}
     rows = []
     for path, names in loose.items():
         file = library_path(path)
@@ -115,7 +142,7 @@ def file_rows(owned: set[Path], inventory: dict, found: dict) -> list[dict]:
             continue
         rows.append({
             "id": "file:" + sha256(file.encode()).hexdigest()[:24], "track_id": None, "title": names["title"] or path.stem,
-            "artists": [names["artist"]] if names["artist"] else [], "album": "", "position": None, "status": "library", "playlists": [],
+            "artists": [names["artist"]] if names["artist"] else [], "album": names.get("album", ""), "position": None, "status": "library", "playlists": [],
             "missing_in": [], "reported_in": [], "paths": [path], "flags": set()})
     return rows
 
@@ -136,6 +163,10 @@ class Library:
         self.config_file = config_file
         self.unavailable = set()
         self.file_report = self.read(load_track_file_report, {})
+        self.songs = self.read(load_library_songs, {}, "unused")
+        if not library_songs_file().is_file():
+            self.unavailable.add("unused")
+        self.song_ids = {media_path(song["path"]): beets_id for beets_id, song in self.songs.items()}
         self.details = {media_path(path): row for path, row in self.file_report.items() if isinstance(row, dict)}
         self.inventory, _ = lossy_inventory()
         if self.inventory is None and not self.file_report:
@@ -170,6 +201,7 @@ class Library:
         self.can_look = bool(upgrades)
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
+        self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
         self.has_soulseek = "soulseek" in upgrades and soulseek_queue.state_path().is_file()
@@ -271,6 +303,11 @@ class Library:
             row["flags"].add("review")
         if TRACK_ID.fullmatch(track_id or "") and row["status"] in ("resolved", "incorrect", "mixed"):
             actions.add("report")
+        if self.can_add:
+            if any(path in self.song_ids for path in row["paths"]):
+                actions.add("add")
+            if "entry_id" in row:
+                actions |= {"move", "remove"}
         row["reason"], row["actions"] = reason, actions
 
     def current_work(self, row: dict) -> dict | None:
@@ -290,14 +327,28 @@ class Library:
 
 def track_rows(config_file: Path, playlist: str = "") -> tuple[list[dict], Library, bool]:
     library = Library(config_file)
-    rows, available, library.unreadable = playlist_rows(config_file, playlist, library.file_report)
+    rows, own, available, library.unreadable = playlist_rows(config_file, playlist, library.file_report, library.songs)
     if library.unreadable:
-        library.unavailable.update(("missing", "incorrect"))
-    if not playlist:
-        rows.extend(file_rows({path for row in rows for path in row["paths"]}, library.inventory or {}, library.found))
+        library.unavailable.update(("missing", "incorrect", "added", "unused"))
+    if playlist:
+        rows.extend(own)
+    else:
+        rows.extend(file_rows({path for row in rows for path in row["paths"]}, library.inventory or {}, library.found, library.songs))
+        add_own_songs(rows, own)
+        for row in rows:
+            if not row["playlists"]:
+                row["flags"].add("unused")
     for row in rows:
         library.judge(row)
     return rows, library, available
+
+
+def library_ids(config_file: Path, ids: list[str], playlist: str) -> list[int]:
+    """Return the beets item of every row that has one, in the given order."""
+    rows, library, _ = track_rows(config_file, playlist)
+    known = {row["id"]: row for row in rows}
+    found = (next((library.song_ids[path] for path in known[key]["paths"] if path in library.song_ids), None) for key in ids if key in known)
+    return list(dict.fromkeys(beets_id for beets_id in found if beets_id is not None))
 
 
 def matches(row: dict, terms: list[str], artist: list[str], album: list[str], file_format: str, library: Library) -> bool:
@@ -368,7 +419,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "files": [library.describe_file(path) for path in row["paths"]],
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
-        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url") if name in row},
+        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing") if name in row},
     } for row in rows]
 
 

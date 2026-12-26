@@ -18,6 +18,7 @@ from audio_quality import LOSSY_FORMATS
 from download_history import audio_settings_for_history, download_history_response
 from failure_backoff import failure_retry_time, now_utc, parse_iso
 from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
+from own_songs import without_file
 from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
 from playlist_config import (
@@ -185,6 +186,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
         if isinstance(resolved, list):
             incorrect = sum(isinstance(track, dict) and is_reported_copy(track, reports) for track in resolved)
         saved_counts = saved_result(state)
+        own = playlist.get("local_entries", [])
         track_counts = None
         if incorrect and saved_counts is not None:
             track_counts = {**saved_counts, "resolved": saved_counts["resolved"] - incorrect, "incorrect": incorrect}
@@ -208,6 +210,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             "lossy_tracks": len(lossy) if lossy is not None else None,
             "incorrect_tracks": incorrect,
             "track_counts": track_counts,
+            "added_tracks": {"count": len(own), "without_file": len(without_file(own, state))} if own else None,
             "latest_run": latest_run,
             "saved_result": None if has_run_counts else saved_counts,
             **({"cover_url": artwork} if artwork else {}),

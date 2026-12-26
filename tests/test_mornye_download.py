@@ -421,6 +421,19 @@ class MornyeDownloadTests(unittest.TestCase):
         self.assertEqual(len(lines), 3)
         self.assertEqual(lines[2], "The rest was left out.")
 
+    def test_the_output_has_utc_times_in_every_time_zone(self):
+        with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
+            import mornye_download
+
+        path = self.staging / ".downloader-output"
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"TZ": "Etc/GMT-7"}), path.open("w", encoding="utf-8") as file:
+            time.tzset()
+            before = time.strftime("%H", time.gmtime())
+            mornye_download.SavedOutput(file).write("A line")
+            after = time.strftime("%H", time.gmtime())
+        self.assertIn(path.read_text(encoding="utf-8")[:2], (before, after))
+
     def test_a_download_saves_the_output_next_to_the_outcomes(self):
         with patch.object(sys, "path", [str(ROOT / "app"), *sys.path]):
             import mornye_download
