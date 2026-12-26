@@ -112,7 +112,7 @@ class TrackManagerTests(unittest.TestCase):
         self.lossy("Loose/c.mp3")
         rows = self.rows()
         self.assertEqual(set(rows), {"Song A", "b", "c"})
-        for title, file, flags, actions in (("b", "Loose/b.flac", ["transcode"], ["fine"]), ("c", "Loose/c.mp3", ["lossy"], [])):
+        for title, file, flags, actions in (("b", "Loose/b.flac", ["transcode", "unused"], ["fine"]), ("c", "Loose/c.mp3", ["lossy", "unused"], [])):
             row = rows[title]
             self.assertEqual(row["id"], "file:" + sha256(file.encode()).hexdigest()[:24])
             self.assertEqual((row["playlists"], row["flags"], row["actions"], row["reason"]), ([], flags, actions, "no_playlist"))
@@ -239,7 +239,7 @@ class TrackManagerTests(unittest.TestCase):
                     report = self.ask(**scope, show="" if show == "all" else show)
                     self.assertEqual((report["total"], len(report["tracks"])), (count, count))
         self.assertEqual(self.ask()["counts"], {"all": 7, "missing": 1, "incorrect": 0, "lossy": 2, "transcode": 1, "vinyl": 1,
-                                                "looking": 1, "review": 0, "fine": 1})
+                                                "looking": 1, "review": 0, "fine": 1, "added": 0, "unused": 0})
 
     def test_worst_quality_first(self):
         self.library()
@@ -504,7 +504,7 @@ class TrackManagerTests(unittest.TestCase):
                 self.save("one", *(self.track(letter, "a.flac") for letter in others))
                 self.assertEqual(self.ask()["counts"]["looking"], max(1, len(others)))
                 row = self.rows()[title]
-                self.assertEqual((row["flags"], row["reason"]), (["transcode", "looking"], "old_search"))
+                self.assertEqual((row["flags"], row["reason"]), (["transcode", "looking", *([] if others else ["unused"])], "old_search"))
                 self.assertEqual(row["actions"], ["stop", "report"] if others else ["stop"])
                 self.assertEqual(self.act("stop", row["id"])["done"], 1)
                 self.assertEqual((self.decided(), self.queued()), ((set(), set()), []))

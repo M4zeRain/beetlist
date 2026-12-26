@@ -1,0 +1,174 @@
+"""Show BeetList's version of a playlist beside the source, and place the operator's own songs in it."""
+
+import re
+import sqlite3
+from collections import Counter
+from pathlib import Path
+
+from yaml import YAMLError
+
+from local_playlist_tracks import change_entries, entry_place, is_reconciled, next_change, source_files, with_songs
+from own_songs import current_places, is_exported, playlist_version
+from playlist_config import configured_playlist_id, is_settings_database, load_playlists
+from playlist_places import arranged
+from snapshot_requests import export_request_file, request_pending, request_snapshot, snapshot_request_file
+from state_store import load_library_songs, load_playlist_checks, load_playlist_state, load_track_file_report
+from status_api import epoch_timestamp, saved_text
+from track_manager import library_ids
+
+
+SERVICE = "Spotify"
+MAX_SONGS = 100
+UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
+
+
+class NotPossible(Exception):
+    """The playlist or the library is no longer what the operator saw."""
+
+
+def saved_playlist(config_file: Path, playlist_id: str) -> tuple[dict, dict] | None:
+    playlist = next((row for row in load_playlists(config_file) if configured_playlist_id(row) == playlist_id), None)
+    return None if playlist is None else (playlist, load_playlist_state(playlist_id) or {})
+
+
+def file_tags(path: str, report: dict) -> dict:
+    details = report.get(path)
+    metadata = details.get("metadata") if isinstance(details, dict) else None
+    tags = metadata.get("tags") if isinstance(metadata, dict) else None
+    return tags if isinstance(tags, dict) else {}
+
+
+def compared_song(track: dict, file: dict | None, uses: Counter, report: dict) -> dict:
+    row = {"track_id": track.get("spotify_track_id"), "title": track["title"], "artists": track.get("artists") or [],
+           "album": track.get("album") or "", "marks": []}
+    if file is None:
+        return {**row, "marks": ["missing"]}
+    tags = file_tags(file["path"], report)
+    code, wanted = saved_text(tags.get("isrc")), saved_text(track.get("isrc"))
+    if code and wanted and code.casefold() != wanted.casefold():
+        row["marks"].append("other_version")
+        row["file"] = {name: saved_text(tags.get(name)) for name in ("title", "artist", "album")}
+    if uses[file["path"]] > 1:
+        row["marks"].append("same_file")
+    return row
+
+
+def playlist_version_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
+    try:
+        found = saved_playlist(config_file, playlist_id)
+        if found is None:
+            return 404, {"error": "Playlist not found"}
+        playlist, state = found
+        checked = load_playlist_checks().get(playlist_id)
+        view = {"name": state.get("name") or playlist["name"], "service": SERVICE, "saved": is_reconciled(state), "editable": False,
+                "updating": False, "checked_at": epoch_timestamp(checked) if type(checked) in (int, float) else None, "rows": [], "counts": {}}
+        if not view["saved"]:
+            return 200, view
+        source, entries = state["tracks"], playlist.get("local_entries", [])
+        files = source_files(source, state["resolved"])
+        uses = Counter(file["path"] for file in files if file is not None)
+        report = load_track_file_report()
+        for row in playlist_version(entries, state, load_library_songs()):
+            if "position" in row:
+                row |= compared_song(source[row["position"] - 1], files[row["position"] - 1], uses, report)
+            else:
+                del row["path"]
+                row["marks"] = ["added"]
+            view["rows"].append(row)
+        marks = Counter(mark for row in view["rows"] for mark in row["marks"])
+        view["counts"] = {"source": len(source), "total": len(view["rows"]),
+                          **{mark: marks[mark] for mark in ("added", "missing", "other_version", "same_file")}}
+        marker = export_request_file(playlist_id)
+        view["editable"] = marker is not None and is_settings_database(config_file) and playlist.get("enabled", True)
+        view["updating"] = request_pending(marker) or not is_exported(entries, state)
+        return 200, view
+    except UNREADABLE:
+        return 503, {"error": "The saved playlist can't be read."}
+
+
+def valid_place(place: object) -> bool:
+    if place in ("start", "end"):
+        return True
+    if not isinstance(place, dict):
+        return False
+    if place.keys() == {"entry_id"}:
+        return isinstance(place["entry_id"], str)
+    return (place.keys() == {"track_id", "position"} and type(place["position"]) is int and place["position"] > 0
+            and (place["track_id"] is None or isinstance(place["track_id"], str)))
+
+
+def chosen_place(place: str | dict, source: list[dict], places: list[dict]) -> tuple[int | None, str | None]:
+    """Find the operator's choice in the present list: the source songs before it, and the own song before it."""
+    if isinstance(place, str):
+        return (0, None) if place == "start" else (None, None)
+    if "entry_id" in place:
+        for own in places:
+            if own["id"] == place["entry_id"]:
+                return own["position"], own["id"]
+    else:
+        copies = [number for number, track in enumerate(source, 1) if track.get("spotify_track_id") == place["track_id"]]
+        # The list can have moved since the page showed it. A song without an ID can't be recognized elsewhere.
+        if copies and (place["track_id"] is not None or place["position"] in copies):
+            return min(copies, key=lambda number: abs(number - place["position"])), None
+    raise NotPossible("The playlist changed and the song before this place is gone. Choose another place.")
+
+
+def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple[int, dict]:
+    """Add library songs to a playlist, or move or remove own songs."""
+    action = body.get("action") if isinstance(body, dict) else None
+    names = body.get("ids" if action == "add" else "entries") if action in ("add", "move", "remove") else None
+    place, scope = (body.get("place"), body.get("playlist", "")) if names is not None else (None, "")
+    if (not isinstance(names, list) or not 0 < len(names) <= MAX_SONGS or not all(isinstance(name, str) for name in names)
+            or len(set(names)) != len(names) or action != "remove" and not valid_place(place)
+            or action == "move" and isinstance(place, dict) and place.get("entry_id") in names
+            or not isinstance(scope, str) or scope and not re.fullmatch(r"[A-Za-z0-9_-]+", scope)):
+        return 400, {"error": "Invalid request."}
+    if snapshot_request_file() is None:
+        return 503, {"error": "The monitor can't be asked to change the playlist."}
+    try:
+        found = saved_playlist(config_file, playlist_id)
+        if found is None:
+            return 404, {"error": "Playlist not found"}
+        state = found[1]
+        if not is_reconciled(state):
+            return 409, {"error": f"BeetList hasn't saved this playlist yet. Check {SERVICE} for it first."}
+        source = state["tracks"]
+        songs = library_ids(config_file, names, scope) if action == "add" else []
+        library = load_library_songs() if songs else {}
+        if action == "add" and not songs:
+            raise NotPossible("This song is no longer in the library." if len(names) == 1 else "These songs are no longer in the library.")
+
+        def change(entries: list[dict]) -> tuple[list[dict], list[dict]]:
+            known = {entry["id"]: entry for entry in entries}
+            chosen = [known[name] for name in names if name in known] if action != "add" else []
+            if action != "add" and not chosen:
+                raise NotPossible("This song is no longer one of your additions.")
+            if action == "remove":
+                entries[:] = [entry for entry in entries if entry not in chosen]
+                return chosen, []
+            position, after_entry = chosen_place(place, source, current_places(entries, state))
+            if action == "add":
+                added = with_songs(entries, songs, source, position, after_entry)
+                for entry in added:
+                    # The name is for a song that later leaves the library.
+                    entry.update({name: value for name, value in library.get(entry["beets_id"], {}).items() if name != "path"})
+                return added, entries
+            for entry in chosen:
+                for name in ("position", "after_entry"):
+                    entry.pop(name, None)
+                entry.update(entry_place(source, position, after_entry), change=next_change(entries))
+                after_entry = entry["id"]
+            return chosen, entries
+
+        changed, entries = change_entries(config_file, playlist_id, change)
+        request_snapshot(export_request_file(playlist_id))
+        own = {entry["id"] for entry in changed}
+        numbers = [number for number, (_, spot) in enumerate(arranged(source, current_places(entries, state)), 1)
+                   if spot is not None and spot["id"] in own]
+        return 200, {"done": len(changed), "skipped": len(names) - len(changed), "numbers": numbers}
+    except NotPossible as problem:
+        return 409, {"error": str(problem)}
+    except ValueError as error:
+        return 409, {"error": str(error)}
+    except UNREADABLE:
+        return 503, {"error": "Could not save the change."}

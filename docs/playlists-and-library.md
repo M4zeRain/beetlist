@@ -50,7 +50,7 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. The **Tracks** page shows the file format and any sidecars found beside that copy.
 
-The **Tracks** page lists every track in your saved playlists, and files outside playlists that are lossy or have a warning from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, or **Marked as fine** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list.
+The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, or **Not in a playlist** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list.
 
 Tick several tracks to look for better copies, mark files as fine, stop looking, or search now in one step. BeetList checks every track again before it acts, and says how many it skipped and why.
 
@@ -79,9 +79,40 @@ python app/orphan_status.py --publish
 
 The first command prints a preview. The second saves the read-only dashboard report. The report overlay also refreshes it during normal polling and while Spotify is paused. The separate `orphan_maintenance.py trash-expired` command can move eligible orphans and supports a one-time `--grace-days` override.
 
-## Add existing beets tracks to an export
+## Add your own songs to a playlist
 
-Add a recording that is already indexed by beets with the local playlist command. Run it in the BeetList runtime with writable playlist settings, state, and exports. The configured beets database and media files can be read-only.
+You can put any song of your library at any place in BeetList’s version of a playlist, for example a song that the streaming service doesn’t have. The song appears in the M3U8 export. The playlist on Spotify, its snapshot, and its track counts stay as they were.
+
+1. On the **Tracks** page, select **Not in a playlist** or search for the song.
+2. Open **More** beside it and select **Add to playlist**. To add several songs in a row, tick them first and use the bar at the bottom.
+3. Choose the playlist, then the start, the end, or the song that comes before yours. The preview shows the new numbers.
+
+The monitor writes the new export within a few seconds, or after a download that is running.
+
+A song you added follows the song before it:
+
+- When songs are added or removed above it, it moves along with the song before it.
+- When the song before it leaves the playlist, it goes after the nearest earlier song that is left.
+- A song you placed at the start or the end stays there.
+
+Numbers in the dashboard count songs without a file too, so they don’t change when BeetList finds the file. A player skips those songs, so its own numbers can be lower.
+
+If the file of a song you added disappears, the export leaves it out and the bell shows a notice. The song returns to its place when the file is back. While a song is in a playlist, it isn’t an orphan. Removing it from the playlist leaves its file in the library. If the song also lost a streaming playlist earlier, the orphan grace period can begin once you remove it from the last playlist.
+
+### Compare with Spotify
+
+**Compare with Spotify** in a playlist’s pencil menu shows both versions beside each other. It uses the list from the last check, and **Check now** asks for a new one. The playlist card links to the same window when you have added songs. The window marks these differences:
+
+| Mark | Meaning |
+| --- | --- |
+| **Added by you** | Only in BeetList’s version. Move or remove the song here. |
+| **No file yet** | On Spotify, but missing in your library or waiting for review. |
+| **Other version** | The recording code (ISRC) in the file differs from the one on Spotify. It is often the same song from another release. |
+| **Same file twice** | More than one song of the playlist uses this file. |
+
+### Use the command line
+
+Run the command in the monitor environment. It needs write access to the playlist settings, state, and exports, and read access to the beets database and media files.
 
 ```bash
 python app/local_playlist_tracks.py add my-playlist 123 --after-position 7
@@ -89,8 +120,6 @@ python app/local_playlist_tracks.py list my-playlist
 python app/local_playlist_tracks.py remove my-playlist ENTRY_ID
 ```
 
-Use the beets item ID in place of `123`. `--after-position` counts entries in the saved source playlist, including missing tracks. Use 0 for the beginning or omit it to append. BeetList keeps the chosen source track as the anchor across refreshes and appends the local entry if that occurrence disappears.
+Use the beets item ID in place of `123`. `--after-position` counts the songs of the source playlist, including missing ones. Use 0 for the start, or omit it for the end.
 
-Local entries appear in the M3U8 export. Spotify’s playlist, snapshot, and track counts stay as they were. Local references protect the indexed file while the entry is configured. Removing a local entry leaves its audio in the library. If the track previously lost a streaming playlist reference, the orphan grace period can begin once the last local reference is removed.
-
-Run `python app/local_playlist_tracks.py export my-playlist` to rebuild from the saved source matches and local entries after a failed export. The command does not contact the streaming provider.
+Run `python app/local_playlist_tracks.py export my-playlist` to write the export again from saved data after a failure. The command doesn’t contact the streaming service.

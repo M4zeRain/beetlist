@@ -39,6 +39,7 @@ from playlist_config import (
 )
 from possible_transcodes import MAX_DECISIONS, decide, possible_transcodes_response
 from playlist_activity import recent_playlist_changes
+from playlist_additions import change_additions, playlist_version_response
 from playlist_cover_cache import cover_details, local_cover_status
 from playlist_writer import PLAYLIST_DIR
 from service_log_view import InvalidFilter, log_text, service_logs_response
@@ -584,6 +585,22 @@ def manager_actions(request):
 
 
 @never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def playlist_version(request, playlist_id):
+    """Compare a playlist with its source, or change the operator's own songs in it."""
+    if request.method != "POST":
+        return authenticated_json(request, playlist_version_response, CONFIG_FILE, playlist_id)
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    code, result = change_additions(CONFIG_FILE, playlist_id, body)
+    return JsonResponse(result, status=code)
+
+
+@never_cache
 @require_safe
 def possible_transcode_spectrum(request, key):
     if not request.user.is_authenticated:
@@ -800,6 +817,7 @@ urlpatterns = [
             queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/cover$", playlist_cover, name="playlist-cover"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/recent-changes$", playlist_changes, name="playlist-changes"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/version$", playlist_version, name="playlist-version"),
     path("api/settings/audio-automation", audio_automation, name="audio-automation"),
     path("api/settings/orphan-policy", orphan_policy, name="orphan-policy"),
     path("api/settings/spotify-interval", save_spotify_schedule, name="default-spotify-interval"),

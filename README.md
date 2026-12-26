@@ -5,6 +5,7 @@ BeetList is a self-hosted tool that keeps playlists in sync with your local musi
 Spotify is the first supported playlist source. The optional downloader uses [Mornye-Python](https://github.com/mornyeapp/Mornye-Python), part of [Mornye](https://github.com/mornyeapp/Mornye), formerly SpotiFLAC.
 
 - **Sync your playlists.** Keep playlist order, reuse music you already own, and see what’s missing.
+- **Add your own songs.** Put any song of your library in a synced playlist. It keeps its place when the playlist changes.
 - **Manage your library.** Browse saved matches, lyrics sidecars, and audio formats. Set how long confirmed orphans and replaced files stay in recoverable trash.
 - **Find and fix weak spots.** Filter your tracks by missing, lossy, or possibly transcoded files, and act on several at once.
 - **Add downloads when you need them.** Connect a downloader for missing tracks and lossless upgrades. Review fallback downloads or replacements before applying them.
