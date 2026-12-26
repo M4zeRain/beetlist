@@ -13,7 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
-from mediafile import MediaFile
+from mediafile import Image, ImageType, MediaFile
 
 import own_music
 import own_music_archive
@@ -323,6 +323,14 @@ def edit_tags(path: Path, tags: dict) -> None:
     audio.save()
 
 
+def embed_cover(path: Path, cover: Path) -> None:
+    """Replace the front cover, and keep other pictures such as the back."""
+    audio = MediaFile(path)
+    others = [image for image in audio.images or () if image.type not in (None, ImageType.front, ImageType.other)]
+    audio.images = [Image(cover.read_bytes(), type=ImageType.front), *others]
+    audio.save()
+
+
 def cover_image(record: dict, folder: str) -> dict | None:
     """Return the image that belongs to an album: a known name first, or the only one."""
     images = [image for image in record["images"] if Path(image["name"]).suffix.lower() in IMAGES]
@@ -383,10 +391,15 @@ def prepare(record: dict, config_file: Path) -> None:
             if plan["track_ids"] or read_ids(target)[0]:
                 write_track_ids(target, plan["track_ids"])
             song["ready"] = str(target.relative_to(ready))
-            cover = cover_image(record, disc_parent(song["name"])) if folder != "songs" else None
-            if cover and next(target.parent.glob("cover.*"), None) is None:
-                shutil.copyfile(song_path(record, cover), target.parent / f"cover{Path(cover['name']).suffix.lower()}")
-                covers.append(cover["file"])
+            if song.get("cover"):
+                embed_cover(target, work_folder(record["key"]) / "covers" / song["cover"])
+            if folder != "songs" and next(target.parent.glob("cover.*"), None) is None:
+                mine = next((other["cover"] for other in chosen if other["group"] == song["group"] and other.get("cover")), None)
+                if mine:
+                    shutil.copyfile(work_folder(record["key"]) / "covers" / mine, target.parent / f"cover{Path(mine).suffix}")
+                elif cover := cover_image(record, disc_parent(song["name"])):
+                    shutil.copyfile(song_path(record, cover), target.parent / f"cover{Path(cover['name']).suffix.lower()}")
+                    covers.append(cover["file"])
         songs.append(song)
     if record["kind"] != "zip" and current_signature(record) != record["signature"]:
         # A file was still being copied, so the prepared one can be half old and half new.
@@ -474,5 +487,5 @@ def put_away(record: dict) -> None:
 
 
 def clean_up(record: dict) -> None:
-    for name in ("ready", "unpacked"):
+    for name in ("ready", "unpacked", "covers"):
         shutil.rmtree(work_folder(record["key"]) / name, ignore_errors=True)

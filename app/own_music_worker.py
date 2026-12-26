@@ -10,6 +10,7 @@ from time import monotonic
 from mutagen import MutagenError
 
 import own_music
+import own_music_intake
 import own_music_prepare
 from own_music_match import Catalog
 from rejected_audio import content_digest
@@ -52,8 +53,8 @@ def step(scanner: own_music.Scanner, config_file: Path) -> bool:
     """Do a little of everything, and return True if there could be more to do at once."""
     parts = {
         "requests": lambda: own_music_prepare.process_requests(config_file), "originals": own_music_prepare.finish_next,
-        "preparation": lambda: own_music_prepare.prepare_next(config_file), "search": lambda: scanner.scan(limit=1),
-        "comparison": lambda: compare_next(config_file)}
+        "preparation": lambda: own_music_prepare.prepare_next(config_file), "uploads": lambda: own_music_intake.take_next(scanner),
+        "search": lambda: scanner.scan(limit=1), "comparison": lambda: compare_next(config_file)}
     busy = False
     for name, part in parts.items():
         if monotonic() < resting.get(name, 0):

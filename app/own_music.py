@@ -117,6 +117,16 @@ def load_status() -> dict:
         return {}
 
 
+def load_goals() -> dict[str, dict]:
+    """Return what uploaded files are for, by their name in the inbox."""
+    goals = _read_json(root() / "work/goals.json")
+    return goals if isinstance(goals, dict) else {}
+
+
+def save_goals(goals: dict[str, dict]) -> None:
+    _write_json(root() / "work/goals.json", goals, ensure_ascii=True)
+
+
 def waiting_id(key: str, song_id: int) -> int:
     """Stand for a song in a playlist until the library gives it a number. Those are always positive."""
     return -1 - int(sha256(f"{key}:{song_id}".encode()).hexdigest()[:12], 16)
@@ -247,7 +257,7 @@ def is_protected(path: Path, audio: MediaFile) -> bool:
 def read_song(path: Path) -> dict:
     """Return the tags and audio details of a file, with the reason if it can't be imported."""
     song = dict.fromkeys(("title", "artist", "album", "albumartist", "track", "disc", "year", "isrc", "format", "lossless",
-                          "bit_depth", "sample_rate", "bitrate", "length", "digest", "problem"))
+                          "bit_depth", "sample_rate", "bitrate", "length", "has_cover", "digest", "problem"))
     song["size"] = path.stat().st_size
     with path.open("rb"):
         pass  # Tell missing permissions from a damaged file.
@@ -257,7 +267,7 @@ def read_song(path: Path) -> dict:
         audio = MediaFile(path)
         song.update({name: getattr(audio, name) for name in ("title", "artist", "album", "albumartist", "track", "disc", "year", "isrc")})
         song.update(format=audio.format, bit_depth=audio.bitdepth or None, sample_rate=audio.samplerate, bitrate=audio.bitrate,
-                    length=round(audio.length or 0, 3), lossless=FORMATS.get(audio.format, False))
+                    length=round(audio.length or 0, 3), has_cover=any(image.data for image in audio.images or ()), lossless=FORMATS.get(audio.format, False))
         if is_protected(path, audio):
             return {**song, "problem": "protected"}
     except FileTypeError:
@@ -376,8 +386,18 @@ class Scanner:
             if name not in present:
                 forget_import(record["key"])
         self.seen = {name: value for name, value in self.seen.items() if name in present}
+        goals = load_goals()
+        if goals.keys() - (tops := {PurePath(name).parts[0] for name in present}):
+            save_goals({name: goal for name, goal in goals.items() if name in tops})
         self.save_status(copying)
         return False
+
+    def skip_wait(self, names: list[str]) -> None:
+        """Read these files at the next look. They were uploaded, so nothing is copying them any more."""
+        for source, _, files in find_sources(inbox()):
+            name = str(source.relative_to(inbox()))
+            if PurePath(name).parts[0] in names:
+                self.seen[name] = signature(source, files), monotonic() - SETTLE_SECONDS
 
     def hand_over(self) -> None:
         """Give the places of songs that were read again to their new records, and forget the old ones."""
@@ -403,7 +423,7 @@ class Scanner:
         key = uuid4().hex
         record = {"key": key, "source": name, "kind": kind, "signature": current, "found_at": _timestamp(), "status": "waiting",
                   "problem": None, "detail": None, "error": "changed" if changed else None, "decision": None,
-                  "songs": [], "images": [], "ignored": [], "size": sum(row[1] for row in current)}
+                  "goal": load_goals().get(PurePath(name).parts[0]), "songs": [], "images": [], "ignored": [], "size": sum(row[1] for row in current)}
         folder = work_folder(key)
         folder.mkdir()
         try:

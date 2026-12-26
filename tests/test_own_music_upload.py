@@ -29,7 +29,7 @@ class UploadCase(OwnMusicCase):
     def setUp(self):
         super().setUp()
         self.requests = self.root / "requests"
-        self.requests.mkdir()
+        self.requests.mkdir(exist_ok=True)
         self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(self.requests)}))
         self.uploads = self.own / "uploads"
 
