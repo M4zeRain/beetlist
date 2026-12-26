@@ -38,7 +38,8 @@ from trash_retention import archive_song, prepare_orphan_trash
 LOG = logging.getLogger(__name__)
 # The files are added where they are, and moved once BeetList knows which entry belongs to which file.
 IMPORT_SETTINGS = {"move": False, "copy": False, "link": False, "hardlink": False, "reflink": False, "delete": False, "incremental": False,
-                   "duplicate_action": "keep", "singletons": False, "resume": False, "group_albums": False, "flat": False}
+                   "duplicate_action": "keep", "singletons": False, "resume": False, "group_albums": False, "flat": False,
+                   "log": None}
 
 
 # What beets prints for a problem that the user can solve.

@@ -459,13 +459,13 @@ class RealBeetsTests(ImportCase):
 
     def create_library(self):
         settings = self.root / "beets.yaml"
-        # Settings that would lose files if they counted for this import.
+        # Settings that would lose files or stop beets if they counted for this import.
         settings.write_text(f"""
 directory: {self.media}
 library: {self.database}
 threaded: no
 plugins: []
-import: {{incremental: yes, move: yes, singletons: yes, group_albums: yes, duplicate_action: skip}}
+import: {{incremental: yes, move: yes, singletons: yes, group_albums: yes, duplicate_action: skip, log: {self.root}/missing/import.log}}
 paths:
   default: $albumartist/$album/$track $title
   singleton: %title{{singles}}/$artist/$title
