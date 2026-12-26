@@ -14,7 +14,8 @@ from uuid import uuid4
 from yaml import YAMLError
 
 from audio_formats import AUDIO_EXTS
-from playlist_config import configured_playlist_id, is_settings_database, load_enabled_playlists, load_playlists, open_settings
+from playlist_config import configured_playlist_id, find_imported, is_settings_database, load_enabled_playlists, load_playlists, open_settings
+from own_music_library import owned_songs
 from own_songs import current_places, is_exported, save_order
 from playlist_places import arranged, settle
 from playlist_writer import write_m3u8
@@ -85,14 +86,15 @@ def publish_library_songs() -> None:
     """Save the names of all library songs for the dashboard, which can't read the beets database."""
     if not library_database().is_file():
         return
-    songs, folders = {}, {}
+    songs, folders, own = {}, {}, owned_songs()
     with open_library() as connection:
         for item_id, saved, title, artist, album, added in connection.execute("SELECT id, path, title, artist, album, added FROM items ORDER BY id"):
             path = playable_path(saved)
             if exportable_file(path, folders):
                 title, artist, album = (value if isinstance(value, str) else "" for value in (title, artist, album))
                 songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album,
-                                  "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None}
+                                  "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None,
+                                  **({"own": {"upgrades": own[item_id][1]}} if item_id in own else {})}
     try:
         saved = load_library_songs()
     except (OSError, ValueError):
@@ -202,7 +204,7 @@ def change_entries(config: Path, playlist_id: str, change: Callable[[list[dict]]
                          (playlist_id,)).fetchone()
         if row is None:
             raise NotEditable("The playlist was disabled or removed.")
-        entries = json.loads(row[0]).get("local_entries", [])
+        entries = find_imported(json.loads(row[0])).get("local_entries", [])
         result = change(entries)
         db.execute("UPDATE playlists SET config = json_set(config, '$.local_entries', json(?)) WHERE spotify_id = ?",
                    (json.dumps(entries), playlist_id))

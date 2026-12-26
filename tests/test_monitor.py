@@ -37,6 +37,19 @@ class MonitorTests(unittest.TestCase):
             self.start_checks.assert_not_called()
             self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
         self.start_checks.assert_called_once_with(self.config)
+        self.start_own_music.assert_called_once_with(self.config)
+
+    def test_imported_music_goes_on_between_two_playlist_checks(self):
+        requests = self.config.parent / "requests"
+        requests.mkdir()
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.monitor, "import_next", side_effect=[self.state.ReconciliationBusy("busy"), KeyboardInterrupt]) as step,
+            patch.object(self.monitor, "poll_once", return_value=True), patch.object(self.monitor, "refresh_reports"),
+            patch.object(self.monitor.time, "sleep"), patch.object(self.monitor, "MANUAL_REQUEST_CHECK_INTERVAL", 0),
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertEqual(step.call_args_list, [call(self.config)] * 2)
 
     def setUp(self):
         stack = ExitStack()
@@ -49,6 +62,7 @@ class MonitorTests(unittest.TestCase):
         self.monitor = importlib.import_module("monitor")
         self.state = importlib.import_module("state_store")
         self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
+        self.start_own_music = stack.enter_context(patch.object(self.monitor, "start_own_music"))
         self.now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state"))
         self.clock = stack.enter_context(patch.object(self.monitor, "now_utc", return_value=self.now))

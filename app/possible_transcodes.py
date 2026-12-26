@@ -25,11 +25,14 @@ def track_owners(config_file: Path) -> tuple[dict[str, dict[str, dict]], set[tup
     owners, upgradable = {}, set()
     for playlist in load_playlists(config_file):
         saved = load_playlist_state(configured_playlist_id(playlist)) or {}
+        name = saved.get("name") or playlist["name"]
         for track in saved.get("resolved", []):
             track_id, path, duration = track.get("spotify_track_id"), track.get("path"), track.get("duration_ms")
             if not isinstance(track_id, str) or not isinstance(path, str) or not path:
                 continue
-            owners.setdefault(path, {}).setdefault(track_id, track)
+            users = owners.setdefault(path, {}).setdefault(track_id, {**track, "playlists": []})["playlists"]
+            if name not in users:
+                users.append(name)
             if playlist.get("enabled", True) and type(duration) is int and duration > 0:
                 upgradable.add((path, track_id))
     return owners, upgradable

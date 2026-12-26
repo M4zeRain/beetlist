@@ -20,7 +20,7 @@ ALBUM_VERSIONS = {"live", "remixes", "karaoke", "tribute", "instrumental", "inst
 DISC = re.compile(r"(cd|dis[ck])? ?\d{1,2}")
 EXTRA_WORDS = {"feat", "ft", "featuring", "with", "and", "remaster", "remastered", "explicit", "flac", "album", "version"}
 REMASTER_YEAR = re.compile(r"\b(?:\d{4} (?=remaster(?:ed)?\b)|(?<=remaster )\d{4}\b|(?<=remastered )\d{4}\b)")
-OTHER_AUDIO = AUDIO_EXTS | {".aif", ".aiff", ".ape", ".m4b", ".mpc", ".wma", ".wv"}
+OTHER_AUDIO = AUDIO_EXTS | {".ape", ".m4b", ".mpc", ".wma", ".wv"}
 NOTES = re.compile(r"\s*[(\[].*?[)\]]")
 NAME_PARTS = re.compile(r"\s+[-–—]\s+|_-_")
 SIDE = re.compile(r"([a-d]\d{1,2})(?=[\s._-])", re.IGNORECASE)

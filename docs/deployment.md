@@ -333,5 +333,15 @@ Include the relevant overlays after the base Compose file.
 | Listen to and download candidates for review, and show the results of the library check | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, `fallback-reviews`, and `audio-checks` from the monitor’s state directory. Create them before applying the overlay. The user the monitor runs as must own them, or the audio checks can’t be saved. |
 | Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |
 | Apply reviewed lossless upgrades | Add [compose.lossless-approval.yaml](../compose.lossless-approval.yaml) after the report overlay. First create a writable `upgraded-lossy/` directory inside `BEETLIST_TRASH_HOST_DIR`. |
+| Import music that you bought or ripped yourself | [compose.own-music.yaml](../compose.own-music.yaml) mounts the import folder in the monitor, and [compose.dashboard.own-music.yaml](../compose.dashboard.own-music.yaml) shows it read-only in the dashboard. See [Add an import folder](#add-an-import-folder). |
 | Look for missing tracks, incorrect tracks and lossless upgrades on Soulseek | [compose.soulseek.yaml](../compose.soulseek.yaml) connects the monitor to your slskd. See [Connect slskd](#connect-slskd). |
 | Enable automatic orphan moves and archive expiry | Add [compose.trash-maintenance.yaml](../compose.trash-maintenance.yaml) after the report overlay. First create a writable `orphaned/` directory inside `BEETLIST_TRASH_HOST_DIR`. See [retention rules](playlists-and-library.md#orphans-and-retention). |
+
+### Add an import folder
+
+The import folder is for [music that you bought or ripped yourself](playlists-and-library.md#import-your-own-music). The monitor must be able to write to your music library, as in `compose.downloads.yaml`, `compose.deploy.yaml` and `compose.full-example.yaml`. The library-only stack and the starter mount the library read-only, so they can’t import.
+
+1. Create an empty folder that the monitor’s user, UID 1000 by default, can write to. Choose a disk with room for the music, outside your library. If you copy files into it as another user, that user needs write access to `inbox/`, and the monitor’s user must be able to read and delete the files.
+2. Set `BEETLIST_OWN_MUSIC_HOST_DIR` in `deploy.env` to its path.
+3. Add `-f compose.own-music.yaml` to the monitor’s Compose files, and `-f compose.dashboard.own-music.yaml` to the dashboard’s. The dashboard also needs [the request directory](#enable-dashboard-actions) to pass on your decisions, and [compose.dashboard.library.yaml](../compose.dashboard.library.yaml) to play the files you have already.
+4. Start both services. The monitor creates `inbox/`, `imported/` and `work/`. Copy your music into `inbox/`, and leave `work/` alone.

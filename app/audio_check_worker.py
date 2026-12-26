@@ -15,6 +15,7 @@ from tempfile import mkdtemp
 from mediafile import UnreadableFileError
 from mutagen import MutagenError
 
+import own_music
 import state_store
 from audio_formats import AUDIO_EXTS
 from audio_checks import fingerprint, measure, similarity, warnings
@@ -87,6 +88,14 @@ def staged_replacements(config_file: Path) -> Iterator[StagedReview]:
             yield StagedReview(f"replacement:{track_id}:{copy_id}", candidate, copy[1])
 
 
+def imported_songs() -> Iterator[StagedReview]:
+    """Return the songs in the import folder that are in the library already, so that the user can compare them."""
+    for record in own_music.load_imports():
+        for song in record["songs"] if record["status"] == "waiting" else ():
+            if song.get("current_file"):
+                yield StagedReview(f"own:{record['key']}:{song['id']}", own_music.song_path(record, song), Path(song["current_file"]))
+
+
 def came_from_soulseek(candidate: Path) -> bool:
     try:
         record = _read_json(candidate.with_name("retry.json")) or {}
@@ -101,6 +110,7 @@ def staged_reviews(config_file: Path) -> list[StagedReview]:
           for track_id, original, candidate in staged_lossless_reviews(config_file)),
         *staged_fallbacks(config_file),
         *staged_replacements(config_file),
+        *imported_songs(),
     ]
 
 

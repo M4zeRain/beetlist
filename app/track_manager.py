@@ -15,6 +15,7 @@ from yaml import YAMLError
 import better_copies
 import download_sources
 import library_checks
+import own_music_library
 import song_deletion
 import soulseek_queue
 from audio_quality import LOSSY_FORMATS
@@ -38,11 +39,14 @@ from upgrade_review import staged_lossless_reviews
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
 SORTS = ("title", "artist", "added", "quality", "playlist")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove", "delete")
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove",
+           "allow_upgrades", "keep_file", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
-BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "delete")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "allow_upgrades", "keep_file", "delete")
+# Whether BeetList may look for lossless versions of the user's own lossy files.
+UPGRADE_CHOICES = {"allow_upgrades": True, "keep_file": False}
 # The monitor calls the last step of a job something else.
 APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
 # Manual searches go ahead of the automatic ones, so a long list would hold up the downloads.
@@ -119,7 +123,7 @@ def own_row(song: dict, playlist: dict) -> dict:
         "id": f"own:{song['entry_id']}", "track_id": None, "title": song["title"], "artists": song["artists"], "album": song["album"],
         "position": song["number"], "status": "added", "playlists": [{**playlist, "added": True}], "missing_in": [], "reported_in": [],
         "paths": [media_path(song["path"])] if song["path"] and not song["file_missing"] else [], "flags": {"added"},
-        "entry_id": song["entry_id"], "file_missing": song["file_missing"]}
+        "entry_id": song["entry_id"], "file_missing": song["file_missing"], **({"waiting": True} if song.get("waiting") else {})}
 
 
 def add_own_songs(rows: list[dict], own: list[dict]) -> None:
@@ -211,6 +215,7 @@ class Library:
         self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
         self.can_delete = self.known and snapshot_request_file() is not None
         self.deletions = self.read(song_deletion.saved_requests, {})
+        self.upgrade_choices = self.read(own_music_library.requested_changes, {})
         self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
         self.can_delete = self.can_delete and self.unfinished is not None
         # The folder of the accounts holds the dismissed notices.
@@ -319,8 +324,8 @@ class Library:
         row["new"] = "missing" in row["flags"] and f"track:{track_id}" in self.unseen or any(
             f"file:{self.found[path][0]}" in self.unseen for path in row["paths"] if path in self.found)
         others = {other: song for path in row["paths"] for other, song in self.owners.get(path, {}).items() if track_id and other != track_id}
-        row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album"))}
-                              for song in others.values()]
+        row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album")),
+                               "playlists": song["playlists"]} for song in others.values()]
         row["review_ids"] = self.reviews.get(track_id, []) if track_id else []
         if row["review_ids"]:
             row["flags"].add("review")
@@ -332,6 +337,14 @@ class Library:
                 actions.add("add")
             if "entry_id" in row:
                 actions |= {"move", "remove"}
+        for path in row["paths"]:
+            beets_id = self.song_ids.get(path)
+            own = self.songs[beets_id].get("own") if beets_id is not None else None
+            if own is not None and self.is_lossy(path):
+                allowed = self.upgrade_choices.get(beets_id, own["upgrades"])
+                row["own"], row["own_song"] = {"upgrades": allowed}, beets_id
+                if snapshot_request_file() is not None:
+                    actions.add("keep_file" if allowed else "allow_upgrades")
         self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
         deletion = self.deletions.get(row.get("deletes"))
@@ -455,7 +468,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
         **({"song_id": row["song_id"]} if "add" in row["actions"] else {}),
-        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing") if name in row},
+        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own") if name in row},
     } for row in rows]
 
 
@@ -520,7 +533,7 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
     starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
     once the page says how with delete.
     """
-    if (not isinstance(action, str) or action not in ("search", "delete") and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete", *UPGRADE_CHOICES) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
             or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
             or delete not in (None, "trash", "permanent")):
@@ -566,6 +579,9 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
             for row in fitting:
                 for request in row["searches"]:
                     request_snapshot(request)
+        elif action in UPGRADE_CHOICES:
+            for row in fitting:
+                own_music_library.request_upgrades(row["own_song"], library.songs[row["own_song"]]["path"], UPGRADE_CHOICES[action])
         elif fitting:
             decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]], chosen)
         rows, library, _ = track_rows(config_file, playlist, accounts)

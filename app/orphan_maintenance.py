@@ -10,6 +10,8 @@ import shutil
 from audio_formats import AUDIO_EXTS, LYRIC_EXTS, lyrics_sidecar_paths
 from local_playlist_tracks import local_library_paths
 from orphan_settings import load_orphan_grace_days
+from own_music import IMPORT_PREFIX
+from own_music_library import owned_files
 from playlist_config import configured_playlist_id, load_playlists
 from state_store import playlist_track_ids, reconciliation_lock
 from runtime_paths import MEDIA_DIR, ORPHAN_STATE_FILE, TRASH_DIR
@@ -111,13 +113,16 @@ def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
                 continue
             if released_at.utcoffset() is not None:
                 candidates[path] = max(candidates[path], released_at)
-    return {path: date for path, date in candidates.items() if path not in protected}
+    unused = {path: date for path, date in candidates.items() if path not in protected}
+    # Music that the user supplied stays, whether or not a playlist uses it.
+    own = set(map(str, owned_files())) if unused else set()
+    return {path: date for path, date in unused.items() if path not in own}
 
 
 def library_audio_files() -> list[Path]:
     results: list[Path] = []
     for path in MEDIA_DIR.rglob("*"):
-        if path.is_file() and path.suffix.lower() in AUDIO_EXTS:
+        if path.is_file() and path.suffix.lower() in AUDIO_EXTS and not path.relative_to(MEDIA_DIR).parts[0].startswith(IMPORT_PREFIX):
             results.append(path)
     return results
 

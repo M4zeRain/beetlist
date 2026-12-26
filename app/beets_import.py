@@ -1,10 +1,15 @@
 import logging
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
+from mediafile import MediaFile, UnreadableFileError
+
 from library_artwork import reuse_library_cover
+from local_playlist_tracks import open_library, playable_path
 from runtime_paths import BEET_CMD, DOWNLOAD_DIR
+from song_deletion import NotDeletable, forget_library_entry, library_is_there
 
 LOG = logging.getLogger(__name__)
 # Downloads always move into the library, also when the beets settings index files in place.
@@ -24,11 +29,28 @@ def run_import(paths: list[str]) -> None:
     LOG.debug("Beets imported the files", extra={"details": result.stdout})
 
 
+def forget_missing_files(download: Path) -> None:
+    """Remove library entries of the same song whose file is gone. Beets would take the download for a duplicate and skip it."""
+    try:
+        song = MediaFile(download)
+        if not song.title or not song.artist or not library_is_there():
+            return
+        with open_library() as db:
+            saved = [path for path, in db.execute("SELECT path FROM items WHERE title = ? AND artist = ?", (song.title, song.artist))]
+        for path in sorted({playable_path(path) for path in saved} - {None}):
+            if not path.exists() and not path.is_symlink():
+                forget_library_entry(path)
+                LOG.info("Removed the library entry of %s, because its file is gone", path.name)
+    except (OSError, sqlite3.Error, NotDeletable, UnreadableFileError) as error:
+        LOG.warning("Could not look for old library entries of %s: %s", download.name, error)
+
+
 def import_downloads(files: list[Path] | None = None) -> None:
     if files is not None:
         if files:
             for path in files:
                 reuse_library_cover(path)
+                forget_missing_files(path)
             run_import([*map(str, files)])
         return
 

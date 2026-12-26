@@ -1,7 +1,7 @@
 from pathlib import Path
 
 
-AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".wav"}
+AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".aac", ".wav", ".aif", ".aiff"}
 LYRIC_EXTS = (".lrc", ".txt")
 
 

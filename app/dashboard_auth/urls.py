@@ -29,6 +29,8 @@ from library_audio import open_song, reported_paths
 from library_checks import save_enabled, spectrum_file
 from better_copies import save_review_refused
 from notices import dismiss, notices_response
+import own_music_page
+import own_music_settings
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -68,7 +70,7 @@ from ytptube_fallback import manual_fallback_url, manual_source_help, manual_web
 
 CHECK_FILE_TYPES = {
     ".png": "image/png", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".opus": "audio/ogg", ".ogg": "audio/ogg",
-    ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
+    ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
 }
 DASHBOARD = (Path(__file__).resolve().parents[1] / "status.html").read_text(encoding="utf-8")
 
@@ -626,6 +628,81 @@ def playlist_version(request, playlist_id):
 
 @never_cache
 @require_safe
+def own_music(request):
+    return authenticated_json(request, own_music_page.page_response, CONFIG_FILE)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def own_music_import(request, key):
+    """Show one import, or ask the monitor to do something with it."""
+    if request.method != "POST":
+        return authenticated_json(request, own_music_page.import_response, CONFIG_FILE, key)
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, own_music_page.act, CONFIG_FILE, key, body)
+
+
+@never_cache
+@require_safe
+def own_music_match(request, key, number):
+    tracks = [name for name in request.GET.get("tracks", "").split(",") if name]
+    return authenticated_json(request, own_music_page.match_response, CONFIG_FILE, key, number, tracks)
+
+
+@never_cache
+@require_safe
+def own_music_tracks(request):
+    return authenticated_json(request, own_music_page.track_search, CONFIG_FILE, request.GET.get("q", ""))
+
+
+@never_cache
+@require_POST
+def own_music_originals(request):
+    return authenticated_json(request, own_music_page.delete_originals)
+
+
+@never_cache
+@require_safe
+def own_music_audio(request, key, number):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        song = own_music_page.open_import_song(key, number)
+    except (OSError, ValueError):
+        return JsonResponse({"error": "The import folder can't be read."}, status=503)
+    if song is None:
+        return JsonResponse({"error": "This song is unavailable."}, status=404)
+    file, name = song
+    return ranged_file(request, file, content_type=CHECK_FILE_TYPES.get(Path(name).suffix.casefold(), "application/octet-stream"),
+                       filename=name, attachment=request.GET.get("preview") != "1")
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def own_music_defaults(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    editable = is_settings_database(CONFIG_FILE)
+    try:
+        if request.method == "POST":
+            if not editable:
+                return JsonResponse({"error": "Editing these settings requires SQLite settings."}, status=503)
+            own_music_settings.save_settings(CONFIG_FILE, json.loads(request.body))
+        settings = own_music_settings.load_settings(CONFIG_FILE)
+    except (ValueError, RecursionError):
+        return JsonResponse({"error": "Invalid settings."}, status=400)
+    except (OSError, sqlite3.Error):
+        return JsonResponse({"error": "These settings are unavailable."}, status=503)
+    return JsonResponse({**settings, "editable": editable})
+
+
+@never_cache
+@require_safe
 def possible_transcode_spectrum(request, key):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -873,6 +950,13 @@ urlpatterns = [
     path("api/settings/downloads", download_settings, name="download-settings"),
     path("api/settings/better-copies", better_copy_setting, name="better-copy-setting"),
     path("api/settings/library-check", library_check_setting, name="library-check-setting"),
+    path("api/own-music", own_music),
+    path("api/own-music/tracks", own_music_tracks),
+    path("api/own-music/originals", own_music_originals),
+    re_path(r"^api/own-music/(?P<key>[a-f0-9]{32})$", own_music_import),
+    path("api/own-music/<str:key>/songs/<int:number>", own_music_match),
+    path("api/own-music/<str:key>/songs/<int:number>/audio", own_music_audio),
+    path("api/settings/own-music", own_music_defaults),
     path("api/manager/tracks", manager_tracks, name="manager-tracks"),
     path("api/manager/actions", manager_actions, name="manager-actions"),
     path("api/possible-transcodes", possible_transcodes, name="possible-transcodes"),

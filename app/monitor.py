@@ -24,6 +24,9 @@ from download_history import (
 from failure_backoff import RETRY_LIMIT, now_utc, should_retry
 from local_playlist_tracks import process_export_requests, publish_library_songs, repair_exports
 from orphan_status import publish_report
+from own_music_import import import_next
+from own_music_library import process_upgrade_requests
+from own_music_worker import start as start_own_music
 from playlist_artwork import spotify_artwork_reference
 from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
 from playlist_config import (
@@ -342,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
 def run(args: argparse.Namespace) -> int:
     if not args.once:
         start_audio_checks(args.config)
+        start_own_music(args.config)
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
@@ -418,6 +422,13 @@ def run(args: argparse.Namespace) -> int:
                     pass
                 except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not process requests to delete songs")
+                try:
+                    if process_upgrade_requests() + import_next(args.config):
+                        next_report = now
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
+                    LOG.exception("Could not go on with the imported music")
                 next_cover_request = now + MANUAL_REQUEST_CHECK_INTERVAL
             if not args.once:
                 try:

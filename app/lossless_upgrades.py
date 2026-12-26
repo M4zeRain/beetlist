@@ -29,6 +29,7 @@ from download_history import (
     SourcesSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
 from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
+from own_music_library import files_to_leave_alone
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
 from rejected_audio import content_digest, is_rejected, remember_or_warn
@@ -86,6 +87,16 @@ def indexed_lossy_paths(*, strict: bool = False) -> set[Path]:
         if strict and getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_CANTOPEN:
             raise LibraryUnavailable(f"The library can't be read ({type(error).__name__}).") from None
         LOG.debug("Could not read the beets lossy inventory. Checking explicitly tagged fallbacks.")
+        return set()
+
+
+def user_files_to_keep() -> set[Path]:
+    """Return the imported lossy files that only a request of the user may replace."""
+    try:
+        return files_to_leave_alone()
+    except (OSError, sqlite3.Error):
+        # Without the library no file counts as lossy either.
+        LOG.debug("Could not read which files are the user's own.")
         return set()
 
 
@@ -686,6 +697,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     root = STATE_ROOT / "lossless-upgrades"
     with reconciliation_lock():
         lossy_paths, marks, reviewed = indexed_lossy_paths(), better_copies.saved_marks(config), files_in_review(config)
+        left_alone = user_files_to_keep()
         for playlist in load_enabled_playlists(config):
             identifier = configured_playlist_id(playlist)
             saved = load_playlist_state(identifier) or {}
@@ -725,7 +737,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
-                    else "manual_only" if settings.upgrades == "ask" and reason != "marked"
+                    else "manual_only" if reason != "marked" and (settings.upgrades == "ask" or Path(path) in left_alone)
                     else "retry_wait" if retry_at else "next_pass"
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
@@ -744,7 +756,7 @@ def upgrade_candidates(
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
-    reviewed = files_in_review(config_file)
+    reviewed, left_alone = files_in_review(config_file), user_files_to_keep() if target is None else set()
     # The saved wait is about them. Soulseek keeps its own.
     uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
     marked = []
@@ -780,6 +792,8 @@ def upgrade_candidates(
             continue
         if reason == "marked":
             marked.append((track, folder, retry))
+        elif path in left_alone:
+            continue
         elif not applied and not marked_only:
             yield track, folder, retry
     yield from marked

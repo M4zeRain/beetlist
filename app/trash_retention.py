@@ -31,7 +31,10 @@ RETENTION_BY_REASON = {
     "deleted_by_user": "orphan_trash_days",
     "superseded_by_replacement": "incorrect_copy_days",
     "superseded_by_upgrade": "superseded_copy_days",
+    "superseded_by_own_music": "superseded_copy_days",
 }
+# These left the library because the user said so, and won't return to a playlist by themselves.
+CHOSEN_BY_USER = ("deleted_by_user", "superseded_by_own_music")
 
 
 def safe_path(path: Path, root: Path) -> bool:
@@ -272,13 +275,14 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
             managed_root = {
                 "orphan_trash": trash_dir / "orphaned",
                 "deleted_by_user": trash_dir / "orphaned",
+                "superseded_by_own_music": trash_dir / "orphaned",
                 "superseded_by_upgrade": trash_dir / "upgraded-lossy",
                 "superseded_by_replacement": state_root / "replacement-originals",
             }[reason]
             if not safe_path(archive, managed_root) or not archive.is_file():
                 continue
 
-            if reason in ("orphan_trash", "deleted_by_user"):
+            if reason == "orphan_trash" or reason in CHOSEN_BY_USER:
                 record = managed_orphan(archive, trash_dir)
                 # If the track has been restored to the library, keep its recoverable copy.
                 if record is None:
@@ -305,7 +309,7 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                 files = [archive]
 
             marker = None
-            if reason in {"orphan_trash", "deleted_by_user", "superseded_by_replacement"}:
+            if reason in {"orphan_trash", "superseded_by_replacement", *CHOSEN_BY_USER}:
                 marker = archive.parent / DELETION_RECEIPT
                 if not safe_path(marker, managed_root):
                     continue

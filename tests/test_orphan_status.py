@@ -34,7 +34,7 @@ class OrphanStatusTests(unittest.TestCase):
         stack.enter_context(patch.dict(os.environ, {"BEETLIST_BEETS_DB": str(self.beets_db)}))
         with closing(sqlite3.connect(self.beets_db)) as db, db:
             db.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, album_id INTEGER)")
-            db.execute("CREATE TABLE item_attributes (entity_id INTEGER, key TEXT)")
+            db.execute("CREATE TABLE item_attributes (entity_id INTEGER, key TEXT, value TEXT)")
         self.config = root / "playlists.yaml"
         self.config.write_text("playlists: [{name: A, playlist_id: A}, {name: B, playlist_id: B}]")
         playlists = root / "state" / "playlists"
@@ -184,7 +184,7 @@ class OrphanStatusTests(unittest.TestCase):
         with closing(sqlite3.connect(self.beets_db)) as db, db:
             db.execute("INSERT INTO items VALUES (1, ?, NULL)", (os.fsencode(self.audio.name),))
             db.execute("INSERT INTO items VALUES (2, ?, 10)", (os.fsencode("Other album.flac"),))
-            db.execute("INSERT INTO item_attributes VALUES (1, 'spotify_track_id'), (2, 'spotify_track_id')")
+            db.execute("INSERT INTO item_attributes (entity_id, key) VALUES (1, 'spotify_track_id'), (2, 'spotify_track_id')")
         legacy = self.trash / "unknown.mp3"
         legacy.write_bytes(b"legacy")
 

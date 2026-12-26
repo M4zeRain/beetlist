@@ -108,6 +108,11 @@ def reason_to_keep(config_file: Path, beets_id: int, path: Path) -> str | None:
     return None
 
 
+def library_is_there() -> bool:
+    """Tell a deleted file from a disk that isn't mounted."""
+    return next(MEDIA_DIR.iterdir(), None) is not None
+
+
 def forget_library_entry(path: Path) -> None:
     """Remove a deleted file from beets, and its album with the last song."""
     names = (os.fsencode(path), os.fsencode(path.relative_to(MEDIA_DIR)))
@@ -134,7 +139,7 @@ def delete_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
     path = Path(request["path"])
     if not path.is_relative_to(MEDIA_DIR) or ".." in path.parts or path == MEDIA_DIR:
         raise NotDeletable("The file isn't in the library")
-    if next(MEDIA_DIR.iterdir(), None) is None:
+    if not library_is_there():
         raise NotDeletable("The library is empty or isn't there")
     title = request.get("title") or path.stem
     if not request.get("started_at") and not (is_library_song(beets_id, path) and exportable_file(path, {})):

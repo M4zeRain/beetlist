@@ -12,7 +12,7 @@ from state_store import save_audio_quality_report
 
 
 LOSSY_FORMATS = frozenset({
-    "aac", "ac3", "eac3", "mp2", "mp3", "musepack", "ogg opus", "ogg vorbis", "opus", "vorbis",
+    "aac", "ac3", "eac3", "mp2", "mp3", "musepack", "ogg", "ogg opus", "ogg vorbis", "opus", "vorbis",
 })
 
 

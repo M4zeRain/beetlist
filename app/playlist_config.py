@@ -4,6 +4,7 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 from itertools import count
+from threading import Lock
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,6 +16,7 @@ from runtime_paths import PLAYLIST_CONFIG as CONFIG_FILE
 
 DEFAULT_POLL_INTERVAL = 1800
 SPOTIFY_PLAYLIST_PAGE_SIZE = 50
+IMPORTED_IDS = Lock()
 MANUAL_POLL_MIN_INTERVAL = 300
 
 
@@ -80,6 +82,37 @@ def open_settings(path: Path, *, mode: str = "ro"):
         raise OSError("Could not access the BeetList settings database") from error
 
 
+def imported_ids() -> dict[int, int]:
+    """Return the library entries of songs that were in a playlist before they were imported, by their earlier number."""
+    import state_store
+
+    try:
+        saved = state_store._read_json(state_store.STATE_DIR / ".imported-songs.json") or {}
+        return {int(number): item for number, item in saved.items() if type(item) is int}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_imported_ids(new: dict[int, int]) -> None:
+    """Add numbers that now stand for other songs. The import folder and the import itself both do that."""
+    import state_store
+
+    with IMPORTED_IDS:
+        state_store._write_json(state_store.STATE_DIR / ".imported-songs.json", {str(number): item for number, item in (imported_ids() | new).items()})
+
+
+def find_imported(playlist: dict) -> dict:
+    """Give the places of imported songs the numbers that the library uses."""
+    entries = playlist.get("local_entries") or []
+    known = imported_ids() if entries else {}
+    for entry in entries if known else ():
+        seen = set()
+        while entry["beets_id"] in known and entry["beets_id"] not in seen:
+            seen.add(entry["beets_id"])
+            entry["beets_id"] = known[entry["beets_id"]]
+    return playlist
+
+
 def load_playlists(path: Path) -> list[dict]:
     if not is_settings_database(path):
         return load_yaml_playlists(path)
@@ -92,7 +125,7 @@ def load_playlists(path: Path) -> list[dict]:
         playlist = json.loads(data)
         if interval is not None:
             playlist["poll_interval_seconds"] = interval
-        playlists.append(playlist)
+        playlists.append(find_imported(playlist))
     return playlists
 
 
@@ -113,7 +146,7 @@ def load_enabled_sqlite_playlist(path: Path, playlist_id: str) -> dict | None:
     playlist = json.loads(data)
     if interval is not None:
         playlist["poll_interval_seconds"] = interval
-    return playlist
+    return find_imported(playlist)
 
 
 def load_default_interval(path: Path) -> int | None:

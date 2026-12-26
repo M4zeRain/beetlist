@@ -131,7 +131,7 @@ def resolve_and_missing(playlist_tracks, library_index):
     slow_matches = 0
     ambiguous_matches = 0
 
-    from beets_query import normalize, slow_find_track
+    from beets_query import normalize, slow_find_track, usable
 
     for track in playlist_tracks:
         primary_artist = track["artists"][0]
@@ -152,14 +152,14 @@ def resolve_and_missing(playlist_tracks, library_index):
 
         # 2. ISRC
         if isrc_key:
-            matches = library_index["by_isrc"].get(isrc_key, [])
+            matches = usable(library_index["by_isrc"].get(isrc_key, []), spotify_key)
             if len(matches) == 1:
                 isrc_matches += 1
                 resolved.append({**track, "path": matches[0]["path"]})
                 continue
 
         # 3. artist + title + album
-        title_candidates = library_index["by_artist_title"].get((artist_norm, title_norm), [])
+        title_candidates = usable(library_index["by_artist_title"].get((artist_norm, title_norm), []), spotify_key)
         album_title_matches = [
             item for item in title_candidates
             if normalize(item["album"]) == album_norm
@@ -176,7 +176,7 @@ def resolve_and_missing(playlist_tracks, library_index):
             continue
 
         # 5. slow artist + title fallback only if unique
-        slow_candidates = slow_find_track(primary_artist, track["title"])
+        slow_candidates = usable(slow_find_track(primary_artist, track["title"]), spotify_key)
         if len(slow_candidates) == 1:
             slow_matches += 1
             resolved.append({**track, "path": slow_candidates[0]["path"]})

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from yaml import YAMLError
 
+from own_music import waiting_songs
 from local_playlist_tracks import NotEditable, change_entries, entry_place, is_reconciled, next_change, source_files, with_songs
 from own_songs import current_places, is_exported, playlist_version, save_order
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
@@ -144,6 +145,10 @@ def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple
         return 503, {"error": "The monitor can't be asked to change the playlist."}
     try:
         library = load_library_songs() if action == "add" else {}
+        if any(name < 0 for name in names if action == "add"):
+            # A song of the import folder gets its place before the library has it.
+            library |= {number: {"path": "", **{name: song[name] or "" for name in ("title", "artist", "album")}}
+                        for number, song in waiting_songs().items()}
         # A song that is being deleted is as good as gone. After a failed deletion it can be added.
         leaving = {beets_id: request["path"] for beets_id, request in saved_requests().items() if not request.get("failed")} if action == "add" else {}
         songs = [name for name in names if name in library and leaving.get(name) != library[name]["path"]] if action == "add" else []

@@ -168,7 +168,7 @@ class TrackManagerTests(unittest.TestCase):
         for title, other in (("Song A", "Song B"), ("Song B", "Song A")):
             row = rows[title]
             self.assertEqual((row["reason"], row["actions"]), (None, ["look", "fine", "report"]))
-            self.assertEqual([song["title"] for song in row["shared_with"]], [other])
+            self.assertEqual([(song["title"], song["playlists"]) for song in row["shared_with"]], [(other, ["One"])])
 
         # Nothing starts before the operator knows about the other song.
         question = self.act("look", f"track:{track_id('B')}", code=409)

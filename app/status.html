@@ -721,6 +721,75 @@
     .track-filter-bar button { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-filter-bar:empty { display: none; }
     #track-filter-fields[hidden] { display: none; }
+    #add-music { display: grid; place-items: center; min-block-size: 2rem; box-sizing: border-box; padding: .25rem .8rem; border: 1px solid var(--muted); border-radius: .5rem; color: var(--text); text-decoration: none; }
+    #music-view { margin-block-start: 1.25rem; }
+    #music-view h3 { margin: 0; font-size: 1.05rem; }
+    #music-view > section { margin-block-start: 1.75rem; }
+    #music-view [hidden] { display: none; }
+    #music-folder { margin-block-start: .6rem; }
+    #music-path { overflow-wrap: anywhere; }
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form input, #match-dialog input, #match-list button {
+      font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
+    }
+    #music-view button, #match-list button { cursor: pointer; }
+    #music-view :is(button, select):hover:not(:disabled) { border-color: var(--muted); }
+    #music-view :is(button, select):disabled { opacity: .5; cursor: default; }
+    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form input:focus-visible, #match-dialog :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #music-view .danger { color: var(--danger); }
+    .music-card { margin-block-start: .85rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
+    .music-card-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+    .music-card-heading > div { min-inline-size: 0; overflow-wrap: anywhere; }
+    .music-card-heading button { flex: none; }
+    .music-songs { margin: .9rem 0 0; padding: 0; list-style: none; }
+    .music-song { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) max-content; gap: .3rem .7rem; padding-block: .65rem; border-top: 1px solid var(--line); }
+    .music-song > * { min-inline-size: 0; }
+    .music-song-number { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; text-align: end; padding-block-start: .1rem; }
+    .music-song-text { display: grid; align-content: start; gap: .2rem; font-size: .875rem; overflow-wrap: anywhere; }
+    .music-song-text strong { font-size: 1rem; }
+    .music-song[data-skipped] .music-song-text > :not(strong) { opacity: .6; }
+    .music-song-text label { display: inline-flex; align-items: start; gap: .5rem; cursor: pointer; }
+    .music-song-text input[type="checkbox"] { flex: none; inline-size: 1.05rem; block-size: 1.05rem; margin: .1rem 0 0; accent-color: var(--accent); }
+    .music-place { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; }
+    #music-view .music-place button { min-block-size: 1.6rem; padding: .05rem .45rem; font-size: .8125rem; }
+    .music-song-controls { display: flex; align-items: start; gap: .35rem; }
+    .music-song-controls select { inline-size: 9.5rem; }
+    .music-song-controls > button { inline-size: 5.5rem; }
+    .music-song-controls > button.music-enter { inline-size: auto; }
+    .music-song-controls .track-more > summary { min-block-size: 2rem; font-size: .875rem; }
+    #music-view .music-song-controls .track-more-panel button { border-color: transparent; }
+    .music-options { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; margin-block-start: .9rem; padding-block-start: .9rem; border-top: 1px solid var(--line); }
+    .music-options label, #own-music-settings label { display: grid; gap: .2rem; }
+    .music-options select { inline-size: 16rem; max-inline-size: 100%; }
+    .music-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-block-start: .9rem; }
+    .music-foot > p { flex: 1 1 12rem; }
+    .music-foot .playlist-actions { margin: 0; }
+    #music-view .music-approve { border-color: var(--accent); }
+    .music-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .3rem 1rem; }
+    .music-row .playlist-actions { margin: 0; }
+    #tags-form { display: grid; gap: .8rem; margin-block-start: .75rem; min-block-size: 0; overflow-y: auto; padding: .25rem .5rem .5rem .25rem; }
+    #tags-dialog, #match-dialog { width: min(44rem, calc(100% - 2rem)); }
+    .tags-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem .8rem; }
+    .tags-grid label { display: grid; gap: .2rem; }
+    .tags-grid input, #match-dialog input, .tags-song input { inline-size: 100%; min-inline-size: 0; }
+    #tags-songs { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
+    .tags-song { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: .15rem .6rem; }
+    .tags-song p { grid-column: 2; overflow-wrap: anywhere; }
+    #match-list { margin: .75rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; }
+    #match-list li { padding: .2rem 0; }
+    #match-list button { inline-size: 100%; text-align: start; }
+    #review-choices { display: flex; flex-wrap: wrap; gap: .5rem .7rem; }
+    #review-choices[hidden], .review-footer [hidden] { display: none; }
+    #review-choices button[aria-pressed="true"] { border-color: var(--accent); }
+    @media (max-width: 40rem) {
+      #tracks-form label.track-sort { flex-basis: 100%; }
+      #track-filters-toggle, #add-music { flex: 1 1 0; }
+      .music-card { padding: .85rem; }
+      .music-song { grid-template-columns: 1.3rem minmax(0, 1fr); gap: .45rem .5rem; }
+      .music-song-controls { grid-column: 2; }
+      .music-song-controls select { flex: 1 1 5rem; inline-size: auto; min-inline-size: 0; }
+      .music-options label, .music-options select { inline-size: 100%; }
+      .music-row, .tags-grid { grid-template-columns: minmax(0, 1fr); }
+    }
     .track-list-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; margin-block-start: 1rem; min-block-size: 2rem; }
     .track-list-heading label { display: inline-flex; align-items: center; gap: .55rem; cursor: pointer; }
     .track-list-heading label[hidden], #tracks-notice[hidden] { display: none; }
@@ -1048,6 +1117,7 @@
             </select>
           </label>
           <button type="button" id="track-filters-toggle" aria-expanded="false" aria-controls="track-filter-fields">Filters</button>
+          <a id="add-music" href="#add-music">Add music</a>
         </div>
         <div class="track-shows" id="track-shows" role="group" aria-label="Show"></div>
         <div class="track-filter-bar" id="track-filter-chips"></div>
@@ -1097,11 +1167,50 @@
             <button type="button" data-bulk="stop"></button>
             <button type="button" data-bulk="search"></button>
             <button type="button" data-bulk="add"></button>
+            <button type="button" data-bulk="allow_upgrades"></button>
+            <button type="button" data-bulk="keep_file"></button>
             <button type="button" data-bulk="delete"></button>
           </div>
           <p class="muted" id="track-search-limit" hidden></p>
         </div>
       </div>
+    </section>
+    <section id="music-view" aria-label="Add music" hidden>
+      <p><a class="playlist-link" href="#tracks">Back to Tracks</a></p>
+      <div id="music-setup" class="missing-policy" hidden>
+        <p>Here you can add songs and albums that you bought or ripped yourself. BeetList needs a folder for them first.</p>
+        <p class="missing-policy"><a class="playlist-link" href="https://github.com/M4zeRain/beetlist/blob/main/docs/deployment.md#add-an-import-folder" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
+      </div>
+      <div id="music-folder" hidden>
+        <p>Copy songs, album folders or ZIP files into <code id="music-path"></code></p>
+        <p class="muted" id="music-checked"></p>
+      </div>
+      <p class="muted missing-policy" id="music-message" role="status">Loading…</p>
+      <section id="music-waiting" aria-labelledby="music-waiting-heading" hidden>
+        <h2 id="music-waiting-heading" tabindex="-1">Waiting for you</h2>
+        <div id="music-cards"></div>
+      </section>
+      <section id="music-help" aria-labelledby="music-help-heading" hidden>
+        <h2 id="music-help-heading">Needs your help</h2>
+        <ul class="missing-tracks"></ul>
+      </section>
+      <section id="music-working" aria-labelledby="music-working-heading" hidden>
+        <h2 id="music-working-heading">In progress</h2>
+        <ul class="missing-tracks"></ul>
+      </section>
+      <section id="music-finished" aria-labelledby="music-finished-heading" hidden>
+        <h2 id="music-finished-heading">Finished</h2>
+        <ul class="missing-tracks"></ul>
+        <button type="button" id="music-finished-more" hidden>Show more</button>
+      </section>
+      <section id="music-kept" aria-labelledby="music-kept-heading" hidden>
+        <h2 id="music-kept-heading">Originals</h2>
+        <div class="music-row missing-policy">
+          <p class="muted" id="music-kept-text"></p>
+          <button type="button" class="danger" id="music-delete-originals">Delete originals</button>
+        </div>
+      </section>
+      <div class="track-dock"><p class="toast" id="music-toast" role="status"></p></div>
     </section>
     <div id="activity-view" hidden>
       <div class="header-actions">
@@ -1297,6 +1406,12 @@
           <p class="muted" id="better-copies-help">This applies to FLACs that you chose to replace. With <strong>Let me decide</strong>, BeetList tries every source first. If no file is clearly better, the most promising one waits for your review, such as a clean file whose audio differs from your copy.</p>
           <p class="muted" id="better-copies-status" role="status"></p>
         </section>
+        <section class="audio-automation" id="own-music-settings" aria-labelledby="own-music-settings-heading">
+          <h3 id="own-music-settings-heading">Your own music</h3>
+          <p class="muted" id="own-music-settings-help">These are the defaults for <a class="playlist-link" href="#add-music">Tracks → Add music</a>. You can choose differently for each import.</p>
+          <div class="interval-fields" id="own-music-settings-fields"></div>
+          <p class="muted" id="own-music-settings-status" role="status">Loading…</p>
+        </section>
         <section class="audio-automation" aria-labelledby="orphan-settings-heading">
           <h3 id="orphan-settings-heading">Orphans and trash</h3>
           <p class="muted" id="orphan-settings-help">Confirmed orphaned tracks move to recoverable trash after the grace period.</p>
@@ -1368,6 +1483,7 @@
         <div>
           <a id="review-download" download>Download</a>
           <a id="review-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
+          <span id="review-choices" role="group" aria-label="What to do with your file" hidden></span>
           <button type="button" id="review-keep-looking" hidden>Approve and keep looking</button>
           <button type="button" id="review-reject">Reject</button>
           <button type="button" id="review-approve">Approve</button>
@@ -1386,6 +1502,7 @@
             <li><a href="#help-metadata">Metadata refresh</a></li>
             <li><a href="#help-tracks">Tracks</a></li>
             <li><a href="#help-own-songs">Your own songs in playlists</a></li>
+            <li><a href="#help-add-music">Add music you bought or ripped</a></li>
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
             <li><a href="#help-notifications">Notifications</a></li>
             <li><a href="#help-trash">Orphans and trash</a></li>
@@ -1451,6 +1568,20 @@
             <li><strong>Same file twice</strong>: more than one song of the playlist uses this file.</li>
           </ul>
           <p>The comparison uses the list from the last check. <strong>Check now</strong> asks for a new one.</p>
+        </section>
+
+        <section>
+          <h3 id="help-add-music" tabindex="-1">Add music you bought or ripped</h3>
+          <p><strong>Add music</strong> on Tracks shows the import folder. Copy songs, album folders or ZIP files into it. They show up under <strong>Waiting for you</strong> about a minute after the last file is copied. Nothing goes into your library before you select <strong>Add songs to library</strong>.</p>
+          <ul>
+            <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another track under <strong>More</strong>, <strong>Match to another track</strong>.</li>
+            <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out.</li>
+            <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
+            <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.</li>
+          </ul>
+          <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of your lossy files. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
+          <p>If something goes wrong, the import shows up under <strong>Needs your help</strong> with the reason. <strong>Try again</strong> goes on with it. <strong>Cancel import</strong> brings back your choices, as long as BeetList hasn’t started to replace files.</p>
+          <p>BeetList treats your files as yours. They never become orphans, and BeetList replaces one only if you ask for a better copy or allow lossless upgrades. You can change that later under <strong>More</strong> beside the song.</p>
         </section>
 
         <section>
@@ -1585,6 +1716,7 @@
             <option value="missing">Downloads</option>
             <option value="upgrade">Upgrades</option>
             <option value="replacement">Replacements</option>
+            <option value="own_music">Your own music</option>
           </select>
         </label>
       </div>
@@ -1841,6 +1973,36 @@
         </div>
       </form>
     </dialog>
+    <dialog class="scrolling-dialog" id="tags-dialog" aria-labelledby="tags-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="tags-heading"></h2>
+          <p class="muted" id="tags-source"></p>
+        </div>
+        <button type="button" id="tags-cancel">Cancel</button>
+      </header>
+      <form id="tags-form" class="scrolling-tracks">
+        <div class="tags-grid" id="tags-fields"></div>
+        <ol id="tags-songs"></ol>
+        <p class="muted">BeetList saves these names in the library copy. Your own files stay as they are.</p>
+      </form>
+      <div class="place-foot">
+        <p class="muted" id="tags-result" role="status"></p>
+        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save names</button></div>
+      </div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="match-heading">Match to another track</h2>
+          <p class="muted" id="match-song"></p>
+        </div>
+        <form method="dialog"><button>Cancel</button></form>
+      </header>
+      <label class="muted missing-policy">Track in your playlists <input type="search" id="match-query" maxlength="160" autocomplete="off" placeholder="Title, artist or album" autofocus></label>
+      <ul class="scrolling-tracks" id="match-list" aria-label="Tracks"></ul>
+      <p class="muted" id="match-result" role="status"></p>
+    </dialog>
     <dialog id="ask-dialog" aria-labelledby="ask-heading" aria-describedby="ask-content">
       <header class="dialog-heading">
         <h2 id="ask-heading"></h2>
@@ -1905,6 +2067,7 @@
     const dashboardViews = [
       { hash: "#playlists", view: "#playlist-view", link: "#nav-playlists", title: "Playlist status" },
       { hash: "#tracks", view: "#tracks-view", link: "#nav-tracks", title: "Tracks" },
+      ...(document.querySelector(".logout") ? [{ hash: "#add-music", view: "#music-view", link: "#nav-tracks", title: "Add music" }] : []),
       { hash: "#activity", view: "#activity-view", link: "#nav-activity", title: "Activity" },
       { hash: "#settings", view: "#settings-view", link: "#nav-settings", title: "Settings" },
       ...(document.querySelector(".logout") ? [{ hash: "#logs", view: "#logs-view", link: "#nav-logs", title: "Logs" }] : []),
@@ -1922,7 +2085,7 @@
         document.querySelector(entry.view).hidden = !current;
         const link = document.querySelector(entry.link);
         link.hidden = false;
-        if (current) link.setAttribute("aria-current", "page");
+        if (entry.link === selected.link) link.setAttribute("aria-current", "page");
         else link.removeAttribute("aria-current");
       }
       dashboardHeading.textContent = selected.title;
@@ -3896,7 +4059,11 @@
       fallback: "Missing track",
       replacement: "Incorrect-track replacement",
       upgrade: "Lossless upgrade",
+      own: "Your own music",
     };
+    // A song of the import folder, which has its own choices instead of an approval.
+    let importedReview;
+    const reviewChoices = document.querySelector("#review-choices");
     let pendingReviews;
     let reviewsFailed = false;
     let reviewTrigger;
@@ -3956,7 +4123,7 @@
     }
 
     function currentReview() {
-      return pendingReviews?.tracks.find(track => track.id === openReviewId);
+      return importedReview ?? pendingReviews?.tracks.find(track => track.id === openReviewId);
     }
 
     const offeredReasons = {
@@ -4197,9 +4364,9 @@
     }
 
     function renderReview() {
-      const { tracks } = pendingReviews;
       const track = currentReview();
       if (!track) return;
+      const tracks = importedReview ? [track] : pendingReviews.tracks;
       const index = tracks.indexOf(track);
       const focused = document.activeElement;
       reviewPrevious.disabled = reviewSaving || index === 0;
@@ -4209,6 +4376,16 @@
       reviewApprove.disabled = reviewSaving || !track.approve_url;
       reviewApprove.title = track.approve_url ? "" : "An eligible playlist and the monitor request directory are required.";
       reviewKeepLooking.hidden = !track.can_keep_looking;
+      reviewApprove.hidden = reviewReject.hidden = Boolean(importedReview);
+      reviewChoices.hidden = !track.choices?.length;
+      reviewChoices.replaceChildren(...(track.choices ?? []).map(({ label, chosen, disabled, act }) => {
+        const button = element("button", label);
+        button.type = "button";
+        button.disabled = Boolean(disabled);
+        button.setAttribute("aria-pressed", String(chosen));
+        button.addEventListener("click", act);
+        return button;
+      }));
       reviewKeepLooking.disabled = reviewSaving;
       reviewReject.disabled = reviewSaving || !track.reject_url;
       if (reviewDialog.open && reviewDialog.contains(focused) && (focused.disabled || focused.hidden)) {
@@ -4229,7 +4406,7 @@
       if (track.duration_warning) details.push(durationWarningNotice(track.duration_warning));
       if (track.comparison.state === "ready") details.push(reviewComparison(track));
       else {
-        details.push(element("p", track.comparison.state === "checking" ? "Checking audio…" : "Checks unavailable", "muted"));
+        details.push(element("p", track.facts ?? (track.comparison.state === "checking" ? "Checking audio…" : "Checks unavailable"), "muted"));
         if (track.original_file) details.push(element("p", "New file: " + track.original_file, "muted orphan-file"));
         if (track.found_as) details.push(element("p", "Found as: " + track.found_as, "muted"));
         if (track.other_album) details.push(element("p", "Album: " + otherAlbum(track), "muted"));
@@ -4392,6 +4569,7 @@
         own_songs: [row.count === 1 ? "The file of a song you added is gone" : `The files of ${count} songs you added are gone`,
           row.count === 1 ? "BeetList left it out of the playlist file. The song returns to its place when the file is back."
             : "BeetList left them out of the playlist file. The songs return to their places when the files are back."],
+        own_music: [row.count === 1 ? "1 import waits for you" : `${count} imports wait for you`, "Decide on the Add music page what BeetList does with your files."],
         library_check: [`${count} new possible ` + kinds.map(kind => row.count === 1 ? kind : kind + "s").join(" or "),
           "Found by the library check. Your files weren’t changed."],
       }[row.kind];
@@ -4435,6 +4613,10 @@
       for (const show of lists) add(lists.length === 1 ? "Show tracks" : show === "vinyl" ? "Show vinyl" : "Show transcodes", "show-" + show, () => {
         reviewQueueDialog.close();
         location.hash = tracksAddress({ show, new: "1" });
+      });
+      if (row.kind === "own_music") add("Open", "show", () => {
+        reviewQueueDialog.close();
+        window.location.hash = "add-music";
       });
       if (row.kind === "own_songs") add("Show songs", "show", () => {
         reviewQueueDialog.close();
@@ -4636,7 +4818,7 @@
       reviewDialog.addEventListener("close", () => {
         const id = openReviewId;
         clearReviewPlayer();
-        openReviewId = undefined;
+        openReviewId = importedReview = undefined;
         if (reviewQueueDialog.open) focusReviewRow(id, true);
         else returnToTrack();
       });
@@ -4849,6 +5031,7 @@
     const downloadHistoryMessage = document.querySelector("#download-history-message");
     const downloadKinds = new Map([
       ["missing", "Missing track"], ["replacement", "Incorrect track"], ["upgrade", "Lossless upgrade"],
+      ["own_music", "Your own music"],
     ]);
     const downloadStatuses = new Map([
       ["downloaded", "Downloaded for import"], ["staged", "Ready for review"], ["failed", "Failed"],
@@ -4911,7 +5094,8 @@
 
     function completedRow(entry) {
       const row = element("li");
-      const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied" };
+      const status = { missing: "Imported", replacement: "Replacement applied", upgrade: "Lossless upgrade applied",
+        own_music: "Imported from your own files" };
       const outcome = status[entry.kind] + (entry.without_review ? " without review" : "");
       const providers = entry.providers.map(provider => downloadProviderNames.get(provider) ?? provider);
       const artwork = artworkSourceLabels.get(entry.artwork_source) ?? embeddedArtworkLabels.get(entry.embedded_artwork);
@@ -5157,6 +5341,7 @@
     const archiveStatuses = new Map([
       ["superseded_by_upgrade", "Superseded by an upgrade"],
       ["superseded_by_replacement", "Superseded by reviewed replacement"],
+      ["superseded_by_own_music", "Replaced by your own file"],
       ["replacement_backup", "Replacement backup · completion unconfirmed"],
     ]);
 
@@ -5312,6 +5497,7 @@
       for (const [reason, title] of [
         ["superseded_by_replacement", "Archived incorrect copies"],
         ["superseded_by_upgrade", "Superseded copies"],
+        ["superseded_by_own_music", "Replaced by your own files"],
         ["replacement_backup", "Replacement recovery backups"],
       ]) {
         const copies = tracks.filter(track => track.archive_reason === reason)
@@ -5479,7 +5665,8 @@
       ["added", "Added by you"], ["unused", "Not in a playlist"],
     ]);
     const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"], ["new", "New only"]]);
-    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist", delete: "Delete file" };
+    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist",
+      allow_upgrades: "Allow lossless upgrades", keep_file: "Keep my file", delete: "Delete file" };
     const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move"]);
     const maxTrackSearches = 10;
     const maxAddedTracks = 100;
@@ -5510,6 +5697,7 @@
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
       search: "Search queued", again: "Refused files are allowed again", delete: "Deletion requested",
+      allow_upgrades: "BeetList may look for lossless versions", keep_file: "BeetList only looks for a better file when you ask",
     };
     let trackPlaylists = [];
     let trackView = cleanTrackView({});
@@ -5867,6 +6055,7 @@
         renderTrackRow(row);
       }]);
       if (offered.has("add")) other.push(["add", trackBulkNames.add, () => openPlace({ action: "add", songs: [track.song_id], track })]);
+      for (const name of ["allow_upgrades", "keep_file"]) if (offered.has(name)) other.push([name, trackBulkNames[name], act(name)]);
       if (offered.has("names")) other.push(["names", "Other names", () => openTrackNames(track.names_url, refreshTrackRows)]);
       if (offered.has("again")) other.push(["again", "Allow refused files again", act("again"),
         "BeetList forgets which files it or you turned down for this track, and searches again."]);
@@ -5909,11 +6098,13 @@
         const names = track.playlists.filter(playlist => track.reported_in.includes(playlist.id)).map(playlist => playlist.name);
         details.append(element("p", "Reported in: " + names.join(", "), "muted"));
       }
-      if (track.shared_with.length) details.append(shortLine("p", "Also used by: " + track.shared_with.map(songAndAlbum).join(", "), "muted"));
+      if (track.shared_with.length) details.append(shortLine("p", "Also used by: " + track.shared_with.map(song => songAndAlbum(song) + (song.playlists.length ? ` in ${song.playlists.map(name => `“${name}”`).join(", ")}` : "")).join("; "), "muted"));
       if (track.playlists.some(playlist => playlist.id === trackView.pick)) details.append(element("p", "Already in this playlist", "muted"));
       const fine = track.flags.includes("fine");
       for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
       if (track.file_missing) details.append(element("p", "The file is gone from the library. The song keeps its place until the file is back.", "review-warning"));
+      if (track.waiting) details.append(element("p", "Waits for its import. The song joins the playlist as soon as its file is in the library.", "muted"));
+      if (track.own) details.append(element("p", track.own.upgrades ? "Your own file. BeetList may look for a lossless version." : "Your own file. BeetList doesn’t look for a lossless version unless you ask.", "muted"));
       const reason = track.status === "library" && track.playlists.length && track.reason === "no_playlist" ? "" : trackReasons[track.reason];
       const state = [fine ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
       if (state) details.append(element("p", state, "muted track-work"));
@@ -5966,25 +6157,7 @@
       };
       buttons.append(...primary.map(button));
       if (more.length) {
-        const menu = element("details", undefined, "track-more");
-        const summary = element("summary", "More");
-        summary.dataset.control = "more";
-        summary.setAttribute("aria-label", "More actions: " + name);
-        const panel = element("div", undefined, "track-more-panel");
-        panel.append(...more.map(button));
-        menu.append(summary, panel);
-        menu.addEventListener("toggle", () => {
-          panel.classList.remove("above");
-          panel.style.translate = "";
-          if (!menu.open) return;
-          closeTrackMenus(menu);
-          const box = panel.getBoundingClientRect();
-          const outside = box.right + 8 - document.documentElement.clientWidth;
-          if (outside > 0) panel.style.translate = `${-outside}px`;
-          const bottom = trackSelection.hidden ? window.innerHeight : trackSelection.getBoundingClientRect().top;
-          if (box.bottom > bottom && summary.getBoundingClientRect().top > box.height) panel.classList.add("above");
-        });
-        buttons.append(menu);
+        buttons.append(moreMenu(name, more.map(button)));
       }
       const actions = element("div", undefined, "track-row-actions");
       actions.append(status, buttons);
@@ -6035,7 +6208,29 @@
     }
 
     function closeTrackMenus(except) {
-      for (const menu of trackResults.querySelectorAll(".track-more[open]")) if (menu !== except) menu.open = false;
+      for (const menu of document.querySelectorAll(".track-more[open]")) if (menu !== except) menu.open = false;
+    }
+
+    function moreMenu(name, buttons) {
+      const menu = element("details", undefined, "track-more");
+      const summary = element("summary", "More");
+      summary.dataset.control = "more";
+      summary.setAttribute("aria-label", "More actions: " + name);
+      const panel = element("div", undefined, "track-more-panel");
+      panel.append(...buttons);
+      menu.append(summary, panel);
+      menu.addEventListener("toggle", () => {
+        panel.classList.remove("above");
+        panel.style.translate = "";
+        if (!menu.open) return;
+        closeTrackMenus(menu);
+        const box = panel.getBoundingClientRect();
+        const outside = box.right + 8 - document.documentElement.clientWidth;
+        if (outside > 0) panel.style.translate = `${-outside}px`;
+        const bottom = trackSelection.hidden ? window.innerHeight : trackSelection.getBoundingClientRect().top;
+        if (box.bottom > bottom && summary.getBoundingClientRect().top > box.height) panel.classList.add("above");
+      });
+      return menu;
     }
 
     async function copyTrackPath(row, path) {
@@ -6519,6 +6714,7 @@
       if (row.marks.length) {
         const label = element("span", row.marks.map(mark => compareMarks.get(mark)[0]).join(", "));
         if (row.file_missing) label.append(", ", element("span", "file is gone", "review-warning"));
+        if (row.waiting) label.append(", waits for its import");
         const actions = element("span");
         const name = songName(row);
         if (added && comparison.view.editable && csrfInput) {
@@ -6811,6 +7007,11 @@
         }
         const title = playlistTitle(playlistById(playlistId));
         const at = result.numbers.length ? ` at ${number.format(result.numbers[0])}` : "";
+        if (current.from === "music") {
+          if (current === placing) placeDialog.close();
+          showMusicMessage(`${count === 1 ? name || "The song" : `${number.format(count)} songs`} will go to ${number.format(result.numbers[0] ?? 1)} in ${title} after the import.`);
+          return loadMusicCards();
+        }
         const text = (action === "move" ? `Moved ${name} to ${number.format(result.numbers[0])}.`
           : `Added ${count === 1 ? name || "the song" : `${number.format(result.done)} songs`}${at} in ${title}.`)
           + (result.skipped ? ` ${number.format(result.skipped)} skipped: no longer in the library.` : "");
@@ -6826,7 +7027,7 @@
         additionsChanged();
       } catch (error) {
         const text = error.name === "Error" && error.message ? error.message : "Could not save the change. Try again.";
-        if (current !== placing) return reportAddition(text, { error: true });
+        if (current !== placing) return current.from === "music" ? showMusicMessage(text, { error: true }) : reportAddition(text, { error: true });
         current.saving = false;
         if (error.changed) return loadPlaces(text);
         placeResult.toggleAttribute("data-error", true);
@@ -7040,6 +7241,786 @@
         betterCopiesRefused.focus({ preventScroll: true });
       }
     });
+
+    // Music that the user supplies
+
+    const musicView = document.querySelector("#music-view");
+    const musicCardList = document.querySelector("#music-cards");
+    const musicMessage = document.querySelector("#music-message");
+    const showMusicMessage = toaster(document.querySelector("#music-toast"));
+    const musicFormats = { WAVE: "WAV", OGG: "Ogg Vorbis", OPUS: "Opus" };
+    const musicChoiceNames = { use: "Use my file", both: "Keep both", skip: "Skip this song" };
+    const musicOptions = {
+      convert: ["WAV and AIFF files", "Keep as they are", "Convert to FLAC"],
+      delete_originals: ["Originals after the import", "Keep them", "Delete them"],
+      upgrade: ["Your lossy files", "Keep them", "Look for lossless upgrades"],
+    };
+    const musicSongProblems = {
+      names: "This file has no title or artist yet. Enter them to import it.", cue: "This is a whole CD in one file. Split it into songs first.",
+      protected: "This file has copy protection.", format: "BeetList can’t use this audio format.",
+      unreadable: "This file can’t be read. It may be damaged.", damaged: "This file is damaged or incomplete.",
+    };
+    const musicProblems = {
+      no_audio: () => "There is no music in it.", no_space: () => "There is too little space. BeetList keeps 5 GB free.",
+      too_large: () => "It is larger than 10 GB, or one of its files is larger than 2 GB.", too_many: () => "It has more than 500 files.",
+      zip_damaged: () => "The ZIP file is damaged or incomplete.", zip_encrypted: () => "The ZIP file has a password.",
+      zip_link: () => "The ZIP file contains links, which BeetList doesn’t unpack.", zip_nested: () => "The ZIP file contains other archives. Unpack it first.",
+      access: detail => `BeetList can’t read “${detail}”. Give the user that runs BeetList access to it.`,
+      unknown: () => "BeetList can’t read it. Logs says why.",
+    };
+    const musicErrors = {
+      changed: "The files changed, so your earlier choices no longer apply. Look at them again.",
+      library_changed: "Your library or playlists changed after your approval. Look at the songs again.",
+      no_space: "There is too little space. BeetList keeps 5 GB free.", no_trash: "The trash isn’t set up, so BeetList can’t replace a file.",
+      used_twice: "Two songs were chosen for the same track or file. Choose again.", failed: "BeetList couldn’t prepare the files. Logs says why.",
+      playlist_file: "BeetList couldn’t update a playlist file. Logs says why.", beets: "beets couldn’t add the songs. Logs says why.",
+      library_db: "The beets database was busy or unavailable. Try again.", permission: "BeetList isn’t allowed to write to the library or the import folder.",
+      not_removed: "BeetList couldn’t delete the files. Give the user that runs BeetList write access to the import folder.",
+      not_moved: "The songs are in your library, but BeetList couldn’t put the originals away. Give the user that runs BeetList write access to the import folder. BeetList tries again every few minutes.",
+      not_undone: "BeetList couldn’t take back what the import added to the library. Logs says why.",
+      unknown: "The import stopped. Logs says why.",
+    };
+    const musicCards = new Map();
+    // What the user chose on cards that are gone for now. An approval that no longer fits brings a card back.
+    const musicDrafts = new Map();
+    let musicFocus;
+    let musicReport;
+    let musicRequest;
+    let musicTimer;
+    let musicFinishedShown = 5;
+
+    async function fetchMusic(path = "", body) {
+      const response = await fetch("/api/own-music" + path, {
+        ...(body && { method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value }, body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (response.status === 401) { signInAgain(); return null; }
+      const result = await response.json();
+      if (!response.ok) throw Object.assign(new Error(result.error), { changed: [404, 409].includes(response.status) });
+      return result;
+    }
+
+    function musicError(error, fallback) {
+      return error.name === "Error" && error.message ? error.message : fallback;
+    }
+
+    async function loadMusic() {
+      window.clearTimeout(musicTimer);
+      if (musicView.hidden || !csrfInput) return;
+      const request = musicRequest = {};
+      let busy = true;
+      try {
+        const report = document.hidden && musicReport ? musicReport : await fetchMusic();
+        if (!report || request !== musicRequest) return;
+        musicReport = report;
+        showMusic();
+        if (importedReview?.comparison.state === "checking") importedReview.refresh();
+        busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting
+          || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
+      } catch {
+        if (request === musicRequest) musicMessage.textContent = musicReport ? "Could not refresh the list. Retrying…" : "Could not read the import folder. Retrying…";
+      }
+      if (request === musicRequest) musicTimer = window.setTimeout(loadMusic, busy ? 4000 : 15000);
+    }
+
+    function musicStage(row) {
+      if (["approve", "remove"].includes(row.requested) && ["waiting", "problem"].includes(row.status)) return row.requested === "approve" ? "working" : "removing";
+      if (row.status === "waiting") return "waiting";
+      if (row.status === "done") return "finished";
+      return row.error === "not_moved" || ["problem", "failed"].includes(row.status) && !row.requested ? "help" : "working";
+    }
+
+    function showMusic() {
+      const report = musicReport;
+      document.querySelector("#music-setup").hidden = report.set_up;
+      document.querySelector("#music-folder").hidden = !report.set_up;
+      const rows = { waiting: [], help: [], working: [], finished: [], removing: [] };
+      for (const row of report.imports ?? []) rows[musicStage(row)].push(row);
+      if (report.set_up) {
+        document.querySelector("#music-path").textContent = report.folder;
+        const copying = report.copying?.length ? `Waiting until ${report.copying.length === 1 ? `“${report.copying[0]}” is` : `${number.format(report.copying.length)} items are`} copied completely.` : "";
+        document.querySelector("#music-checked").textContent = [
+          report.reading ? `Reading “${report.reading}”…` : copying || "They show up here about a minute after the last file is copied.",
+          report.checked_at && `Last checked ${returnTime(report.checked_at)}.`].filter(Boolean).join(" ");
+      }
+      const message = !report.set_up ? "" : !report.can_change ? "The dashboard can’t ask the monitor for changes, so you can only look at the imports."
+        : rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
+      if (musicMessage.textContent !== message) musicMessage.textContent = message;
+      musicMessage.hidden = !message;
+      showMusicCards(rows.waiting);
+      showMusicRows("help", rows.help, row => row.status === "failed"
+        ? [[musicErrors[row.error] ?? musicErrors.unknown, row.imported ? `${number.format(row.imported)} of ${number.format(row.songs)} songs are in the library.` : ""].filter(Boolean).join(" "), [
+          ["retry", "Try again", () => askMusic(row, { action: "retry" })], ...(row.imported ? [] : [["cancel", "Cancel import", () => askMusic(row, { action: "cancel" })]])]]
+        : row.status === "imported" ? [musicErrors.not_moved, []]
+        : [[(musicProblems[row.problem] ?? musicProblems.unknown)(row.detail), musicErrors[row.error]].filter(Boolean).join(" "),
+          row.kind === "unreadable" ? [] : [["remove", "Remove", () => removeMusic(row)]]]);
+      showMusicRows("working", [...rows.working, ...rows.removing], row => row.requested === "remove" ? ["Removing…", []] : [{ waiting: "Approved. Waiting for the monitor…", approved: "Preparing the files…", ready: "Goes into the library after the current work of the monitor.",
+        importing: `Going into the library · ${number.format(row.songs)} ${row.songs === 1 ? "song" : "songs"}`, imported: "In the library. Putting the originals away…",
+        failed: "Trying again…" }[row.requested === "cancel" ? "" : row.status] ?? "Cancelling…",
+        ["approved", "ready"].includes(row.status) && !row.requested ? [["cancel", "Cancel", () => askMusic(row, { action: "cancel" })]] : []]);
+      const finished = rows.finished.toSorted((a, b) => Date.parse(b.finished_at) - Date.parse(a.finished_at));
+      showMusicRows("finished", finished.slice(0, musicFinishedShown), row => [[
+        `${number.format(row.imported)} ${row.imported === 1 ? "song" : "songs"} imported ${shortTime.format(new Date(row.finished_at))}`,
+        row.songs > row.imported && `${number.format(row.songs - row.imported)} left out`,
+        row.originals === "deleted" ? "originals deleted" : "originals kept"].filter(Boolean).join(" · "), []]);
+      document.querySelector("#music-finished-more").hidden = finished.length <= musicFinishedShown;
+      const kept = report.kept?.files ? report.kept : undefined;
+      document.querySelector("#music-kept").hidden = !kept;
+      if (kept) {
+        document.querySelector("#music-kept-text").textContent = kept.deleting ? "Deleting…"
+          : `BeetList keeps the originals of finished imports in the folder “imported”: ${number.format(kept.files)} ${kept.files === 1 ? "file" : "files"}, ${byteSize(kept.size)}.${
+            kept.failed ? " It couldn’t delete all of them. Give the user that runs BeetList write access to that folder." : ""}`;
+        document.querySelector("#music-delete-originals").disabled = kept.deleting || !report.can_change;
+      }
+    }
+
+    function showMusicRows(name, rows, describe) {
+      const section = document.querySelector("#music-" + name);
+      section.hidden = !rows.length;
+      const list = section.querySelector("ul");
+      const described = rows.map(row => [row, ...describe(row)]);
+      const shown = JSON.stringify(described.map(([row, text, actions]) => [row.key, text, actions.map(([, label]) => label), musicReport.can_change]));
+      if (list.dataset.shown === shown) return;
+      list.dataset.shown = shown;
+      const focused = list.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : undefined;
+      list.replaceChildren(...described.map(([row, text, actions]) => {
+        const item = element("li", undefined, "music-row");
+        const facts = element("div");
+        facts.append(element("strong", row.source), element("p", text, name === "help" ? "review-warning" : "muted"));
+        const buttons = element("div", undefined, "playlist-actions");
+        if (musicReport.can_change) buttons.append(...actions.map(([, label, act]) => musicButton(label, `${label}: ${row.source}`, act)));
+        item.append(facts, buttons);
+        return item;
+      }));
+      if (focused !== undefined) ([...list.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === focused) ?? musicHeading()).focus({ preventScroll: true });
+    }
+
+    // Where the focus goes when the control that had it is gone.
+    function musicHeading() {
+      const heading = document.querySelector("#music-waiting-heading");
+      return heading.closest("section").hidden ? document.querySelector("#dashboard-heading") : heading;
+    }
+
+    // The windows close onto the control that opened them, but a card can be drawn again in the meantime.
+    function musicWindow(card, song, control, open) {
+      musicFocus = { key: card.row.key, song: song?.id, control };
+      findMusicFocus()?.focus({ preventScroll: true });
+      open();
+    }
+
+    function findMusicFocus() {
+      const card = musicCards.get(musicFocus.key);
+      const scope = musicFocus.song ? card?.node.querySelector(`[data-song="${musicFocus.song}"]`) : card?.node;
+      return scope?.querySelector(`[data-control="${musicFocus.control}"]`) ?? card?.node.querySelector("[data-control=toggle]") ?? musicHeading();
+    }
+
+    for (const id of ["tags", "match", "place", "review"]) {
+      document.querySelector(`#${id}-dialog`).addEventListener("close", () => {
+        if (!musicFocus || document.querySelector("dialog[open]")) return;
+        if (!musicView.hidden && (document.activeElement ?? document.body) === document.body) findMusicFocus().focus({ preventScroll: true });
+        musicFocus = undefined;
+      });
+    }
+
+    function musicButton(label, name, act, className = "") {
+      const button = element("button", label, className);
+      button.type = "button";
+      button.setAttribute("aria-label", name);
+      button.addEventListener("click", act);
+      return button;
+    }
+
+    // Ask the monitor for a change. Return whether it took the request.
+    async function askMusic(row, body) {
+      showMusicMessage("Saving…", { stays: true });
+      try {
+        if (!await fetchMusic("/" + row.key, body)) return false;
+        row.requested = body.action;
+        const listed = musicReport.imports.find(other => other.key === row.key);
+        if (listed) listed.requested = body.action;
+        showMusicMessage({ approve: `Approved ${row.source}.`, remove: `Removing ${row.source}…`, tags: "Names saved.", cancel: `Cancelling the import of ${row.source}…`,
+          retry: `Trying ${row.source} again.` }[body.action]);
+        showMusic();
+        window.setTimeout(refreshNotices, 6000);
+        return true;
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not save your choice. Try again."), { error: true });
+        if (error.changed && musicCards.has(row.key)) loadMusicCard(musicCards.get(row.key));
+        return false;
+      } finally {
+        loadMusic();
+      }
+    }
+
+    async function removeMusic(row) {
+      const answer = await askFirst({ heading: `Remove ${row.source}?`, yes: "Delete files", danger: true, content: [
+        element("p", `This deletes ${row.kind === "folder" ? "the folder and its files" : "the file"} (${byteSize(row.size)}) from the import folder. ${row.kind === "folder" ? "They don’t" : "It doesn’t"} go to the trash.`)] });
+      if (answer) askMusic(row, { action: "remove" });
+    }
+
+    document.querySelector("#music-finished-more").addEventListener("click", () => {
+      musicFinishedShown += 20;
+      showMusic();
+    });
+    document.querySelector("#music-delete-originals").addEventListener("click", async () => {
+      const { files, size } = musicReport.kept;
+      if (!await askFirst({ heading: "Delete the originals?", yes: "Delete originals", danger: true, content: [
+        element("p", `This deletes ${number.format(files)} ${files === 1 ? "file" : "files"} (${byteSize(size)}) for good. The songs in your library stay. Songs that you skipped or that couldn’t be imported exist only here.`)] })) return;
+      try {
+        if (await fetchMusic("/originals", {})) showMusicMessage("Deleting the originals…");
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not queue the deletion. Try again."), { error: true });
+      }
+      loadMusic();
+    });
+
+    // One card for each import that waits for a decision
+
+    function showMusicCards(rows) {
+      document.querySelector("#music-waiting").hidden = !rows.length;
+      const listed = new Set(rows.map(row => row.key));
+      for (const [key, card] of musicCards) {
+        if (listed.has(key)) continue;
+        if (card.node.contains(document.activeElement)) musicHeading().focus({ preventScroll: true });
+        card.node.remove();
+        musicCards.delete(key);
+        if (musicReport.imports.some(row => row.key === key)) musicDrafts.set(key, { choices: card.choices, options: card.options });
+      }
+      for (const [index, row] of rows.entries()) {
+        let card = musicCards.get(row.key);
+        if (!card) {
+          card = { row, node: element("article", undefined, "music-card"), choices: new Map(), open: index === 0 && !musicCards.size, loading: 0, ...musicDrafts.get(row.key) };
+          musicDrafts.delete(row.key);
+          musicCards.set(row.key, card);
+          renderMusicCard(card);
+        }
+        card.row = row;
+        if (musicCardList.children[index] !== card.node) musicCardList.insertBefore(card.node, musicCardList.children[index] ?? null);
+        if (card.open && !row.requested && card.version !== row.updated_at) loadMusicCard(card);
+      }
+    }
+
+    function loadMusicCards() {
+      for (const card of musicCards.values()) if (card.open) loadMusicCard(card);
+    }
+
+    async function loadMusicCard(card) {
+      const request = card.request = {};
+      card.version = card.row.updated_at;
+      try {
+        const view = await fetchMusic("/" + card.row.key);
+        if (!view || request !== card.request) return;
+        const songs = view.songs.filter(song => song.match);
+        const before = new Map([...card.choices].filter(([, choice]) => choice.touched).map(([id, { tracks }]) => [id, tracks.join()]));
+        const matches = new Map(await Promise.all(songs.filter(song => before.has(song.id) && before.get(song.id) !== song.match.chosen.join())
+          // A track that left the playlists can't be kept.
+          .map(async song => [song.id, await fetchMusic(`/${view.key}/songs/${song.id}?tracks=${before.get(song.id)}`).catch(() => null)])));
+        if (request !== card.request) return;
+        const choices = new Map(songs.map(song => {
+          const known = card.choices.get(song.id);
+          // The user can choose something else while the matches load.
+          const newer = known?.touched && known.tracks.join() !== before.get(song.id);
+          return [song.id, musicChoice(newer ? known.match : matches.get(song.id) ?? song.match, view, known)];
+        }));
+        Object.assign(card, { view, choices, failed: false, options: card.options ?? { ...musicReport.settings } });
+        refreshMusicReview(card);
+      } catch {
+        if (request !== card.request) return;
+        card.failed = true;
+        card.version = undefined;
+      }
+      renderMusicCard(card);
+    }
+
+    function musicChoice(match, view, known) {
+      const suggested = match.choice === "use" && !view.can_replace ? null : match.choice;
+      const files = choice => choice.match.current.map(file => file.path).join("\n");
+      // Replacing needs a new decision if it would replace other files now.
+      const kept = known?.touched && (match.current.length || known.choice === "skip")
+        && !(known.choice === "use" && (!view.can_replace || files(known) !== files({ match })));
+      return { match, tracks: [...match.chosen], choice: kept ? known.choice : suggested, touched: known?.touched ?? false };
+    }
+
+    function musicFacts(file, size = true) {
+      const format = musicFormats[file.format?.toUpperCase()] ?? file.format?.toUpperCase();
+      const quality = file.lossless === false ? file.bitrate && `${number.format(Math.round(file.bitrate / 1000))} kbps`
+        : [file.bit_depth && `${file.bit_depth}-bit`, file.sample_rate && `${amount.format(file.sample_rate / 1000)} kHz`].filter(Boolean).join(" / ");
+      return [[format, quality].filter(Boolean).join(" "), file.length && trackLength(file.length), size && file.size && byteSize(file.size)].filter(Boolean).join(" · ");
+    }
+
+    function musicSongName(song) {
+      return [song.title || song.name, song.artist].filter(Boolean).join(" · ");
+    }
+
+    function musicTitle(card) {
+      const songs = card.view?.songs ?? [];
+      const albums = new Set(songs.map(song => song.album).filter(Boolean));
+      if (songs.length > 1 && albums.size === 1) {
+        const artists = new Set(songs.map(song => song.albumartist || song.artist).filter(Boolean));
+        return [artists.size === 1 ? [...artists][0] : "Various artists", ...albums].join(" · ");
+      }
+      return songs.length === 1 && songs[0].title ? musicSongName(songs[0]) : card.row.source;
+    }
+
+    function renderMusicCard(card) {
+      const { node, row, view } = card;
+      const focused = node.contains(document.activeElement) ? [document.activeElement.closest("[data-song]")?.dataset.song, document.activeElement.dataset.control] : null;
+      const heading = element("header", undefined, "music-card-heading");
+      const names = element("div");
+      const title = musicTitle(card);
+      const formats = [...new Set((view?.songs ?? []).filter(song => song.format).map(song => musicFacts({ ...song, length: 0 }, false)))];
+      names.append(element("h3", title), element("p", [
+        title !== row.source && `From ${row.source}`, `${number.format(row.songs)} ${row.songs === 1 ? "song" : "songs"}`,
+        formats.length === 1 ? formats[0] : formats.length ? "several formats" : "", byteSize(row.size)].filter(Boolean).join(" · "), "muted"));
+      const toggle = musicButton(card.open ? "Close" : "Look at the songs", `${card.open ? "Close" : "Look at the songs"}: ${title}`, () => {
+        card.open = !card.open;
+        renderMusicCard(card);
+        if (card.open) loadMusicCard(card);
+      });
+      toggle.dataset.control = "toggle";
+      toggle.setAttribute("aria-expanded", String(card.open));
+      heading.append(names, toggle);
+      const parts = [heading];
+      const error = view?.error ?? row.error;
+      if (error) parts.push(element("p", musicErrors[error] ?? musicErrors.failed, "review-warning missing-policy"));
+      if (card.open && !view) parts.push(element("p", card.failed ? "Could not load the songs. Retrying…" : "Loading the songs…", "muted missing-policy"));
+      if (card.open && view) {
+        const list = element("ol", undefined, "music-songs");
+        list.append(...view.songs.map(song => renderMusicSong(card, song)));
+        parts.push(list);
+        if (view.ignored.length) {
+          const ignored = element("details", undefined, "missing-policy");
+          ignored.append(element("summary", `${number.format(view.ignored.length)} other ${view.ignored.length === 1 ? "file stays" : "files stay"} out of the library`, "muted"), songList(view.ignored, 20));
+          parts.push(ignored);
+        }
+        parts.push(...musicCardChoices(card));
+        card.state = element("p", "", "muted");
+        card.state.setAttribute("role", "status");
+        card.approve = musicButton("", "", () => approveMusic(card), "music-approve");
+        const actions = element("div", undefined, "playlist-actions");
+        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "danger"), musicButton("Edit names", `Edit names: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
+        actions.lastChild.dataset.control = "names";
+        if (view.songs.filter(song => song.match).length > 1) {
+          actions.append(musicButton("Add to playlist", `Add all songs to a playlist: ${title}`, () => musicWindow(card, null, "place", () => placeMusic(card, view.songs))));
+          actions.lastChild.dataset.control = "place";
+        }
+        actions.append(card.approve);
+        const foot = element("div", undefined, "music-foot");
+        foot.append(card.state, actions);
+        parts.push(foot);
+      }
+      node.replaceChildren(...parts);
+      if (card.open && view) showMusicState(card);
+      if (focused) {
+        const scope = focused[0] ? node.querySelector(`[data-song="${focused[0]}"]`) : node;
+        ((focused[1] && scope?.querySelector(`[data-control="${focused[1]}"]`)) ?? toggle).focus({ preventScroll: true });
+      }
+    }
+
+    function musicSelect(label, options, value, change) {
+      const select = element("select");
+      select.append(...options.map(([key, text, disabled]) => {
+        const option = new Option(text, key);
+        option.disabled = Boolean(disabled);
+        return option;
+      }));
+      select.value = value;
+      select.setAttribute("aria-label", label);
+      select.addEventListener("change", () => change(select.value));
+      return select;
+    }
+
+    function musicOptionFields(names, values, change) {
+      return names.map(name => {
+        const [title, no, yes] = musicOptions[name];
+        const label = element("label", title, "muted");
+        const select = musicSelect(title, [["no", no], ["yes", yes]], values[name] ? "yes" : "no", value => change(name, value === "yes", select));
+        select.dataset.control = name;
+        label.append(select);
+        return label;
+      });
+    }
+
+    // What applies to the whole import. A choice without an effect isn't shown.
+    function musicCardChoices(card) {
+      const songs = card.view.songs.filter(song => song.match);
+      const fields = [];
+      const owned = songs.filter(song => card.choices.get(song.id).match.current.length);
+      if (owned.length > 1) {
+        const label = element("label", `${number.format(owned.length)} songs that you have already`, "muted");
+        const select = musicSelect(label.textContent, [["", "Choose for all…"], ...musicChoiceOptions(card).map(([key, text, disabled]) => [key, text, disabled])], "", value => {
+          for (const song of owned) Object.assign(card.choices.get(song.id), { choice: value, touched: true });
+          renderMusicCard(card);
+        });
+        select.dataset.control = "all";
+        label.append(select);
+        fields.push(label);
+      }
+      fields.push(...musicOptionFields(["convert", "delete_originals", "upgrade"].filter(name => name === "delete_originals" && songs.length
+        || songs.some(song => name === "convert" ? ["WAVE", "AIFF"].includes(song.format) : name === "upgrade" && !song.lossless)),
+      card.options, (name, value) => { card.options[name] = value; }));
+      if (!fields.length) return [];
+      const box = element("div", undefined, "music-options");
+      box.append(...fields);
+      return [box];
+    }
+
+    function musicChoiceOptions(card) {
+      return Object.entries(musicChoiceNames).map(([key, label]) => key === "use" && !card.view.can_replace ? [key, "Use my file (needs the trash)", true] : [key, label]);
+    }
+
+    function renderMusicSong(card, song) {
+      const item = element("li", undefined, "music-song");
+      item.dataset.song = song.id;
+      const choice = card.choices.get(song.id);
+      const name = musicSongName(song);
+      const text = element("div", undefined, "music-song-text");
+      const album = musicTitle(card);
+      text.append(element("strong", song.title || song.name), element("span", [song.title && song.artist, album.endsWith(song.album) ? "" : song.album, musicFacts(song, false)].filter(Boolean).join(" · "), "muted"));
+      if (song.problem) text.append(element("span", musicSongProblems[song.problem] ?? musicSongProblems.unreadable, "review-warning"));
+      if (choice) text.append(...musicMatchLines(card, song, choice));
+      for (const place of song.places) {
+        const line = element("div", undefined, "music-place");
+        line.append(element("span", `Will be number ${number.format(place.number)} in “${place.name}”`),
+          musicButton("Undo", `Don’t add ${name} to ${place.name}`, () => removeMusicPlace(card, place, name)));
+        text.append(line);
+      }
+      const controls = element("div", undefined, "music-song-controls");
+      if (choice) {
+        const current = choice.match.current.length > 0;
+        const select = musicSelect(`What to do with ${name}`, current ? [["", "Choose…"], ...musicChoiceOptions(card)] : [["", "Add to library"], ["skip", musicChoiceNames.skip]],
+          choice.choice ?? "", value => setMusicChoice(card, song, value));
+        select.dataset.control = "choice";
+        const listen = musicButton(current ? "Compare" : "Listen", `${current ? "Compare" : "Listen to"} ${name}`, () => musicWindow(card, song, "listen", () => openMusicReview(card, song)));
+        listen.dataset.control = "listen";
+        const act = (label, run) => musicButton(label, `${label}: ${name}`, () => {
+          closeTrackMenus();
+          musicWindow(card, song, "more", run);
+        });
+        controls.append(select, listen, moreMenu(name, [act("Match to another track", () => openMusicMatch(card, song)),
+          act("Add to playlist", () => placeMusic(card, [song])), act("Edit names", () => openMusicTags(card, [song]))]));
+        item.toggleAttribute("data-skipped", choice.choice === "skip");
+      } else if (song.problem === "names") {
+        controls.append(musicButton("Enter names", `Enter names: ${name}`, () => musicWindow(card, song, "names", () => openMusicTags(card, [song])), "music-enter"));
+        controls.lastChild.dataset.control = "names";
+      }
+      if (!musicReport.can_change) for (const node of controls.querySelectorAll("select, button")) node.disabled = !["listen"].includes(node.dataset.control);
+      item.append(element("span", number.format(song.track || song.id), "music-song-number"), text, controls);
+      return item;
+    }
+
+    function musicMatchLines(card, song, { match, tracks, choice }) {
+      const lines = [];
+      const warn = text => {
+        const line = element("span", undefined, "review-warning");
+        const symbol = element("span", "⚠ ");
+        symbol.setAttribute("aria-hidden", "true");
+        line.append(symbol, text);
+        lines.push(line);
+      };
+      for (const file of match.current) {
+        warn(`You have ${file.same ? "exactly this file’s audio" : "this song"} already: ${[musicFacts(file), file.playlists.length && `used in ${file.playlists.map(name => `“${name}”`).join(", ")}`].filter(Boolean).join(" · ")}`);
+        if (file.reported) lines.push(element("span", "You reported that file as incorrect.", "muted"));
+      }
+      if (match.warnings.includes("lossy")) warn("Your file is lossy, and the one in the library is lossless.");
+      if (match.warnings.includes("length")) warn("The two files have different lengths, so they could be different versions.");
+      // A certain match with a file follows the choice above, so only the others need a tick.
+      for (const track of match.tracks.filter(track => choice !== "skip" && (track.missing || !track.clear && choice !== "both"))) {
+        const label = element("label");
+        const box = element("input");
+        box.type = "checkbox";
+        box.checked = tracks.includes(track.track_id);
+        box.dataset.control = "track-" + track.track_id;
+        const names = track.playlists.map(name => `“${name}”`).join(", ");
+        const other = !track.clear ? `${[track.title, track.artists[0]].join(" · ")}${track.length ? ` (${trackLength(track.length)})` : ""}` : "";
+        const texts = track.missing ? `Use for the missing track ${other ? other + " " : ""}in ${names}` : `Use for ${other} in ${names}`;
+        box.addEventListener("change", () => matchMusic(card, song, box.checked ? [...tracks, track.track_id] : tracks.filter(id => id !== track.track_id)));
+        label.append(box, element("span", texts + (track.clear ? "" : " · not a certain match")));
+        lines.push(label);
+      }
+      if (!match.tracks.length && !match.current.length && !song.places.length) lines.push(element("span", "Not in a playlist", "muted"));
+      return lines;
+    }
+
+    function setMusicChoice(card, song, value) {
+      Object.assign(card.choices.get(song.id), { choice: value || null, touched: true });
+      renderMusicCard(card);
+    }
+
+    // Other tracks can mean other files to replace, so the server looks again.
+    async function matchMusic(card, song, tracks) {
+      const known = card.choices.get(song.id);
+      card.loading += 1;
+      showMusicState(card);
+      try {
+        const match = await fetchMusic(`/${card.row.key}/songs/${song.id}?tracks=${tracks.join()}`);
+        if (match) {
+          const same = JSON.stringify(match.current) === JSON.stringify(known.match.current);
+          card.choices.set(song.id, { ...musicChoice(match, card.view, same ? { ...known, touched: true } : undefined), touched: true });
+        }
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not match this track. Try again."), { error: true });
+      } finally {
+        card.loading -= 1;
+      }
+      renderMusicCard(card);
+    }
+
+    function musicDecisions(card) {
+      return card.view.songs.filter(song => song.match).map(song => [song, card.choices.get(song.id)]);
+    }
+
+    function showMusicState(card) {
+      const decisions = musicDecisions(card);
+      const chosen = decisions.filter(([, { choice }]) => choice !== "skip");
+      const open = decisions.filter(([, { match, choice }]) => match.current.length && !choice).length;
+      const used = chosen.flatMap(([, { tracks }]) => tracks);
+      const left = card.view.songs.length - decisions.length;
+      const text = card.row.requested === "tags" ? "Saving the names…" : card.loading ? "Looking at the track…"
+        : !decisions.length ? "BeetList can’t import any of these files yet."
+        : open ? `${number.format(open)} ${open === 1 ? "song needs" : "songs need"} a choice, because you have ${open === 1 ? "it" : "them"} already.`
+        : !chosen.length ? "Every song is skipped. Use Remove to delete the files."
+        : new Set(used).size < used.length ? "Two songs are ticked for the same track. Untick one of them."
+        : left ? `${number.format(left)} ${left === 1 ? "file" : "files"} can’t be imported and will be left out.` : "";
+      if (card.state.textContent !== text) card.state.textContent = text;
+      const label = chosen.length === 1 ? "Add song to library" : `Add ${number.format(chosen.length)} songs to library`;
+      card.approve.hidden = !decisions.length;
+      card.approve.textContent = label;
+      card.approve.setAttribute("aria-label", `${label}: ${musicTitle(card)}`);
+      card.approve.disabled = !musicReport.can_change || Boolean(card.row.requested || card.loading || card.saving || open || !chosen.length || new Set(used).size < used.length);
+    }
+
+    async function approveMusic(card) {
+      const songs = Object.fromEntries(musicDecisions(card).map(([song, { tracks, choice, match }]) =>
+        [song.id, { tracks, choice, replaces: match.current.map(file => file.path) }]));
+      const using = musicDecisions(card).filter(([, { choice }]) => choice === "use");
+      const replaced = new Set(using.flatMap(([, { match }]) => match.current.map(file => file.path))).size;
+      const { convert, delete_originals, upgrade } = card.options;
+      if (replaced && !await askFirst({ heading: `Replace ${number.format(replaced)} ${replaced === 1 ? "file" : "files"} in your library?`, yes: "Add and replace", content: [
+        element("p", `Your ${using.length === 1 ? "file takes" : "files take"} ${replaced === 1 ? "its" : "their"} place, and the old ${replaced === 1 ? "one moves" : "ones move"} to the trash. Playlists switch to the new ${using.length === 1 ? "file" : "files"}.`)] })) return;
+      card.saving = true;
+      showMusicState(card);
+      await askMusic(card.row, { action: "approve", songs, convert, delete_originals, upgrade });
+      card.saving = false;
+      if (musicCards.has(card.row.key) && card.view) showMusicState(card);
+    }
+
+    function openMusicReview(card, song) {
+      importedReview = musicReview(card, song);
+      openReview(importedReview.id);
+    }
+
+    function musicReview(card, song) {
+      const { match, choice } = card.choices.get(song.id);
+      // The monitor compares the audio with one file. Another track can stand for another file.
+      const compared = match.current.find(file => file.path === song.compared);
+      const file = compared ?? match.current[0];
+      return {
+        id: `own:${card.row.key}:${song.id}`, kind: "own", title: song.title, artists: [song.artist].filter(Boolean), playlists: file?.playlists ?? [],
+        file: file?.library_path, original_file: song.name, source: card.row.source, download_url: song.audio_url,
+        comparison: compared && song.comparison || { state: "unavailable", candidate: { audio_url: song.audio_url + "?preview=1" }, current: null, warnings: [] },
+        facts: compared ? undefined : [`${file ? "New file: " : ""}${musicFacts(song)}`, file && `Current file: ${musicFacts(file)}`].filter(Boolean).join(". "),
+        refresh: () => loadMusicCard(card),
+        choices: file && musicReport.can_change ? musicChoiceOptions(card).map(([key, label, disabled]) => ({ label, disabled, chosen: choice === key, act: () => {
+          reviewDialog.close();
+          setMusicChoice(card, song, key);
+        } })) : [],
+      };
+    }
+
+    // The audio checks can finish while the window is open.
+    function refreshMusicReview(card) {
+      const song = card.view.songs.find(song => importedReview?.id === `own:${card.row.key}:${song.id}`);
+      if (!song || !card.choices.has(song.id)) return;
+      importedReview = musicReview(card, song);
+      renderReview();
+    }
+
+    function placeMusic(card, songs) {
+      const chosen = songs.filter(song => card.choices.has(song.id) && card.choices.get(song.id).choice !== "skip");
+      if (!chosen.length) return showMusicMessage("Skipped songs can’t be added to a playlist.", { error: true });
+      openPlace({ action: "add", songs: chosen.map(song => song.place_id), name: chosen.length === 1 ? musicSongName(chosen[0]) : "", from: "music" });
+    }
+
+    async function removeMusicPlace(card, place, name) {
+      try {
+        if (await changeAdditions(place.playlist_id, { action: "remove", entries: [place.entry_id] })) showMusicMessage(`${name} won’t be added to ${place.name}.`);
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not save the change. Try again."), { error: true });
+      }
+      loadMusicCard(card);
+    }
+
+    // Another track for a song
+
+    const matchDialog = document.querySelector("#match-dialog");
+    const matchQuery = document.querySelector("#match-query");
+    const matchList = document.querySelector("#match-list");
+    const matchResult = document.querySelector("#match-result");
+    let matching;
+    let matchTimer;
+
+    function openMusicMatch(card, song) {
+      matching = { card, song };
+      document.querySelector("#match-song").textContent = musicSongName(song);
+      matchQuery.value = song.title ?? "";
+      matchList.replaceChildren();
+      matchResult.textContent = "";
+      matchDialog.showModal();
+      matchQuery.select();
+      findMusicTracks();
+    }
+
+    async function findMusicTracks() {
+      const current = matching;
+      const query = matchQuery.value.trim();
+      const request = current.request = {};
+      if (!query) {
+        matchList.replaceChildren();
+        matchResult.textContent = "Enter a title or artist.";
+        return;
+      }
+      try {
+        const found = await fetchMusic("/tracks?q=" + encodeURIComponent(query));
+        if (!found || current !== matching || request !== current.request) return;
+        matchList.replaceChildren(...found.tracks.map(track => {
+          const item = element("li");
+          const button = musicButton("", "", () => {
+            const { tracks } = current.card.choices.get(current.song.id);
+            matchDialog.close();
+            matchMusic(current.card, current.song, [...new Set([...tracks, track.track_id])]);
+          });
+          button.removeAttribute("aria-label");
+          button.append(element("strong", track.title), element("p", [track.artists.join(", "), track.album, track.length && trackLength(track.length)].filter(Boolean).join(" · "), "muted"),
+            element("p", `${track.missing ? "Missing in" : "In"} ${track.playlists.join(", ")}`, "muted"));
+          item.append(button);
+          return item;
+        }));
+        matchResult.textContent = !found.total ? "No track matches." : found.total > found.tracks.length ? `The first ${number.format(found.tracks.length)} of ${number.format(found.total)} tracks` : "";
+      } catch {
+        if (current === matching && request === current.request) matchResult.textContent = "Could not search your playlists. Try again.";
+      }
+    }
+    matchQuery.addEventListener("input", () => {
+      window.clearTimeout(matchTimer);
+      matchTimer = window.setTimeout(findMusicTracks, 250);
+    });
+    matchDialog.addEventListener("close", () => {
+      window.clearTimeout(matchTimer);
+      matching = undefined;
+    });
+
+    // The names of one song or of an album
+
+    const tagsDialog = document.querySelector("#tags-dialog");
+    const tagsForm = document.querySelector("#tags-form");
+    const tagsFields = document.querySelector("#tags-fields");
+    const tagsSongs = document.querySelector("#tags-songs");
+    const tagsResult = document.querySelector("#tags-result");
+    const tagNames = { title: "Title", artist: "Artist", album: "Album", albumartist: "Album artist", track: "Track number", disc: "Disc", year: "Year" };
+    let tagging;
+
+    // "03 - Artist - Title.flac" says more than an empty form.
+    function namesFromFile(song) {
+      const stem = song.name.split("/").at(-1).replace(/\.[^.]+$/, "").replaceAll("_", " ");
+      const [, track, rest] = /^(?:(\d{1,3})(?:[\s.)-]+|$))?(.*)$/.exec(stem);
+      const parts = rest.split(/\s+[-–—]\s+/);
+      return { track: track ? Number(track) : null, title: parts.at(-1).trim(), artist: parts.length > 1 ? parts[0].trim() : "" };
+    }
+
+    function tagInput(name, value, attributes = {}) {
+      const input = element("input");
+      const numeric = ["track", "disc", "year"].includes(name);
+      Object.assign(input, { name, type: numeric ? "number" : "text", value: value ?? "", autocomplete: "off", ...(numeric ? { min: 0, max: 9999 } : { maxLength: 500 }), ...attributes });
+      return input;
+    }
+
+    function openMusicTags(card, songs) {
+      const single = songs.length === 1;
+      const values = songs.map(song => {
+        const guess = song.problem === "names" ? namesFromFile(song) : {};
+        return { ...song, title: song.title || guess.title, artist: song.artist || guess.artist, track: song.track ?? guess.track };
+      });
+      tagging = { card, songs, values };
+      document.querySelector("#tags-heading").textContent = single ? "Names of this song" : "Names of these songs";
+      document.querySelector("#tags-source").textContent = single ? songs[0].name : card.row.source;
+      const shared = single ? ["title", "artist", "album", "albumartist", "track", "disc", "year"] : ["artist", "albumartist", "album", "year"];
+      tagsFields.replaceChildren(...shared.map(name => {
+        const all = new Set(values.map(song => song[name] ?? ""));
+        const label = element("label", tagNames[name], "muted");
+        label.append(tagInput(name, all.size === 1 ? [...all][0] : "", { required: ["title", "artist"].includes(name) && all.size === 1, placeholder: all.size > 1 ? "Different, stays as it is" : "" }));
+        return label;
+      }));
+      tagsSongs.replaceChildren(...(single ? [] : values.map(song => {
+        const item = element("li", undefined, "tags-song");
+        item.dataset.song = song.id;
+        item.append(tagInput("track", song.track, { ariaLabel: `Track number of ${song.name}`, placeholder: "No." }), tagInput("title", song.title, { ariaLabel: `Title of ${song.name}`, required: true, placeholder: "Title" }),
+          element("p", song.name, "muted"));
+        return item;
+      })));
+      tagsResult.textContent = "";
+      tagsDialog.showModal();
+      tagsForm.scrollTop = 0;
+      tagsFields.querySelector("input").focus();
+    }
+    document.querySelector("#tags-cancel").addEventListener("click", () => tagsDialog.close());
+    tagsForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      const { card, songs, values } = tagging;
+      const read = input => input.type === "number" ? (input.value === "" ? 0 : input.valueAsNumber) : input.value;
+      // An empty field with a hint keeps what each song has.
+      const shared = Object.fromEntries([...tagsFields.querySelectorAll("input")].filter(input => input.value || !input.placeholder).map(input => [input.name, read(input)]));
+      const changes = {};
+      for (const [index, song] of songs.entries()) {
+        const own = [...(tagsSongs.querySelector(`[data-song="${song.id}"]`)?.querySelectorAll("input") ?? [])].map(input => [input.name, read(input)]);
+        const wanted = { ...("artist" in shared ? {} : { artist: values[index].artist ?? "" }), ...shared, ...Object.fromEntries(own) };
+        const changed = Object.entries(wanted).filter(([name, value]) => value !== (song[name] ?? (typeof value === "number" ? 0 : "")));
+        if (changed.length) changes[song.id] = Object.fromEntries(changed);
+      }
+      if (!Object.keys(changes).length) return tagsDialog.close();
+      const save = document.querySelector("#tags-save");
+      save.disabled = true;
+      tagsResult.textContent = "Saving…";
+      const saved = await askMusic(card.row, { action: "tags", songs: changes });
+      save.disabled = false;
+      tagsResult.textContent = saved ? "" : "Could not save the names. Try again.";
+      if (saved) tagsDialog.close();
+    });
+
+    window.addEventListener("hashchange", loadMusic);
+    loadMusic();
+
+    const ownMusicFields = document.querySelector("#own-music-settings-fields");
+    const ownMusicStatus = document.querySelector("#own-music-settings-status");
+    async function loadOwnMusicSettings() {
+      if (window.location.hash !== "#settings" || !csrfInput) return;
+      try {
+        const response = await fetch("/api/settings/own-music", { signal: AbortSignal.timeout(6000) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const { editable, ...settings } = await response.json();
+        ownMusicFields.replaceChildren(...musicOptionFields(Object.keys(musicOptions), settings, async (name, value, select) => {
+          ownMusicStatus.textContent = "Saving…";
+          for (const other of ownMusicFields.querySelectorAll("select")) other.disabled = true;
+          try {
+            await saveSettings("/api/settings/own-music", { ...settings, [name]: value });
+            settings[name] = value;
+            ownMusicStatus.textContent = "Saved for the next imports.";
+          } catch (error) {
+            select.value = settings[name] ? "yes" : "no";
+            ownMusicStatus.textContent = error.message;
+          }
+          for (const other of ownMusicFields.querySelectorAll("select")) other.disabled = false;
+          select.focus({ preventScroll: true });
+        }));
+        for (const select of ownMusicFields.querySelectorAll("select")) select.disabled = !editable;
+        ownMusicStatus.textContent = editable ? "" : "Changing these settings requires SQLite settings.";
+      } catch {
+        ownMusicStatus.textContent = "These settings are unavailable. Reopen Settings to retry.";
+      }
+    }
+    window.addEventListener("hashchange", loadOwnMusicSettings);
+    loadOwnMusicSettings();
 
     function refreshTrackViews(playlists) {
       const counts = JSON.stringify(playlists.map(playlist => {
