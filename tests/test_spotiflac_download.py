@@ -100,7 +100,7 @@ class SpotiFLACDownloadTests(unittest.TestCase):
             album.mkdir()
             (album / "track.FLAC").write_bytes(SILENCE_FLAC)
             (album / "track.lrc").write_text("lyrics", encoding="utf-8")
-            (album / "unrelated.aiff").write_bytes(b"other media")
+            (album / "unrelated.ape").write_bytes(b"other media")
 
         self.run.side_effect = create_output
 

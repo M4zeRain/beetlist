@@ -11,14 +11,12 @@ from stat import S_IMODE
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from mediafile import MediaFile
-from mutagen import File as MutagenFile
 from mutagen.flac import FLAC
-from mutagen.id3 import TXXX
 from mutagen.oggopus import OggOpus
 
 import state_store
-from beets_query import read_extra_ids_from_file
 from runtime_paths import MEDIA_DIR, PLAYLIST_DIR
+from track_ids import read_ids, write_track_ids
 
 
 COPY_PREFIX = ".beetlist-replacement-"
@@ -122,7 +120,7 @@ def audio_details(candidate: Path, track_id: str) -> dict:
     """Return the beets fields that describe the audio of a candidate for this track."""
     lossless = candidate.suffix == ".flac"
     audio = FLAC(candidate) if lossless else OggOpus(candidate)
-    if audio.get("spotify_track_id") != [track_id] or not audio.info.length > 0:
+    if track_id not in (audio.get("spotify_track_id") or []) or not audio.info.length > 0:
         raise ValueError("The candidate does not match the reviewed track.")
     return {
         "format": "FLAC" if lossless else "Opus",
@@ -170,15 +168,16 @@ def other_tracks(original: Path, track_id: str) -> set[str]:
 
 def keep_identity(candidate: Path, original: Path, prepared: Path) -> str:
     """Save a copy of the candidate that carries the old file's IDs, so that every song that uses the file still finds it."""
-    known = {name.upper(): value for name, value in read_extra_ids_from_file(original).items() if value}
+    track_ids, isrc = read_ids(original)
+    known = {name: values for name, values in (("SPOTIFY_TRACK_ID", track_ids), ("ISRC", [isrc] if isrc else [])) if values}
     with TemporaryDirectory(dir=prepared.parent) as folder:
         tagged = Path(folder) / prepared.name
         shutil.copyfile(candidate, tagged)
         audio = FLAC(tagged)
-        audio.update({name: [value] for name, value in known.items()})
+        audio.update(known)
         audio.save()
         copy_audio(tagged, prepared, mode=0o600, overwrite=True)
-    return known.get("SPOTIFY_TRACK_ID", "")
+    return track_ids[0] if track_ids else ""
 
 
 def shared_copy_path(original: Path, track_id: str, suffix: str) -> Path:
@@ -227,23 +226,12 @@ def shared_playlist_updates(original: Path, target: Path, track_id: str) -> tupl
 
 def assign_track(path: Path, track_id: str) -> None:
     """Change which source track a library file belongs to, leaving its audio and other tags alone."""
-    if read_extra_ids_from_file(path)["spotify_track_id"] == track_id:
+    if read_ids(path)[0] == [track_id]:
         return
     with TemporaryDirectory(dir=path.parent, prefix=COPY_PREFIX) as folder:
         tagged = Path(folder) / path.name
         shutil.copyfile(path, tagged)
-        audio = MutagenFile(tagged)
-        if audio is None:
-            raise ValueError("The current file can't be tagged.")
-        if audio.tags is None:
-            audio.add_tags()
-        if path.suffix.lower() == ".mp3":
-            audio.tags.setall("TXXX:SPOTIFY_TRACK_ID", [TXXX(encoding=3, desc="SPOTIFY_TRACK_ID", text=[track_id])])
-        else:
-            audio.tags["SPOTIFY_TRACK_ID"] = [track_id]
-        audio.save()
-        if read_extra_ids_from_file(tagged)["spotify_track_id"] != track_id:
-            raise ValueError("The current file can't be assigned to its remaining track.")
+        write_track_ids(tagged, [track_id])
         copy_audio(tagged, path, mode=S_IMODE(path.stat().st_mode), overwrite=True)
 
 
