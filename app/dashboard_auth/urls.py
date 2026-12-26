@@ -32,6 +32,7 @@ from better_copies import save_review_refused
 from notices import dismiss, notices_response
 import own_music_page
 import own_music_settings
+import own_music_upload as own_music_upload_files
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -88,6 +89,8 @@ def dashboard(request):
     controls = '<span id="playlist-actions-enabled" hidden></span>' if snapshot_request_file() else ""
     if manual_web_urls_enabled():
         controls += '<span id="manual-web-urls-enabled" hidden></span>'
+    if own_music_upload_files.is_enabled():
+        controls += '<span id="music-uploads-enabled" hidden></span>'
     return HttpResponse(DASHBOARD.replace("<!-- account controls -->", controls + logout))
 
 

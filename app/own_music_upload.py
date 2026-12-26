@@ -27,6 +27,7 @@ MAX_DEPTH = 8
 ACTIVE_SECONDS = 60
 CHUNK = 256 * 1024
 MANIFEST, FINISHED = "upload.json", "finished"
+KINDS = AUDIO | IMAGES | {".zip", ".cue"}
 COVERS = {".jpg", ".jpeg", ".png"}
 PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -102,7 +103,7 @@ def check_goal(goal: object, files: list[dict]) -> dict | None:
         if len(files) != 1 or kinds[0] not in COVERS or files[0]["size"] > MAX_PROVIDER_COVER_BYTES:
             raise UploadProblem("cover")
         return goal
-    if any(kind not in AUDIO | IMAGES | {".zip", ".cue"} for kind in kinds):
+    if any(kind not in KINDS for kind in kinds):
         raise UploadProblem("kind")
     if not any(kind in AUDIO | {".zip"} for kind in kinds):
         raise UploadProblem("no_music")
@@ -180,12 +181,12 @@ def load_uploads() -> list[dict]:
 
 
 def start(files: object, goal: object = None) -> dict:
-    """Begin an upload, or return the unfinished one with the same files."""
+    """Begin an upload, or return the unfinished one with the same files. After a reload the browser no longer knows what it was for."""
     files = check_files(files)
     goal = check_goal(goal, files)
     known = [(folder, manifest) for folder, manifest in uploads() if not (folder / FINISHED).exists()]
     for folder, manifest in known:
-        if manifest["files"] == files and manifest["goal"] == goal:
+        if manifest["files"] == files and goal in (None, manifest["goal"]):
             return describe(folder, manifest)
     if len(known) >= MAX_OPEN:
         raise UploadProblem("too_many_open")

@@ -312,7 +312,7 @@ def import_cover(key: str, number: int) -> tuple[bytes, str] | None:
 def upload_overview() -> dict:
     enabled = own_music_upload.is_enabled()
     return {"enabled": enabled, "list": own_music_upload.load_uploads() if enabled else [], "max_file": own_music_archive.MAX_FILE_BYTES,
-            "max_total": own_music_archive.MAX_TOTAL_BYTES, "max_files": own_music_archive.MAX_FILES}
+            "max_total": own_music_archive.MAX_TOTAL_BYTES, "max_files": own_music_archive.MAX_FILES, "kinds": sorted(own_music_upload.KINDS)}
 
 
 def gigabytes(size: int) -> str:

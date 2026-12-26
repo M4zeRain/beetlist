@@ -140,7 +140,20 @@ Run `python app/local_playlist_tracks.py export my-playlist` to write the export
 
 With an [import folder](deployment.md#add-an-import-folder), you can add music that you bought or ripped yourself. Copy songs, album folders or ZIP files into its `inbox/` directory. About a minute after the last file is copied, the import shows up on **Tracks → Add music**. Nothing goes into the library before you approve it.
 
-BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuses files with copy protection, damaged files, and whole CDs in one file with a cue sheet. A ZIP file can hold up to 500 files and 10 GB, with 2 GB for one file. BeetList always leaves 5 GB of the disk free.
+BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuses files with copy protection, damaged files, and whole CDs in one file with a cue sheet. An import can have up to 500 files and 10 GB, with 2 GB for one file. You can [change the sizes](deployment.md#add-an-import-folder). BeetList always leaves 5 GB of the disk free.
+
+### Upload in the browser
+
+If [uploads are allowed](deployment.md#allow-uploads), you can drop songs, album folders or ZIP files on **Tracks → Add music**, or choose them there. Several songs that you upload together without a folder become one import. Other files are left out.
+
+Keep the page open until the upload has finished. After a lost connection it goes on by itself. If you reloaded or closed the page, choose the same files again within a day, and the upload goes on where it stopped.
+
+You can also start from the place that needs a song:
+
+- **More → Use my own file** beside a missing, incorrect or lossy track on **Tracks** uploads a file for that track. Its box is ticked when you decide about the import, also if the names differ.
+- **Add songs → Upload a song file** in **Compare** uploads songs for that playlist. **Choose the place** on the import then opens the playlist.
+
+**Names and cover** on an import also changes the cover, with a JPEG or PNG image of up to 5 MB. BeetList saves it in the library copies.
 
 ### Decide about each song
 

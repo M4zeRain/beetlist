@@ -333,7 +333,8 @@ class UploadPageTests(IntakeCase, PageCase):
 
     def test_the_page_offers_uploads_only_if_they_work(self):
         view = self.page()["uploads"]
-        self.assertEqual(view, {"enabled": True, "list": [], "max_file": 2 * 1024 ** 3, "max_total": 10 * 1024 ** 3, "max_files": 500})
+        self.assertEqual(view, {"enabled": True, "list": [], "max_file": 2 * 1024 ** 3, "max_total": 10 * 1024 ** 3, "max_files": 500,
+                                "kinds": [".aif", ".aiff", ".cue", ".flac", ".jpeg", ".jpg", ".m4a", ".mp3", ".ogg", ".opus", ".png", ".wav", ".webp", ".zip"]})
         upload = self.start(a_flac=5)
         [row] = self.page()["uploads"]["list"]
         self.assertEqual((row["id"], row["name"], row["received"]), (upload["id"], "a.flac", [0]))

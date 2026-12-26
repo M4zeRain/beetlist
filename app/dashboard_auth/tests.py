@@ -127,6 +127,9 @@ class DashboardAuthTests(TestCase):
         for url in (start, *paths):
             self.assertEqual(self.client.post(url, "{}", content_type="application/json", secure=True).status_code, 403, url)
             self.assertEqual(self.client.put(url, "{}", content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token).status_code, 403)
+        self.assertContains(self.client.get("/", secure=True), '<span id="music-uploads-enabled" hidden></span>')
+        with patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": ""}):
+            self.assertNotContains(self.client.get("/", secure=True), '<span id="music-uploads-enabled" hidden></span>')
         self.assertEqual(list((folder / "uploads").iterdir()), [])
         token = csrf_token(self.client.get("/", secure=True))
         self.assertEqual(post(start, "{").status_code, 400)

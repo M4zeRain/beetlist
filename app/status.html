@@ -728,13 +728,21 @@
     #music-view [hidden] { display: none; }
     #music-folder { margin-block-start: .6rem; }
     #music-path { overflow-wrap: anywhere; }
-    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form input, #match-dialog input, #match-list button {
+    #music-drop { margin-block-start: .6rem; padding: 1.1rem; border: 2px dashed var(--line); border-radius: .75rem; text-align: center; }
+    #music-drop > * { margin: 0; }
+    #music-drop > * + * { margin-block-start: .6rem; }
+    #music-drop .playlist-actions { justify-content: center; }
+    #music-drop[data-over] { border-color: var(--accent); background: var(--surface); }
+    .music-by-touch { display: none; }
+    .music-row > progress { grid-column: 1 / -1; }
+    .music-row .muted { font-variant-numeric: tabular-nums; }
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, #tags-cover-change), #match-dialog input, #match-list button {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
     }
-    #music-view button, #match-list button { cursor: pointer; }
+    #music-view button, #match-list button, #tags-cover-change { cursor: pointer; }
     #music-view :is(button, select):hover:not(:disabled) { border-color: var(--muted); }
     #music-view :is(button, select):disabled { opacity: .5; cursor: default; }
-    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form input:focus-visible, #match-dialog :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     #music-view .danger { color: var(--danger); }
     .music-card { margin-block-start: .85rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
     .music-card-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
@@ -749,7 +757,7 @@
     .music-song[data-skipped] .music-song-text > :not(strong) { opacity: .6; }
     .music-song-text label { display: inline-flex; align-items: start; gap: .5rem; cursor: pointer; }
     .music-song-text input[type="checkbox"] { flex: none; inline-size: 1.05rem; block-size: 1.05rem; margin: .1rem 0 0; accent-color: var(--accent); }
-    .music-place { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; }
+    .music-place { font-size: .875rem; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; }
     #music-view .music-place button { min-block-size: 1.6rem; padding: .05rem .45rem; font-size: .8125rem; }
     .music-song-controls { display: flex; align-items: start; gap: .35rem; }
     .music-song-controls select { inline-size: 9.5rem; }
@@ -774,9 +782,18 @@
     #tags-songs { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
     .tags-song { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: .15rem .6rem; }
     .tags-song p { grid-column: 2; overflow-wrap: anywhere; }
+    #tags-cover { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: center; gap: .9rem; }
+    #tags-cover-picture { display: grid; place-items: center; inline-size: 6rem; block-size: 6rem; border: 1px solid var(--line); border-radius: .45rem; overflow: hidden; }
+    #tags-cover-picture img { inline-size: 100%; block-size: 100%; object-fit: contain; }
+    #tags-cover p { margin: 0 0 .4rem; }
+    #tags-cover [hidden] { display: none; }
     #match-list { margin: .75rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; }
     #match-list li { padding: .2rem 0; }
     #match-list button { inline-size: 100%; text-align: start; }
+    @media (hover: none) {
+      .music-by-mouse { display: none; }
+      .music-by-touch { display: inline; }
+    }
     #review-choices { display: flex; flex-wrap: wrap; gap: .5rem .7rem; }
     #review-choices[hidden], .review-footer [hidden] { display: none; }
     #review-choices button[aria-pressed="true"] { border-color: var(--accent); }
@@ -789,6 +806,8 @@
       .music-song-controls select { flex: 1 1 5rem; inline-size: auto; min-inline-size: 0; }
       .music-options label, .music-options select { inline-size: 100%; }
       .music-row, .tags-grid { grid-template-columns: minmax(0, 1fr); }
+      #music-drop { padding: .85rem; }
+      #music-drop button { flex: 1 1 8rem; }
     }
     .track-list-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; margin-block-start: 1rem; min-block-size: 2rem; }
     .track-list-heading label { display: inline-flex; align-items: center; gap: .55rem; cursor: pointer; }
@@ -869,7 +888,10 @@
     }
     .compare-bar :is(select, button, a) { min-block-size: 2.2rem; box-sizing: border-box; }
     .compare-bar a { display: inline-grid; place-items: center; }
-    .compare-bar a[hidden] { display: none; }
+    .compare-bar a[hidden], .compare-bar .track-more[hidden] { display: none; }
+    .compare-bar .track-more > summary { min-block-size: 2.2rem; box-sizing: border-box; padding: .3rem .6rem; border-radius: .45rem; font-size: inherit; }
+    .compare-bar .track-more-panel { inset-inline: auto 0; }
+    .compare-bar .track-more-panel button { border-color: transparent; }
     .compare-bar button:disabled, .compare-row button:disabled { opacity: .5; cursor: default; }
     #compare-status { min-block-size: 1lh; }
     #compare-list { flex: 1; margin: .4rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; font-size: .9rem; }
@@ -906,7 +928,7 @@
       .compare-notes { flex-wrap: wrap; padding-inline-start: 3rem; }
       .compare-notes:empty { display: none; }
       .compare-row :is(button, a) { padding-block: .4rem; }
-      .compare-bar > :is(label, button, a) { flex: 1 1 8rem; }
+      .compare-bar > :is(label, button, a, .track-more) { flex: 1 1 8rem; }
       .compare-fold button { padding-inline-start: 4.6rem; min-block-size: 2.4rem; }
       .compare-sign { align-self: start; }
     }
@@ -1181,11 +1203,25 @@
         <p>Here you can add songs and albums that you bought or ripped yourself. BeetList needs a folder for them first.</p>
         <p class="missing-policy"><a class="playlist-link" href="https://github.com/M4zeRain/beetlist/blob/main/docs/deployment.md#add-an-import-folder" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
       </div>
+      <div id="music-drop" hidden>
+        <p><strong class="music-by-mouse">Drop songs, album folders or ZIP files here</strong><strong class="music-by-touch">Upload songs, albums or ZIP files</strong></p>
+        <div class="playlist-actions">
+          <button type="button" id="music-choose-files">Choose files</button>
+          <button type="button" id="music-choose-folder">Choose a folder</button>
+        </div>
+        <p class="muted" id="music-limits"></p>
+        <input type="file" id="music-files" aria-label="Songs or ZIP files" multiple hidden>
+        <input type="file" id="music-folder-files" aria-label="Album folder" webkitdirectory hidden>
+      </div>
       <div id="music-folder" hidden>
-        <p>Copy songs, album folders or ZIP files into <code id="music-path"></code></p>
+        <p><span id="music-copy">Copy songs, album folders or ZIP files into</span> <code id="music-path"></code></p>
         <p class="muted" id="music-checked"></p>
       </div>
       <p class="muted missing-policy" id="music-message" role="status">Loading…</p>
+      <section id="music-uploads" aria-labelledby="music-uploads-heading" hidden>
+        <h2 id="music-uploads-heading" tabindex="-1">Uploads</h2>
+        <ul class="missing-tracks"></ul>
+      </section>
       <section id="music-waiting" aria-labelledby="music-waiting-heading" hidden>
         <h2 id="music-waiting-heading" tabindex="-1">Waiting for you</h2>
         <div id="music-cards"></div>
@@ -1211,6 +1247,7 @@
         </div>
       </section>
       <div class="track-dock"><p class="toast" id="music-toast" role="status"></p></div>
+      <input type="file" id="music-pick" aria-label="Song file" hidden>
     </section>
     <div id="activity-view" hidden>
       <div class="header-actions">
@@ -1573,11 +1610,13 @@
         <section>
           <h3 id="help-add-music" tabindex="-1">Add music you bought or ripped</h3>
           <p><strong>Add music</strong> on Tracks shows the import folder. Copy songs, album folders or ZIP files into it. They show up under <strong>Waiting for you</strong> about a minute after the last file is copied. Nothing goes into your library before you select <strong>Add songs to library</strong>.</p>
+          <p id="help-uploads">If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue.</p>
           <ul>
             <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another track under <strong>More</strong>, <strong>Match to another track</strong>.</li>
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
-            <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.</li>
+            <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are. With uploads it is called <strong>Names and cover</strong>, and you can change the cover too.</li>
+            <li><strong>Use my own file</strong>: with uploads, <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
           <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of your lossy files. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
           <p>If something goes wrong, the import shows up under <strong>Needs your help</strong> with the reason. <strong>Try again</strong> goes on with it. <strong>Cancel import</strong> brings back your choices, as long as BeetList hasn’t started to replace files.</p>
@@ -1982,13 +2021,21 @@
         <button type="button" id="tags-cancel">Cancel</button>
       </header>
       <form id="tags-form" class="scrolling-tracks">
+        <div id="tags-cover">
+          <div id="tags-cover-picture"><img alt="" hidden><span class="muted">No cover</span></div>
+          <div>
+            <p class="muted" id="tags-cover-text"></p>
+            <button type="button" id="tags-cover-change">Choose cover</button>
+            <input type="file" id="tags-cover-file" aria-label="Cover" accept="image/jpeg,image/png" hidden>
+          </div>
+        </div>
         <div class="tags-grid" id="tags-fields"></div>
         <ol id="tags-songs"></ol>
-        <p class="muted">BeetList saves these names in the library copy. Your own files stay as they are.</p>
+        <p class="muted">BeetList saves this in the library copy. Your own files stay as they are.</p>
       </form>
       <div class="place-foot">
         <p class="muted" id="tags-result" role="status"></p>
-        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save names</button></div>
+        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save</button></div>
       </div>
     </dialog>
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
@@ -2107,6 +2154,7 @@
     const spotifyRequests = document.querySelector("#spotify-requests");
     const spotifyCooldown = document.querySelector("#spotify-backoff");
     const actionsEnabled = Boolean(document.querySelector("#playlist-actions-enabled"));
+    const uploadsEnabled = Boolean(document.querySelector("#music-uploads-enabled"));
     const settingsDialog = document.querySelector("#playlist-settings");
     const settingsActions = document.querySelector("#playlist-actions");
     settingsActions.hidden = !actionsEnabled;
@@ -6055,6 +6103,7 @@
         renderTrackRow(row);
       }]);
       if (offered.has("add")) other.push(["add", trackBulkNames.add, () => openPlace({ action: "add", songs: [track.song_id], track })]);
+      if (offered.has("own_file")) other.push(["own_file", "Use my own file", () => pickMusic({ track: track.track_id })]);
       for (const name of ["allow_upgrades", "keep_file"]) if (offered.has(name)) other.push([name, trackBulkNames[name], act(name)]);
       if (offered.has("names")) other.push(["names", "Other names", () => openTrackNames(track.names_url, refreshTrackRows)]);
       if (offered.has("again")) other.push(["again", "Allow refused files again", act("again"),
@@ -6211,14 +6260,22 @@
       for (const menu of document.querySelectorAll(".track-more[open]")) if (menu !== except) menu.open = false;
     }
 
-    function moreMenu(name, buttons) {
+    function moreMenu(name, buttons, title) {
       const menu = element("details", undefined, "track-more");
-      const summary = element("summary", "More");
+      const summary = element("summary", title ?? "More");
       summary.dataset.control = "more";
-      summary.setAttribute("aria-label", "More actions: " + name);
+      if (!title) summary.setAttribute("aria-label", "More actions: " + name);
       const panel = element("div", undefined, "track-more-panel");
       panel.append(...buttons);
       menu.append(summary, panel);
+      // Inside a window, Escape closes only the menu.
+      menu.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !menu.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        menu.open = false;
+        summary.focus({ preventScroll: true });
+      });
       menu.addEventListener("toggle", () => {
         panel.classList.remove("above");
         panel.style.translate = "";
@@ -6559,6 +6616,23 @@
       return result;
     }
 
+    // With uploads there are two ways to add a song.
+    const comparePick = document.querySelector("#compare-add");
+    const compareAdd = uploadsEnabled ? moreMenu("", [["Pick from Tracks", () => comparePick.click()],
+      ["Upload a song file", () => pickMusic({ playlist: comparison.playlistId })]].map(([label, act]) => {
+      const button = element("button", label);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        compareAdd.open = false;
+        act();
+      });
+      return button;
+    }), "Add songs") : comparePick;
+    if (uploadsEnabled) {
+      comparePick.hidden = true;
+      comparePick.after(compareAdd);
+    }
+
     function openComparison(playlistId, show = "different", message = "") {
       comparison?.request.abort();
       const service = playlistById(playlistId)?.source_name ?? "Spotify";
@@ -6570,8 +6644,8 @@
       compareCheck.hidden = !actionsEnabled || playlistById(playlistId)?.enabled === false;
       compareShow.replaceChildren(new Option("Only differences", "different"));
       compareStatus.textContent = message || "Loading…";
-      document.querySelector("#compare-add").href = tracksAddress({ pick: playlistId });
-      document.querySelector("#compare-add").hidden = !csrfInput;
+      comparePick.href = tracksAddress({ pick: playlistId });
+      compareAdd.hidden = !csrfInput;
       compareList.replaceChildren();
       compareDialog.showModal();
       loadComparison();
@@ -6616,7 +6690,7 @@
       if (compareShow.options.length !== options.length) compareShow.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
       for (const [index, [, label]] of options.entries()) if (compareShow.options[index].text !== label) compareShow.options[index].text = label;
       compareShow.value = comparison.show;
-      document.querySelector("#compare-add").hidden = !csrfInput || view.saved && !view.editable;
+      compareAdd.hidden = !csrfInput || view.saved && !view.editable;
       const text = comparison.message || (!view.saved ? `BeetList hasn’t saved this playlist yet. Check ${view.service} for it first.`
         : view.updating ? "BeetList will update the playlist file in a moment, or after the current download."
         : `${number.format(view.counts.source)} songs on ${view.service}, ${number.format(view.counts.total)} in BeetList`);
@@ -6757,7 +6831,7 @@
       (findPlaylistControl(playlistId, "added") ?? findPlaylistControl(playlistId, "settings"))?.focus({ preventScroll: true });
       refreshTrackRows();
     });
-    document.querySelector("#compare-add").addEventListener("click", () => {
+    comparePick.addEventListener("click", () => {
       focusTrackSearch = true;
       compareDialog.close();
       settingsDialog.close();
@@ -6824,7 +6898,7 @@
       const moving = action === "move";
       document.querySelector("#place-heading").textContent = moving ? "Move song" : "Add to playlist";
       document.querySelector("#place-song").textContent = (placing.name || `${number.format(placing.count)} songs`)
-        + (from === "pick" ? ` · ${trackPlaylistName(playlistId)}` : "");
+        + (playlistId && !moving ? ` · ${trackPlaylistName(playlistId)}` : "");
       document.querySelector("#place-number-label span").textContent = placing.count > 1 ? "First number" : "Number";
       placeSave.textContent = moving ? "Move" : "Add";
       placeForm.reset();
@@ -7060,12 +7134,6 @@
     tracksPrevious.addEventListener("click", () => goToTracks({ page: trackView.page - 1 }, { focusList: true }));
     tracksNext.addEventListener("click", () => goToTracks({ page: trackView.page + 1 }, { focusList: true }));
     document.addEventListener("click", event => closeTrackMenus(event.target.closest(".track-more")));
-    trackResults.addEventListener("keydown", event => {
-      const menu = event.target.closest(".track-more[open]");
-      if (event.key !== "Escape" || !menu) return;
-      menu.open = false;
-      menu.querySelector("summary").focus({ preventScroll: true });
-    });
     trackResults.addEventListener("focusout", event => {
       const menu = event.target.closest(".track-more[open]");
       if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
@@ -7248,6 +7316,7 @@
     const musicCardList = document.querySelector("#music-cards");
     const musicMessage = document.querySelector("#music-message");
     const showMusicMessage = toaster(document.querySelector("#music-toast"));
+    const namesLabel = uploadsEnabled ? "Names and cover" : "Edit names";
     const musicFormats = { WAVE: "WAV", OGG: "Ogg Vorbis", OPUS: "Opus" };
     const musicChoiceNames = { use: "Use my file", both: "Keep both", skip: "Skip this song" };
     const musicOptions = {
@@ -7262,7 +7331,8 @@
     };
     const musicProblems = {
       no_audio: () => "There is no music in it.", no_space: () => "There is too little space. BeetList keeps 5 GB free.",
-      too_large: () => "It is larger than 10 GB, or one of its files is larger than 2 GB.", too_many: () => "It has more than 500 files.",
+      too_large: () => `It is larger than ${gigabytes(musicReport.uploads.max_total)}, or one of its files is larger than ${gigabytes(musicReport.uploads.max_file)}.`,
+      too_many: () => `It has more than ${number.format(musicReport.uploads.max_files)} files.`,
       zip_damaged: () => "The ZIP file is damaged or incomplete.", zip_encrypted: () => "The ZIP file has a password.",
       zip_link: () => "The ZIP file contains links, which BeetList doesn’t unpack.", zip_nested: () => "The ZIP file contains other archives. Unpack it first.",
       access: detail => `BeetList can’t read “${detail}”. Give the user that runs BeetList access to it.`,
@@ -7277,6 +7347,7 @@
       library_db: "The beets database was busy or unavailable. Try again.", permission: "BeetList isn’t allowed to write to the library or the import folder.",
       not_removed: "BeetList couldn’t delete the files. Give the user that runs BeetList write access to the import folder.",
       not_moved: "The songs are in your library, but BeetList couldn’t put the originals away. Give the user that runs BeetList write access to the import folder. BeetList tries again every few minutes.",
+      cover: "BeetList can’t use the cover. Choose a JPEG or PNG image of up to 5 MB, with no side longer than 4000 pixels.",
       not_undone: "BeetList couldn’t take back what the import added to the library. Logs says why.",
       unknown: "The import stopped. Logs says why.",
     };
@@ -7315,7 +7386,7 @@
         musicReport = report;
         showMusic();
         if (importedReview?.comparison.state === "checking") importedReview.refresh();
-        busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting
+        busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting || report.uploads.list.some(upload => upload.finished || upload.active)
           || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
       } catch {
         if (request === musicRequest) musicMessage.textContent = musicReport ? "Could not refresh the list. Retrying…" : "Could not read the import folder. Retrying…";
@@ -7338,13 +7409,15 @@
       for (const row of report.imports ?? []) rows[musicStage(row)].push(row);
       if (report.set_up) {
         document.querySelector("#music-path").textContent = report.folder;
+        document.querySelector("#music-copy").textContent = uploadsEnabled ? "You can also copy them into" : "Copy songs, album folders or ZIP files into";
         const copying = report.copying?.length ? `Waiting until ${report.copying.length === 1 ? `“${report.copying[0]}” is` : `${number.format(report.copying.length)} items are`} copied completely.` : "";
         document.querySelector("#music-checked").textContent = [
           report.reading ? `Reading “${report.reading}”…` : copying || "They show up here about a minute after the last file is copied.",
           report.checked_at && `Last checked ${returnTime(report.checked_at)}.`].filter(Boolean).join(" ");
       }
+      showUploads();
       const message = !report.set_up ? "" : !report.can_change ? "The dashboard can’t ask the monitor for changes, so you can only look at the imports."
-        : rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
+        : uploadList.children.length || rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
       if (musicMessage.textContent !== message) musicMessage.textContent = message;
       musicMessage.hidden = !message;
       showMusicCards(rows.waiting);
@@ -7474,6 +7547,379 @@
       loadMusic();
     });
 
+    // Uploads. The files go in pieces, so that a lost connection costs little.
+
+    const largestPiece = 8 * 1024 * 1024;
+    const smallestPiece = 256 * 1024;
+    const maxCover = 5 * 1024 * 1024;
+    const musicDrop = document.querySelector("#music-drop");
+    const musicPick = document.querySelector("#music-pick");
+    const uploadList = document.querySelector("#music-uploads ul");
+    // What this window sends, in order. The server lists what other windows send and what was interrupted.
+    let uploadJobs = [];
+    let uploadRunning = false;
+    // An upload that this window sent before a reload was interrupted, even if the server heard of it just now.
+    const sentHere = new Set();
+    try {
+      for (const id of JSON.parse(sessionStorage.getItem("beetlist-uploads") ?? "[]")) sentHere.add(id);
+    } catch {
+      // Storage can be blocked.
+    }
+
+    function gigabytes(size) {
+      return `${amount.format(size / 1024 ** 3)} GB`;
+    }
+
+    function fileKind(name) {
+      return /\.[^./]+$/.exec(name)?.[0].toLowerCase() ?? "";
+    }
+
+    function hiddenFile(name) {
+      return name.split("/").some(part => part.startsWith(".") || part === "__MACOSX") || /(^|\/)(thumbs\.db|desktop\.ini)$/i.test(name);
+    }
+
+    // Send a request with a determinate progress. The status is 0 if the connection breaks off or stands still.
+    function sendRequest(job, path, body, progress) {
+      return new Promise(resolve => {
+        const request = job.request = new XMLHttpRequest();
+        let still;
+        const watch = () => {
+          window.clearTimeout(still);
+          still = window.setTimeout(() => request.abort(), 60000);
+        };
+        request.open("POST", "/api/own-music/uploads" + path);
+        request.setRequestHeader("Content-Type", body instanceof Blob ? "application/octet-stream" : "application/json");
+        request.setRequestHeader("X-CSRFToken", csrfInput.value);
+        request.upload.addEventListener("progress", event => {
+          watch();
+          progress?.(event.loaded);
+        });
+        request.addEventListener("loadend", () => {
+          window.clearTimeout(still);
+          let answer = {};
+          try {
+            answer = JSON.parse(request.responseText);
+          } catch {
+            // A proxy answers with a page of its own.
+          }
+          resolve({ status: request.status, answer });
+        });
+        watch();
+        request.send(body);
+      });
+    }
+
+    function uploadPause(job, seconds) {
+      return new Promise(resolve => {
+        const go = () => {
+          window.clearTimeout(timer);
+          window.removeEventListener("online", go);
+          resolve();
+        };
+        const timer = window.setTimeout(go, seconds * 1000);
+        window.addEventListener("online", go);
+        job.wake = go;
+      });
+    }
+
+    // Repeat a request until it works, or throw a text for the user. Return nothing if the user cancelled.
+    async function sendUntilDone(job, attempt) {
+      for (let failures = 0; job.state === "sending"; failures += 1) {
+        const { status, answer } = await attempt();
+        if (job.state !== "sending") return null;
+        if (status >= 200 && status < 300 || status === 409 && answer.code === "offset") {
+          job.notice = "";
+          return answer;
+        }
+        if (status === 401) {
+          uploadJobs = [];
+          job.state = "cancelled";
+          signInAgain();
+          return null;
+        }
+        if (status === 413) {
+          if (job.piece <= smallestPiece) throw new Error("A proxy in front of the dashboard refuses the pieces. Allow requests of 256 KB, or copy the files into the import folder.");
+          job.largest = Math.max(smallestPiece, job.piece / 2);
+        } else if (status === 403) {
+          throw new Error("The dashboard refused the upload. Reload this page, and choose the same files again to continue.");
+        } else if (status >= 400 && status < 500 && ![400, 408, 429].includes(status) && answer.code !== "busy") {
+          throw new Error(answer.error ?? "The dashboard refused the upload.");
+        } else if (failures >= (job.patience ?? ([0, 408, 429, 502, 503, 504].includes(status) && !answer.error || answer.code === "busy" ? Infinity : 4))) {
+          throw new Error(answer.error ?? "The connection to the dashboard was lost.");
+        } else {
+          job.notice = answer.code === "busy" ? "Another window is sending this file…" : answer.error ? "Trying again…" : "Connection lost. Trying again…";
+        }
+        job.piece = Math.max(smallestPiece, Math.min(job.largest, job.piece / 2));
+        showUploads();
+        if (status !== 413) await uploadPause(job, Math.min(30, 2 ** failures));
+      }
+      return null;
+    }
+
+    async function sendPiece(job, index) {
+      const { file } = job.files[index];
+      const answer = await sendUntilDone(job, async () => {
+        const offset = job.received[index];
+        const piece = file.slice(offset, offset + job.piece);
+        const before = performance.now();
+        const result = await sendRequest(job, `/${job.id}/files/${index + 1}?offset=${offset}`, piece, loaded => {
+          job.sent = Math.min(loaded, piece.size);
+          showUploadProgress(job);
+        });
+        job.sent = 0;
+        if (result.status === 0 && job.state === "sending") {
+          // The browser reports a file that changed or is gone like a lost connection.
+          try {
+            await file.slice(offset, offset + 1).arrayBuffer();
+          } catch {
+            throw new Error(`“${file.name}” changed or is gone. Choose the files again.`);
+          }
+        }
+        if (result.status === 200) {
+          // Slow connections get small pieces, because some proxies limit the time of a request.
+          const seconds = (performance.now() - before) / 1000;
+          job.piece = seconds > 20 ? Math.max(smallestPiece, job.piece / 2) : seconds < 5 ? Math.min(job.largest, job.piece * 2) : job.piece;
+        }
+        return result;
+      });
+      if (answer) job.received[index] = answer.received;
+    }
+
+    async function sendUpload(job) {
+      Object.assign(job, { state: "sending", error: "", notice: "", sent: 0, piece: largestPiece, largest: largestPiece });
+      showUploads();
+      try {
+        for (const index of job.files.keys()) {
+          while (job.state === "sending" && job.received[index] < job.files[index].file.size) await sendPiece(job, index);
+        }
+        if (await sendUntilDone(job, () => sendRequest(job, `/${job.id}/finish`, "{}"))) job.state = "finished";
+      } catch (error) {
+        if (job.state === "sending") Object.assign(job, { state: "failed", error: error.message });
+      }
+      showUploads();
+    }
+
+    async function runUploads() {
+      if (uploadRunning) return;
+      uploadRunning = true;
+      for (let job; job = uploadJobs.find(job => job.state === "waiting");) {
+        await sendUpload(job);
+        if (job.state !== "finished") continue;
+        await loadMusic();
+        uploadJobs = uploadJobs.filter(other => other !== job);
+        showUploads();
+      }
+      uploadRunning = false;
+    }
+
+    function uploadManifest(files) {
+      return files.map(({ name, file }) => ({ name, size: file.size, modified: Math.max(0, Math.trunc(file.lastModified)) }));
+    }
+
+    // Take files with the names they have in their folder.
+    async function addUpload(found, goal = null) {
+      if (!found.length) return;
+      try {
+        musicReport ??= await fetchMusic();
+        if (!musicReport) return;
+        const seen = found.filter(({ name }) => !hiddenFile(name));
+        // The order must be the same after a reload, so that the upload can go on.
+        const files = seen.filter(({ name, file }) => musicReport.uploads.kinds.includes(fileKind(name)) && file.size).sort((a, b) => a.name < b.name ? -1 : 1);
+        if (!files.length) return showMusicMessage(seen.length === 1 ? "BeetList can’t import this file." : "There is no music among these files.", { error: true });
+        showMusicMessage("Preparing the upload…", { stays: true });
+        const upload = await fetchMusic("/uploads", { files: uploadManifest(files), goal });
+        if (!upload) return;
+        const left = seen.length - files.length;
+        const known = uploadJobs.find(job => job.id === upload.id);
+        if (known && ["waiting", "sending"].includes(known.state)) return showMusicMessage("These files are being uploaded already.");
+        showMusicMessage([upload.received.some(Boolean) ? "The upload goes on where it stopped." : "", left ? `${number.format(left)} other ${left === 1 ? "file was" : "files were"} left out.` : ""].filter(Boolean).join(" "));
+        const job = { id: upload.id, name: upload.name, files, size: upload.size, received: upload.received, state: "waiting" };
+        uploadJobs = [...uploadJobs.filter(other => other !== known), job];
+        sentHere.add(job.id);
+        try {
+          sessionStorage.setItem("beetlist-uploads", JSON.stringify([...sentHere]));
+        } catch {
+          // Without storage, a reload only makes the page say for a minute that another window is sending.
+        }
+        showMusic();
+        runUploads();
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not start the upload. Try again."), { error: true });
+      }
+    }
+
+    async function stopUpload(upload, job) {
+      if (!await askFirst({ heading: `Discard the upload of ${upload.name}?`, yes: "Discard upload", danger: true, content: [
+        element("p", "This deletes what has arrived so far. Your own files stay as they are.")] })) return;
+      // It can have finished while the window was open.
+      if (job && !uploadJobs.includes(job) || job?.state === "finished") return;
+      if (job) {
+        job.state = "cancelled";
+        job.request?.abort();
+        job.wake?.();
+        uploadJobs = uploadJobs.filter(other => other !== job);
+      }
+      if (musicReport) musicReport.uploads.list = musicReport.uploads.list.filter(other => other.id !== upload.id);
+      showUploads();
+      try {
+        await fetchMusic(`/uploads/${upload.id}/cancel`, {});
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not discard the upload. Try again."), { error: true });
+      }
+      loadMusic();
+    }
+
+    function uploadedSize({ received, sent = 0 }) {
+      return received.reduce((sum, size) => sum + size, sent);
+    }
+
+    function uploadText(upload) {
+      const progress = `${byteSize(uploadedSize(upload))} of ${byteSize(upload.size)}`;
+      return {
+        waiting: `Waits for the upload before it · ${byteSize(upload.size)}`, sending: [progress, upload.notice].filter(Boolean).join(" · "), failed: `${upload.error} (${progress})`,
+        finished: "Uploaded. BeetList reads it in a moment…", elsewhere: `Uploading in another window · ${progress}`,
+        interrupted: `Interrupted at ${progress}. Choose the same files again to continue. After a day BeetList deletes what has arrived.`,
+      }[upload.state];
+    }
+
+    function showUploads() {
+      const report = musicReport;
+      musicDrop.hidden = !uploadsEnabled || !report?.set_up;
+      if (!report?.set_up) return;
+      const { max_files: files, max_total: total, max_file: file } = report.uploads;
+      const limits = `Up to ${number.format(files)} files and ${gigabytes(total)} at once, and ${gigabytes(file)} for one file.`;
+      if (document.querySelector("#music-limits").textContent !== limits) document.querySelector("#music-limits").textContent = limits;
+      const own = new Set(uploadJobs.map(job => job.id));
+      const rows = [...uploadJobs, ...report.uploads.list.filter(upload => !own.has(upload.id) && !upload.goal?.cover)
+        .map(upload => ({ ...upload, state: upload.finished ? "finished" : upload.active && !sentHere.has(upload.id) ? "elsewhere" : "interrupted" }))];
+      document.querySelector("#music-uploads").hidden = !rows.length;
+      const known = new Map([...uploadList.children].map(item => [item.dataset.upload, item]));
+      const focused = uploadList.contains(document.activeElement) ? document.activeElement : undefined;
+      const items = rows.map(upload => {
+        const item = known.get(upload.id) ?? uploadRow(upload);
+        const job = uploadJobs.includes(upload) ? upload : undefined;
+        if (item.dataset.state !== upload.state) {
+          item.dataset.state = upload.state;
+          const buttons = [];
+          if (upload.state === "failed") buttons.push(musicButton("Try again", `Try again: ${upload.name}`, () => {
+            job.state = "waiting";
+            showUploads();
+            runUploads();
+          }));
+          if (upload.state !== "finished") buttons.push(musicButton("Discard", `Discard the upload of ${upload.name}`, () => stopUpload(upload, job)));
+          item.querySelector(".playlist-actions").replaceChildren(...buttons);
+          item.querySelector("p").className = ["failed", "interrupted"].includes(upload.state) ? "review-warning" : "muted";
+        }
+        showUploadProgress(upload, item);
+        return item;
+      });
+      if (items.length !== uploadList.children.length || items.some((item, index) => uploadList.children[index] !== item)) uploadList.replaceChildren(...items);
+      if (focused && document.activeElement !== focused) {
+        (focused.isConnected ? focused : document.querySelector(rows.length ? "#music-uploads-heading" : "#dashboard-heading")).focus({ preventScroll: true });
+      }
+    }
+
+    function uploadRow(upload) {
+      const item = element("li", undefined, "music-row");
+      item.dataset.upload = upload.id;
+      const facts = element("div");
+      const count = upload.files.length ?? upload.files;
+      facts.append(element("strong", upload.name + (count > 1 ? ` · ${number.format(count)} files` : "")), element("p"));
+      const bar = element("progress", undefined, "transfer-progress");
+      bar.setAttribute("aria-label", `Upload of ${upload.name}`);
+      item.append(facts, element("div", undefined, "playlist-actions"), bar);
+      return item;
+    }
+
+    function showUploadProgress(upload, item = [...uploadList.children].find(item => item.dataset.upload === upload.id)) {
+      if (!item) return;
+      const text = uploadText(upload);
+      const line = item.querySelector("p");
+      if (line.textContent !== text) line.textContent = text;
+      const bar = item.querySelector("progress");
+      bar.max = upload.size;
+      bar.value = uploadedSize(upload);
+    }
+
+    // Choosing and dropping files
+
+    // Everything in a dropped folder, with its path. The list of entries is gone after the event, so it is read first.
+    async function droppedFiles(transfer) {
+      const entries = [...transfer.items].filter(item => item.kind === "file").map(item => item.webkitGetAsEntry?.() ?? item.getAsFile()).filter(Boolean);
+      const found = [];
+      const read = async (entry, folder) => {
+        const name = folder + entry.name;
+        if (entry instanceof File) return void found.push({ name, file: entry });
+        if (hiddenFile(name)) return;
+        if (entry.isFile) return void found.push({ name, file: await new Promise((resolve, reject) => entry.file(resolve, reject)) });
+        const reader = entry.createReader();
+        for (let batch; (batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject))).length;) {
+          for (const inner of batch) await read(inner, name + "/");
+        }
+      };
+      for (const entry of entries) await read(entry, "");
+      return found;
+    }
+
+    function chosenFiles(input) {
+      const found = [...input.files].map(file => ({ name: file.webkitRelativePath || file.name, file }));
+      // The same files can be chosen again.
+      input.value = "";
+      return found;
+    }
+
+    // Ask for one file for a track, or for songs for a playlist, and go on under Add music.
+    function pickMusic(goal) {
+      musicPick.multiple = !goal.track;
+      musicPick.accept = goal.track ? "audio/*,.flac,.opus,.ogg,.m4a,.aif,.aiff" : "";
+      musicPick.onchange = () => {
+        const found = chosenFiles(musicPick);
+        if (!found.length) return;
+        if (comparison) {
+          compareDialog.close();
+          settingsDialog.close();
+        }
+        window.location.hash = "add-music";
+        addUpload(found, goal);
+      };
+      musicPick.click();
+    }
+
+    if (uploadsEnabled) {
+      for (const [button, input] of [["#music-choose-files", "#music-files"], ["#music-choose-folder", "#music-folder-files"]]) {
+        const field = document.querySelector(input);
+        document.querySelector(button).addEventListener("click", () => field.click());
+        field.addEventListener("change", () => addUpload(chosenFiles(field)));
+      }
+      document.querySelector("#music-choose-folder").hidden = !("webkitdirectory" in HTMLInputElement.prototype);
+      let over;
+      const accepts = event => !musicView.hidden && event.dataTransfer?.types.includes("Files");
+      window.addEventListener("dragover", event => {
+        if (!accepts(event)) return;
+        event.preventDefault();
+        const open = !document.querySelector("dialog[open]") && !musicDrop.hidden;
+        event.dataTransfer.dropEffect = open ? "copy" : "none";
+        musicDrop.toggleAttribute("data-over", open);
+        window.clearTimeout(over);
+        over = window.setTimeout(() => musicDrop.toggleAttribute("data-over", false), 400);
+      });
+      // Without this, a file that misses the area would replace the page.
+      window.addEventListener("drop", async event => {
+        if (!accepts(event)) return;
+        event.preventDefault();
+        musicDrop.toggleAttribute("data-over", false);
+        if (document.querySelector("dialog[open]") || musicDrop.hidden) return;
+        try {
+          addUpload(await droppedFiles(event.dataTransfer));
+        } catch {
+          showMusicMessage("The browser couldn’t read these files. Try Choose files.", { error: true });
+        }
+      });
+      window.addEventListener("beforeunload", event => {
+        if (uploadJobs.some(job => ["waiting", "sending"].includes(job.state))) event.preventDefault();
+      });
+    }
+
     // One card for each import that waits for a decision
 
     function showMusicCards(rows) {
@@ -7497,6 +7943,7 @@
         card.row = row;
         if (musicCardList.children[index] !== card.node) musicCardList.insertBefore(card.node, musicCardList.children[index] ?? null);
         if (card.open && !row.requested && card.version !== row.updated_at) loadMusicCard(card);
+        else if (card.open && card.view) showMusicState(card);
       }
     }
 
@@ -7583,6 +8030,20 @@
       const parts = [heading];
       const error = view?.error ?? row.error;
       if (error) parts.push(element("p", musicErrors[error] ?? musicErrors.failed, "review-warning missing-policy"));
+      const goal = view?.goal;
+      // A song that fills a gap in the playlist has its place already.
+      const unplaced = goal ? view.songs.filter(song => {
+        const { match, tracks } = card.choices.get(song.id) ?? {};
+        return match && !song.places.some(place => place.playlist_id === goal.playlist_id)
+          && !match.tracks.some(track => tracks.includes(track.track_id) && track.playlists.includes(goal.name));
+      }) : [];
+      if (card.open && unplaced.length && musicReport.can_change) {
+        const line = element("div", undefined, "music-place missing-policy");
+        line.append(element("span", `Uploaded for “${goal.name}”${unplaced.length < view.songs.length ? `, where ${number.format(unplaced.length)} ${unplaced.length === 1 ? "song has" : "songs have"} no place yet` : ""}.`),
+          musicButton("Choose the place", `Choose the place in ${goal.name}: ${title}`, () => musicWindow(card, null, "goal", () => placeMusic(card, unplaced, goal.playlist_id))));
+        line.lastChild.dataset.control = "goal";
+        parts.push(line);
+      }
       if (card.open && !view) parts.push(element("p", card.failed ? "Could not load the songs. Retrying…" : "Loading the songs…", "muted missing-policy"));
       if (card.open && view) {
         const list = element("ol", undefined, "music-songs");
@@ -7598,7 +8059,7 @@
         card.state.setAttribute("role", "status");
         card.approve = musicButton("", "", () => approveMusic(card), "music-approve");
         const actions = element("div", undefined, "playlist-actions");
-        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "danger"), musicButton("Edit names", `Edit names: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
+        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "danger"), musicButton(namesLabel, `${namesLabel}: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
         actions.lastChild.dataset.control = "names";
         if (view.songs.filter(song => song.match).length > 1) {
           actions.append(musicButton("Add to playlist", `Add all songs to a playlist: ${title}`, () => musicWindow(card, null, "place", () => placeMusic(card, view.songs))));
@@ -7698,7 +8159,7 @@
           musicWindow(card, song, "more", run);
         });
         controls.append(select, listen, moreMenu(name, [act("Match to another track", () => openMusicMatch(card, song)),
-          act("Add to playlist", () => placeMusic(card, [song])), act("Edit names", () => openMusicTags(card, [song]))]));
+          act("Add to playlist", () => placeMusic(card, [song])), act(namesLabel, () => openMusicTags(card, [song]))]));
         item.toggleAttribute("data-skipped", choice.choice === "skip");
       } else if (song.problem === "names") {
         controls.append(musicButton("Enter names", `Enter names: ${name}`, () => musicWindow(card, song, "names", () => openMusicTags(card, [song])), "music-enter"));
@@ -7735,7 +8196,7 @@
         const other = !track.clear ? `${[track.title, track.artists[0]].join(" · ")}${track.length ? ` (${trackLength(track.length)})` : ""}` : "";
         const texts = track.missing ? `Use for the missing track ${other ? other + " " : ""}in ${names}` : `Use for ${other} in ${names}`;
         box.addEventListener("change", () => matchMusic(card, song, box.checked ? [...tracks, track.track_id] : tracks.filter(id => id !== track.track_id)));
-        label.append(box, element("span", texts + (track.clear ? "" : " · not a certain match")));
+        label.append(box, element("span", texts + (track.clear ? "" : track.wanted ? " · chosen by you" : " · not a certain match")));
         lines.push(label);
       }
       if (!match.tracks.length && !match.current.length && !song.places.length) lines.push(element("span", "Not in a playlist", "muted"));
@@ -7776,7 +8237,8 @@
       const open = decisions.filter(([, { match, choice }]) => match.current.length && !choice).length;
       const used = chosen.flatMap(([, { tracks }]) => tracks);
       const left = card.view.songs.length - decisions.length;
-      const text = card.row.requested === "tags" ? "Saving the names…" : card.loading ? "Looking at the track…"
+      const cover = musicReport.uploads.list.some(upload => upload.finished && upload.goal?.cover === card.row.key);
+      const text = card.row.requested === "tags" ? "Saving the names…" : cover ? "Saving the cover…" : card.loading ? "Looking at the track…"
         : !decisions.length ? "BeetList can’t import any of these files yet."
         : open ? `${number.format(open)} ${open === 1 ? "song needs" : "songs need"} a choice, because you have ${open === 1 ? "it" : "them"} already.`
         : !chosen.length ? "Every song is skipped. Use Remove to delete the files."
@@ -7787,7 +8249,7 @@
       card.approve.hidden = !decisions.length;
       card.approve.textContent = label;
       card.approve.setAttribute("aria-label", `${label}: ${musicTitle(card)}`);
-      card.approve.disabled = !musicReport.can_change || Boolean(card.row.requested || card.loading || card.saving || open || !chosen.length || new Set(used).size < used.length);
+      card.approve.disabled = !musicReport.can_change || Boolean(card.row.requested || cover || card.loading || card.saving || open || !chosen.length || new Set(used).size < used.length);
     }
 
     async function approveMusic(card) {
@@ -7836,10 +8298,10 @@
       renderReview();
     }
 
-    function placeMusic(card, songs) {
+    function placeMusic(card, songs, playlistId) {
       const chosen = songs.filter(song => card.choices.has(song.id) && card.choices.get(song.id).choice !== "skip");
       if (!chosen.length) return showMusicMessage("Skipped songs can’t be added to a playlist.", { error: true });
-      openPlace({ action: "add", songs: chosen.map(song => song.place_id), name: chosen.length === 1 ? musicSongName(chosen[0]) : "", from: "music" });
+      openPlace({ action: "add", songs: chosen.map(song => song.place_id), name: chosen.length === 1 ? musicSongName(chosen[0]) : "", playlistId, from: "music" });
     }
 
     async function removeMusicPlace(card, place, name) {
@@ -7918,7 +8380,45 @@
     const tagsSongs = document.querySelector("#tags-songs");
     const tagsResult = document.querySelector("#tags-result");
     const tagNames = { title: "Title", artist: "Artist", album: "Album", albumartist: "Album artist", track: "Track number", disc: "Disc", year: "Year" };
+    const tagsPicture = document.querySelector("#tags-cover-picture img");
+    const tagsCoverFile = document.querySelector("#tags-cover-file");
     let tagging;
+
+    function showTagsCover(address) {
+      if (tagsPicture.src.startsWith("blob:")) URL.revokeObjectURL(tagsPicture.src);
+      tagsPicture.hidden = !address;
+      tagsPicture.nextElementSibling.hidden = Boolean(address);
+      if (address) tagsPicture.src = address;
+      else tagsPicture.removeAttribute("src");
+    }
+    tagsPicture.addEventListener("error", () => { if (tagsPicture.hasAttribute("src")) showTagsCover(); });
+    document.querySelector("#tags-cover-change").addEventListener("click", () => tagsCoverFile.click());
+    tagsCoverFile.addEventListener("change", () => {
+      const [found] = chosenFiles(tagsCoverFile);
+      if (!found || !tagging) return;
+      const fits = ["image/jpeg", "image/png"].includes(found.file.type) && found.file.size && found.file.size <= maxCover;
+      tagsResult.textContent = fits ? "" : "Choose a JPEG or PNG image of up to 5 MB.";
+      if (!fits) return;
+      tagging.cover = found.file;
+      showTagsCover(URL.createObjectURL(found.file));
+    });
+    tagsDialog.addEventListener("close", () => {
+      showTagsCover();
+      tagging = undefined;
+    });
+
+    // Send the cover like a song. Return whether it arrived.
+    async function saveCover(card, songs, cover) {
+      const files = [{ name: cover.type === "image/png" ? "cover.png" : "cover.jpg", file: cover }];
+      const upload = await fetchMusic("/uploads", { files: uploadManifest(files), goal: { cover: card.row.key, songs: songs.map(song => song.id) } });
+      if (!upload) return false;
+      const job = { id: upload.id, files, size: upload.size, received: upload.received, patience: 3 };
+      await sendUpload(job);
+      if (job.error) throw new Error(job.error);
+      if (job.state !== "finished") return false;
+      musicReport.uploads.list.push({ ...upload, finished: true });
+      return true;
+    }
 
     // "03 - Artist - Title.flac" says more than an empty form.
     function namesFromFile(song) {
@@ -7942,7 +8442,11 @@
         return { ...song, title: song.title || guess.title, artist: song.artist || guess.artist, track: song.track ?? guess.track };
       });
       tagging = { card, songs, values };
-      document.querySelector("#tags-heading").textContent = single ? "Names of this song" : "Names of these songs";
+      document.querySelector("#tags-heading").textContent = (uploadsEnabled ? "Names and cover" : "Names") + (single ? " of this song" : " of these songs");
+      showTagsCover(songs[0].cover && songs[0].cover_url);
+      document.querySelector("#tags-cover-text").textContent = single || !songs[0].cover ? "" : `Cover of “${songs[0].title || songs[0].name}”.`
+        + (uploadsEnabled ? ` A new cover is for all of these songs.` : "");
+      document.querySelector("#tags-cover-change").hidden = !uploadsEnabled;
       document.querySelector("#tags-source").textContent = single ? songs[0].name : card.row.source;
       const shared = single ? ["title", "artist", "album", "albumartist", "track", "disc", "year"] : ["artist", "albumartist", "album", "year"];
       tagsFields.replaceChildren(...shared.map(name => {
@@ -7977,14 +8481,31 @@
         const changed = Object.entries(wanted).filter(([name, value]) => value !== (song[name] ?? (typeof value === "number" ? 0 : "")));
         if (changed.length) changes[song.id] = Object.fromEntries(changed);
       }
-      if (!Object.keys(changes).length) return tagsDialog.close();
+      const current = tagging;
+      const { cover } = current;
+      if (!cover && !Object.keys(changes).length) return tagsDialog.close();
       const save = document.querySelector("#tags-save");
       save.disabled = true;
       tagsResult.textContent = "Saving…";
-      const saved = await askMusic(card.row, { action: "tags", songs: changes });
+      let problem = "";
+      try {
+        if (cover) {
+          if (!await saveCover(card, songs, cover)) throw new Error("Could not save the cover. Try again.");
+          // A second attempt sends only what is left.
+          if (current.cover === cover) current.cover = undefined;
+          if (musicCards.has(card.row.key) && card.view) showMusicState(card);
+          showMusicMessage("Cover saved.");
+        }
+        if (Object.keys(changes).length && !await askMusic(card.row, { action: "tags", songs: changes })) problem = "Could not save the names. Try again.";
+      } catch (error) {
+        problem = musicError(error, "Could not save the cover. Try again.");
+      }
       save.disabled = false;
-      tagsResult.textContent = saved ? "" : "Could not save the names. Try again.";
-      if (saved) tagsDialog.close();
+      if (tagging === current) {
+        tagsResult.textContent = problem;
+        if (!problem) tagsDialog.close();
+      }
+      loadMusic();
     });
 
     window.addEventListener("hashchange", loadMusic);

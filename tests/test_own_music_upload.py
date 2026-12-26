@@ -88,7 +88,14 @@ class UploadTests(UploadCase):
         again = own_music_upload.start(files)
         self.assertEqual((again["id"], again["received"]), (upload["id"], [3]))
         self.assertNotEqual(own_music_upload.start([{**files[0], "modified": 2}])["id"], upload["id"])
-        self.assertNotEqual(own_music_upload.start(files, {"track": FIRST})["id"], upload["id"])
+        wanted = own_music_upload.start(files, {"track": FIRST})
+        self.assertNotEqual(wanted["id"], upload["id"])
+
+    def test_the_same_files_continue_an_upload_that_was_for_something(self):
+        files = [{"name": "Song.flac", "size": 8, "modified": 1}]
+        upload = own_music_upload.start(files, {"track": FIRST})
+        again = own_music_upload.start(files)
+        self.assertEqual((again["id"], again["goal"]), (upload["id"], {"track": FIRST}))
 
     def test_more_than_was_announced_is_refused(self):
         upload = own_music_upload.start([{"name": "Song.flac", "size": 4, "modified": 1}])
