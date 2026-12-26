@@ -1,12 +1,17 @@
 """Carry out the user's choices for imported music, except for the import into the library itself."""
 
+import errno
 import json
 import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+import unicodedata
+from contextlib import suppress
 from pathlib import Path
+from time import monotonic
 
 from mediafile import MediaFile
 
@@ -29,10 +34,17 @@ LOG = logging.getLogger(__name__)
 ACTIONS = ("approve", "tags", "remove", "cancel", "retry")
 TEXT_FIELDS = ("title", "artist", "album", "albumartist")
 NUMBER_FIELDS = ("track", "disc", "year")
+# Control characters, line and paragraph separators, and halves of characters.
+NO_NAME = {"Cc", "Zl", "Zp", "Cs"}
 OPTIONS = ("convert", "delete_originals", "upgrade")
 KEPT_IMPORTS = 50
 CONVERT_TIMEOUT = 900
 COVER_NAMES = ("cover", "front", "folder", "album")
+# When BeetList tries again to put originals away, and for which imports it waits.
+FINISH_AGAIN = 300
+later: dict[str, float] = {}
+# What to tell the user if a request fails for a reason outside of BeetList.
+REQUEST_ERRORS = {"remove": "not_removed", "retry": "not_undone", "cancel": "not_undone"}
 
 
 class Outdated(ValueError):
@@ -56,6 +68,11 @@ def request_file(key: str) -> Path | None:
 def originals_request() -> Path | None:
     marker = snapshot_request_file()
     return marker and marker.with_name("own-music-delete-originals")
+
+
+def originals_failed() -> Path:
+    """Return the file that says that the last deletion didn't get far."""
+    return own_music.root() / "work/originals-failed"
 
 
 def request_action(key: str, request: dict) -> bool:
@@ -84,7 +101,7 @@ def valid_tags(tags: object) -> dict:
     found = {}
     for name in TEXT_FIELDS:
         if name in tags:
-            if not isinstance(tags[name], str) or len(tags[name]) > 500 or not tags[name].isprintable():
+            if not isinstance(tags[name], str) or len(tags[name]) > 500 or any(unicodedata.category(letter) in NO_NAME for letter in tags[name]):
                 raise ValueError("A name has characters that can't be saved.")
             found[name] = tags[name].strip()
     for name in NUMBER_FIELDS:
@@ -124,9 +141,11 @@ def process_requests(config_file: Path) -> None:
         match = re.fullmatch(r"own-music-([a-f0-9]{32})\.json", file.name)
         if match is None:
             continue
+        action = None
         try:
             request = _read_json(file)
             if isinstance(request, dict) and request.get("action") in ACTIONS:
+                action = request["action"]
                 # The import itself runs elsewhere, and must not start halfway through this.
                 with CHANGES:
                     if record := load_import(match[1]):
@@ -135,10 +154,17 @@ def process_requests(config_file: Path) -> None:
             continue
         except (KeyError, TypeError, ValueError, AttributeError):
             LOG.warning("Left out a damaged request for an import")
+        except (OSError, sqlite3.Error):
+            LOG.exception("Could not carry out a request for an import")
+            with CHANGES:
+                if record := load_import(match[1]):
+                    save_import({**record, "error": REQUEST_ERRORS.get(action, "failed")})
         file.unlink(missing_ok=True)
     originals = originals_request()
     if originals.exists():
-        delete_kept_originals()
+        originals_failed().unlink(missing_ok=True)
+        if not delete_kept_originals():
+            originals_failed().touch()
         originals.unlink(missing_ok=True)
 
 
@@ -184,6 +210,8 @@ def back_to_waiting(record: dict, error: str | None = None) -> None:
 def current_signature(record: dict) -> list | None:
     """Describe the source as it is now, also with files that were added since."""
     path = inbox() / record["source"]
+    if record["kind"] == "unreadable":
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
     try:
         if record["kind"] != "folder":
             return signature(path, [path])
@@ -211,12 +239,14 @@ def remove_empty_folders(folder: Path) -> None:
     """Remove a folder and its parents in the inbox, as far as nothing is left in them."""
     if folder == inbox() or not folder.is_relative_to(inbox()):
         return
-    for child in sorted((path for path in folder.rglob("*") if path.is_dir() and not path.is_symlink()), reverse=True):
-        if next(child.iterdir(), None) is None:
-            child.rmdir()
-    while folder != inbox() and folder.is_dir() and next(folder.iterdir(), None) is None:
-        folder.rmdir()
-        folder = folder.parent
+    # An empty folder does no harm, so one that can't be deleted is no reason to stop.
+    with suppress(OSError):
+        for child in sorted((path for path in folder.rglob("*") if path.is_dir() and not path.is_symlink()), reverse=True):
+            if next(child.iterdir(), None) is None:
+                child.rmdir()
+        while folder != inbox() and folder.is_dir() and next(folder.iterdir(), None) is None:
+            folder.rmdir()
+            folder = folder.parent
 
 
 def source_folder(record: dict) -> Path:
@@ -236,13 +266,21 @@ def remove_import(record: dict) -> None:
     LOG.info("Removed %s from the import folder", record["source"])
 
 
-def delete_kept_originals() -> None:
+def delete_kept_originals() -> bool:
+    """Delete the originals of finished imports, and return whether all of them are gone."""
+    complete = True
     for path in imported_folder().iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-    LOG.info("Deleted the originals of finished imports")
+        try:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        except OSError:
+            LOG.exception("Could not delete the originals in %s", path.name)
+            complete = False
+    if complete:
+        LOG.info("Deleted the originals of finished imports")
+    return complete
 
 
 # Copies for the library
@@ -350,6 +388,9 @@ def prepare(record: dict, config_file: Path) -> None:
                 shutil.copyfile(song_path(record, cover), target.parent / f"cover{Path(cover['name']).suffix.lower()}")
                 covers.append(cover["file"])
         songs.append(song)
+    if record["kind"] != "zip" and current_signature(record) != record["signature"]:
+        # A file was still being copied, so the prepared one can be half old and half new.
+        raise Outdated("changed")
     save_import({**record, "status": "ready", "songs": songs, "covers": covers})
 
 
@@ -374,9 +415,32 @@ def prepare_next(config_file: Path) -> bool:
 
 def finish_next() -> bool:
     """Put the originals of one finished import where the user wants them."""
-    record = next((record for record in load_imports() if record["status"] == "imported"), None)
-    if record is None:
-        return False
+    for record in load_imports():
+        if record["status"] != "imported" or monotonic() < later.get(record["key"], 0):
+            continue
+        try:
+            put_away(record)
+            later.pop(record["key"], None)
+            return True
+        except OSError:
+            LOG.exception("Could not put the originals of %s away", record["source"])
+            later[record["key"]] = monotonic() + FINISH_AGAIN
+            save_import({**load_import(record["key"]), "error": "not_moved"})
+    return False
+
+
+def move_file(path: Path, place: Path) -> None:
+    """Move a file. A copy is only made for another disk, so a file that can't be deleted isn't copied again and again."""
+    try:
+        path.rename(place)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        shutil.copy2(path, place)
+        path.unlink()
+
+
+def put_away(record: dict) -> None:
     complete = all(song.get("plan") is not None and song.get("item_id") for song in record["songs"])
     in_library = {song["file"] for song in record["songs"]} | set(record.get("covers", ()))
     # A ZIP file can't be deleted in part, so one that holds more stays.
@@ -399,15 +463,14 @@ def finish_next() -> bool:
         # What isn't in the library is never deleted with the rest.
         place = target / name if record["kind"] == "folder" else target
         place.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(path, place)
+        move_file(path, place)
     remove_empty_folders(source_folder(record))
     clean_up(record)
-    save_import({**record, "status": "done", "originals": "deleted" if delete else "kept", "finished_at": now_utc().isoformat()})
+    save_import({**record, "status": "done", "error": None, "originals": "deleted" if delete else "kept", "finished_at": now_utc().isoformat()})
     LOG.info("Finished the import of %s", record["source"])
     done = [row for row in load_imports() if row["status"] == "done"]
     for old in sorted(done, key=lambda row: row["finished_at"])[:-KEPT_IMPORTS]:
         own_music.forget_import(old["key"])
-    return True
 
 
 def clean_up(record: dict) -> None:

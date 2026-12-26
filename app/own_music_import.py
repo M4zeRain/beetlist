@@ -16,6 +16,7 @@ import yaml
 import library_checks
 import own_music
 import own_music_archive
+import playlist_config
 import state_store
 from beets_query import DECLINED
 from download_history import record_audio_successes, success_entry, success_playlists
@@ -24,11 +25,11 @@ from local_playlist_tracks import configured_local_entries, exportable_file, pub
 from own_music import CHANGES, IMAGES, library_folder, load_import, load_imports, save_import, work_folder
 from own_music_library import delete_rows, rows_of, undo_library
 from own_music_prepare import COVER_NAMES, Outdated, back_to_waiting, make_plans, request_file
-from playlist_config import configured_playlist_id, imported_ids, load_enabled_playlists, load_playlists, playlist_library_only
+from playlist_config import configured_playlist_id, load_enabled_playlists, load_playlists, playlist_library_only
 from replacement_apply import copy_audio, open_library, playlist_updates, save_playlists
 from runtime_paths import BEET_CMD, BEETS_CONFIG, MEDIA_DIR, TRASH_DIR
 from song_deletion import files_of_unfinished_changes
-from state_store import ReconciliationBusy, _write_json, reconciliation_lock
+from state_store import ReconciliationBusy, reconciliation_lock
 from sync_playlist import sync_playlist
 from track_replacements import library_copy_id, read_request, replacement_queue, saved_candidate_path
 from trash_retention import archive_song, prepare_orphan_trash
@@ -227,7 +228,7 @@ def save_imported_ids(record: dict, config_file: Path) -> None:
     new = {number: song["item_id"] for song in chosen_songs(record)
            for number in (own_music.waiting_id(record["key"], song["id"]), *song["placed"]) if number in wanted}
     if new:
-        _write_json(state_store.STATE_DIR / ".imported-songs.json", {str(number): item for number, item in (imported_ids() | new).items()})
+        playlist_config.save_imported_ids(new)
 
 
 def affected_playlists(record: dict, config_file: Path) -> list[str]:

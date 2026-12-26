@@ -316,14 +316,14 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _write_json(path: Path, data: dict[str, Any]) -> None:
+def _write_json(path: Path, data: dict[str, Any], *, ensure_ascii: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as pending:
         temporary = Path(pending.name)
         try:
             if path.exists():
                 temporary.chmod(stat.S_IMODE(path.stat().st_mode))
-            json.dump(data, pending, indent=2, ensure_ascii=False)
+            json.dump(data, pending, indent=2, ensure_ascii=ensure_ascii)
             pending.close()
             temporary.replace(path)
         finally:

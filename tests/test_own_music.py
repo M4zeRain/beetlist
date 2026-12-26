@@ -107,7 +107,7 @@ class FindMusicTests(OwnMusicCase):
         [before] = self.scan()
         write_song(folder / "02 Song 2.flac", title="New name", artist="Artist", album="Album", tracknumber=2, comment="longer")
         self.scanner.scan()
-        self.assertEqual(own_music.load_imports(), [])
+        self.assertEqual([row["status"] for row in own_music.load_imports()], ["outdated"])
         self.clock += 61
         self.scanner.scan()
         [after] = own_music.load_imports()
@@ -135,6 +135,63 @@ class FindMusicTests(OwnMusicCase):
         self.clock += own_music.RETRY_AFTER
         self.scanner.scan()
         self.assertEqual([row["status"] for row in own_music.load_imports()], ["waiting"])
+
+    def test_a_folder_without_access_does_not_stop_the_others(self):
+        self.album("Locked")
+        self.album("Box/Inner")
+        self.album("Listable")
+        self.album("Open")
+        for name, mode in (("Locked", 0), ("Box/Inner", 0), ("Listable", 0o444)):
+            (self.inbox / name).chmod(mode)
+            self.addCleanup((self.inbox / name).chmod, 0o755)
+        found = {record["source"]: record for record in self.scan()}
+        self.assertEqual({name: (record["status"], record["problem"], record["detail"]) for name, record in found.items()},
+                         {"Locked": ("problem", "access", "Locked"), "Box/Inner": ("problem", "access", "Inner"),
+                          "Listable": ("problem", "access", "Listable"), "Open": ("waiting", None, None)})
+        (self.inbox / "Locked").chmod(0o755)
+        self.scan()
+        self.assertEqual({record["source"]: record["status"] for record in self.scan()}["Locked"], "waiting")
+
+    def test_a_name_that_is_no_valid_text_is_read_like_any_other(self):
+        folder = self.inbox / os.fsdecode(b"Caf\xe9")
+        write_song(folder / os.fsdecode(b"\xe9.flac"), title="Song", artist="Artist")
+        [record] = self.scan()
+        self.assertEqual(record["status"], "waiting")
+        self.assertTrue(own_music.song_path(record, record["songs"][0]).is_file())
+        self.scanner.scan()
+        self.assertEqual([row["key"] for row in own_music.load_imports()], [record["key"]])
+
+    def test_an_unexpected_error_is_reported_once(self):
+        self.album("A")
+        self.album("B")
+        real = own_music.read_song
+
+        def read(path):
+            if "A" in path.parts:
+                raise RuntimeError("strange file")
+            return real(path)
+
+        with patch.object(own_music, "read_song", side_effect=read), self.assertLogs(own_music.LOG, "ERROR"):
+            found = {record["source"]: record for record in self.scan()}
+        self.assertEqual([(found[name]["status"], found[name]["problem"]) for name in "AB"], [("problem", "unknown"), ("waiting", None)])
+        self.clock += own_music.RETRY_AFTER
+        self.scanner.scan()
+        self.assertEqual({record["key"] for record in own_music.load_imports()}, {record["key"] for record in found.values()})
+
+    def test_a_record_that_cannot_be_saved_leaves_no_files(self):
+        self.album()
+        self.scanner.scan()
+        self.clock += 61
+        with patch.object(own_music, "save_import", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+            self.scanner.scan()
+        self.assertEqual([path.name for path in (self.own / "work").iterdir()], ["status.json"])
+
+    def test_folders_of_an_interrupted_reading_are_removed(self):
+        self.album()
+        [record] = self.scan()
+        (self.own / "work" / ("a" * 32) / "unpacked").mkdir(parents=True)
+        own_music.remove_unfinished()
+        self.assertEqual(sorted(path.name for path in (self.own / "work").iterdir()), sorted([record["key"], "status.json"]))
 
     def test_nothing_happens_without_the_folder(self):
         with patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": ""}):
@@ -222,6 +279,24 @@ class ArchiveTests(OwnMusicCase):
         [record] = self.scan()
         self.assertEqual(record["status"], "problem")
         self.assertIn(record["problem"], ("zip_damaged", "too_large"))
+
+    def test_damaged_data_is_found_in_every_kind_of_compression(self):
+        for compression in (zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(compression=compression):
+                path = self.archive(("song.flac", os.urandom(5000) + self.song), compression=compression)
+                data = bytearray(path.read_bytes())
+                data[60:3000] = bytes(2940)
+                path.write_bytes(data)
+                os.utime(path, (compression, compression))
+                [record] = self.scan()
+                self.assertEqual((record["status"], record["problem"]), ("problem", "zip_damaged"))
+
+    def test_a_whole_cd_in_an_archive_is_found_too(self):
+        cue = 'FILE "album.flac" WAVE\n  TRACK 01 AUDIO\n  TRACK 02 AUDIO\n'
+        self.archive(("Rip/album.flac", self.song), ("Rip/album.cue", cue))
+        [record] = self.scan()
+        self.assertEqual([song["problem"] for song in record["songs"]], ["cue"])
+        self.assertEqual(record["ignored"], ["Rip/album.cue"])
 
     def test_encrypted_and_cut_off_archives_are_refused(self):
         path = self.archive(("song.flac", self.song), compression=zipfile.ZIP_STORED)

@@ -78,6 +78,7 @@ def start(config_file: Path) -> threading.Thread | None:
         return None
     try:
         own_music.create_folders()
+        own_music.remove_unfinished()
     except OSError as error:
         LOG.warning("The import folder %s can't be used: %s", own_music.root(), error.strerror)
         return None

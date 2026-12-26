@@ -4,6 +4,7 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 from itertools import count
+from threading import Lock
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,6 +16,7 @@ from runtime_paths import PLAYLIST_CONFIG as CONFIG_FILE
 
 DEFAULT_POLL_INTERVAL = 1800
 SPOTIFY_PLAYLIST_PAGE_SIZE = 50
+IMPORTED_IDS = Lock()
 MANUAL_POLL_MIN_INTERVAL = 300
 
 
@@ -89,6 +91,14 @@ def imported_ids() -> dict[int, int]:
         return {int(number): item for number, item in saved.items() if type(item) is int}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def save_imported_ids(new: dict[int, int]) -> None:
+    """Add numbers that now stand for other songs. The import folder and the import itself both do that."""
+    import state_store
+
+    with IMPORTED_IDS:
+        state_store._write_json(state_store.STATE_DIR / ".imported-songs.json", {str(number): item for number, item in (imported_ids() | new).items()})
 
 
 def find_imported(playlist: dict) -> dict:

@@ -8,8 +8,9 @@ import subprocess
 import threading
 from collections import Counter
 from collections.abc import Iterator
+from errno import EACCES
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePath
 from time import monotonic
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from mediafile import FileTypeError, MediaFile, UnreadableFileError
 from mutagen import MutagenError
 
 from own_music_archive import MAX_FILES, MAX_TOTAL_BYTES, ImportProblem, unpack
+from playlist_config import save_imported_ids
 from rejected_audio import content_digest
 from runtime_paths import MEDIA_DIR
 from state_store import _read_json, _timestamp, _write_json
@@ -37,6 +39,8 @@ DISC = re.compile(r"(?:cd|dis[ck])[ ._-]*\d{1,2}\b.*", re.IGNORECASE)
 KEY = re.compile(r"[a-f0-9]{32}")
 # Before an approval, a record only describes what is in the folder.
 UNDECIDED = {"waiting", "problem"}
+# The files of such a record changed. It keeps the places of its songs until they are read again.
+OUTDATED = "outdated"
 # A folder in the library for files that beets has yet to give their names.
 IMPORT_PREFIX = ".beetlist-import-"
 # Held while a request is carried out, and while the import takes over a record.
@@ -100,7 +104,8 @@ def load_imports() -> list[dict]:
 
 def save_import(record: dict) -> dict:
     record = {**record, "updated_at": _timestamp()}
-    _write_json(work_folder(record["key"]) / "import.json", record)
+    # File names on Linux can hold bytes that are no text. Only the escaped form keeps them.
+    _write_json(work_folder(record["key"]) / "import.json", record, ensure_ascii=True)
     return record
 
 
@@ -119,6 +124,13 @@ def waiting_id(key: str, song_id: int) -> int:
 def waiting_songs() -> dict[int, dict]:
     """Return the songs that aren't in the library yet, by the number that stands for each of them."""
     return {waiting_id(record["key"], song["id"]): song for record in load_imports() if record["status"] != "done" for song in record["songs"]}
+
+
+def remove_unfinished() -> None:
+    """Delete what is left of files that BeetList was reading when it stopped."""
+    for folder in (root() / "work").iterdir():
+        if KEY.fullmatch(folder.name) and not (folder / "import.json").exists():
+            shutil.rmtree(folder)
 
 
 def files_in_doubt() -> set[Path]:
@@ -166,7 +178,14 @@ def is_audio(path: Path) -> bool:
 
 def find_sources(folder: Path) -> Iterator[tuple[Path, str, list[Path]]]:
     """Return each album folder, ZIP file and loose song, with the files that belong to it."""
-    files, folders = files_below(folder)
+    try:
+        files, folders = files_below(folder)
+    except OSError as error:
+        if folder == inbox():
+            raise
+        if not isinstance(error, FileNotFoundError):
+            yield folder, "unreadable", []
+        return
     for path in files:
         if path.suffix.lower() == ".zip":
             yield path, "zip", [path]
@@ -260,11 +279,11 @@ def read_song(path: Path) -> dict:
     return song
 
 
-def whole_discs(cues: list[Path]) -> set[str]:
-    """Return the audio files that hold several songs, as their cue sheets say."""
+def whole_discs(cues: list[tuple[str, Path]]) -> set[str]:
+    """Return the names, without their endings, of audio files that hold several songs, as their cue sheets say."""
     found = set()
-    for cue in cues:
-        text = cue.read_bytes()[:200_000].decode("utf-8", "replace")
+    for cue_name, path in cues:
+        cue, text = PurePath(cue_name), path.read_bytes()[:200_000].decode("utf-8", "replace")
         names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', text, re.MULTILINE)
         if len(names) == 1 and len(re.findall(r"^\s*TRACK\s+\d+", text, re.MULTILINE)) > 1:
             # A converted rip often keeps the name of the old WAV file.
@@ -312,14 +331,13 @@ class Scanner:
     def __init__(self):
         self.seen: dict[str, tuple[list, float]] = {}
         self.retry: dict[str, float] = {}
-        # Files that changed after the user decided. The new card says so.
-        self.changed: set[str] = set()
 
     def scan(self, *, limit: int | None = None) -> bool:
         """Read what is new. With a limit, stop early and return True if there could be more."""
+        self.hand_over()
         copying, present = [], set()
-        records = {record["source"]: record for record in load_imports() if record["status"] in UNDECIDED}
-        busy = {record["source"] for record in load_imports() if record["status"] not in UNDECIDED | {"done"}}
+        records = {record["source"]: record for record in load_imports() if record["status"] in UNDECIDED | {OUTDATED}}
+        busy = {record["source"] for record in load_imports() if record["status"] not in UNDECIDED | {"done", OUTDATED}}
         for source, kind, files in sorted(find_sources(inbox())):
             name = str(source.relative_to(inbox()))
             present.add(name)
@@ -329,13 +347,15 @@ class Scanner:
                 current = signature(source, files)
             except FileNotFoundError:
                 continue
+            except OSError:
+                # The names in a folder can be readable without the files.
+                kind, files, current = "unreadable", [], []
             record = records.get(name)
-            if record and record["signature"] == current and not self.may_retry(record):
-                continue
-            if record and record["signature"] != current:
-                if record["error"] == "changed":
-                    self.changed.add(name)
-                forget_import(record["key"])
+            if record and record["status"] != OUTDATED:
+                if record["signature"] != current:
+                    save_import({**record, "status": OUTDATED})
+                elif not self.may_retry(record):
+                    continue
             known, since = self.seen.get(name, (None, 0))
             if known != current:
                 self.seen[name] = known, since = current, monotonic()
@@ -343,9 +363,10 @@ class Scanner:
                 copying.append(name)
                 continue
             self.save_status(copying, reading=name)
-            if record and record["signature"] == current:
-                forget_import(record["key"])
-            self.read(source, kind, files, name, current)
+            if record:
+                record = save_import({**record, "status": OUTDATED})
+            self.read(source, kind, files, name, current, changed=bool(record and record["error"] == "changed"))
+            self.hand_over()
             if limit is not None:
                 limit -= 1
                 if not limit:
@@ -357,16 +378,30 @@ class Scanner:
         self.save_status(copying)
         return False
 
+    def hand_over(self) -> None:
+        """Give the places of songs that were read again to their new records, and forget the old ones."""
+        records = load_imports()
+        newer = {record["source"]: record for record in records if record["status"] != OUTDATED}
+        for old in records:
+            new = newer.get(old["source"])
+            if old["status"] != OUTDATED or new is None or new["found_at"] < old["found_at"]:
+                continue
+            names, digests = {song["name"]: song for song in new["songs"]}, {song["digest"]: song for song in new["songs"] if song["digest"]}
+            pairs = [(song, names.get(song["name"]) or digests.get(song["digest"])) for song in old["songs"]]
+            if numbers := {waiting_id(old["key"], song["id"]): waiting_id(new["key"], same["id"]) for song, same in pairs if same}:
+                save_imported_ids(numbers)
+            forget_import(old["key"])
+
     def may_retry(self, record: dict) -> bool:
         return record["problem"] in {"access", "no_space"} and monotonic() >= self.retry.get(record["source"], 0)
 
     def save_status(self, copying: list[str], reading: str | None = None) -> None:
-        _write_json(root() / "work/status.json", {"checked_at": _timestamp(), "copying": copying, "reading": reading})
+        _write_json(root() / "work/status.json", {"checked_at": _timestamp(), "copying": copying, "reading": reading}, ensure_ascii=True)
 
-    def read(self, source: Path, kind: str, files: list[Path], name: str, current: list) -> None:
+    def read(self, source: Path, kind: str, files: list[Path], name: str, current: list, *, changed: bool = False) -> None:
         key = uuid4().hex
         record = {"key": key, "source": name, "kind": kind, "signature": current, "found_at": _timestamp(), "status": "waiting",
-                  "problem": None, "detail": None, "error": "changed" if name in self.changed else None, "decision": None,
+                  "problem": None, "detail": None, "error": "changed" if changed else None, "decision": None,
                   "songs": [], "images": [], "ignored": [], "size": sum(row[1] for row in current)}
         folder = work_folder(key)
         folder.mkdir()
@@ -383,18 +418,30 @@ class Scanner:
         except OSError:
             LOG.exception("Could not read %s from the import folder", name)
             record.update(status="problem", problem="access", detail=name)
+        except Exception:
+            # The same files would fail again, so only a change to them starts another try.
+            LOG.exception("Could not read %s from the import folder", name)
+            record.update(status="problem", problem="unknown", songs=[])
         if record["status"] == "problem":
             shutil.rmtree(folder / "unpacked", ignore_errors=True)
             self.retry[name] = monotonic() + RETRY_AFTER
-        save_import(record)
-        self.changed.discard(name)
+        try:
+            save_import(record)
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         LOG.info("Found %s in the import folder: %s", name, f"{len(record['songs'])} song{'' if len(record['songs']) == 1 else 's'}" if record["songs"] else record["problem"])
 
     def contents(self, source: Path, kind: str, files: list[Path], folder: Path) -> dict:
+        if kind == "unreadable":
+            raise PermissionError(EACCES, "Permission denied", str(source))
         if kind == "zip":
             unpacked = folder / "unpacked"
             unpacked.mkdir()
-            found, ignored = unpack(source, unpacked, AUDIO | OTHER_AUDIO | IMAGES)
+            found, ignored = unpack(source, unpacked, AUDIO | OTHER_AUDIO | IMAGES | {".cue"})
+            cues = [(name, path) for name, path in found if path.suffix == ".cue"]
+            # A ZIP file can't be moved in part, so its cue sheets count among the files that stay outside the library.
+            found, ignored = [row for row in found if row not in cues], ignored + [name for name, _ in cues]
         else:
             if len(files) > MAX_FILES:
                 raise ImportProblem("too_many")
@@ -403,7 +450,8 @@ class Scanner:
             named = [(path.name if path == source else str(path.relative_to(source)), path) for path in files]
             found = [(name, path) for name, path in named if is_audio(path) or path.suffix.lower() in IMAGES]
             ignored = [name for name, path in named if not is_audio(path) and path.suffix.lower() not in IMAGES | {".cue"}]
-        whole = whole_discs([path for path in files if path.suffix.lower() == ".cue"])
+            cues = [(name, path) for name, path in named if path.suffix.lower() == ".cue"]
+        whole = whole_discs(cues)
         songs, images = [], []
         for name, path in found:
             file = path.name if kind != "folder" else name
@@ -411,7 +459,7 @@ class Scanner:
                 images.append({"name": name, "file": file})
                 continue
             song = {"name": name, "file": file, **read_song(path)}
-            if str(path.with_suffix("")) in whole and song["problem"] in (None, "names"):
+            if str(PurePath(name).with_suffix("")) in whole and song["problem"] in (None, "names"):
                 song["problem"] = "cue"
             songs.append(song)
         if not songs:

@@ -19,6 +19,9 @@ import state_store
 import track_manager
 
 
+REAL_READ_SONG = own_music.read_song
+
+
 class PageCase(ImportCase):
     def setUp(self):
         super().setUp()
@@ -75,7 +78,7 @@ class PageTests(PageCase):
         with patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_LABEL": "/srv/own-music"}):
             view = self.page()
         self.assertEqual((view["set_up"], view["folder"], view["copying"], view["can_change"]), (True, "/srv/own-music/inbox", ["New.flac"], True))
-        self.assertEqual(view["kept"], {"files": 1, "size": 5, "deleting": False})
+        self.assertEqual(view["kept"], {"files": 1, "size": 5, "deleting": False, "failed": False})
         self.assertEqual(view["settings"], {"convert": False, "delete_originals": False, "upgrade": False, "editable": True})
         [row] = view["imports"]
         self.assertEqual((row["key"], row["source"], row["status"], row["songs"], row["requested"]), (record["key"], "Some Album", "waiting", 2, None))
@@ -105,6 +108,22 @@ class PageTests(PageCase):
         self.assertEqual((first["compared"], first["match"]["current"][0]["path"]), (str(old), str(old)))
         self.assertEqual(first["comparison"]["candidate"]["audio_url"], f"/api/own-music/{record['key']}/songs/1/audio?preview=1")
         self.assertNotIn("compared", second)
+
+    def test_a_comparison_of_an_old_file_can_still_be_running(self):
+        old = self.owned("Artist/Old.flac", 7, title="Song 1")
+        folder = self.album(songs=1)
+        os.utime(folder / "01 Song 1.flac", (1, 1))
+        [record] = self.scan()
+        own_music.save_import({**record, "songs": [{**record["songs"][0], "current_file": str(old)}]})
+        self.assertEqual(self.view(record)["songs"][0]["comparison"]["state"], "checking")
+
+    def test_an_import_that_is_read_again_is_not_offered(self):
+        folder = self.album(songs=1)
+        [record] = self.scan()
+        write_song(folder / "02 Song 2.flac", title="Song 2", artist="Artist")
+        self.scanner.scan()
+        self.assertEqual(self.page()["imports"], [])
+        self.view(record, code=404)
 
     def test_another_track_can_be_chosen(self):
         old = self.owned("Artist/Other.flac", 7, title="Other name")
@@ -168,7 +187,7 @@ class PageTests(PageCase):
         self.assertEqual(own_music_page.delete_originals()[0], 202)
         self.assertTrue(self.page()["kept"]["deleting"])
         own_music_prepare.process_requests(self.config)
-        self.assertEqual(self.page()["kept"], {"files": 0, "size": 0, "deleting": False})
+        self.assertEqual(self.page()["kept"], {"files": 0, "size": 0, "deleting": False, "failed": False})
 
     def test_a_song_of_an_import_can_be_played_but_nothing_behind_a_link(self):
         folder = self.album(songs=2)
@@ -195,7 +214,8 @@ class PlaceTests(PageCase):
         super().setUp()
         self.saved(tracks=[(FIRST, "One"), (SECOND, "Two")])
         self.album(songs=2)
-        [self.record] = self.scan()
+        with patch.object(own_music, "read_song", side_effect=self.read_with_digest):
+            [self.record] = self.scan()
         self.songs = self.view(self.record)["songs"]
 
     def test_songs_wait_at_their_place_until_they_are_imported(self):
@@ -219,6 +239,28 @@ class PlaceTests(PageCase):
         own_music_prepare.request_file(self.record["key"]).unlink()
         self.act(self.record, "remove")
         self.assertEqual([row["title"] for row in self.compared()], ["One", "Two"])
+
+    def test_songs_keep_their_places_when_their_folder_changes(self):
+        self.add_to_playlist(*self.songs, place={"track_id": FIRST, "position": 1})
+        folder = self.inbox / "Some Album"
+        write_song(folder / "01 Song 1.flac", title="Better", artist="Artist", album="Album", tracknumber=1, comment="longer than before")
+        (folder / "02 Song 2.flac").rename(folder / "02 Renamed.flac")
+        write_song(folder / "00 Intro.flac", title="Intro", artist="Artist", album="Album")
+        with patch.object(own_music, "read_song", side_effect=self.read_with_digest):
+            self.scanner.scan()
+            self.assertEqual([row.get("waiting") for row in self.compared()], [None, True, True, None])
+            self.clock += 61
+            self.scanner.scan()
+        [record] = own_music.load_imports()
+        self.assertEqual([(row["title"], row.get("waiting")) for row in self.compared()],
+                         [("One", None), ("Song 1", True), ("Song 2", True), ("Two", None)])
+        songs = self.view(record)["songs"]
+        self.assertEqual([(song["title"], [place["number"] for place in song["places"]]) for song in songs],
+                         [("Intro", []), ("Better", [2]), ("Song 2", [3])])
+
+    def read_with_digest(self, path):
+        song = REAL_READ_SONG(path)
+        return {**song, "digest": "same" if song["title"] == "Song 2" else None}
 
     def test_a_song_whose_import_is_gone_is_shown_as_missing(self):
         self.add_to_playlist(self.songs[0])

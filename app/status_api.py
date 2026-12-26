@@ -298,11 +298,12 @@ def delivering_provider(outcomes: object) -> str | None:
     return next((row["provider"] for row in validated_outcomes(outcomes) if row["outcome"] == "downloaded"), None)
 
 
-def audio_comparison(review_id: str, candidate: Path | None, audio_url: str, expected_seconds: float | None) -> dict:
-    """Describe the saved audio checks for one review."""
+def audio_comparison(review_id: str, candidate: Path | None, audio_url: str, expected_seconds: float | None, *,
+                     since: datetime | None = None) -> dict:
+    """Describe the saved audio checks for one review. The user's own files can be older than the wait for their checks."""
     try:
         result = load_result(review_id, candidate) if candidate is not None else None
-        age = now_utc().timestamp() - candidate.stat().st_mtime if candidate is not None else None
+        age = now_utc().timestamp() - (since.timestamp() if since else candidate.stat().st_mtime) if candidate is not None else None
     except OSError:
         result = age = None
     comparison = {"state": "checking" if result is None and age is not None and age < CHECK_PATIENCE_SECONDS else "unavailable",

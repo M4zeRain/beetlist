@@ -2,13 +2,14 @@
 
 import os
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO
 
 import own_music
 from library_audio import open_file
 from own_music_match import TRACK_ID, Catalog
-from own_music_prepare import ACTIONS, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
+from own_music_prepare import ACTIONS, originals_failed, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
 from own_music_settings import load_settings
 from own_songs import playlist_version
 from playlist_additions import UNREADABLE, change_additions
@@ -51,7 +52,8 @@ def summary(record: dict) -> dict:
 def kept_originals() -> dict:
     files = [path for path in own_music.imported_folder().rglob("*") if path.is_file() and not path.is_symlink()]
     request = originals_request()
-    return {"files": len(files), "size": sum(path.stat().st_size for path in files), "deleting": bool(request and request.exists())}
+    return {"files": len(files), "size": sum(path.stat().st_size for path in files), "deleting": bool(request and request.exists()),
+            "failed": bool(files) and originals_failed().exists()}
 
 
 def page_response(config_file: Path) -> tuple[int, dict]:
@@ -64,7 +66,7 @@ def page_response(config_file: Path) -> tuple[int, dict]:
             "set_up": True, "folder": f"{os.environ.get('BEETLIST_OWN_MUSIC_LABEL') or folder}/inbox",
             **{name: status.get(name) for name in ("checked_at", "copying", "reading")}, "can_change": snapshot_request_file() is not None,
             "kept": kept_originals(), "settings": {**load_settings(config_file), "editable": is_settings_database(config_file)},
-            "imports": [summary(record) for record in own_music.load_imports()]}
+            "imports": [summary(record) for record in own_music.load_imports() if record["status"] != own_music.OUTDATED]}
     except UNREADABLE:
         return UNAVAILABLE
 
@@ -72,7 +74,8 @@ def page_response(config_file: Path) -> tuple[int, dict]:
 def find_import(key: str) -> dict | None:
     if own_music.root() is None or not own_music.KEY.fullmatch(key):
         return None
-    return own_music.load_import(key)
+    record = own_music.load_import(key)
+    return None if record is None or record["status"] == own_music.OUTDATED else record
 
 
 def find_song(record: dict, number: int) -> dict | None:
@@ -117,7 +120,8 @@ def import_response(config_file: Path, key: str) -> tuple[int, dict]:
                 row["match"] = shown_match(catalog.propose(song))
                 if song.get("current_file"):
                     row["compared"] = song["current_file"]
-                    row["comparison"] = audio_comparison(f"own:{key}:{song['id']}", own_music.song_path(record, song), row["audio_url"] + "?preview=1", None)
+                    row["comparison"] = audio_comparison(f"own:{key}:{song['id']}", own_music.song_path(record, song), row["audio_url"] + "?preview=1", None,
+                                                         since=datetime.fromisoformat(record["updated_at"]))
             elif not waiting:
                 decision = (record["decision"] or {}).get("songs", {}).get(str(song["id"]))
                 row["choice"], row["imported"] = decision and decision["choice"], bool(record.get("begun") and song.get("item_id"))

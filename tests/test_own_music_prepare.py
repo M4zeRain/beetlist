@@ -1,8 +1,10 @@
+import errno
 import os
 import shutil
 import subprocess
 import unittest
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 from mutagen.flac import FLAC
@@ -108,6 +110,27 @@ class RequestTests(PrepareCase):
         own_music.save_import({**record, "status": "importing"})
         self.assertEqual(self.ask(record, "cancel")["status"], "importing")
 
+    def test_files_that_cannot_be_deleted_do_not_block_the_other_requests(self):
+        for name in ("A", "B"):
+            self.album(name)
+        first, second = self.scan()
+        (self.inbox / first["source"]).chmod(0o555)
+        self.addCleanup((self.inbox / first["source"]).chmod, 0o755)
+        for record in (first, second):
+            own_music_prepare.request_action(record["key"], {"action": "remove"})
+        with self.assertLogs(own_music_prepare.LOG, "ERROR"):
+            own_music_prepare.process_requests(self.config)
+        self.assertEqual([(row["source"], row["error"]) for row in own_music.load_imports()], [(first["source"], "not_removed")])
+        self.assertFalse((self.inbox / second["source"]).exists())
+        self.assertFalse(own_music_prepare.request_file(first["key"]).exists())
+
+    def test_names_can_have_wide_and_narrow_spaces(self):
+        for name in ("Où ?".replace(" ", "\u00a0"), "日本\u3000語", "👩\u200d🎤"):
+            self.assertEqual(own_music_prepare.valid_tags({"title": name})["title"], name)
+        for name in ("a\nb", "a\0b", "a\u2028b", "a\ud800b"):
+            with self.assertRaises(ValueError):
+                own_music_prepare.valid_tags({"title": name})
+
     def test_damaged_requests_are_dropped(self):
         self.album()
         [record] = self.scan()
@@ -163,6 +186,19 @@ class PreparationTests(PrepareCase):
         self.assertEqual((record["status"], record["error"]), ("waiting", "changed"))
         [after] = self.scan()
         self.assertEqual((after["error"], after["songs"][0]["title"]), ("changed", "Other"))
+
+    def test_a_file_that_changes_while_it_is_copied_is_read_again(self):
+        folder = self.album()
+        [record] = self.scan()
+        record, copy = self.decide(record), shutil.copyfile
+
+        def slow_copy(source, target):
+            copy(source, target)
+            write_song(folder / "01 Song 1.flac", title="Newer", artist="Artist", comment="longer than before")
+
+        with patch.object(own_music_prepare.shutil, "copyfile", side_effect=slow_copy):
+            record = self.prepare(record)
+        self.assertEqual((record["status"], record["error"]), ("waiting", "changed"))
 
     def test_a_full_disk_stops_before_copying(self):
         self.album()
@@ -276,6 +312,51 @@ class OriginalTests(PrepareCase):
         write_song(folder / "03 Song 3.flac", title="Song 3", artist="Artist")
         self.finish(record, delete=True)
         self.assertEqual(self.files(self.inbox), ["Some Album/02 Song 2.flac", "Some Album/03 Song 3.flac"])
+
+    def test_originals_that_cannot_be_moved_do_not_block_the_other_imports(self):
+        self.enterContext(patch.dict(own_music_prepare.later, clear=True))
+        clock = self.enterContext(patch.object(own_music_prepare, "monotonic", return_value=1000))
+        for name in ("A", "B"):
+            self.album(name)
+        first, second = self.scan()
+        locked = self.inbox / first["source"]
+        locked.chmod(0o555)
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o755))
+        own_music.save_import({**second, "status": "imported", "decision": {"delete_originals": False}})
+        with self.assertLogs(own_music_prepare.LOG, "ERROR"):
+            first = self.finish(first)
+        self.assertEqual((first["status"], first["error"]), ("imported", "not_moved"))
+        self.assertEqual(own_music.load_import(second["key"])["status"], "done")
+        self.assertEqual([path for path in (self.own / "imported").rglob("*.flac") if "A" in path.parts], [])
+        self.assertFalse(own_music_prepare.finish_next())
+        locked.chmod(0o755)
+        clock.return_value += own_music_prepare.FINISH_AGAIN
+        self.assertTrue(own_music_prepare.finish_next())
+        self.assertEqual([own_music.load_import(first["key"])[name] for name in ("status", "error")], ["done", None])
+
+    def test_originals_can_go_to_another_disk(self):
+        self.album()
+        [record] = self.scan()
+        with patch.object(Path, "rename", side_effect=OSError(errno.EXDEV, "Invalid cross-device link")):
+            self.assertEqual(self.finish(record)["status"], "done")
+        self.assertEqual(len(self.files(self.own / "imported")), 2)
+
+    def test_kept_originals_that_cannot_be_deleted_are_reported(self):
+        locked = self.own / "imported/Album"
+        write_song(locked / "a.flac")
+        (self.own / "imported/b.zip").write_bytes(b"zip")
+        locked.chmod(0o555)
+        self.addCleanup(lambda: locked.exists() and locked.chmod(0o755))
+        own_music_prepare.request_originals_deletion()
+        with self.assertLogs(own_music_prepare.LOG, "ERROR"):
+            own_music_prepare.process_requests(self.config)
+        self.assertFalse(own_music_prepare.originals_request().exists())
+        self.assertTrue(own_music_prepare.originals_failed().exists())
+        self.assertEqual(self.files(self.own / "imported"), ["Album/a.flac"])
+        locked.chmod(0o755)
+        own_music_prepare.request_originals_deletion()
+        own_music_prepare.process_requests(self.config)
+        self.assertFalse(own_music_prepare.originals_failed().exists())
 
     def test_kept_originals_can_be_deleted_later(self):
         self.album()

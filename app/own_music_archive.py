@@ -1,5 +1,6 @@
 """Unpack a ZIP file of music. Its content is unknown, so nothing in it decides where a file goes."""
 
+import lzma
 import shutil
 import stat
 import zipfile
@@ -42,8 +43,13 @@ def unpack(source: Path, folder: Path, wanted: frozenset[str] | set[str]) -> tup
     try:
         with zipfile.ZipFile(source) as archive:
             return _unpack(archive, folder, wanted)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, UnicodeError):
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, UnicodeError):
         raise ImportProblem("zip_damaged") from None
+    except OSError as error:
+        # Python reports damaged bzip2 data this way, without the number that every problem with a disk has.
+        if error.errno is None:
+            raise ImportProblem("zip_damaged") from None
+        raise
 
 
 def _unpack(archive: zipfile.ZipFile, folder: Path, wanted) -> tuple[list[tuple[str, Path]], list[str]]:
