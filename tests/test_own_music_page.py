@@ -297,24 +297,37 @@ class PlaceTests(PageCase):
 
 
 class UpgradeChoiceTests(PageCase):
-    def test_upgrades_of_an_own_file_can_be_allowed_on_the_tracks_page(self):
-        path = self.owned("Artist/Song.mp3", 7)
+    def setUp(self):
+        super().setUp()
+        self.path = self.owned("Artist/Song.mp3", 7)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (7, 'own_music', 'x')")
         local_playlist_tracks.publish_library_songs()
-        state_store._write_json(state_store.STATE_DIR / ".track-files.json", {str(path): {"library_path": "Artist/Song.mp3", "format": "mp3"}})
+        state_store._write_json(state_store.STATE_DIR / ".track-files.json", {str(self.path): {"library_path": "Artist/Song.mp3", "format": "mp3"}})
 
-        def row():
-            code, report = track_manager.manager_response(self.config, {"limit": "50"})
-            self.assertEqual(code, 200, report)
-            return report["tracks"][0]
+    def row(self):
+        code, report = track_manager.manager_response(self.config, {"limit": "50"})
+        self.assertEqual(code, 200, report)
+        [row] = [row for row in report["tracks"] if row.get("own")]
+        return row
 
-        self.assertEqual((row()["own"], "allow_upgrades" in row()["actions"]), ({"upgrades": False}, True))
-        code, result = track_manager.manager_action(self.config, "allow_upgrades", [row()["id"]])
+    def test_upgrades_of_an_own_file_can_be_allowed_on_the_tracks_page(self):
+        track = {"spotify_track_id": "a" * 22, "title": "Song", "artists": ["Artist"], "album": "Album", "duration_ms": 1000}
+        state_store.save_playlist_state("road", {"name": "Road trip", "tracks": [track], "resolved": [{**track, "path": str(self.path)}],
+                                                 "missing": [], "m3u_path": "x"})
+        row = self.row()
+        self.assertEqual((row["own"], "allow_upgrades" in row["actions"]), ({"upgrades": False}, True))
+        code, result = track_manager.manager_action(self.config, "allow_upgrades", [row["id"]])
         self.assertEqual((code, result.get("done")), (200, 1), result)
-        self.assertEqual((row()["own"], "keep_file" in row()["actions"]), ({"upgrades": True}, True))
-        track_manager.manager_action(self.config, "keep_file", [row()["id"]])
-        self.assertEqual(row()["own"], {"upgrades": False})
+        row = self.row()
+        self.assertEqual((row["own"], "keep_file" in row["actions"]), ({"upgrades": True}, True))
+        track_manager.manager_action(self.config, "keep_file", [row["id"]])
+        self.assertEqual(self.row()["own"], {"upgrades": False})
+
+    def test_a_song_without_a_spotify_track_offers_no_upgrades(self):
+        """BeetList looks for upgrades by the Spotify track, so the choice would do nothing."""
+        row = self.row()
+        self.assertEqual((row["own"], {"allow_upgrades", "keep_file"} & set(row["actions"])), ({"upgrades": None}, set()))
 
 
 class LinkPageTests(PageCase):

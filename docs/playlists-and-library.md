@@ -197,7 +197,7 @@ Set the defaults in **Settings → Automation → Your own music**. Each import 
 | Setting | Options |
 | --- | --- |
 | **WAV and AIFF files** | Keep them, or convert them to FLAC. The FLAC sounds the same and takes less space. |
-| **Originals after the import** | Keep them in the `imported/` directory, or delete them. **Delete originals** on the page removes everything that was kept. Originals stay if you left out a song, or if a ZIP file holds something besides music and pictures. |
-| **Your lossy files** | Keep them, or let BeetList look for [lossless upgrades](downloads-and-review.md). |
+| **Originals after the import** | Keep them in the `imported/` directory, or delete them. **Delete originals** on the page removes everything that was kept. Originals stay if you left out a song, or if a ZIP file holds something besides music and pictures. A song [from a link](#add-a-song-from-a-link) has no original of yours, so BeetList deletes the download once the song is in the library. |
+| **Lossy files** | Keep them, or let BeetList look for [lossless upgrades](downloads-and-review.md). It finds them by the Spotify track, so this only works for songs that stand for a track in a Spotify playlist. |
 
 Imported files never become orphans, also when no playlist uses them. BeetList replaces one only if you ask for a better copy or allow lossless upgrades. **More** beside a song on **Tracks** changes that later. To remove a song, use [**Delete file**](#delete-songs).

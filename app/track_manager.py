@@ -347,9 +347,11 @@ class Library:
             beets_id = self.song_ids.get(path)
             own = self.songs[beets_id].get("own") if beets_id is not None else None
             if own is not None and self.is_lossy(path):
-                allowed = self.upgrade_choices.get(beets_id, own["upgrades"])
+                # Upgrades are found by the Spotify track, so other songs have no choice.
+                possible = TRACK_ID.fullmatch(track_id or "") is not None
+                allowed = self.upgrade_choices.get(beets_id, own["upgrades"]) if possible else None
                 row["own"], row["own_song"] = {"upgrades": allowed}, beets_id
-                if snapshot_request_file() is not None:
+                if possible and snapshot_request_file() is not None:
                     actions.add("keep_file" if allowed else "allow_upgrades")
         self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions

@@ -1642,7 +1642,7 @@
             <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows where a song was downloaded.</li>
             <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
-          <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of your lossy files. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
+          <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of lossy files. A choice that wouldn’t change anything isn’t shown: lossless versions can only be found for songs from a Spotify playlist<span data-links>, and a download from a link has no original to keep</span>. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
           <p>If something goes wrong, the import shows up under <strong>Needs your help</strong> with the reason. <strong>Try again</strong> goes on with it. <strong>Cancel import</strong> brings back your choices, as long as BeetList hasn’t started to replace files.</p>
           <p>BeetList treats your files as yours. They never become orphans, and BeetList replaces one only if you ask for a better copy or allow lossless upgrades. You can change that later under <strong>More</strong> beside the song.</p>
         </section>
@@ -6183,7 +6183,7 @@
       for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
       if (track.file_missing) details.append(element("p", "The file is gone from the library. The song keeps its place until the file is back.", "review-warning"));
       if (track.waiting) details.append(element("p", "Waits for its import. The song joins the playlist as soon as its file is in the library.", "muted"));
-      if (track.own) details.append(element("p", track.own.upgrades ? "Your own file. BeetList may look for a lossless version." : "Your own file. BeetList doesn’t look for a lossless version unless you ask.", "muted"));
+      if (track.own) details.append(element("p", track.own.upgrades === null ? "Your own file. BeetList can only look for a lossless version of a song from a Spotify playlist." : track.own.upgrades ? "Your own file. BeetList may look for a lossless version." : "Your own file. BeetList doesn’t look for a lossless version unless you ask.", "muted"));
       const reason = track.status === "library" && track.playlists.length && track.reason === "no_playlist" ? "" : trackReasons[track.reason];
       const state = [fine ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
       if (state) details.append(element("p", state, "muted track-work"));
@@ -7353,7 +7353,7 @@
     const musicOptions = {
       convert: ["WAV and AIFF files", "Keep as they are", "Convert to FLAC"],
       delete_originals: ["Originals after the import", "Keep them", "Delete them"],
-      upgrade: ["Your lossy files", "Keep them", "Look for lossless upgrades"],
+      upgrade: ["Lossy files", "Keep them", "Look for lossless upgrades"],
     };
     const musicSongProblems = {
       names: "This file has no title or artist yet. Enter them to import it.", cue: "This is a whole CD in one file. Split it into songs first.",
@@ -8350,8 +8350,13 @@
         label.append(select);
         fields.push(label);
       }
-      fields.push(...musicOptionFields(["convert", "delete_originals", "upgrade"].filter(name => name === "delete_originals" && songs.length
-        || songs.some(song => name === "convert" ? ["WAVE", "AIFF"].includes(song.format) : name === "upgrade" && !song.lossless)),
+      // Lossless upgrades are found by the Spotify track. A download from a link is always deleted after the import.
+      const upgradable = song => {
+        const { match, tracks } = card.choices.get(song.id);
+        return !song.lossless && (tracks.length || match.current.some(file => file.track_ids.length));
+      };
+      fields.push(...musicOptionFields(["convert", "delete_originals", "upgrade"].filter(name => name === "delete_originals" ? songs.length && !card.view.link
+        : songs.some(song => name === "convert" ? ["WAVE", "AIFF"].includes(song.format) : upgradable(song))),
       card.options, (name, value) => { card.options[name] = value; }));
       if (!fields.length) return [];
       const box = element("div", undefined, "music-options");
