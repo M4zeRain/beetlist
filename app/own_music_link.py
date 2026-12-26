@@ -126,6 +126,10 @@ def start(url: object, goal: object = None) -> dict:
     for request in known:
         if request["url"] == url:
             if load_state(request["id"])["step"] != "failed":
+                path = request_file(request["id"])
+                if goal and goal != request["goal"] and path.exists():
+                    request["goal"] = goal
+                    _write_json(path, {name: request[name] for name in ("url", "goal", "started_at")})
                 return describe(request)
             # It keeps its place in the list.
             goal, started_at = goal or request["goal"], request["started_at"]

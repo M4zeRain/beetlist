@@ -82,10 +82,13 @@ def start(config_file: Path) -> threading.Thread | None:
     try:
         own_music.create_folders()
         own_music.remove_unfinished()
-        own_music_fetch.start()
     except OSError as error:
         LOG.warning("The import folder %s can't be used: %s", own_music.root(), error.strerror)
         return None
+    try:
+        own_music_fetch.start()
+    except OSError as error:
+        LOG.warning("Songs from links are off, because the import folder can't be written: %s", error.strerror)
     thread = threading.Thread(target=run, args=(config_file,), name="own-music", daemon=True)
     thread.start()
     return thread

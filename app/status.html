@@ -7947,6 +7947,8 @@
       try {
         const link = await fetchMusic("/links", { url, goal });
         if (!link) return false;
+        // The first report can still be on its way.
+        if (!musicReport?.links) return true;
         const list = musicReport.links.list;
         const known = list.findIndex(other => other.id === link.id || other.url === link.url);
         if (known < 0) list.push(link);

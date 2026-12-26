@@ -309,6 +309,10 @@ def connection_settings(*, public_web: bool = False) -> tuple[str, str]:
     return base_url, key
 
 
+# Links that the user adds have downloads of their own, with names that begin like this.
+LINK_FILES = "beetlist-link-"
+
+
 def preset_name(*, public_web: bool = False) -> str:
     return os.environ.get("BEETLIST_YTPTUBE_WEB_PRESET" if public_web else "BEETLIST_YTPTUBE_PRESET") or "beetlist-opus"
 
@@ -323,6 +327,7 @@ def matching_jobs(session: requests.Session, base_url: str, kind: str, preset: s
         item for item in items if isinstance(item, dict)
         and item.get("folder") == "beetlist"
         and item.get("preset") == preset
+        and not str(item.get("template") or "").startswith(LINK_FILES)
         and job_source_matches(item, source)
     ]
 

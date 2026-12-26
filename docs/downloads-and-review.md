@@ -63,7 +63,7 @@ Follow [Connect YTPTube](deployment.md#connect-ytptube) if you already run it, o
 | `BEETLIST_YTPTUBE_URL` | Base URL reachable from the monitor container. |
 | `BEETLIST_YTPTUBE_API_KEY_FILE` | Path inside the monitor to a private, read-only API key file. |
 | `BEETLIST_YTPTUBE_PRESET` | Opus preset name if it differs from `beetlist-opus`. |
-| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. The isolated connector keeps its downloads. Off by default. |
+| `BEETLIST_YTPTUBE_REMOVE_FINISHED` | Set to `1` to delete a finished download from YTPTube once BeetList has its own copy. YTPTube deletes the file only with `YTP_REMOVE_FILES=true`, and otherwise just the history entry. The isolated connector keeps its downloads. Off by default. Songs that you add from a link are always removed, on both. |
 | `BEETLIST_YTPTUBE_SOURCES_FILE` | Optional read-only JSON map of Spotify track IDs to verified individual source URLs. |
 | `BEETLIST_YTPTUBE_ALLOW_WEB_URLS` | Set to `1` on both the monitor and dashboard to allow manual public HTTP(S) links from other sites. Defaults to off. |
 | `BEETLIST_YTPTUBE_WEB_URL` | Required on the monitor for URLs outside the default list. Base URL of a separately isolated YTPTube instance. |

@@ -5,6 +5,8 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from time import monotonic
 from urllib.parse import quote
@@ -17,8 +19,8 @@ import own_music
 import own_music_archive
 import own_music_details
 import ytptube_fallback
-from own_music_intake import DISK_PROBLEMS, put_into_inbox
-from own_music_link import PREFIX, link_folder, load_requests, load_state, report_readiness, request_file, save_state, site_name
+from own_music_intake import DISK_PROBLEMS, pending_copy, put_into_inbox, remove
+from own_music_link import PREFIX, link_folder, load_request, load_requests, load_state, report_readiness, request_file, save_state, site_name
 from state_store import _write_json
 
 
@@ -27,9 +29,13 @@ POLL_SECONDS = 3
 IDLE_SECONDS = 5
 TRY_AGAIN = 20
 DELIVER_AGAIN = 60
+REST = 60
 # How long YTPTube may be away, or have lost a download, before the link fails.
 PATIENCE = 600
 LOST_AFTER = 60
+# YTPTube goes on with a request after BeetList stopped waiting for the answer.
+ASK_AGAIN = 120
+MOST_REQUESTS = 3
 # After this, a download that can't be removed from YTPTube stays there.
 KEEP_TRYING = 24 * 3600
 FOLDER = "beetlist"
@@ -37,6 +43,7 @@ FOLDER = "beetlist"
 FORMAT = "--embed-thumbnail --audio-format wav>flac/aiff>flac/aif>flac/best --format bestaudio[ext=flac]/bestaudio/best"
 # For example “[soundcloud] 123456: ” before a message of yt-dlp.
 EXTRACTOR = re.compile(r"^\[[\w:+.-]+\]\s+(?:[\w-]+:\s+)?")
+QUERY = re.compile(r"(https?://[^\s?#]+)[?#]\S*")
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 # When a finished download gets its next turn.
 later: dict[str, float] = {}
@@ -53,26 +60,27 @@ class LinkFailure(Exception):
 def readable(detail: object) -> str | None:
     if not isinstance(detail, str):
         return None
-    detail = EXTRACTOR.sub("", own_music_details.text(ESCAPES.sub("", detail).replace("ERROR: ", "")))
+    detail = own_music_details.text(ESCAPES.sub("", detail).replace("ERROR: ", "")).removeprefix("Failed to extract video info. ")
+    # An address can have a key in it.
+    detail = QUERY.sub(r"\1", EXTRACTOR.sub("", detail))
     return detail if len(detail) <= 300 else detail[:299].rstrip() + "…"
 
 
 def file_template(link_id: str) -> str:
     """Return a name that no other download has, so that BeetList only ever finds and removes its own."""
-    return f"beetlist-link-{link_id}.%(ext)s"
+    return f"{ytptube_fallback.LINK_FILES}{link_id}.%(ext)s"
 
 
 class YTPTube:
     """One of the two YTPTube services, for one link."""
 
-    def __init__(self, link_id: str, url: str):
-        self.url, self.template = url, file_template(link_id)
+    def __init__(self, link_id: str, url: str, job_id: str | None = None):
+        self.url, self.template, self.job_id = url, file_template(link_id), job_id
         self.known = ytptube_fallback.known_fallback_url(url)
         try:
             self.base_url, key = ytptube_fallback.connection_settings(public_web=not self.known)
         except (OSError, ValueError) as error:
-            LOG.warning("YTPTube isn't set up correctly: %s", error)
-            raise LinkFailure("setup") from None
+            raise LinkFailure("setup", str(error)) from None
         self.preset = ytptube_fallback.preset_name(public_web=not self.known)
         self.session = requests.Session()
         self.session.trust_env = False
@@ -86,9 +94,9 @@ class YTPTube:
     def __exit__(self, *_):
         self.session.close()
 
-    def request(self, method: str, path: str, *, problem: str = "refused", timeout=(5, 30), **options) -> requests.Response:
+    def request(self, method: str, path: str, *, problem: str = "refused", missing_ok: bool = False, timeout=(5, 30), **options) -> requests.Response:
         response = self.session.request(method, self.base_url + path, timeout=timeout, allow_redirects=False, **options)
-        if 200 <= response.status_code < 300:
+        if 200 <= response.status_code < 300 or missing_ok and response.status_code == 404:
             return response
         with response:
             if response.status_code in (401, 403):
@@ -117,9 +125,20 @@ class YTPTube:
             raise LinkFailure("live")
         return page
 
-    def jobs(self, kind: str) -> list[dict]:
-        items = self.ask("GET", "/api/history/", params={"type": kind, "per_page": 200})["items"]
-        return [item for item in items if isinstance(item, dict) and item.get("template") == self.template]
+    def find(self) -> tuple[dict | None, dict | None]:
+        """Return this link's download, either from the queue or from the finished ones."""
+        def own(items):
+            return next((item for item in items if isinstance(item, dict) and item.get("template") == self.template), None)
+
+        # Only this list shows the progress, and it has the whole queue.
+        if waiting := own(self.ask("GET", "/api/history/live", params={"limit": 0})["queue"].values()):
+            self.job_id = waiting["_id"]
+            return waiting, None
+        if self.job_id:
+            done = own([self.ask("GET", f"/api/history/{quote(self.job_id, safe='')}", missing_ok=True)])
+        elif done := own(self.ask("GET", "/api/history/", params={"type": "done", "per_page": 200})["items"]):
+            self.job_id = done["_id"]
+        return None, done
 
     def add(self) -> None:
         # An archive would remember the link, and refuse it when the user wants it again.
@@ -132,13 +151,13 @@ class YTPTube:
 
     def remove(self) -> bool:
         """Remove this link's download, and return whether nothing is left of it."""
-        if waiting := self.jobs("queue"):
+        waiting, done = self.find()
+        if waiting:
             # YTPTube moves it to the finished ones once it has stopped.
-            self.ask("DELETE", "/api/history/", json={"type": "queue", "ids": [job["_id"] for job in waiting]})
-            return False
-        if done := self.jobs("done"):
-            self.ask("DELETE", "/api/history/", json={"type": "done", "ids": [job["_id"] for job in done], "remove_file": True})
-        return True
+            self.ask("DELETE", "/api/history/", json={"type": "queue", "ids": [waiting["_id"]]})
+        elif done:
+            self.ask("DELETE", "/api/history/", json={"type": "done", "ids": [done["_id"]], "remove_file": True})
+        return not waiting
 
 
 # The steps of a download. Each returns the next state.
@@ -152,9 +171,19 @@ def look_at_page(request: dict, state: dict, service: YTPTube) -> dict:
 
 
 def add_job(request: dict, state: dict, service: YTPTube) -> dict:
-    # The answer to an earlier try can have been lost.
-    if not service.jobs("queue") and not service.jobs("done"):
-        service.add()
+    if not any(service.find()):
+        asked = state.get("asked", 0)
+        if asked and time.time() - state["asked_at"] < ASK_AGAIN:
+            return state
+        if asked >= MOST_REQUESTS:
+            raise LinkFailure("unreachable")
+        save_state(request["id"], {**state, "asked": asked + 1, "asked_at": time.time()})
+        try:
+            service.add()
+        except LinkFailure as failure:
+            # An earlier request can have arrived just now.
+            if failure.code != "busy" or not any(service.find()):
+                raise
     return {**state, "step": "download"}
 
 
@@ -163,19 +192,20 @@ def number(value: object) -> int | None:
 
 
 def follow_job(request: dict, state: dict, service: YTPTube) -> dict:
-    if waiting := service.jobs("queue"):
-        job = waiting[0]
-        size = number(job.get("total_bytes")) or number(job.get("total_bytes_estimate"))
+    waiting, job = service.find()
+    if waiting:
+        size = number(waiting.get("total_bytes")) or number(waiting.get("total_bytes_estimate"))
         if (size or 0) > own_music_archive.MAX_FILE_BYTES:
             raise LinkFailure("too_large")
-        received = number(job.get("downloaded_bytes"))
+        received = number(waiting.get("downloaded_bytes"))
         return {**state, "size": size, "received": min(received, size) if received and size else None, "lost_since": None}
-    if not (done := service.jobs("done")):
+    if not job:
         since = state.get("lost_since") or time.time()
         if time.time() - since > LOST_AFTER:
             raise LinkFailure("lost")
         return {**state, "lost_since": since}
-    job = done[0]
+    if job.get("status") == "cancelled":
+        raise LinkFailure("cancelled")
     if job.get("status") != "finished" or not isinstance(job.get("filename"), str):
         raise LinkFailure("download", job.get("error") or job.get("msg"))
     return {**state, "step": "receive", "name": PurePosixPath(job["filename"]).name, "received": None, "size": None, "lost_since": None}
@@ -222,8 +252,6 @@ def tidy_up(request: dict, state: dict, service: YTPTube) -> dict:
         if isinstance(error, requests.RequestException) and time.time() - (state.get("trouble_since") or time.time()) <= PATIENCE:
             raise
         LOG.warning("A download stays in YTPTube, because it can't be removed (%s)", type(error).__name__)
-    link = {"url": request["url"], "site": site_name(request["url"]), "artist_from": state["details"]["artist_from"]}
-    _write_json(link_folder(request["id"]) / "goal.json", {"goal": {**(request["goal"] or {}), "link": link}})
     return {**state, "step": "arrived", "job": False}
 
 
@@ -235,25 +263,37 @@ class Fetcher:
 
     def __init__(self):
         self.resting: dict[str, float] = {}
+        # What stopped a link the last time, so that a lasting problem is logged once.
+        self.problems: dict[str, str] = {}
 
     def work(self) -> float:
         """Return how long to wait until the next time."""
         wanted, wait = {request["id"]: request for request in load_requests()}, IDLE_SECONDS
         for folder in sorted((own_music.root() / "work").glob(PREFIX + "*")):
             link_id = folder.name.removeprefix(PREFIX)
-            if own_music.KEY.fullmatch(link_id) and link_id not in wanted and self.may_go(link_id):
-                self.forget(link_id)
+            if own_music.KEY.fullmatch(link_id) and link_id not in wanted:
+                self.attempt(link_id, self.forget, link_id)
         for link_id, request in wanted.items():
             before = load_state(link_id)["step"]
-            if self.may_go(link_id):
-                self.advance(request)
+            self.attempt(link_id, self.advance, request)
             if (step := load_state(link_id)["step"]) in STEPS:
                 wait = min(wait, POLL_SECONDS if step == before else 0)
-        self.resting = {link_id: until for link_id, until in self.resting.items() if link_folder(link_id).exists()}
+        for notes in (self.resting, self.problems):
+            for link_id in [link_id for link_id in notes if link_id not in wanted and not link_folder(link_id).exists()]:
+                del notes[link_id]
         return wait
 
-    def may_go(self, link_id: str) -> bool:
-        return monotonic() >= self.resting.get(link_id, 0)
+    def attempt(self, link_id: str, act: Callable, *args) -> None:
+        """Do something for one link. A problem there, such as a full disk, must not stop the others."""
+        if monotonic() < self.resting.get(link_id, 0):
+            return
+        try:
+            act(*args)
+            self.problems.pop(link_id, None)
+        except Exception as error:
+            if self.problems.get(link_id) != (problem := f"{type(error).__name__} {getattr(error, 'errno', '')}"):
+                LOG.exception("A link can't go on. BeetList tries again every minute")
+            self.problems[link_id], self.resting[link_id] = problem, monotonic() + REST
 
     def advance(self, request: dict) -> None:
         link_id, state = request["id"], load_state(request["id"])
@@ -269,30 +309,29 @@ class Fetcher:
         except ValueError:
             return self.fail(link_id, state, LinkFailure("not_allowed"))
         try:
-            with YTPTube(link_id, request["url"]) as service:
-                new = {**STEPS[state["step"]](request, state, service), "trouble_since": None}
+            with YTPTube(link_id, request["url"], state.get("job_id")) as service:
+                new = {**STEPS[state["step"]](request, state, service), "job_id": service.job_id, "trouble_since": None}
         except LinkFailure as failure:
             return self.fail(link_id, state, failure)
         except requests.RequestException as error:
             since = state.get("trouble_since") or time.time()
             if time.time() - since > PATIENCE:
                 return self.fail(link_id, state, LinkFailure("unreachable"))
-            LOG.info("YTPTube doesn't answer (%s)", type(error).__name__)
+            if not state.get("trouble_since"):
+                LOG.info("YTPTube doesn't answer (%s)", type(error).__name__)
             self.resting[link_id] = monotonic() + TRY_AGAIN
-            new = {**state, "trouble_since": since}
+            new = {**state, **load_state(link_id), "trouble_since": since}
         except OSError as error:
-            LOG.exception("Could not save a download")
-            return self.fail(link_id, state, LinkFailure(DISK_PROBLEMS.get(error.errno, "failed")))
-        except Exception:
-            LOG.exception("Could not download a link")
-            return self.fail(link_id, state, LinkFailure("failed"))
+            return self.fail(link_id, state, LinkFailure(DISK_PROBLEMS.get(error.errno, "failed")), error)
+        except Exception as error:
+            return self.fail(link_id, state, LinkFailure("failed"), error)
         if new != load_state(link_id):
             save_state(link_id, new)
 
-    def fail(self, link_id: str, state: dict, failure: LinkFailure) -> None:
-        LOG.warning("A link can't be downloaded (%s)%s", failure.code, f": {failure.detail}" if failure.detail else "")
+    def fail(self, link_id: str, state: dict, failure: LinkFailure, error: Exception | None = None) -> None:
         folder = link_folder(link_id)
-        state = save_state(link_id, {**state, "step": "failed", "problem": failure.code, "detail": failure.detail, "received": None, "size": None, "trouble_since": None})
+        state = save_state(link_id, {**state, **load_state(link_id), "step": "failed", "problem": failure.code, "detail": failure.detail, "received": None, "size": None, "trouble_since": None})
+        LOG.warning("A link can't be downloaded (%s)%s", failure.code, f": {failure.detail}" if failure.detail else "", exc_info=error)
         for path in folder.iterdir():
             if path.name != "state.json":
                 shutil.rmtree(path) if path.is_dir() else path.unlink()
@@ -301,16 +340,23 @@ class Fetcher:
 
     def remove_job(self, link_id: str, state: dict) -> bool:
         """Take a download out of YTPTube that nobody wants any more. Return whether that is settled."""
+        since = None
         try:
-            with YTPTube(link_id, state["url"]) as service:
-                gone = service.remove()
+            with YTPTube(link_id, state["url"], state.get("job_id")) as service:
+                gone, state = service.remove(), {**state, "job_id": service.job_id}
+            if gone and not state["job_id"] and time.time() - state.get("asked_at", 0) < ASK_AGAIN:
+                # YTPTube can still be busy with the request.
+                gone = False
+                self.resting[link_id] = monotonic() + TRY_AGAIN
         except Exception as error:
-            gone = time.time() - state.get("begun", 0) > KEEP_TRYING
+            since = state.get("stuck_since") or time.time()
+            gone = time.time() - since > KEEP_TRYING
             if gone:
                 LOG.warning("A download stays in YTPTube, because it can't be removed (%s)", type(error).__name__)
             self.resting[link_id] = monotonic() + TRY_AGAIN
-        if gone and load_state(link_id)["step"] == "failed":
-            save_state(link_id, {**state, "job": False})
+        state = {**state, "job": not gone, "stuck_since": since}
+        if state != load_state(link_id):
+            save_state(link_id, state)
         return gone
 
     def forget(self, link_id: str) -> None:
@@ -330,15 +376,26 @@ def deliver_next(scanner: own_music.Scanner) -> bool:
         state = load_state(link_id)
         if state["step"] != "arrived":
             continue
-        if request_file(link_id).exists():
+        try:
+            request = load_request(request_file(link_id))
+        except (FileNotFoundError, ValueError):
+            request = None
+        if request:
             try:
+                if not (folder / "goal.json").exists():
+                    link = {"url": request["url"], "site": site_name(request["url"]), "artist_from": state["details"]["artist_from"]}
+                    _write_json(folder / "goal.json", {"goal": {**(request["goal"] or {}), "link": link}})
                 put_into_inbox(folder, scanner)
             except OSError as error:
-                LOG.warning("A download can't be moved into the import folder: %s", error)
                 later[link_id] = monotonic() + DELIVER_AGAIN
-                save_state(link_id, {**state, "problem": DISK_PROBLEMS.get(error.errno, "failed")})
+                if state.get("problem") != (problem := DISK_PROBLEMS.get(error.errno, "failed")):
+                    LOG.warning("A download can't be moved into the import folder: %s", error)
+                    with suppress(OSError):
+                        save_state(link_id, {**state, "problem": problem})
                 continue
             request_file(link_id).unlink(missing_ok=True)
+        else:
+            remove(pending_copy(folder.name))
         shutil.rmtree(folder)
         later.pop(link_id, None)
         return True

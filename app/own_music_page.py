@@ -68,6 +68,7 @@ LINK_PROBLEMS = {
     "live": "This is a live stream. BeetList can only take finished recordings.",
     "page": "YTPTube couldn't read the page.",
     "download": "The download failed.",
+    "cancelled": "The download was stopped in YTPTube.",
     "refused": "YTPTube refused the download.",
     "busy": "YTPTube is downloading this link for something else. Try again when it has finished.",
     "lost": "The download is no longer in YTPTube. It was probably removed there.",

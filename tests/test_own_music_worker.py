@@ -34,6 +34,12 @@ class WorkerTests(PrepareCase):
         # The file of the wanted track is compared, though its names don't fit.
         self.assertEqual(record["songs"][0]["current_file"], path)
 
+    def test_a_problem_with_links_doesnt_stop_the_imports(self):
+        with patch.object(own_music_worker.own_music_fetch, "start", side_effect=OSError(28, "full")), \
+                patch.object(own_music_worker.threading, "Thread") as thread:
+            self.assertIs(own_music_worker.start(self.config), thread.return_value)
+        thread.return_value.start.assert_called_once()
+
     def test_without_the_folder_nothing_starts(self):
         with patch.dict(os.environ):
             del os.environ["BEETLIST_OWN_MUSIC_DIR"]

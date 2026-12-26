@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import requests
 from mediafile import MediaFile
 from stub_downloader import SILENCE_FLAC
 from test_own_music_prepare import PrepareCase
@@ -13,8 +14,10 @@ from test_own_music_prepare import PrepareCase
 import own_music
 import own_music_archive
 import own_music_fetch
+import own_music_intake
 import own_music_link
 import own_music_worker
+import ytptube_fallback
 from track_ids import read_link
 
 
@@ -30,6 +33,8 @@ class LinkCase(PrepareCase):
         super().setUp()
         self.page, self.queue, self.done, self.posts, self.deleted = dict(PAGE), {}, {}, [], []
         self.file, self.refusal, self.status, self.cut = SILENCE_FLAC, None, 200, False
+        # What the first page of the history leaves out, and how a request to add something ends without an answer.
+        self.beyond_first_page, self.unanswered = False, None
         case = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -55,13 +60,25 @@ class LinkCase(PrepareCase):
                     case.asked_name = unquote(url.path.rsplit("/", 1)[1])
                     return self.reply(case.file)
                 jobs = {"queue": case.queue, "done": case.done}
+                if url.path == "/api/history/live":
+                    return self.reply({"queue": case.queue, "queue_count": len(case.queue)})
+                if self.command == "GET" and url.path != "/api/history/":
+                    job = {**case.done, **case.queue}.get(url.path.rsplit("/", 1)[1])
+                    return self.reply(job or {"error": "item not found."}, 200 if job else 404)
                 if self.command == "GET":
-                    return self.reply({"items": list(jobs[query["type"]].values()), "pagination": {"total_pages": 1}})
+                    # The queue in this list is what was saved at the start, without any progress.
+                    items = [] if case.beyond_first_page else [
+                        {name: value for name, value in job.items() if not name.endswith("_bytes")} for job in jobs[query["type"]].values()]
+                    return self.reply({"items": items, "pagination": {"total_pages": 1}})
                 data = json.loads(body)
                 if self.command == "POST":
                     if case.refusal:
                         return self.reply([{"status": False, "msg": case.refusal}])
                     case.posts.append(data)
+                    if case.unanswered == "lost":
+                        return self.reply({}, 503)
+                    if case.unanswered == "late":
+                        return self.reply({}, 504)
                     case.queue[f"job{len(case.posts)}"] = {**data, "_id": f"job{len(case.posts)}", "status": None}
                     return self.reply([{"status": True, "msg": None}])
                 for name in data["ids"]:
@@ -249,6 +266,111 @@ class FetchTests(LinkCase):
         self.work(2)
         self.assertEqual(self.failure()[:2], ("failed", "busy"))
 
+    def add_late(self):
+        """YTPTube goes on with a request that nobody waits for any more."""
+        self.queue["job1"] = {**self.posts[0], "_id": "job1", "status": None}
+        self.unanswered = None
+
+    def test_an_unanswered_request_isnt_repeated_at_once(self):
+        self.unanswered = "late"
+        own_music_link.start(SONG)
+        self.work(4)
+        self.assertEqual((len(self.posts), self.only()["step"]), (1, "add"))
+        self.add_late()
+        self.work()
+        self.assertEqual((len(self.posts), self.only()["step"]), (1, "download"))
+
+    def test_a_lost_request_is_repeated_and_then_given_up(self):
+        self.unanswered = "lost"
+        own_music_link.start(SONG)
+        self.work(3)
+        for asked in (2, 3):
+            self.time += own_music_fetch.ASK_AGAIN + 1
+            self.work(2)
+            self.assertEqual(len(self.posts), asked)
+        self.time += own_music_fetch.ASK_AGAIN + 1
+        self.work(2)
+        self.assertEqual((len(self.posts), self.failure()[:2]), (3, ("failed", "unreachable")))
+
+    def test_our_own_download_isnt_somebody_elses(self):
+        link = own_music_link.start(SONG)
+        self.work()
+        state = own_music_link.load_state(link["id"])
+        service = own_music_fetch.YTPTube(link["id"], SONG)
+        self.refusal = "Item 'x' is already in download queue."
+        # The first request arrives between the look at the queue and the second request.
+        with service, patch.object(service, "find", side_effect=[(None, None), ({"_id": "job1"}, None)]):
+            self.assertEqual(own_music_fetch.add_job(own_music_link.load_requests()[0], state, service)["step"], "download")
+
+    def test_cancelling_waits_for_an_unanswered_request(self):
+        self.unanswered = "late"
+        link = own_music_link.start(SONG)
+        self.work(2)
+        own_music_link.cancel(link["id"])
+        self.work(2)
+        self.assertTrue(self.folder(link).exists())
+        self.add_late()
+        self.work(3)
+        self.time += own_music_fetch.ASK_AGAIN + 1
+        self.work(2)
+        self.assertEqual((self.queue, self.done, self.folder(link).exists()), ({}, {}, False))
+
+    def test_many_newer_downloads_dont_hide_the_song(self):
+        self.beyond_first_page = True
+        own_music_link.start(SONG)
+        self.work(3)
+        self.finish()
+        self.work(3)
+        self.assertEqual((self.only()["step"], self.done), ("arrived", {}))
+
+    def test_a_download_stopped_in_ytptube_says_so(self):
+        own_music_link.start(SONG)
+        self.work(2)
+        self.finish(status="cancelled")
+        self.work()
+        self.assertEqual(self.failure()[:2], ("failed", "cancelled"))
+
+    def test_one_link_that_cant_be_saved_doesnt_stop_the_others(self):
+        bad, good = own_music_link.start(SONG), own_music_link.start(SONG + "2")
+        save = own_music_fetch.save_state
+
+        def saving(link_id, state):
+            if link_id == bad["id"]:
+                raise OSError(28, "full")
+            return save(link_id, state)
+
+        with patch.object(own_music_fetch, "save_state", side_effect=saving), self.assertLogs(own_music_fetch.LOG, "WARNING") as logs:
+            for _ in range(4):
+                self.steady += own_music_fetch.REST + 1
+                self.fetcher.work()
+        self.assertEqual(own_music_link.load_state(good["id"])["step"], "download")
+        self.assertEqual(sum("can't go on" in line for line in logs.output), 1)
+
+    def test_a_removal_is_tried_for_a_day_after_the_cancellation(self):
+        link = own_music_link.start(SONG)
+        self.work(2)
+        self.time += 2 * own_music_fetch.KEEP_TRYING
+        own_music_link.cancel(link["id"])
+        self.status = 503
+        self.work(2)
+        self.assertTrue(self.folder(link).exists())
+        self.time += own_music_fetch.KEEP_TRYING + 1
+        self.work()
+        self.assertFalse(self.folder(link).exists())
+
+    def test_a_missing_key_is_logged_once(self):
+        own_music_link.start(SONG)
+        self.work(2)
+        self.key_file.write_text("")
+        with self.assertLogs(own_music_fetch.LOG, "WARNING") as logs:
+            self.work(5)
+        self.assertEqual((len(logs.output), self.failure()[1]), (1, "setup"))
+
+    def test_messages_are_short_and_without_secrets(self):
+        for message, shown in (("Failed to extract video info. [youtube] abc: Video unavailable", "Video unavailable"),
+                               ("ERROR: Unsupported URL: https://example.com/a?token=x&y=1", "Unsupported URL: https://example.com/a"), (None, None)):
+            self.assertEqual(own_music_fetch.readable(message), shown)
+
     def test_a_failed_download_is_removed(self):
         own_music_link.start(SONG)
         self.work(2)
@@ -352,6 +474,43 @@ class FetchTests(LinkCase):
         self.steady += own_music_fetch.DELIVER_AGAIN + 1
         self.assertTrue(own_music_fetch.deliver_next(self.scanner))
         self.assertEqual(len(list(self.inbox.iterdir())), 1)
+
+    def test_the_playlist_can_be_added_later(self):
+        first = own_music_link.start(SONG)
+        self.work(2)
+        again = own_music_link.start(SONG, {"playlist": "road"})
+        self.assertEqual((again["id"], again["goal"]), (first["id"], {"playlist": "road"}))
+        self.finish()
+        self.work(3)
+        own_music_link.start(SONG, {"playlist": "quiet"})
+        own_music_fetch.deliver_next(self.scanner)
+        self.assertEqual(own_music.load_goals()["Artist - Song.flac"]["playlist"], "quiet")
+
+    def test_a_cancelled_copy_leaves_nothing_in_the_inbox(self):
+        link = self.arrive()
+        pending = own_music_intake.pending_copy(f"link-{link['id']}")
+        pending.write_bytes(b"half")
+        own_music_link.cancel(link["id"])
+        own_music_fetch.deliver_next(self.scanner)
+        self.assertEqual(list(self.inbox.iterdir()), [])
+
+    def test_a_full_inbox_is_logged_once(self):
+        self.arrive()
+        with patch.object(own_music_fetch, "put_into_inbox", side_effect=OSError(28, "full")), self.assertLogs(own_music_fetch.LOG, "WARNING") as logs:
+            for _ in range(3):
+                self.steady += own_music_fetch.DELIVER_AGAIN + 1
+                own_music_fetch.deliver_next(self.scanner)
+        self.assertEqual(len(logs.output), 1)
+
+    def test_the_playlist_downloads_leave_a_link_alone(self):
+        own_music_link.start(SONG)
+        self.work(2)
+        with requests.Session() as session:
+            session.headers["Authorization"] = f"Bearer {KEY}"
+            look = lambda: ytptube_fallback.matching_jobs(session, os.environ["BEETLIST_YTPTUBE_URL"], "queue", "beetlist-opus", SONG)
+            self.assertEqual(look(), [])
+            self.queue["job1"]["template"] = "%(title)s.%(ext)s"
+            self.assertEqual([job["_id"] for job in look()], ["job1"])
 
     def test_other_downloads_in_ytptube_are_left_alone(self):
         self.done["mine"] = {"_id": "mine", "url": SONG, "template": "%(title)s.%(ext)s", "status": "finished", "filename": "x.opus"}
