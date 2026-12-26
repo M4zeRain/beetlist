@@ -21,6 +21,7 @@ from playlist_writer import write_cover_jpeg
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from runtime_paths import MEDIA_DIR
 from state_store import load_library_songs, load_playlist_state, load_track_file_report, save_track_file_report
+from track_ids import link_in
 
 
 TEXT_TAGS = ("title", "artist", "album", "albumartist", "genre", "isrc", "mb_trackid", "mb_albumid")
@@ -87,10 +88,13 @@ def audio_metadata(path: Path) -> dict | None:
             if type(value) is int and value > 0:
                 tags[field] = value
         artwork, _ = tagged_artwork_details(audio)
+        link = link_in(audio.mgfile.tags)
         metadata = {
             "codec": audio.format, "artwork": artwork, "tags": tags,
             **{name: value for name, value in fields.items()
                if type(value) in (int, float) and value > 0 and isfinite(value)},
+            # The file can come from anywhere, and the page makes this a link.
+            **({"source_url": link} if re.fullmatch(r"https?://[^\s]{1,2000}", link) else {}),
         }
     except (OSError, ValueError, KeyError, TypeError, MutagenError, UnreadableFileError):
         return None
