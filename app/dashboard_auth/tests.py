@@ -139,7 +139,10 @@ class DashboardAuthTests(TestCase):
         upload = f"{start}/{response.json()['id']}"
         self.assertEqual(post(f"{upload}/files/1?offset=0", sound, "application/octet-stream").json(), {"received": len(sound)})
         self.assertEqual(self.client.get(upload, secure=True).json()["received"], [len(sound)])
-        self.assertEqual(post(f"{upload}/files/1?offset=0", b"x", "application/octet-stream").status_code, 409)
+        refused = post(f"{upload}/files/1?offset=0", sound, "application/octet-stream")
+        self.assertEqual((refused.status_code, refused.wsgi_request.read()), (409, b""))
+        with patch("own_music_page.MAX_PIECE", len(sound) - 1):
+            self.assertEqual(post(f"{upload}/files/1?offset=0", sound, "application/octet-stream").status_code, 413)
         self.assertEqual(post(f"{upload}/finish", "").status_code, 202)
         self.assertEqual(next((folder / "uploads").glob("*/1")).read_bytes(), sound)
         self.assertEqual(self.client.get(f"/api/own-music/{'a' * 32}/songs/1/cover", secure=True).status_code, 404)

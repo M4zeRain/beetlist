@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import time
@@ -134,11 +135,52 @@ class UploadTests(UploadCase):
             own_music_upload.cancel(upload["id"])
         self.assertEqual(caught.exception.code, "finished")
 
+    def test_an_upload_can_be_finished_again_while_the_monitor_takes_it(self):
+        upload = self.upload({"1.flac": b"abc"})
+        folder = self.uploads / upload["id"]
+        (folder / "1").unlink()
+        own_music_upload.finish(upload["id"])
+        (folder / "taken").touch()
+        own_music_upload.finish(upload["id"])
+        self.assertEqual(own_music_upload.load_uploads(), [])
+
+    def test_an_upload_that_the_monitor_cannot_take_can_be_discarded(self):
+        upload = self.upload({"1.flac": b"abc"})
+        folder = self.uploads / upload["id"]
+        (folder / "problem.json").write_text('{"code": "name"}')
+        self.assertEqual(own_music_upload.load_uploads()[0]["problem"], "name")
+        own_music_upload.cancel(upload["id"])
+        # Some of its files can be where only the monitor can delete them.
+        self.assertEqual((own_music_upload.load_uploads(), (folder / "cancelled").exists()), ([], True))
+        with self.assertRaises(LookupError):
+            own_music_upload.finish(upload["id"])
+
+    def test_a_complete_upload_that_cannot_be_read_is_still_listed(self):
+        upload = self.upload({"1.flac": b"abc"})
+        folder = self.uploads / upload["id"]
+        (folder / "upload.json").write_text("[" * 100_000)
+        (folder / "problem.json").write_text('{"code": "damaged"}')
+        [row] = own_music_upload.load_uploads()
+        self.assertEqual((row["id"], row["name"], row["problem"], row["finished"]), (upload["id"], None, "damaged", True))
+        own_music_upload.cancel(upload["id"])
+        self.assertEqual(own_music_upload.load_uploads(), [])
+
+    def test_a_lower_limit_does_not_hide_an_upload(self):
+        self.upload({"1.flac": b"abc"})
+        with patch.object(own_music_archive, "MAX_FILE_BYTES", 2):
+            self.assertEqual(len(own_music_upload.load_uploads()), 1)
+
     def test_a_cancelled_upload_is_gone(self):
         upload = own_music_upload.start(listed("1.flac"))
         self.send(upload, 1, b"abc")
         own_music_upload.cancel(upload["id"])
         self.assertEqual((own_music_upload.load_uploads(), list(self.uploads.iterdir())), ([], []))
+        # A piece that arrives just now can't bring it back.
+        half = own_music_upload.start(listed("2.flac"))
+        with patch.object(own_music_upload.shutil, "rmtree"):
+            own_music_upload.cancel(half["id"])
+        with self.assertRaises(LookupError):
+            self.send(half, 1, b"abc")
         for call in (lambda: self.send(upload, 1, b"d", 3), lambda: own_music_upload.finish(upload["id"]), lambda: own_music_upload.cancel(upload["id"])):
             with self.assertRaises(LookupError):
                 call()
@@ -150,9 +192,9 @@ class UploadTests(UploadCase):
                      "a\u2028.flac", "\ud800.flac", " a.flac", "a /b.flac", "é" * 126 + ".flac", "/".join("a" * 9) + ".flac", 5, None):
             with self.subTest(name):
                 self.refused([{"name": name, "size": 1, "modified": 1}], code="name")
-        for names in (("a.flac", "A.flac"), ("a.flac", "a.flac/b.flac")):
+        for names in (("a.flac", "A.flac"), ("a.flac", "a.flac/b.flac"), ("\u00e9.flac", "e\u0301.flac")):
             with self.subTest(names):
-                self.refused(listed(*names), code="name")
+                self.refused(listed(*names), code="twice")
         self.assertEqual(own_music_upload.start(listed("Sigur Rós/( )/01 – Untitled #1.flac"))["name"], "Sigur Rós")
 
     def test_only_music_and_what_belongs_to_it_can_be_uploaded(self):
@@ -198,6 +240,27 @@ class UploadTests(UploadCase):
             with self.assertRaises(UploadProblem) as caught:
                 self.send(upload, 1, b"a", 30)
             self.assertEqual(caught.exception.code, "no_space")
+
+    def test_a_disk_that_fills_up_keeps_what_arrived(self):
+        upload = own_music_upload.start(listed("a.flac", size=6))
+        written = []
+
+        class Small(io.FileIO):
+            """A disk that takes two bytes at a time, and four in all."""
+
+            def write(self, data):
+                if len(written) == 2:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                written.append(1)
+                return super().write(bytes(data)[:2])
+
+        real = open
+        with patch.object(own_music_upload, "open", lambda descriptor, mode, **values: Small(descriptor, mode) if mode == "ab" else real(descriptor, mode, **values),
+                          create=True):
+            with self.assertRaises(UploadProblem) as caught:
+                self.send(upload, 1, b"abcdef")
+        self.assertEqual((caught.exception.code, (self.uploads / upload["id"] / "1").read_bytes()), ("no_space", b"abcd"))
+        self.assertEqual(self.send(upload, 1, b"ef", 4), 6)
 
     def test_there_is_a_limit_for_unfinished_uploads(self):
         for number in range(own_music_upload.MAX_OPEN):

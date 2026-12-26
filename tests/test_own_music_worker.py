@@ -1,12 +1,14 @@
 import os
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 
-from own_music_case import FIRST, write_song
+from own_music_case import FIRST, SECOND, write_song
 from test_own_music_prepare import PrepareCase
 
 import own_music
 import own_music_prepare
+import own_music_upload
 import own_music_worker
 import state_store
 
@@ -16,6 +18,21 @@ class WorkerTests(PrepareCase):
         super().setUp()
         self.enterContext(patch.dict(own_music_worker.resting, clear=True))
 
+    def test_an_upload_becomes_an_import_that_is_compared(self):
+        path = str(write_song(self.media / "other.flac", title="Other", artist="Someone"))
+        self.playlist((SECOND, "Other"))
+        state = state_store.load_playlist_state("road")
+        state_store.save_playlist_state("road", {**state, "resolved": [{**state["tracks"][0], "path": path}], "missing": []})
+        data = write_song(self.root / "source/x.flac", title="Song", artist="Artist").read_bytes()
+        upload = own_music_upload.start([{"name": "Song.flac", "size": len(data), "modified": 1}], {"track": SECOND})
+        own_music_upload.receive(upload["id"], 1, 0, BytesIO(data), len(data))
+        own_music_upload.finish(upload["id"])
+        while own_music_worker.step(self.scanner, self.config):
+            pass
+        [record] = own_music.load_imports()
+        self.assertEqual((record["status"], record["goal"]), ("waiting", {"track": SECOND}))
+        # The file of the wanted track is compared, though its names don't fit.
+        self.assertEqual(record["songs"][0]["current_file"], path)
 
     def test_without_the_folder_nothing_starts(self):
         with patch.dict(os.environ):

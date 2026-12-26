@@ -84,6 +84,15 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(([file["path"] for file in found["current"]], found["choice"]), ([path], "use"))
         self.assertEqual(catalog.propose(self.song(same_audio=[path]), wanted=SECOND)["choice"], "skip")
         self.assertEqual(catalog.propose(self.song(), [], wanted=SECOND)["choice"], None)
+        # A better file is only given up if the user says so.
+        found = catalog.propose(self.song(lossless=False), wanted=SECOND)
+        self.assertEqual((found["choice"], found["warnings"]), (None, ["lossy"]))
+
+    def test_a_file_for_a_certain_track_does_not_replace_the_file_of_another(self):
+        path = self.library("Artist/Song.flac", codec="FLAC")
+        self.playlist(self.track(), self.track(SECOND, title="Other", artists=("Someone",)), found=[(self.track(), path)])
+        found = own_music_match.Catalog(self.config).propose(self.song(), wanted=SECOND)
+        self.assertEqual(([file["path"] for file in found["current"]], found["choice"]), ([path], None))
 
     def test_only_the_same_recording_is_a_clear_match(self):
         for values, clear in (({"length": 204.5}, False), ({"title": "Song (Live)"}, None), ({"title": "Song (feat. Guest)"}, True),

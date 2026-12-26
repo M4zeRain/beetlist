@@ -42,11 +42,22 @@ PICTURES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG\r\n\x1a\n": "image/png"}
 # The browser sends 8 MB at once.
 MAX_PIECE = 16 * 1024 * 1024
 UPLOAD_ERRORS = {
-    "name": "One of the names can't be used. Rename the file, or put the files into a ZIP file.",
+    "name": "The name “{name}” can't be used. Rename the file, or put the files into a ZIP file.",
+    "twice": "“{name}” is there twice, apart from capital letters or accents. Rename one of them.",
     "kind": "BeetList can't use one of these files.", "no_music": "There is no music among these files.",
     "too_many_open": "Too many uploads are unfinished. Cancel one of them first.", "one_song": "Choose one song for this track.",
     "cover": "Choose one JPEG or PNG image of up to 5 MB.", "no_space": "There is too little space. BeetList keeps 5 GB free.",
-    "busy": "Another window is sending this file.", "finished": "This upload is complete already.", "incomplete": "A part of the files is missing."}
+    "busy": "This file is still being received.", "finished": "This upload is complete already.", "incomplete": "A part of the files is missing."}
+
+
+# Why the monitor doesn't take a complete upload.
+TAKE_PROBLEMS = {
+    "name": "The disk of the import folder can't hold one of the names. Discard the upload, rename the files and upload them again.",
+    "damaged": "A part of the files is missing or damaged. Discard the upload, and upload the files again.",
+    "too_large": "It is larger than the monitor allows. Give the monitor and the dashboard the same limits. BeetList tries again every minute.",
+    "too_many": "It has more files than the monitor allows. Discard the upload, and upload fewer files at once.",
+    "no_space": "There is too little space in the import folder. BeetList tries again every minute.",
+    "failed": "BeetList couldn't move the files into the import folder, and tries again every minute. Check that it can write there. The log says more."}
 
 
 def requested(key: str) -> str | None:
@@ -133,7 +144,8 @@ def cover_kind(record: dict, song: dict) -> str | None:
     """Say where the cover of a song comes from."""
     if song.get("cover"):
         return "chosen"
-    if song.get("has_cover"):
+    # Imports from before the uploads don't say whether there is one.
+    if song.get("has_cover", True):
         return "file"
     return "folder" if song.get("group") and cover_image(record, own_music.disc_parent(song["name"])) else None
 
@@ -280,30 +292,39 @@ def open_import_song(key: str, number: int) -> tuple[BinaryIO, str] | None:
     return file and (file, Path(song["name"]).name)
 
 
+def embedded_picture(file: BinaryIO) -> bytes:
+    try:
+        images = [image for image in MediaFile(file).images or () if image.data]
+    except (MutagenError, UnreadableFileError, ValueError):
+        return b""
+    return next((image.data for image in sorted(images, key=lambda image: image.type != ImageType.front)), b"")
+
+
 def import_cover(key: str, number: int) -> tuple[bytes, str] | None:
     """Return the picture that a song gets in the library, with its type."""
     record = find_import(key)
     song = record and find_song(record, number)
-    kind = song and cover_kind(record, song)
-    if not kind or record["status"] == "done":
+    if not song or record["status"] == "done" or not cover_kind(record, song):
         return None
-    folder = own_music.root()
-    path = {"chosen": lambda: own_music.work_folder(key) / "covers" / song["cover"], "file": lambda: own_music.song_path(record, song),
-            "folder": lambda: own_music.song_path(record, cover_image(record, own_music.disc_parent(song["name"])))}[kind]()
-    file = open_file(folder, path.relative_to(folder).as_posix())
-    if file is None:
-        return None
-    with file:
-        if kind == "file":
-            try:
-                images = [image for image in MediaFile(file).images or () if image.data]
-            except (MutagenError, UnreadableFileError, ValueError):
-                return None
-            data = next((image.data for image in sorted(images, key=lambda image: image.type != ImageType.front)), b"")
-        else:
-            data = file.read(MAX_PROVIDER_COVER_BYTES * 4 + 1)
-    kind = next((name for start, name in PICTURES.items() if data.startswith(start)), None)
-    return (data, kind) if kind and len(data) <= MAX_PROVIDER_COVER_BYTES * 4 else None
+    folder, places = own_music.root(), []
+    if song.get("cover"):
+        places.append((own_music.work_folder(key) / "covers" / song["cover"], False))
+    else:
+        if song.get("has_cover", True):
+            places.append((own_music.song_path(record, song), True))
+        if song.get("group") and (image := cover_image(record, own_music.disc_parent(song["name"]))):
+            places.append((own_music.song_path(record, image), False))
+    largest = MAX_PROVIDER_COVER_BYTES * 4
+    for path, embedded in places:
+        file = open_file(folder, path.relative_to(folder).as_posix())
+        if file is None:
+            continue
+        with file:
+            data = embedded_picture(file) if embedded else file.read(largest + 1)
+        kind = next((name for start, name in PICTURES.items() if data.startswith(start)), None)
+        if kind and len(data) <= largest:
+            return data, kind
+    return None
 
 
 # Uploads
@@ -311,7 +332,9 @@ def import_cover(key: str, number: int) -> tuple[bytes, str] | None:
 
 def upload_overview() -> dict:
     enabled = own_music_upload.is_enabled()
-    return {"enabled": enabled, "list": own_music_upload.load_uploads() if enabled else [], "max_file": own_music_archive.MAX_FILE_BYTES,
+    listed = [{**upload, "problem": upload["problem"] and TAKE_PROBLEMS.get(upload["problem"], TAKE_PROBLEMS["failed"])}
+              for upload in (own_music_upload.load_uploads() if enabled else ())]
+    return {"enabled": enabled, "list": listed, "max_file": own_music_archive.MAX_FILE_BYTES,
             "max_total": own_music_archive.MAX_TOTAL_BYTES, "max_files": own_music_archive.MAX_FILES, "kinds": sorted(own_music_upload.KINDS)}
 
 
@@ -334,6 +357,8 @@ def upload_answer(change, *args) -> tuple[int, dict]:
                     "Copy larger ones into the import folder.")
         elif problem.code == "too_many":
             text = f"An upload can have {own_music_archive.MAX_FILES} files. Copy more into the import folder."
+        elif problem.name:
+            text = text.format(name=problem.name[-80:])
         return 409, {"error": text, "code": problem.code}
     except LookupError:
         return 404, {"error": "This upload is gone."}

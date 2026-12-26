@@ -396,6 +396,35 @@ class UploadPageTests(IntakeCase, PageCase):
         own_music.save_import({**record, "goal": {"playlist": "gone"}})
         self.assertIsNone(self.view(record)["goal"])
 
+    def test_the_page_says_why_an_upload_does_not_go_on(self):
+        self.upload({"Song.flac": self.song()})
+        with patch.object(own_music_archive, "MAX_FILE_BYTES", 2), self.assertLogs("own_music_intake", "WARNING"):
+            self.take()
+        [row] = self.page()["uploads"]["list"]
+        self.assertEqual((row["name"], row["problem"]), ("Song.flac", own_music_page.TAKE_PROBLEMS["too_large"]))
+        self.assertEqual(own_music_page.end_upload(row["id"], "cancel"), (200, {"cancelled": True}))
+        self.assertEqual(self.page()["uploads"]["list"], [])
+        self.take()
+        self.assertEqual(list((self.own / "uploads").iterdir()), [])
+
+    def test_the_answer_names_the_file_that_cannot_be_used(self):
+        self.assertIn("“a\\b.flac”", own_music_page.start_upload({"files": [{"name": "a\\b.flac", "size": 1, "modified": 1}]})[1]["error"])
+        twice = [{"name": name, "size": 1, "modified": 1} for name in ("Song.flac", "song.flac")]
+        self.assertIn("“song.flac”", own_music_page.start_upload({"files": twice})[1]["error"])
+
+    def test_a_cover_that_was_not_looked_for_yet(self):
+        # Imports from before the uploads don't say whether their files have a cover.
+        path = write_song(self.root / "source/own.flac", title="One", artist="Artist", album="A")
+        audio = MediaFile(path)
+        audio.images = [Image(picture(size=(5, 5)), type=ImageType.front)]
+        audio.save()
+        self.upload({"A/1.flac": path.read_bytes(), "A/2.flac": self.song(title="Two", album="A"), "A/cover.png": picture("PNG")})
+        [record] = self.take()
+        own_music.save_import({**record, "songs": [{name: value for name, value in song.items() if name != "has_cover"} for song in record["songs"]]})
+        self.assertEqual(own_music_page.import_cover(record["key"], 1), (picture(size=(5, 5)), "image/jpeg"))
+        self.assertEqual(own_music_page.import_cover(record["key"], 2), (picture("PNG"), "image/png"))
+        self.assertTrue(all(song["cover"] for song in self.view(record)["songs"]))
+
     def test_the_cover_of_a_song(self):
         self.upload({"A/1.flac": self.song(title="One", album="A"), "A/2.flac": self.song(title="Two", album="A"), "A/cover.png": picture("PNG")})
         [record] = self.take()

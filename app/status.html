@@ -786,7 +786,7 @@
     #tags-cover-picture { display: grid; place-items: center; inline-size: 6rem; block-size: 6rem; border: 1px solid var(--line); border-radius: .45rem; overflow: hidden; }
     #tags-cover-picture img { inline-size: 100%; block-size: 100%; object-fit: contain; }
     #tags-cover p { margin: 0 0 .4rem; }
-    #tags-cover [hidden] { display: none; }
+    #tags-cover[hidden], #tags-cover [hidden] { display: none; }
     #match-list { margin: .75rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; }
     #match-list li { padding: .2rem 0; }
     #match-list button { inline-size: 100%; text-align: start; }
@@ -1610,13 +1610,13 @@
         <section>
           <h3 id="help-add-music" tabindex="-1">Add music you bought or ripped</h3>
           <p><strong>Add music</strong> on Tracks shows the import folder. Copy songs, album folders or ZIP files into it. They show up under <strong>Waiting for you</strong> about a minute after the last file is copied. Nothing goes into your library before you select <strong>Add songs to library</strong>.</p>
-          <p id="help-uploads">If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue.</p>
+          <p data-uploads>If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue. If BeetList can’t take over an upload, its row says why.</p>
           <ul>
             <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another track under <strong>More</strong>, <strong>Match to another track</strong>.</li>
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
-            <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are. With uploads it is called <strong>Names and cover</strong>, and you can change the cover too.</li>
-            <li><strong>Use my own file</strong>: with uploads, <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
+            <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.<span data-uploads> With uploads it is called <strong>Names and cover</strong>, and you can change the cover too.</span></li>
+            <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
           <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of your lossy files. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
           <p>If something goes wrong, the import shows up under <strong>Needs your help</strong> with the reason. <strong>Try again</strong> goes on with it. <strong>Cancel import</strong> brings back your choices, as long as BeetList hasn’t started to replace files.</p>
@@ -1629,7 +1629,7 @@
           <ol>
             <li><strong>Missing downloads and manual upgrade checks.</strong> The monitor visits playlists in configuration order. For each playlist, it checks missing downloads before handling a queued <strong>Check lossless upgrades</strong> action. Missing downloads run on the audio schedule or through <strong>Retry missing downloads</strong> for synced playlists. The retry button is available in playlist settings and on <strong>Tracks</strong> when you choose <strong>Missing</strong> and a playlist. Manual download and upgrade requests survive a monitor restart. The first two track-specific failures leave a missing track eligible for the next audio pass. From the third failure onward it waits for the <strong>Longest wait between retries</strong> set in <strong>Settings → Automation → Audio jobs</strong>, seven days by default. A manual retry skips BeetList’s wait and still counts toward the next retry interval. When the lossless providers report only temporary failures and no other source has a file, BeetList starts with a 30-minute wait, doubles it after another temporary failure up to the same limit, and honors longer reported provider waits. If another enabled playlist resolves the same track, BeetList checks the local library for a match, including for playlists in <strong>Library only</strong> mode or tracks waiting to retry.</li>
             <li><strong>Incorrect-track replacements.</strong> The monitor attempts one eligible queued replacement per audio pass. A replacement that waits for Soulseek leaves room for the next one. Staging and applying a replacement require at least one <strong>Sync enabled</strong> playlist using that copy for the same track. Approved replacements wait if all such playlists are <strong>Library only</strong> or <strong>Disabled</strong>. If BeetList has already archived the original, it finishes applying the replacement even when sync is paused.</li>
-            <li><strong>Automatic lossless upgrades.</strong> With <strong>Settings → Automation → Downloads → Lossless upgrades</strong> set to <strong>Automatically</strong>, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures wait for the <strong>Longest wait between retries</strong>. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Search now</strong> beside it under <strong>Tracks → Lossy</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt.</li>
+            <li><strong>Automatic lossless upgrades.</strong> With <strong>Settings → Automation → Downloads → Lossless upgrades</strong> set to <strong>Automatically</strong>, the scheduled pass tries one eligible lossy track after the replacement check. MP3, AAC, Opus, and other formats that BeetList identifies as lossy in beets can qualify for a FLAC upgrade. A manual upgrade check takes the place of the automatic upgrade check for that pass. BeetList can stage an upgrade for a shared lossy copy while any playlist that resolves the same track to it is <strong>Sync enabled</strong> or <strong>Library only</strong>. Disabling one playlist leaves the copy eligible through other enabled playlists. Both manual and automatic upgrade checks skip a file with a pending or staged replacement. Track-specific upgrade failures wait for the <strong>Longest wait between retries</strong>. If all reported providers fail temporarily, BeetList uses the same increasing wait as missing downloads. A manual upgrade check skips the wait and tries one eligible track, starting with the least recently tried. To choose a specific copy, select <strong>Search now</strong> beside it under <strong>Tracks → Lossy</strong>. A manual attempt follows the same retry rules after it runs. A staged candidate prevents another attempt. Among the lossy tracks, fallback copies that wait for an upgrade come first, then the others in playlist order. Tracks marked under <strong>Possible transcodes</strong> come after them, so they get a turn while no lossy track is due. <strong>Look for a better copy</strong> on a single track starts its search right away.</li>
           </ol>
           <p>Use <strong>Retry incorrect tracks</strong> in playlist settings to requeue failed or stale requests that still match a saved library copy, or to retry applying an approved replacement immediately. Already queued requests and candidates awaiting review stay in place. The same shared-playlist sync rules apply.</p>
           <p>When a lossless provider asks BeetList to wait, BeetList skips it until the pause ends. The header shows when it returns. While every lossless provider is paused, missing tracks go straight to the other sources, and BeetList queues a lossless upgrade for each lossy copy it imports, unless automatic upgrades are off. A search that finds nothing is repeated after 30 minutes at first, and less often each time after that. Lossless upgrades and replacements without a source URL ask your other sources first and then wait for the first provider to return. To skip the wait for a replacement, open its report and select <strong>Add source URL</strong>. These waits do not count as failures.</p>
@@ -2021,7 +2021,7 @@
         <button type="button" id="tags-cancel">Cancel</button>
       </header>
       <form id="tags-form" class="scrolling-tracks">
-        <div id="tags-cover">
+        <div id="tags-cover" hidden>
           <div id="tags-cover-picture"><img alt="" hidden><span class="muted">No cover</span></div>
           <div>
             <p class="muted" id="tags-cover-text"></p>
@@ -2035,7 +2035,7 @@
       </form>
       <div class="place-foot">
         <p class="muted" id="tags-result" role="status"></p>
-        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save</button></div>
+        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save names</button></div>
       </div>
     </dialog>
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
@@ -7386,7 +7386,7 @@
         musicReport = report;
         showMusic();
         if (importedReview?.comparison.state === "checking") importedReview.refresh();
-        busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting || report.uploads.list.some(upload => upload.finished || upload.active)
+        busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting || report.uploads.list.some(upload => upload.finished && !upload.problem || upload.active)
           || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
       } catch {
         if (request === musicRequest) musicMessage.textContent = musicReport ? "Could not refresh the list. Retrying…" : "Could not read the import folder. Retrying…";
@@ -7574,8 +7574,18 @@
       return /\.[^./]+$/.exec(name)?.[0].toLowerCase() ?? "";
     }
 
+    // What computers leave in folders. Other names can start with a dot too, such as “...And Justice for All”.
     function hiddenFile(name) {
-      return name.split("/").some(part => part.startsWith(".") || part === "__MACOSX") || /(^|\/)(thumbs\.db|desktop\.ini)$/i.test(name);
+      return name.split("/").some(part => /^(\._.*|\.DS_Store|\.AppleDouble|\.Trash.*|\.Spotlight-V100|\.fseventsd|__MACOSX|Thumbs\.db|desktop\.ini)$/i.test(part));
+    }
+
+    // The import folder takes only visible names that work on every disk. The names inside the files stay as they are.
+    function plainName(name) {
+      return name.normalize().split("/").map(part => {
+        const kind = fileKind(part);
+        const stem = part.slice(0, part.length - kind.length).replace(/[\\\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, "_").replace(/^[\s.]+/, "");
+        return ((stem || "_") + part.slice(part.length - kind.length)).trim();
+      }).join("/");
     }
 
     // Send a request with a determinate progress. The status is 0 if the connection breaks off or stands still.
@@ -7596,13 +7606,13 @@
         });
         request.addEventListener("loadend", () => {
           window.clearTimeout(still);
-          let answer = {};
+          let answer;
           try {
             answer = JSON.parse(request.responseText);
           } catch {
             // A proxy answers with a page of its own.
           }
-          resolve({ status: request.status, answer });
+          resolve({ status: request.status, answer: answer ?? {} });
         });
         watch();
         request.send(body);
@@ -7622,14 +7632,19 @@
       });
     }
 
-    // Repeat a request until it works, or throw a text for the user. Return nothing if the user cancelled.
-    async function sendUntilDone(job, attempt) {
+    // Repeat a request until it gives the expected answer, or throw a text for the user. Return nothing if the upload is over.
+    async function sendUntilDone(job, attempt, expected) {
       for (let failures = 0; job.state === "sending"; failures += 1) {
         const { status, answer } = await attempt();
         if (job.state !== "sending") return null;
-        if (status >= 200 && status < 300 || status === 409 && answer.code === "offset") {
+        if (status >= 200 && status < 300 && expected(answer) || status === 409 && answer.code === "offset" && Number.isInteger(answer.received)) {
           job.notice = "";
           return answer;
+        }
+        if (status === 409 && answer.code === "finished") {
+          // Another window sent the rest.
+          job.state = "finished";
+          return null;
         }
         if (status === 401) {
           uploadJobs = [];
@@ -7642,12 +7657,13 @@
           job.largest = Math.max(smallestPiece, job.piece / 2);
         } else if (status === 403) {
           throw new Error("The dashboard refused the upload. Reload this page, and choose the same files again to continue.");
-        } else if (status >= 400 && status < 500 && ![400, 408, 429].includes(status) && answer.code !== "busy") {
-          throw new Error(answer.error ?? "The dashboard refused the upload.");
-        } else if (failures >= (job.patience ?? ([0, 408, 429, 502, 503, 504].includes(status) && !answer.error || answer.code === "busy" ? Infinity : 4))) {
+        } else if (answer.error && status > 400 && status < 500 && answer.code !== "busy") {
+          throw new Error(answer.error);
+        // Without a reason from the dashboard, the answer comes from a proxy, for example while the dashboard restarts.
+        } else if (failures >= (job.patience ?? (!answer.error && status !== 500 || answer.code === "busy" ? Infinity : 4))) {
           throw new Error(answer.error ?? "The connection to the dashboard was lost.");
         } else {
-          job.notice = answer.code === "busy" ? "Another window is sending this file…" : answer.error ? "Trying again…" : "Connection lost. Trying again…";
+          job.notice = answer.code === "busy" ? "This file is still being received. Trying again…" : answer.error ? "Trying again…" : "Connection lost. Trying again…";
         }
         job.piece = Math.max(smallestPiece, Math.min(job.largest, job.piece / 2));
         showUploads();
@@ -7681,7 +7697,7 @@
           job.piece = seconds > 20 ? Math.max(smallestPiece, job.piece / 2) : seconds < 5 ? Math.min(job.largest, job.piece * 2) : job.piece;
         }
         return result;
-      });
+      }, answer => Number.isInteger(answer.received));
       if (answer) job.received[index] = answer.received;
     }
 
@@ -7692,7 +7708,7 @@
         for (const index of job.files.keys()) {
           while (job.state === "sending" && job.received[index] < job.files[index].file.size) await sendPiece(job, index);
         }
-        if (await sendUntilDone(job, () => sendRequest(job, `/${job.id}/finish`, "{}"))) job.state = "finished";
+        if (await sendUntilDone(job, () => sendRequest(job, `/${job.id}/finish`, "{}"), answer => answer.finished === true)) job.state = "finished";
       } catch (error) {
         if (job.state === "sending") Object.assign(job, { state: "failed", error: error.message });
       }
@@ -7702,14 +7718,24 @@
     async function runUploads() {
       if (uploadRunning) return;
       uploadRunning = true;
-      for (let job; job = uploadJobs.find(job => job.state === "waiting");) {
-        await sendUpload(job);
-        if (job.state !== "finished") continue;
-        await loadMusic();
-        uploadJobs = uploadJobs.filter(other => other !== job);
-        showUploads();
+      try {
+        for (let job; job = uploadJobs.find(job => job.state === "waiting");) {
+          await sendUpload(job);
+          if (job.state !== "finished") continue;
+          // In a window in the background the next report comes later.
+          markUploaded({ ...job, files: job.files.length });
+          await loadMusic();
+          uploadJobs = uploadJobs.filter(other => other !== job);
+          showUploads();
+        }
+      } finally {
+        uploadRunning = false;
       }
-      uploadRunning = false;
+    }
+
+    function markUploaded(upload, goal = null) {
+      const { id, name, files, size, received, started_at } = upload;
+      musicReport.uploads.list = [...musicReport.uploads.list.filter(other => other.id !== id), { id, name, files, size, received, started_at, goal, finished: true }];
     }
 
     function uploadManifest(files) {
@@ -7718,22 +7744,25 @@
 
     // Take files with the names they have in their folder.
     async function addUpload(found, goal = null) {
-      if (!found.length) return;
+      if (!found.length) return showMusicMessage("There are no files in it.", { error: true });
       try {
         musicReport ??= await fetchMusic();
         if (!musicReport) return;
+        const { kinds, max_files: most } = musicReport.uploads;
         const seen = found.filter(({ name }) => !hiddenFile(name));
+        const fits = ({ name, file }) => kinds.includes(fileKind(name)) && file.size;
+        const left = seen.filter(row => !fits(row));
         // The order must be the same after a reload, so that the upload can go on.
-        const files = seen.filter(({ name, file }) => musicReport.uploads.kinds.includes(fileKind(name)) && file.size).sort((a, b) => a.name < b.name ? -1 : 1);
-        if (!files.length) return showMusicMessage(seen.length === 1 ? "BeetList can’t import this file." : "There is no music among these files.", { error: true });
+        const files = seen.filter(fits).map(({ name, file }) => ({ name: plainName(name), file })).sort((a, b) => a.name < b.name ? -1 : 1);
+        if (!files.length) return showMusicMessage(seen.length === 1 ? `BeetList can’t import “${seen[0].file.name}”.` : "There is no music among these files.", { error: true });
+        if (files.length > most) return showMusicMessage(`These are ${number.format(files.length)} files, and an upload can have ${number.format(most)}. Choose fewer, or copy them into the import folder.`, { error: true });
         showMusicMessage("Preparing the upload…", { stays: true });
         const upload = await fetchMusic("/uploads", { files: uploadManifest(files), goal });
         if (!upload) return;
-        const left = seen.length - files.length;
         const known = uploadJobs.find(job => job.id === upload.id);
         if (known && ["waiting", "sending"].includes(known.state)) return showMusicMessage("These files are being uploaded already.");
-        showMusicMessage([upload.received.some(Boolean) ? "The upload goes on where it stopped." : "", left ? `${number.format(left)} other ${left === 1 ? "file was" : "files were"} left out.` : ""].filter(Boolean).join(" "));
-        const job = { id: upload.id, name: upload.name, files, size: upload.size, received: upload.received, state: "waiting" };
+        showMusicMessage([upload.received.some(Boolean) ? "The upload goes on where it stopped." : "", left.length === 1 ? `“${left[0].file.name}” was left out.` : left.length ? `${number.format(left.length)} other files were left out, such as “${left[0].file.name}”.` : ""].filter(Boolean).join(" "));
+        const job = { id: upload.id, name: upload.name, files, size: upload.size, received: upload.received, started_at: upload.started_at, state: "waiting" };
         uploadJobs = [...uploadJobs.filter(other => other !== known), job];
         sentHere.add(job.id);
         try {
@@ -7750,7 +7779,7 @@
 
     async function stopUpload(upload, job) {
       if (!await askFirst({ heading: `Discard the upload of ${upload.name}?`, yes: "Discard upload", danger: true, content: [
-        element("p", "This deletes what has arrived so far. Your own files stay as they are.")] })) return;
+        element("p", `This deletes ${upload.state === "problem" ? "the uploaded files" : "what has arrived so far"}. Your own files stay as they are.`)] })) return;
       // It can have finished while the window was open.
       if (job && !uploadJobs.includes(job) || job?.state === "finished") return;
       if (job) {
@@ -7769,8 +7798,9 @@
       loadMusic();
     }
 
-    function uploadedSize({ received, sent = 0 }) {
-      return received.reduce((sum, size) => sum + size, sent);
+    function uploadedSize({ state, size, received, sent = 0 }) {
+      // The monitor moves the files of a complete upload away.
+      return state === "finished" ? size : received.reduce((sum, size) => sum + size, sent);
     }
 
     function uploadText(upload) {
@@ -7778,7 +7808,8 @@
       return {
         waiting: `Waits for the upload before it · ${byteSize(upload.size)}`, sending: [progress, upload.notice].filter(Boolean).join(" · "), failed: `${upload.error} (${progress})`,
         finished: "Uploaded. BeetList reads it in a moment…", elsewhere: `Uploading in another window · ${progress}`,
-        interrupted: `Interrupted at ${progress}. Choose the same files again to continue. After a day BeetList deletes what has arrived.`,
+        interrupted: `${sentHere.has(upload.id) ? `Interrupted at ${progress}. Choose` : `Interrupted at ${progress}, or waiting in another window. To continue here, choose`} the same files again. After a day BeetList deletes what has arrived.`,
+        problem: `Uploaded, but not imported yet. ${upload.problem}`,
       }[upload.state];
     }
 
@@ -7790,8 +7821,10 @@
       const limits = `Up to ${number.format(files)} files and ${gigabytes(total)} at once, and ${gigabytes(file)} for one file.`;
       if (document.querySelector("#music-limits").textContent !== limits) document.querySelector("#music-limits").textContent = limits;
       const own = new Set(uploadJobs.map(job => job.id));
-      const rows = [...uploadJobs, ...report.uploads.list.filter(upload => !own.has(upload.id) && !upload.goal?.cover)
-        .map(upload => ({ ...upload, state: upload.finished ? "finished" : upload.active && !sentHere.has(upload.id) ? "elsewhere" : "interrupted" }))];
+      const rows = [...uploadJobs, ...report.uploads.list.filter(upload => !own.has(upload.id) && (!upload.goal?.cover || upload.problem))
+        .map(upload => ({ ...upload, name: upload.name ?? "unknown files", state: upload.problem ? "problem" : upload.finished ? "finished" : upload.active && !sentHere.has(upload.id) ? "elsewhere" : "interrupted" }))]
+        // A row keeps its place when its upload is finished or goes on.
+        .sort((a, b) => a.started_at < b.started_at ? -1 : a.started_at > b.started_at ? 1 : 0);
       document.querySelector("#music-uploads").hidden = !rows.length;
       const known = new Map([...uploadList.children].map(item => [item.dataset.upload, item]));
       const focused = uploadList.contains(document.activeElement) ? document.activeElement : undefined;
@@ -7808,7 +7841,7 @@
           }));
           if (upload.state !== "finished") buttons.push(musicButton("Discard", `Discard the upload of ${upload.name}`, () => stopUpload(upload, job)));
           item.querySelector(".playlist-actions").replaceChildren(...buttons);
-          item.querySelector("p").className = ["failed", "interrupted"].includes(upload.state) ? "review-warning" : "muted";
+          item.querySelector("p").className = ["failed", "interrupted", "problem"].includes(upload.state) ? "review-warning" : "muted";
         }
         showUploadProgress(upload, item);
         return item;
@@ -7837,7 +7870,8 @@
       const line = item.querySelector("p");
       if (line.textContent !== text) line.textContent = text;
       const bar = item.querySelector("progress");
-      bar.max = upload.size;
+      bar.hidden = upload.state === "problem";
+      bar.max = upload.size || 1;
       bar.value = uploadedSize(upload);
     }
 
@@ -8237,7 +8271,7 @@
       const open = decisions.filter(([, { match, choice }]) => match.current.length && !choice).length;
       const used = chosen.flatMap(([, { tracks }]) => tracks);
       const left = card.view.songs.length - decisions.length;
-      const cover = musicReport.uploads.list.some(upload => upload.finished && upload.goal?.cover === card.row.key);
+      const cover = musicReport.uploads.list.some(upload => upload.finished && !upload.problem && upload.goal?.cover === card.row.key);
       const text = card.row.requested === "tags" ? "Saving the names…" : cover ? "Saving the cover…" : card.loading ? "Looking at the track…"
         : !decisions.length ? "BeetList can’t import any of these files yet."
         : open ? `${number.format(open)} ${open === 1 ? "song needs" : "songs need"} a choice, because you have ${open === 1 ? "it" : "them"} already.`
@@ -8383,6 +8417,11 @@
     const tagsPicture = document.querySelector("#tags-cover-picture img");
     const tagsCoverFile = document.querySelector("#tags-cover-file");
     let tagging;
+    if (uploadsEnabled) {
+      document.querySelector("#tags-cover").hidden = false;
+      document.querySelector("#tags-save").textContent = "Save";
+    }
+    for (const part of document.querySelectorAll("[data-uploads]")) part.hidden = !uploadsEnabled;
 
     function showTagsCover(address) {
       if (tagsPicture.src.startsWith("blob:")) URL.revokeObjectURL(tagsPicture.src);
@@ -8395,13 +8434,26 @@
     document.querySelector("#tags-cover-change").addEventListener("click", () => tagsCoverFile.click());
     tagsCoverFile.addEventListener("change", () => {
       const [found] = chosenFiles(tagsCoverFile);
-      if (!found || !tagging) return;
-      const fits = ["image/jpeg", "image/png"].includes(found.file.type) && found.file.size && found.file.size <= maxCover;
-      tagsResult.textContent = fits ? "" : "Choose a JPEG or PNG image of up to 5 MB.";
-      if (!fits) return;
-      tagging.cover = found.file;
-      showTagsCover(URL.createObjectURL(found.file));
+      if (found && tagging) tagging.checking = chooseCover(tagging, found.file);
     });
+
+    // Show an image that BeetList can use. Return whether it can.
+    async function chooseCover(current, file) {
+      const address = URL.createObjectURL(file);
+      const picture = new Image();
+      picture.src = address;
+      const fits = ["image/jpeg", "image/png"].includes(file.type) && file.size <= maxCover
+        && await picture.decode().then(() => Math.max(picture.naturalWidth, picture.naturalHeight) <= 4000, () => false);
+      if (tagging === current) tagsResult.textContent = fits ? "" : "Choose a JPEG or PNG image of up to 5 MB, with no side longer than 4000 pixels.";
+      if (fits && tagging === current) {
+        current.cover = file;
+        showTagsCover(address);
+      } else {
+        URL.revokeObjectURL(address);
+      }
+      return fits;
+    }
+
     tagsDialog.addEventListener("close", () => {
       showTagsCover();
       tagging = undefined;
@@ -8416,7 +8468,7 @@
       await sendUpload(job);
       if (job.error) throw new Error(job.error);
       if (job.state !== "finished") return false;
-      musicReport.uploads.list.push({ ...upload, finished: true });
+      markUploaded(upload, upload.goal);
       return true;
     }
 
@@ -8445,8 +8497,7 @@
       document.querySelector("#tags-heading").textContent = (uploadsEnabled ? "Names and cover" : "Names") + (single ? " of this song" : " of these songs");
       showTagsCover(songs[0].cover && songs[0].cover_url);
       document.querySelector("#tags-cover-text").textContent = single || !songs[0].cover ? "" : `Cover of “${songs[0].title || songs[0].name}”.`
-        + (uploadsEnabled ? ` A new cover is for all of these songs.` : "");
-      document.querySelector("#tags-cover-change").hidden = !uploadsEnabled;
+        + " A new cover is for all of these songs.";
       document.querySelector("#tags-source").textContent = single ? songs[0].name : card.row.source;
       const shared = single ? ["title", "artist", "album", "albumartist", "track", "disc", "year"] : ["artist", "albumartist", "album", "year"];
       tagsFields.replaceChildren(...shared.map(name => {
@@ -8470,7 +8521,11 @@
     document.querySelector("#tags-cancel").addEventListener("click", () => tagsDialog.close());
     tagsForm.addEventListener("submit", async event => {
       event.preventDefault();
-      const { card, songs, values } = tagging;
+      const current = tagging;
+      const { card, songs, values, checking } = current;
+      // A picture that was chosen just now is still being looked at. The next attempt goes without it if it can't be used.
+      current.checking = undefined;
+      if (checking && !await checking || tagging !== current) return;
       const read = input => input.type === "number" ? (input.value === "" ? 0 : input.valueAsNumber) : input.value;
       // An empty field with a hint keeps what each song has.
       const shared = Object.fromEntries([...tagsFields.querySelectorAll("input")].filter(input => input.value || !input.placeholder).map(input => [input.name, read(input)]));
@@ -8481,7 +8536,6 @@
         const changed = Object.entries(wanted).filter(([name, value]) => value !== (song[name] ?? (typeof value === "number" ? 0 : "")));
         if (changed.length) changes[song.id] = Object.fromEntries(changed);
       }
-      const current = tagging;
       const { cover } = current;
       if (!cover && !Object.keys(changes).length) return tagsDialog.close();
       const save = document.querySelector("#tags-save");
@@ -8494,7 +8548,7 @@
           // A second attempt sends only what is left.
           if (current.cover === cover) current.cover = undefined;
           if (musicCards.has(card.row.key) && card.view) showMusicState(card);
-          showMusicMessage("Cover saved.");
+          showMusicMessage("The cover was uploaded.");
         }
         if (Object.keys(changes).length && !await askMusic(card.row, { action: "tags", songs: changes })) problem = "Could not save the names. Try again.";
       } catch (error) {

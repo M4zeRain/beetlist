@@ -394,10 +394,13 @@ def prepare(record: dict, config_file: Path) -> None:
             if song.get("cover"):
                 embed_cover(target, work_folder(record["key"]) / "covers" / song["cover"])
             if folder != "songs" and next(target.parent.glob("cover.*"), None) is None:
-                mine = next((other["cover"] for other in chosen if other["group"] == song["group"] and other.get("cover")), None)
-                if mine:
+                album, cover = [other for other in chosen if other["group"] == song["group"]], cover_image(record, disc_parent(song["name"]))
+                mine = next((other["cover"] for other in album if other.get("cover")), None)
+                # A new cover for one song isn't the picture of an album that has another one.
+                if mine and (all(other.get("cover") == mine for other in album)
+                             or cover is None and not any(other.get("has_cover", True) for other in album if not other.get("cover"))):
                     shutil.copyfile(work_folder(record["key"]) / "covers" / mine, target.parent / f"cover{Path(mine).suffix}")
-                elif cover := cover_image(record, disc_parent(song["name"])):
+                elif cover:
                     shutil.copyfile(song_path(record, cover), target.parent / f"cover{Path(cover['name']).suffix.lower()}")
                     covers.append(cover["file"])
         songs.append(song)

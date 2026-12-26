@@ -144,9 +144,11 @@ BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuse
 
 ### Upload in the browser
 
-If [uploads are allowed](deployment.md#allow-uploads), you can drop songs, album folders or ZIP files on **Tracks → Add music**, or choose them there. Several songs that you upload together without a folder become one import. Other files are left out.
+If [uploads are allowed](deployment.md#allow-uploads), you can drop songs, album folders or ZIP files on **Tracks → Add music**, or choose them there. Several songs that you upload together without a folder become one import. Other files are left out. BeetList drops dots at the start of file and folder names, and replaces characters that some disks can’t store. The names inside the files stay as they are.
 
 Keep the page open until the upload has finished. After a lost connection it goes on by itself. If you reloaded or closed the page, choose the same files again within a day, and the upload goes on where it stopped.
+
+If BeetList can’t take over a complete upload, for example because the disk is full, the row of the upload says why. BeetList keeps the files and tries again every minute until you select **Discard**.
 
 You can also start from the place that needs a song:
 

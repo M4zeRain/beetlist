@@ -178,7 +178,9 @@ class Catalog:
         choice = None
         if any(file["same"] for file in current):
             choice = "skip"
-        elif any(file["reported"] for file in current) or current and wanted in chosen:
+        elif any(file["reported"] for file in current):
+            choice = "use"
+        elif current and wanted in chosen and "lossy" not in warnings and all(file["path"] in self.tracks[wanted]["paths"] for file in current):
             choice = "use"
         elif current and song["lossless"] and all(file["lossless"] is False for file in current):
             choice = "use"

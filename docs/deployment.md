@@ -356,4 +356,4 @@ With uploads, signed-in users can add music on the **Add music** page without ac
 1. [Add an import folder](#add-an-import-folder), and start the monitor once. It creates `uploads/`. The dashboard’s user, UID 1000 by default, must be able to write to that directory.
 2. Add `-f compose.dashboard.own-music-uploads.yaml` after `-f compose.dashboard.own-music.yaml` to the dashboard’s Compose files, and recreate the dashboard.
 
-The browser sends files in pieces of up to 8 MB. If your reverse proxy allows only smaller requests, the pieces shrink to as little as 256 KB. An upload that nobody continues for a day is deleted.
+The browser sends files in pieces of up to 8 MB. If your reverse proxy allows only smaller requests, the pieces shrink to as little as 256 KB. An upload that nobody continues for a day is deleted. If you change the limits, recreate the monitor and the dashboard, because both check them.
