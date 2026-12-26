@@ -2,9 +2,11 @@ import fcntl
 from hashlib import sha256
 from io import BytesIO
 from math import isfinite
+import os
 from pathlib import Path
 import re
 from stat import S_ISREG
+import time
 
 from mediafile import ImageType, MediaFile, UnreadableFileError
 from PIL import Image
@@ -18,7 +20,7 @@ from playlist_cover_cache import read_jpeg
 from playlist_writer import write_cover_jpeg
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from runtime_paths import MEDIA_DIR
-from state_store import load_playlist_state, load_track_file_report, save_track_file_report
+from state_store import load_library_songs, load_playlist_state, load_track_file_report, save_track_file_report
 
 
 TEXT_TAGS = ("title", "artist", "album", "albumartist", "genre", "isrc", "mb_trackid", "mb_albumid")
@@ -27,6 +29,8 @@ NUMBER_TAGS = ("year", "track", "tracktotal", "disc", "disctotal")
 PREVIEW_NAME = re.compile(r"[a-f0-9]{64}\.jpg")
 PREVIEW_SIZE = (320, 320)
 MAX_ARTWORK_PIXELS = 4096 * 4096
+# Songs outside the playlists can be many, so reading their tags may take several rounds.
+LIBRARY_READ_SECONDS = 20
 
 
 def track_artwork_preview(name: str) -> bytes | None:
@@ -98,6 +102,18 @@ def audio_metadata(path: Path) -> dict | None:
     return metadata
 
 
+def is_current(saved: object, library_path: str, fingerprint: list[int]) -> bool:
+    """Return whether the saved details still describe this file and its cover preview still exists."""
+    metadata = saved.get("metadata") if isinstance(saved, dict) else None
+    if not isinstance(metadata, dict) or saved.get("library_path") != library_path or saved.get("fingerprint") != fingerprint:
+        return False
+    if metadata.get("artwork") not in ("front", "thumbnail", "other"):
+        return True
+    preview = metadata.get("artwork_preview", "")
+    return preview is None or (isinstance(preview, str) and PREVIEW_NAME.fullmatch(preview) is not None
+                               and (state_store.STATE_DIR / ".track-artwork" / preview).is_file())
+
+
 def publish_track_files(config_file: Path) -> None:
     directory = state_store.STATE_DIR
     directory.mkdir(parents=True, exist_ok=True)
@@ -116,13 +132,20 @@ def _publish_track_files(config_file: Path) -> None:
                 paths.add(path)
 
     root = MEDIA_DIR.resolve()
+    listed = {os.path.normpath(MEDIA_DIR / path) for path in paths}
+    try:
+        others = sorted({song["path"] for song in load_library_songs().values()
+                         if os.path.normpath(MEDIA_DIR / song["path"]) not in listed})
+    except (OSError, ValueError):
+        others = []
     try:
         previous = load_track_file_report()
     except (OSError, ValueError):
         previous = {}
     report = {}
     previews = set()
-    for saved_path in sorted(paths):
+    reading_ends = None
+    for saved_path in [*sorted(paths), *others]:
         path = root / saved_path if not Path(saved_path).is_absolute() else Path(saved_path)
         try:
             resolved = path.resolve(strict=True)
@@ -137,16 +160,12 @@ def _publish_track_files(config_file: Path) -> None:
         library_path = resolved.relative_to(root).as_posix()
         fingerprint = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
         cached = previous.get(saved_path)
-        metadata = cached.get("metadata") if isinstance(cached, dict) else None
-        if (not isinstance(metadata, dict) or cached.get("library_path") != library_path
-                or cached.get("fingerprint") != fingerprint):
+        metadata = cached["metadata"] if is_current(cached, library_path, fingerprint) else None
+        outside = saved_path not in paths
+        if metadata is None and (not outside or reading_ends is None or time.monotonic() < reading_ends):
+            if outside and reading_ends is None:
+                reading_ends = time.monotonic() + LIBRARY_READ_SECONDS
             metadata = audio_metadata(resolved)
-        elif metadata.get("artwork") in ("front", "thumbnail", "other"):
-            preview = metadata.get("artwork_preview")
-            if ("artwork_preview" not in metadata or (preview is not None and (
-                    not isinstance(preview, str) or not PREVIEW_NAME.fullmatch(preview)
-                    or not (state_store.STATE_DIR / ".track-artwork" / preview).is_file()))):
-                metadata = audio_metadata(resolved)
         if metadata and metadata.get("artwork_preview"):
             previews.add(metadata["artwork_preview"])
         report[saved_path] = {

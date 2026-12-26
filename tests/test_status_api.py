@@ -385,6 +385,38 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(self.api.track_file_details_response(str(path))[0], 400)
         self.assertEqual(self.api.track_file_details_response("../saved.flac")[0], 400)
 
+    def test_file_details_cover_library_songs_outside_the_playlists(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files = importlib.import_module("track_files")
+        media = self.config.parent / "media"
+        media.mkdir()
+        used, first, second = (media / name for name in ("used.flac", "first.flac", "second.flac"))
+        for path in (used, first, second):
+            path.write_bytes(SILENCE_FLAC)
+        # The playlist and beets can write the same path differently.
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [{"path": used.name}]})
+        self.state.save_library_songs({number: {"path": str(path), "title": path.stem, "artist": "", "album": ""}
+                                       for number, path in enumerate((used, first, second), 1)})
+        clock = iter(range(0, 10_000, track_files.LIBRARY_READ_SECONDS))
+        with (
+            patch.object(track_files, "MEDIA_DIR", media),
+            patch.object(track_files.time, "monotonic", side_effect=lambda: next(clock)),
+            patch.object(track_files, "audio_metadata", wraps=track_files.audio_metadata) as inspect,
+        ):
+            # A large library takes several rounds, and the playlists' own files don't wait for it.
+            track_files.publish_track_files(self.config)
+            details = [self.api.track_file_details_response(path.name) for path in (used, first, second)]
+            self.assertEqual([code for code, _ in details], [200] * 3)
+            self.assertIsNotNone(details[0][1]["metadata"])
+            self.assertIn(None, [row["metadata"] for _, row in details])
+            for _ in range(3):
+                track_files.publish_track_files(self.config)
+            self.assertEqual(sorted(call.args[0].name for call in inspect.call_args_list), ["first.flac", "second.flac", "used.flac"])
+        self.assertEqual(len(self.state.load_track_file_report()), 3)
+        for path in (first, second):
+            self.assertEqual(self.api.track_file_details_response(path.name)[1]["metadata"]["codec"], "FLAC")
+
     def test_file_details_share_and_prune_bounded_artwork_previews(self):
         from io import BytesIO
 
