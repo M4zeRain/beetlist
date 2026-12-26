@@ -60,6 +60,14 @@ Select **File details** on a row, or under **More**, to inspect a saved copy. Be
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
 
+## Delete songs
+
+On **Tracks**, songs under **Not in a playlist** have **Delete file** in their **More** menu. For several songs, select them and use the bar at the bottom. BeetList removes the audio file, its own `.lrc` and `.txt` files, and the beets entry. The album entry goes with its last song.
+
+With [trash automation](deployment.md#enable-dashboard-actions), deleted songs go to the `orphaned/` directory of the trash and appear in **Activity → Orphans and trash** under **Deleted by you**. They follow the deletion period for orphans in trash. Without it, songs can only be deleted permanently.
+
+The dashboard only leaves a request. The monitor checks the playlists, also disabled ones, then replacements and reviews, and keeps a file that something still needs. A restart in the middle continues the deletion. To restore a song, move its file out of the trash and import it with beets.
+
 ## Orphans and retention
 
 When a confirmed orphan expires from BeetList-managed trash, BeetList can also remove its exact standalone item and track attributes from the beets index. It keeps entries that point to restored files, belong to a beets album, or share an ambiguous path. If the beets database is temporarily unavailable, BeetList retries index cleanup before removing the archive receipt.

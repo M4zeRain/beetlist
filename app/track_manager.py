@@ -14,16 +14,18 @@ from yaml import YAMLError
 import better_copies
 import download_sources
 import library_checks
+import song_deletion
 import soulseek_queue
 from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
+from orphan_settings import load_trash_retention
 from own_songs import playlist_version
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
-from state_store import library_songs_file, load_library_songs, load_playlist_state, load_track_file_report
+from state_store import library_songs_file, load_library_songs, load_orphan_report, load_playlist_state, load_track_file_report
 from status_api import (
     TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, positive_int, review_queue_response,
     saved_text, saved_track_rows, search_text, track_identity,
@@ -34,10 +36,11 @@ from upgrade_review import staged_lossless_reviews
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
 SORTS = ("title", "artist", "quality", "playlist")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove")
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
-BULK_ACTIONS = ("look", "fine", "stop", "search", "add")
+SHOWN_DELETIONS = 5
+BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "delete")
 # The monitor calls the last step of a job something else.
 APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
 # Manual searches go ahead of the automatic ones, so a long list would hold up the downloads.
@@ -203,6 +206,8 @@ class Library:
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
         self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
+        self.can_delete = self.known and snapshot_request_file() is not None
+        self.deletions = self.read(song_deletion.saved_requests, {})
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
         self.has_soulseek = "soulseek" in upgrades and soulseek_queue.state_path().is_file()
@@ -316,7 +321,24 @@ class Library:
                 actions.add("add")
             if "entry_id" in row:
                 actions |= {"move", "remove"}
+        self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
+        deletion = self.deletions.get(row.get("deletes"))
+        if deletion is not None and not row["playlists"]:
+            row["reason"] = "delete_failed" if deletion.get("failed") else "deleting"
+            if not deletion.get("failed"):
+                row["actions"] = set()
+
+    def judge_deletion(self, row: dict, actions: set[str]) -> None:
+        """Only a song that no playlist uses can leave the library, and nothing may wait for its file."""
+        if row["playlists"] or len(row["paths"]) != 1:
+            return
+        [path] = row["paths"]
+        if path not in self.song_ids or path in self.owners:
+            return
+        row["deletes"] = self.song_ids[path]
+        if self.can_delete and path not in self.reviewed and not has_pending_replacement(path):
+            actions.add("delete")
 
     def current_work(self, row: dict) -> dict | None:
         """Return the one thing that BeetList does or plans for this track, within the playlists in view."""
@@ -468,30 +490,49 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         return 503, {"error": "The track list is unavailable"}
 
 
-def manager_action(config_file: Path, action: object, ids: object, playlist: object = "", *, shared: object = False) -> tuple[int, dict]:
+def about_deletion(config_file: Path, rows: list[dict], library: Library) -> dict:
+    """Return what the page tells the operator before songs are deleted."""
+    sizes = [library.details.get(row["paths"][0], {}).get("size_bytes") for row in rows]
+    return {
+        "count": len(rows), "songs": [{name: row[name] for name in ("title", "artists", "album")} for row in rows[:SHOWN_DELETIONS]],
+        "size_bytes": sum(sizes) if all(positive_int(size) is not None for size in sizes) else None,
+        "trash": trash_is_managed(), "trash_days": load_trash_retention(config_file)["orphan_trash_days"],
+    }
+
+
+def trash_is_managed() -> bool:
+    report = load_orphan_report()
+    return isinstance(report, dict) and report.get("maintenance_enabled") is True
+
+
+def manager_action(config_file: Path, action: object, ids: object, playlist: object = "", *, shared: object = False,
+                   delete: object = None) -> tuple[int, dict]:
     """Do one thing for several rows, with only the files that the chosen playlist uses.
 
     Every row is judged again, because it can have changed since the page showed it. A search for a file of several songs
-    starts only once the operator knows about them, which the page says with shared.
+    starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
+    once the page says how with delete.
     """
-    if (not isinstance(action, str) or action != "search" and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete") and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
-            or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)):
+            or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
+            or delete not in (None, "trash", "permanent")):
         return 400, {"error": "Invalid request."}
-    if action == "search" and snapshot_request_file() is None:
-        return 503, {"error": "The monitor can't be asked to search."}
+    if action in ("search", "delete") and snapshot_request_file() is None:
+        return 503, {"error": f"The monitor can't be asked to {action}."}
     try:
         if action in SEARCHES and (reason := download_sources.refusal(config_file, "upgrade")):
             return 409, {"error": reason}
         ids = list(dict.fromkeys(ids))
-        known = {row["id"]: row for row in track_rows(config_file, playlist)[0]}
+        rows, library, _ = track_rows(config_file, playlist)
+        known = {row["id"]: row for row in rows}
         fitting, skipped = [], {}
         for key in ids:
             row = known.get(key)
             if row is not None and action in row["actions"]:
                 fitting.append(row)
                 continue
-            skipped[key] = "changed" if row is None else row["reason"] or (
+            skipped[key] = "changed" if row is None else "in_playlist" if action == "delete" and row["playlists"] else row["reason"] or (
                 "review" if row["review_ids"] else "queued" if row["queued"] else "changed")
         # Songs that share a file also share its search, so the first one of them stands for all.
         chosen = {}
@@ -505,7 +546,14 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
         if asks and shared is not True:
             return 409, {"error": "Other songs use this file too.", "shared": [
                 {name: row[name] for name in ("title", "artists", "album", "shared_with")} for row in asks]}
-        if action == "search":
+        if action == "delete" and fitting:
+            if delete is None:
+                return 409, {"error": "Choose how to delete these songs.", "deletion": about_deletion(config_file, fitting, library)}
+            if delete == "trash" and not trash_is_managed():
+                return 409, {"error": "The trash isn't set up, so songs can only be deleted permanently."}
+            for row in fitting:
+                song_deletion.request_deletion(row["deletes"], library.songs[row["deletes"]], permanent=delete == "permanent")
+        elif action == "search":
             for row in fitting:
                 for request in row["searches"]:
                     request_snapshot(request)

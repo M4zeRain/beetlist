@@ -40,6 +40,7 @@ from snapshot_requests import (
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
 import state_store
+from song_deletion import process_deletions
 from state_store import (
     ReconciliationBusy, load_playlist_checks, load_playlist_state, load_spotify_backoff, reconciliation_lock,
     save_audio_interval_default, save_playlist_state,
@@ -410,6 +411,13 @@ def run(args: argparse.Namespace) -> int:
                     pass
                 except (OSError, KeyError, ValueError, YAMLError):
                     LOG.exception("Could not process requests for playlist files")
+                try:
+                    if process_deletions(args.config):
+                        next_report = now
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
+                    LOG.exception("Could not process requests to delete songs")
                 next_cover_request = now + MANUAL_REQUEST_CHECK_INTERVAL
             if not args.once:
                 try:

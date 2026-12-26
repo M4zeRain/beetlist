@@ -599,10 +599,11 @@ def manager_actions(request):
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
         body = json.loads(request.body)
-        action, ids, playlist, shared = body["action"], body["ids"], body.get("playlist", ""), body.get("shared", False)
+        action, ids, playlist = body["action"], body["ids"], body.get("playlist", "")
+        choices = {"shared": body.get("shared", False), "delete": body.get("delete")}
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
-    code, result = manager_action(CONFIG_FILE, action, ids, playlist, shared=shared)
+    code, result = manager_action(CONFIG_FILE, action, ids, playlist, **choices)
     return JsonResponse(result, status=code)
 
 

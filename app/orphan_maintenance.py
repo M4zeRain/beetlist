@@ -60,19 +60,26 @@ def playlist_states(config_file: Path | None = None) -> list[tuple[bool, dict]] 
     return states
 
 
+def saved_playlist_paths(states: list[tuple[bool, dict]]) -> set[str]:
+    """Return the files that any playlist uses by its saved state, also a disabled one."""
+    paths = set()
+    for _, state in states:
+        for key in ("resolved", "local_tracks"):
+            paths.update(track["path"] for track in state.get(key, []) if track.get("path"))
+        paths.update(state.get("local_last_seen", {}).values())
+    return paths
+
+
 def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
     states = playlist_states(config_file)
     if not states:
         return {}
 
     active_ids = set()
-    active_paths = set()
+    active_paths = saved_playlist_paths(states)
     for _, state in states:
         membership = state.get("orphan_membership")
         active_ids.update(membership if membership is not None else playlist_track_ids(state["tracks"]))
-        for key in ("resolved", "local_tracks"):
-            active_paths.update(track["path"] for track in state.get(key, []) if track.get("path"))
-        active_paths.update(state.get("local_last_seen", {}).values())
     entries = [entry for _, state in states for entry in state.get("configured_local_entries", [])]
     active_paths.update(map(str, local_library_paths(entries).values()))
 

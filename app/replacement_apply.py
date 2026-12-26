@@ -21,6 +21,7 @@ from beets_query import read_extra_ids_from_file
 from runtime_paths import MEDIA_DIR, PLAYLIST_DIR
 
 
+COPY_PREFIX = ".beetlist-replacement-"
 ITEM_TAGS = ("title", "artist", "album", "albumartist", "track", "disc", "year", "month", "day", "isrc")
 
 
@@ -36,7 +37,7 @@ def audio_digest(path: Path) -> str:
 
 
 def write_file(path: Path, writer, *, mode: int, overwrite: bool) -> None:
-    with NamedTemporaryFile(dir=path.parent, prefix=".beetlist-replacement-", delete=False) as pending:
+    with NamedTemporaryFile(dir=path.parent, prefix=COPY_PREFIX, delete=False) as pending:
         temporary = Path(pending.name)
         try:
             writer(pending)
@@ -224,7 +225,7 @@ def assign_track(path: Path, track_id: str) -> None:
     """Change which source track a library file belongs to, leaving its audio and other tags alone."""
     if read_extra_ids_from_file(path)["spotify_track_id"] == track_id:
         return
-    with TemporaryDirectory(dir=path.parent, prefix=".beetlist-replacement-") as folder:
+    with TemporaryDirectory(dir=path.parent, prefix=COPY_PREFIX) as folder:
         tagged = Path(folder) / path.name
         shutil.copyfile(path, tagged)
         audio = MutagenFile(tagged)

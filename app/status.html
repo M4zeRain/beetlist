@@ -701,7 +701,8 @@
     #track-filters-toggle { min-inline-size: 6.5rem; }
     .track-toolbar label.track-sort { flex: 0 1 14rem; }
     .track-shows { display: flex; flex-wrap: wrap; gap: .4rem; margin-block-start: .75rem; }
-    .track-shows button, .track-filter-bar button, .track-dock button, #tracks-view > .playlist-actions button, #tracks-notice button {
+    .track-shows button, .track-filter-bar button, .track-dock button, #tracks-view > .playlist-actions button, #tracks-notice button,
+    :is(#ask-dialog, #discard-playlist-dialog) .playlist-actions button {
       font: inherit;
       font-size: .875rem;
       min-block-size: 2rem;
@@ -763,6 +764,7 @@
     #track-selection[hidden] { display: none; }
     #track-selected { font-weight: 650; font-variant-numeric: tabular-nums; }
     #track-select-clear { margin-inline-end: auto; }
+    .track-bulk { display: flex; flex-wrap: wrap; flex: 1 0 100%; gap: .5rem; }
     #track-search-limit { flex: 1 0 100%; }
     #track-search-limit[hidden] { display: none; }
     .track-dock button:disabled { opacity: .5; cursor: default; }
@@ -773,8 +775,6 @@
       .track-more-panel { inset-inline: 0 auto; }
       .track-more-panel button { min-block-size: 2.4rem; }
       #track-selection { margin-inline: -1rem; border-inline: 0; border-radius: 0; }
-      #track-select-clear { margin-inline: auto 0; }
-      #track-selected { flex: 1 0 60%; }
       .track-dock [data-bulk][data-count="0"] { display: none; }
       #track-results .track-row-actions { display: flex; flex-wrap: wrap; align-items: center; }
       #track-results .track-row-controls { display: contents; }
@@ -838,6 +838,8 @@
     }
     #ask-dialog { width: min(32rem, calc(100% - 2rem)); }
     #ask-tick { display: block; margin-block-end: 1rem; }
+    #ask-dialog #ask-yes.danger { border-color: var(--danger); }
+    #ask-content p { margin-block-end: .35rem; }
     .song-list { margin-block: .5rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
     .review-scope { display: grid; gap: .5rem; margin: 0 0 1rem; }
     .review-scope legend { padding-inline: .25rem; }
@@ -1029,11 +1031,14 @@
           <span id="track-selected" role="status"></span>
           <button type="button" id="track-select-clear">Clear</button>
           <button type="button" id="track-select-matching" hidden></button>
-          <button type="button" data-bulk="look"></button>
-          <button type="button" data-bulk="fine"></button>
-          <button type="button" data-bulk="stop"></button>
-          <button type="button" data-bulk="search"></button>
-          <button type="button" data-bulk="add"></button>
+          <div class="track-bulk">
+            <button type="button" data-bulk="look"></button>
+            <button type="button" data-bulk="fine"></button>
+            <button type="button" data-bulk="stop"></button>
+            <button type="button" data-bulk="search"></button>
+            <button type="button" data-bulk="add"></button>
+            <button type="button" data-bulk="delete"></button>
+          </div>
           <p class="muted" id="track-search-limit" hidden></p>
         </div>
       </div>
@@ -1239,7 +1244,7 @@
               <legend>Days before permanent deletion</legend>
               <p id="trash-retention-help" class="muted">The clock starts when a copy is archived. Leave a field blank to keep that group until you remove it.</p>
               <div class="interval-fields">
-                <label class="muted">Orphans in trash <input type="number" name="orphan_trash_days" min="1" placeholder="Keep"></label>
+                <label class="muted">Orphans and deleted songs in trash <input type="number" name="orphan_trash_days" min="1" placeholder="Keep"></label>
                 <label class="muted">Replaced incorrect copies <input type="number" name="incorrect_copy_days" min="1" placeholder="Keep"></label>
                 <label class="muted">Superseded copies <input type="number" name="superseded_copy_days" min="1" placeholder="Keep"></label>
               </div>
@@ -1361,6 +1366,7 @@
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
+          <p><strong>Delete file</strong> removes a song that isn’t in any playlist from your library, with its lyrics files and its beets entry. It is under <strong>More</strong>, and in the bar for several songs. The song goes to the trash if trash automation is set up. Tick <strong>Delete permanently now</strong> to skip the trash. Before it deletes a song, the monitor checks again that no playlist, report, or review needs the file. A song that needs to stay remains in the list, and <strong>Logs</strong> says why.</p>
           <p>A track can use a different file in each playlist. With a playlist chosen under <strong>Filters</strong>, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.</p>
           <p>The playlist counts and bar show incorrect tracks separately from resolved and missing ones. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
           <p>For a resolved track that contains the wrong audio, select <strong>More → Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it in place of the YTPTube search, without waiting for Soulseek. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Select <strong>View report</strong> and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
@@ -1429,6 +1435,7 @@
           <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
           <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash. Each trash section shows audio sizes from the saved report.</p>
           <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
+          <p>Songs that you deleted on Tracks are under <strong>Deleted by you</strong>. They follow the same deletion period as orphans in trash. To get one back, move its file out of the trash and import it with beets again.</p>
           <p>Set separate permanent deletion periods for orphans in trash, replaced incorrect copies, and superseded copies. Each period starts when the copy is archived. When a confirmed orphan expires, BeetList also removes its unambiguous standalone entry from the beets index. Leave a field blank to keep that group until you remove it. A reported incorrect recording stays in the library while its replacement is being reviewed. The trash views show the earliest eligible deletion date and how many files are held for recovery. Each row shows its own date or why deletion is blocked. Before an orphan moves to trash, its earliest deletion date is an estimate. Find originals whose replacements were applied under <strong>Archived incorrect copies</strong>.</p>
           <p>Open <strong>Superseded copies</strong> in the trash view to see recoverable originals from lossless upgrades. The list shows each file’s size, storage location, archive date, and replacement. The header shows the total size of the archived audio.</p>
         </section>
@@ -3873,7 +3880,7 @@
     // Other songs use the current file too, so the operator chooses which of them get the new one.
     function reviewScopes(track) {
       const choice = element("fieldset", undefined, "review-scope notice");
-      choice.append(element("legend", "Other songs use this file too"), songList(track.shared_with.map(songName)));
+      choice.append(element("legend", "Other songs use this file too"), songList(track.shared_with.map(songAndAlbum)));
       const labels = { all: "Replace it for all songs that use it", one: "Only for this song. The other song keeps the current file." };
       for (const scope of track.scopes) {
         const label = element("label");
@@ -4186,7 +4193,7 @@
       }
       const prompt = approving ? ["Approve this candidate for the monitor to import or apply?",
         scope && (scope === "all" ? "The new file replaces the current one for: " : "Only this song gets the new file. These keep the current one: ") +
-          track.shared_with.map(songName).join(", "),
+          track.shared_with.map(songAndAlbum).join(", "),
         keepLooking && "BeetList will use this file and keep looking for a better one.", sharedFileNote(track.other_tracks)].filter(Boolean).join("\n\n") :
         track.source ? "Discard this file? BeetList will skip its source in future searches." :
         track.kind === "fallback" ? "Discard this file? BeetList won't offer the same audio again for this track." :
@@ -5068,7 +5075,11 @@
     function orphanStatus(track) {
       const archived = archiveStatuses.get(track.archive_reason);
       if (archived) return archived;
-      if (track.status === "in_trash") return "In trash · recoverable";
+      if (track.status === "in_trash") {
+        const moved = new Date(track.archived_at);
+        return track.archive_reason === "deleted_by_user" && Number.isFinite(moved.getTime())
+          ? `Deleted by you ${shortTime.format(moved)} · recoverable` : "In trash · recoverable";
+      }
       const eligible = new Date(track.eligible_at);
       const hours = Math.ceil((eligible.getTime() - Date.now()) / 3600000);
       if (hours <= 0) return "Eligible to move to trash";
@@ -5143,8 +5154,8 @@
       }
       const playlists = track.playlists.length
         ? `Last known playlists: ${track.playlists.join(", ")}`
-        : "No saved playlist history";
-      item.append(element("p", playlists, "muted"));
+        : track.archive_reason === "deleted_by_user" ? "" : "No saved playlist history";
+      if (playlists) item.append(element("p", playlists, "muted"));
       const location = track.storage_location === "beetlist_state" ? "BeetList state" : "Library trash";
       const file = archived ? location + " · " + track.file : track.file;
       item.append(element("p", file, "muted orphan-file"));
@@ -5206,7 +5217,9 @@
       orphanTracks.hidden = tracks.length === 0;
       const categories = [
         ["Orphaned tracks", tracks.filter(track => track.status !== "in_trash" && !archiveStatuses.has(track.archive_reason)), false],
-        ["Orphans in trash", tracks.filter(track => track.status === "in_trash" && !archiveStatuses.has(track.archive_reason)), true],
+        ["Orphans in trash", tracks.filter(track => track.status === "in_trash" && track.archive_reason !== "deleted_by_user"
+          && !archiveStatuses.has(track.archive_reason)), true],
+        ["Deleted by you", tracks.filter(track => track.archive_reason === "deleted_by_user"), true],
       ];
       for (const [reason, title] of [
         ["superseded_by_replacement", "Archived incorrect copies"],
@@ -5307,10 +5320,12 @@
 
     // Ask before a change. The answer is null, or whether the box was ticked.
     const askDialog = document.querySelector("#ask-dialog");
-    function askFirst({ heading, content, yes, tick }) {
+    function askFirst({ heading, content, yes, tick, danger = false }) {
       document.querySelector("#ask-heading").textContent = heading;
       document.querySelector("#ask-content").replaceChildren(...content);
-      document.querySelector("#ask-yes").textContent = yes;
+      const confirm = document.querySelector("#ask-yes");
+      confirm.textContent = yes;
+      confirm.classList.toggle("danger", danger);
       const label = document.querySelector("#ask-tick");
       const box = label.querySelector("input");
       label.hidden = !tick;
@@ -5330,7 +5345,7 @@
       return list;
     }
 
-    function songName(song) {
+    function songAndAlbum(song) {
       return [song.title || "Unknown track", ...song.artists, song.album].filter(Boolean).join(" · ");
     }
 
@@ -5340,11 +5355,34 @@
         heading: single ? "Other songs use this file too" : "Some of these files have several songs",
         content: [
           element("p", single ? `A better copy of “${rows[0].title}” can also replace the file for:` : "A better copy can also replace the file for the other songs:"),
-          songList(single ? rows[0].shared_with.map(songName) : rows.map(row => `${row.title}: also ${row.shared_with.map(songName).join(", ")}`)),
+          songList(single ? rows[0].shared_with.map(songAndAlbum) : rows.map(row => `${row.title}: also ${row.shared_with.map(songAndAlbum).join(", ")}`)),
           element("p", "You decide that when you review the new file.", "muted"),
         ],
         yes: single ? "Look for a better copy" : "Look for better copies",
       });
+    }
+
+    // Returns how to delete the songs, or nothing after Cancel.
+    async function askAboutDeletion({ count, songs, size_bytes: size, trash, trash_days: days }) {
+      const single = count === 1;
+      const which = single ? "It leaves" : "They leave";
+      const space = size == null ? "" : ` (${byteSize(size)})`;
+      const names = songs.map(songAndAlbum);
+      const list = songList(names);
+      if (count > names.length) list.append(element("li", `and ${number.format(count - names.length)} more`, "muted"));
+      const answer = await askFirst({
+        heading: single ? "Delete this song?" : `Delete ${number.format(count)} songs?`,
+        content: [
+          list,
+          element("p", trash ? `${which} your library and ${single ? "goes" : "go"} to the trash${space}.` : `${which} your library${space}. This can’t be undone.`),
+          element("p", !trash ? "To keep deleted songs for a while, set up trash automation. The deployment guide says how."
+            : days == null ? "Files in the trash are kept until you delete them." : `Files in the trash are deleted after ${number.format(days)} ${days === 1 ? "day" : "days"}.`, "muted"),
+        ],
+        yes: trash ? "Delete" : "Delete permanently",
+        danger: true,
+        tick: trash ? "Delete permanently now" : undefined,
+      });
+      return answer && (trash && !answer.ticked ? "trash" : "permanent");
     }
 
     const trackShowNames = new Map([
@@ -5353,14 +5391,14 @@
       ["added", "Added by you"], ["unused", "Not in a playlist"],
     ]);
     const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"]]);
-    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist" };
+    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist", delete: "Delete file" };
     const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move"]);
     const maxTrackSearches = 10;
     const maxAddedTracks = 100;
     const trackOutcomes = {
       resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect", lossy: "Resolved · lossy",
       unknown: "No saved match result", mixed: "Results vary by playlist", library: "Not in a playlist",
-      added: "Added by you",
+      added: "Added by you", deleted: "Deleted",
     };
     const trackReasons = {
       no_playlist: "BeetList can only look for tracks in an enabled playlist.",
@@ -5370,16 +5408,20 @@
       other_copy: "BeetList looks for a better copy of one file of this track at a time.",
       old_search: "BeetList was looking for a better copy, but that track is no longer in your playlists.",
       unreadable: "A saved playlist can't be read, so BeetList can't tell which tracks use this file.",
+      deleting: "This file is being deleted.",
+      deleted: "This file has left your library.",
+      delete_failed: "BeetList couldn't delete this file. Logs says why.",
     };
     const trackSkipReasons = {
       no_playlist: "not in an enabled playlist", shared_search: "BeetList already looks through another song of the same file",
       shared_review: "a new file waits for review with another song", replacement: "reported as incorrect",
       other_copy: "another file of the track is looked for", old_search: "the search is for a track that left your playlists",
       unreadable: "a saved playlist can't be read", review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
+      in_playlist: "in a playlist", deleting: "already being deleted", delete_failed: "could not be deleted",
     };
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
-      search: "Search queued", again: "Refused files are allowed again",
+      search: "Search queued", again: "Refused files are allowed again", delete: "Deletion requested",
     };
     let trackPlaylists = [];
     let trackView = cleanTrackView({});
@@ -5691,7 +5733,7 @@
     }
 
     function trackIsBusy({ work, fallback_source: source, actions, flags, reason }) {
-      return Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
+      return reason === "deleting" || Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
         (flags.includes("looking") && !reason && !actions.includes("search"));
     }
 
@@ -5729,6 +5771,7 @@
         "BeetList forgets which files it or you turned down for this track, and searches again."]);
       for (const path of paths) other.push(["copy", paths.length > 1 ? "Copy path: " + path : "Copy file path", () => copyTrackPath(row, path)]);
       if (canReport && !reported) other.push(report);
+      if (offered.has("delete")) other.push(["delete", trackBulkNames.delete, act("delete")]);
       return { primary: main.slice(0, 2), more: [...main.slice(2), ...other] };
     }
 
@@ -5764,7 +5807,7 @@
         const names = track.playlists.filter(playlist => track.reported_in.includes(playlist.id)).map(playlist => playlist.name);
         details.append(element("p", "Reported in: " + names.join(", "), "muted"));
       }
-      if (track.shared_with.length) details.append(shortLine("p", "Also used by: " + track.shared_with.map(songName).join(", "), "muted"));
+      if (track.shared_with.length) details.append(shortLine("p", "Also used by: " + track.shared_with.map(songAndAlbum).join(", "), "muted"));
       const fine = track.flags.includes("fine");
       for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
       if (track.file_missing) details.append(element("p", "The file is gone from the library. The song keeps its place until the file is back.", "review-warning"));
@@ -5797,7 +5840,7 @@
       const buttons = element("div", undefined, "track-row-controls");
       const { primary, more } = trackControls(row);
       const button = ([control, label, run, title]) => {
-        const node = element("button", label, control === "report" && label !== "View report" ? "report-incorrect" : "");
+        const node = element("button", label, control === "delete" || control === "report" && label !== "View report" ? "report-incorrect" : "");
         node.type = "button";
         node.dataset.control = control;
         node.setAttribute("aria-label", `${label}: ${name}`);
@@ -5941,6 +5984,11 @@
       renderTrackRow(row);
     }
 
+    // The row keeps its place until the next search or page, so that the list doesn't move under the pointer.
+    function showDeletedRow(row) {
+      updateTrackRow({ ...row.track, status: "deleted", reason: "deleted", files: [], actions: [], flags: [], work: null, review_ids: [] }, true);
+    }
+
     function scheduleTrackRefresh() {
       window.clearTimeout(trackRefreshTimer);
       if (tracksView.hidden) return;
@@ -5960,6 +6008,8 @@
         const report = await fetchTracks(trackView, { ids: [...trackRows.keys()] }, signal);
         if (!report || report.gone || signal.aborted) return;
         for (const track of report.tracks) updateTrackRow(track);
+        const left = new Set(report.tracks.map(track => track.id));
+        for (const row of trackRows.values()) if (row.track.reason === "deleting" && !left.has(row.track.id)) showDeletedRow(row);
         trackReport.unreadable = report.unreadable;
         showTrackCounts(report.counts);
         showTrackFilters();
@@ -6096,12 +6146,12 @@
       showTrackMessage(parts.join(" · "), { error: failed.length > 0 });
     }
 
-    async function saveTrackAction({ action, ids, playlist }, shared = false) {
+    async function saveTrackAction({ action, ids, playlist }, answers = {}) {
       try {
         const response = await fetch("/api/manager/actions", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-          body: JSON.stringify({ action, ids, playlist, shared }),
+          body: JSON.stringify({ action, ids, playlist, ...answers }),
           signal: AbortSignal.timeout(20000),
         });
         if (response.status === 401) {
@@ -6110,8 +6160,12 @@
           return { action, ids, done: 0, skipped: {} };
         }
         const result = await response.json();
-        if (response.status === 409 && result.shared && !shared) {
-          return await askAboutSharedFiles(result.shared) ? await saveTrackAction({ action, ids, playlist }, true) : { action, ids, done: 0, skipped: {} };
+        if (response.status === 409 && result.shared && !answers.shared) {
+          return await askAboutSharedFiles(result.shared) ? await saveTrackAction({ action, ids, playlist }, { shared: true }) : { action, ids, done: 0, skipped: {} };
+        }
+        if (response.status === 409 && result.deletion && !answers.delete) {
+          const chosen = await askAboutDeletion(result.deletion);
+          return chosen ? await saveTrackAction({ action, ids, playlist }, { delete: chosen }) : { action, ids, done: 0, skipped: {} };
         }
         if (!response.ok) throw new Error(result.error);
         // The rows of another playlist's view can hold other files.
