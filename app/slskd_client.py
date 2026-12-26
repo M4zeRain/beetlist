@@ -110,7 +110,10 @@ def search_results(search_id: str) -> list[dict] | None:
     return results if isinstance(results, list) else []
 
 
-def delete_search(search_id: str) -> None:
+def delete_search(search_id: str, *, keep_finished: bool = False) -> None:
+    search = find(f"/searches/{search_id}") if keep_finished else None
+    if search is not None and search.get("isComplete") and "Errored" not in str(search.get("state")):
+        return
     delete(f"/searches/{search_id}")
 
 
@@ -156,17 +159,19 @@ def cut_off_transfer(batch_id: str) -> dict | None:
 
 
 def resumed_transfer(cut_off: dict) -> dict | None:
-    """Return the transfer that slskd started by itself for the same file."""
+    """Return the unfinished transfer that slskd started by itself for the same file."""
     user = find(f"/transfers/downloads/{quote(cut_off['username'], safe='')}") or {}
     for folder in user.get("directories") or []:
         for row in folder.get("files") or []:
-            if row.get("filename") == cut_off["filename"] and not row.get("batchId") and row["id"] != cut_off["id"]:
+            if row.get("filename") == cut_off["filename"] and not row.get("batchId") and "Completed" not in str(row.get("state")):
                 return row
     return None
 
 
-def remove_transfer(username: str, transfer_id: str) -> None:
+def end_transfer(username: str, transfer_id: str, *, keep: bool) -> None:
+    """Cancel a transfer if it still runs, and remove it from slskd's history unless that stays."""
     path = f"/transfers/downloads/{quote(username, safe='')}/{quote(transfer_id, safe='')}"
     # Cancel first, because slskd only removes finished transfers.
     delete(path)
-    delete(f"{path}?remove=true")
+    if not keep:
+        delete(f"{path}?remove=true")

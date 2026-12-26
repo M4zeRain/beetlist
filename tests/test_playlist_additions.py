@@ -31,8 +31,8 @@ class PlaylistAdditionsTests(unittest.TestCase):
     def shown(self):
         return "".join(row["title"].removeprefix("Title ").removeprefix("Own ") for row in self.view()["rows"])
 
-    def ids(self, *names):
-        rows = {row["title"]: row["id"] for row in self.manager.manager_response(self.config, {"limit": "100"})[1]["tracks"]}
+    def songs(self, *names):
+        rows = {row["title"]: row.get("song_id") for row in self.manager.manager_response(self.config, {"limit": "100"})[1]["tracks"]}
         return [rows[name] for name in names]
 
     def change(self, action, code=200, **body):
@@ -41,7 +41,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
         return result
 
     def add(self, *numbers, place, **more):
-        return self.change("add", ids=self.ids(*(f"Own {number}" for number in numbers)), place=place, **more)
+        return self.change("add", songs=self.songs(*(f"Own {number}" for number in numbers)), place=place, **more)
 
     def after(self, name):
         source = [track["spotify_track_id"] for track in self.saved()["tracks"]]
@@ -85,16 +85,16 @@ class PlaylistAdditionsTests(unittest.TestCase):
         self.assertEqual(self.shown(), "bcd1ea")
         place = self.after("e")
         self.sync_songs("bcd")
-        error = self.change("add", 409, ids=self.ids("Own 2"), place=place)["error"]
+        error = self.change("add", 409, songs=self.songs("Own 2"), place=place)["error"]
         self.assertIn("changed", error)
         self.assertEqual(self.shown(), "bcd1")
 
     def test_a_song_that_left_the_library_is_skipped(self):
-        ids = self.ids("Own 1", "Own 2")
+        songs = self.songs("Own 1", "Own 2")
         (self.media / "Own 1.flac").unlink()
         self.local.publish_library_songs()
-        self.assertEqual(self.change("add", ids=ids, place="end"), {"done": 1, "skipped": 1, "numbers": [6]})
-        self.assertEqual(self.change("add", 409, ids=ids[:1], place="end"), {"error": "This song is no longer in the library."})
+        self.assertEqual(self.change("add", songs=songs, place="end"), {"done": 1, "skipped": 1, "numbers": [6]})
+        self.assertEqual(self.change("add", 409, songs=songs[:1], place="end"), {"error": "This song is no longer in the library."})
 
     def test_a_removed_entry_can_not_be_moved(self):
         self.add(1, place="end")
@@ -105,30 +105,35 @@ class PlaylistAdditionsTests(unittest.TestCase):
 
     def test_wrong_requests_are_refused(self):
         self.add(1, place="end")
-        entry, ids = self.entry(1), self.ids("Own 2")
-        for body in ({}, {"action": "add"}, {"action": "add", "ids": [], "place": "end"}, {"action": "add", "ids": ids}, {"action": "add", "ids": "x", "place": "end"},
-                     {"action": "add", "ids": ids, "place": "middle"}, {"action": "add", "ids": ids, "place": {"position": 1}},
-                     {"action": "add", "ids": ids, "place": {"track_id": "a", "position": True}}, {"action": "add", "ids": ids, "place": {"entry_id": 5}},
+        entry, songs = self.entry(1), self.songs("Own 2")
+        for body in ({}, {"action": "add"}, {"action": "add", "songs": [], "place": "end"}, {"action": "add", "songs": songs}, {"action": "add", "songs": "x", "place": "end"},
+                     {"action": "add", "songs": songs, "place": "middle"}, {"action": "add", "songs": songs, "place": {"position": 1}},
+                     {"action": "add", "songs": songs, "place": {"track_id": "a", "position": True}}, {"action": "add", "songs": songs, "place": {"entry_id": 5}},
                      {"action": "move", "entries": [entry], "place": {"entry_id": entry}}, {"action": "move", "entries": [entry, entry], "place": "end"},
+                     {"action": "add", "songs": songs * 2, "place": "end"}, {"action": "add", "songs": [str(songs[0])], "place": "end"},
+                     {"action": "add", "songs": [True], "place": "end"}, {"action": "add", "songs": list(range(1, 102)), "place": "end"},
                      {"action": "drop", "entries": [entry]}, [], None):
             with self.subTest(body=body):
                 self.assertEqual(self.additions.change_additions(self.config, "playlist-id", body)[0], 400)
+        # A page from before an update sends its rows instead.
+        code, result = self.additions.change_additions(self.config, "playlist-id", {"action": "add", "ids": ["row"], "playlist": "", "place": "end"})
+        self.assertEqual((code, "Reload" in result["error"]), (409, True))
         self.assertEqual(self.additions.change_additions(self.config, "other", {"action": "remove", "entries": [entry]})[0], 404)
         self.assertEqual(self.additions.playlist_version_response(self.config, "other")[0], 404)
 
     def test_nothing_is_offered_without_the_monitor(self):
-        ids = self.ids("Own 1")
+        songs = self.songs("Own 1")
         with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}):
             self.assertFalse(self.view()["editable"])
-            self.change("add", 503, ids=ids, place="end")
+            self.change("add", 503, songs=songs, place="end")
         importlib.import_module("playlist_config").save_playlist_settings(self.config, "playlist-id", {"enabled": False})
         self.assertFalse(self.view()["editable"])
-        self.change("add", 409, ids=ids, place="end")
+        self.change("add", 409, songs=songs, place="end")
 
     def test_a_playlist_without_a_saved_list(self):
         (self.state.STATE_DIR / "playlist-id.json").unlink()
         self.assertEqual((self.view()["saved"], self.view()["rows"], self.view()["editable"]), (False, [], False))
-        self.change("add", 409, ids=self.ids("Own 1"), place="end")
+        self.change("add", 409, songs=self.songs("Own 1"), place="end")
 
     def test_every_difference_is_marked(self):
         del self.library["by_spotify_track_id"]["b"]
@@ -162,7 +167,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
         with sqlite3.connect(self.database) as db:
             db.execute("UPDATE items SET title = 'A good name', album = 'EP' WHERE id = 1")
         self.local.publish_library_songs()
-        self.change("add", ids=self.ids("A good name"), place="start")
+        self.change("add", songs=self.songs("A good name"), place="start")
         self.local.process_export_requests(self.config)
         (self.media / "Own 1.flac").unlink()
         self.local.publish_library_songs()
@@ -202,8 +207,25 @@ class PlaylistAdditionsTests(unittest.TestCase):
         self.assertEqual((rows["Own 1"]["flags"], rows["Own 1"]["status"]), (["added"], "library"))
         self.assertEqual((rows["Own 2"]["playlists"], rows["Own 2"]["flags"], rows["Own 2"]["artists"]), ([], ["unused"], ["Me"]))
         self.assertEqual(self.manager.manager_response(self.config, {"show": "unused"})[1]["total"], 2)
-        self.assertEqual(self.manager.manager_response(self.config, {"ids_only": "1", "show": "unused"})[1]["actions"],
-                         {row_id: ["add"] for row_id in self.ids("Own 2", "Own 3")})
+        unused = {row["id"]: row["song_id"] for row in rows.values() if not row["playlists"]}
+        self.assertEqual(sorted(unused.values()), sorted(self.songs("Own 2", "Own 3")))
+        answer = self.manager.manager_response(self.config, {"ids_only": "1", "show": "unused"})[1]
+        self.assertEqual((answer["actions"], answer["songs"]), ({row_id: ["add", "delete"] for row_id in unused}, unused))
+
+    def test_the_tracks_page_knows_when_beets_added_a_song(self):
+        import sqlite3
+
+        with sqlite3.connect(self.database) as db:
+            db.execute("UPDATE items SET added = X'00' WHERE id = 3")
+        db.close()
+        self.local.publish_library_songs()
+        report = self.manager.manager_response(self.config, {"show": "unused", "sort": "added"})[1]
+        self.assertEqual([(row["title"], row["added"]) for row in report["tracks"]],
+                         [("Own 2", "2023-11-14T22:13:22+00:00"), ("Own 1", "2023-11-14T22:13:21+00:00"), ("Own 3", None)])
+        # The date belongs to the library, so the playlist settings don't get it.
+        self.add(1, place="end")
+        [playlist] = importlib.import_module("playlist_config").load_playlists(self.config)
+        self.assertNotIn("added", playlist["local_entries"][0])
 
     def test_a_song_of_the_playlist_can_be_added_once_more(self):
         """A beets library lists the files of streamed songs too."""
@@ -211,9 +233,9 @@ class PlaylistAdditionsTests(unittest.TestCase):
         from contextlib import closing
 
         with closing(sqlite3.connect(self.database)) as db, db:
-            db.execute("INSERT INTO items VALUES (9, 'a.flac', 'Title a', 'Artist', 'Album')")
+            db.execute("INSERT INTO items VALUES (9, 'a.flac', 'Title a', 'Artist', 'Album', NULL)")
         self.local.publish_library_songs()
-        self.assertEqual(self.change("add", ids=self.ids("Title a"), place="end")["numbers"], [6])
+        self.assertEqual(self.change("add", songs=self.songs("Title a"), place="end")["numbers"], [6])
         self.local.process_export_requests(self.config)
         self.assertEqual(self.exported(), "abcdea")
         rows = self.manager.manager_response(self.config, {})[1]["tracks"]
@@ -313,9 +335,9 @@ class PlaylistAdditionsTests(unittest.TestCase):
         self.assertEqual({key: song["title"] for key, song in self.state.load_library_songs().items()}, {1: "Own 1", 3: "Own 3"})
 
     def test_a_saved_choice_is_not_reported_as_failed(self):
-        ids = self.ids("Own 1")
+        songs = self.songs("Own 1")
         with patch.object(self.additions, "request_snapshot", side_effect=PermissionError):
-            self.change("add", ids=ids, place="end")
+            self.change("add", songs=songs, place="end")
         self.assertEqual(self.shown(), "abcde1")
 
     def test_a_damaged_playlist_is_not_described_with_parser_text(self):

@@ -35,12 +35,14 @@ class DownloadSourcesTests(unittest.TestCase):
         importlib.import_module("playlist_config").import_playlist_settings(yaml, self.config)
 
     def form(self, *, missing="lossless soulseek web", upgrade="lossless soulseek", incorrect="lossless soulseek web",
-             upgrades="automatic", import_web=False, review_soulseek=True, review_soulseek_upgrades=True):
+             upgrades="automatic", import_web=False, review_soulseek=True, review_soulseek_upgrades=True,
+             keep_slskd_history=False):
         """A leading minus turns a source off."""
         return {"steps": {kind: [{"source": name.removeprefix("-"), "enabled": not name.startswith("-")} for name in steps.split()]
                           for kind, steps in (("missing", missing), ("upgrade", upgrade), ("incorrect", incorrect))},
                 "upgrades": upgrades, "import_web": import_web,
-                "review_soulseek": review_soulseek, "review_soulseek_upgrades": review_soulseek_upgrades}
+                "review_soulseek": review_soulseek, "review_soulseek_upgrades": review_soulseek_upgrades,
+                "keep_slskd_history": keep_slskd_history}
 
     def sql(self, script):
         with sqlite3.connect(self.config) as db:
@@ -102,6 +104,17 @@ class DownloadSourcesTests(unittest.TestCase):
         old = {key: value for key, value in self.form().items() if not key.startswith("review")}
         self.assertEqual(self.sources.save_settings(self.config, old).public(), self.form())
 
+    def test_the_slskd_history_choice_is_saved(self):
+        form = self.form(keep_slskd_history=True)
+        self.assertEqual(self.sources.save_settings(self.config, form).public(), form)
+        self.assertEqual(self.sources.load_settings(self.config, automatic=True).public(), form)
+        # The version before this one replaces its row in this table by position after a rollback.
+        self.sql("INSERT OR REPLACE INTO soulseek_review VALUES (1, 0, 0)")
+        # A page from before the update doesn't know the choice, so it can't change it.
+        old = {key: value for key, value in self.form().items() if key != "keep_slskd_history"}
+        self.assertTrue(self.sources.save_settings(self.config, old).keep_slskd_history)
+        self.assertFalse(self.sources.save_settings(self.config, self.form()).keep_slskd_history)
+
     def test_import_without_review_needs_soulseek(self):
         off = self.form(missing="lossless -soulseek web", upgrade="lossless -soulseek", review_soulseek=False, review_soulseek_upgrades=False)
         settings = self.sources.save_settings(self.config, off)
@@ -111,7 +124,7 @@ class DownloadSourcesTests(unittest.TestCase):
         self.sources.save_settings(self.config, self.form(upgrades="never"))
         form = self.form()
         invalid = [None, [], {}, {**form, "more": True}, {**form, "upgrades": "sometimes"}, {**form, "upgrades": ["ask"]},
-                   {**form, "import_web": 1}, {**form, "review_soulseek": 1}, {**form, "review_soulseek_upgrades": None}, {**form, "steps": []}, {**form, "steps": {"missing": form["steps"]["missing"]}},
+                   {**form, "import_web": 1}, {**form, "review_soulseek": 1}, {**form, "keep_slskd_history": 0}, {**form, "review_soulseek_upgrades": None}, {**form, "steps": []}, {**form, "steps": {"missing": form["steps"]["missing"]}},
                    self.form(missing="lossless soulseek"), self.form(missing="lossless soulseek web web"),
                    self.form(missing="lossless soulseek radio"), self.form(upgrade="soulseek lossless"),
                    self.form(incorrect="lossless soulseek"), self.form(incorrect="lossless web")]

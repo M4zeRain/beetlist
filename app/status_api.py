@@ -21,6 +21,7 @@ from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_ca
 from own_songs import without_file
 from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
+from library_audio import can_play
 from playlist_config import (
     is_settings_database,
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
@@ -29,11 +30,13 @@ from playlist_config import (
 from provider_cooldowns import public_pauses
 from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
+from replacement_apply import users_of_files
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
 import download_sources
+import playlist_order
 import soulseek_queue
 from state_store import (
     TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
@@ -45,7 +48,7 @@ from track_replacements import (
     has_pending_replacement, is_reported_copy, library_copy_id, replacement_status, reported_library_copies,
     review_candidate_path, saved_requests,
 )
-from upgrade_review import review_duration_warning, staged_lossless_reviews, upgrade_approval_path
+from upgrade_review import review_duration_warning, sharing, staged_lossless_reviews, upgrade_approval_path
 
 
 FAVICON = Path(__file__).with_name("favicon.svg").read_bytes()
@@ -218,8 +221,10 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
                 "cover_sidecar_from_spotify": cover_from_spotify}
                if local_cover is not None else {}),
         })
+    sort, custom = playlist_order.load_order(config_file)
     return {
-        "playlists": entries,
+        "playlists": playlist_order.arranged(entries, sort, custom),
+        "playlist_order": {"sort": sort, "custom": custom is not None},
         "lossy_tracks": len(quality) if quality is not None else None,
         "spotify_default_interval_seconds": default_interval,
         "spotify_schedule_editable": is_settings_database(config_file),
@@ -388,6 +393,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 })
 
         inventory, _ = lossy_inventory()
+        users = None
         eligible_upgrades = {track_id for track_id, _, _ in staged_lossless_reviews(config_file, enabled_only=True)}
         for track_id, original, candidate in staged_lossless_reviews(config_file):
             approval = upgrade_approval_path(track_id)
@@ -410,6 +416,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "approve_url": f"{url}/upgrade-approval" if approval is not None and track_id in eligible_upgrades else None,
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
+            users = users_of_files() if users is None else users
+            tracks[-1].update(sharing(original, track_id, users) or {})
             tracks[-1]["can_keep_looking"] = tracks[-1]["approve_url"] is not None and is_settings_database(config_file) and any(
                 warning["code"] in ("transcode", "vinyl") for warning in tracks[-1]["comparison"]["warnings"])
         return 200, {"tracks": tracks, "count": len({track["track_id"] for track in tracks})}
@@ -898,10 +906,14 @@ def tracks_response(
     }
 
 
+def is_library_path(value: str) -> bool:
+    """Return whether this could be the path of a song inside the library."""
+    path = Path(value)
+    return bool(path.parts) and not path.is_absolute() and ".." not in path.parts and "\0" not in value and len(value) <= 4096
+
+
 def track_file_details_response(library_path: str) -> tuple[int, dict]:
-    path = Path(library_path)
-    if (not path.parts or path.is_absolute() or ".." in path.parts or "\0" in library_path
-            or len(library_path) > 4096):
+    if not is_library_path(library_path):
         return 400, {"error": "Choose a saved library copy."}
     try:
         report = load_track_file_report()
@@ -916,6 +928,7 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
                 "format": details.get("format"),
                 "size_bytes": size if type(size) is int and size >= 0 else None,
                 "metadata": metadata if isinstance(metadata, dict) else None,
+                "audio": can_play(library_path),
             }
     return 404, {"error": "This library copy is no longer in the saved file report."}
 

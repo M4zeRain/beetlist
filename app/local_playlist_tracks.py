@@ -87,11 +87,12 @@ def publish_library_songs() -> None:
         return
     songs, folders = {}, {}
     with open_library() as connection:
-        for item_id, saved, title, artist, album in connection.execute("SELECT id, path, title, artist, album FROM items ORDER BY id"):
+        for item_id, saved, title, artist, album, added in connection.execute("SELECT id, path, title, artist, album, added FROM items ORDER BY id"):
             path = playable_path(saved)
             if exportable_file(path, folders):
                 title, artist, album = (value if isinstance(value, str) else "" for value in (title, artist, album))
-                songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album}
+                songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album,
+                                  "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None}
     try:
         saved = load_library_songs()
     except (OSError, ValueError):

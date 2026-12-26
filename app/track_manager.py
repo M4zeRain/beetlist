@@ -6,6 +6,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 
@@ -14,16 +15,19 @@ from yaml import YAMLError
 import better_copies
 import download_sources
 import library_checks
+import song_deletion
 import soulseek_queue
 from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
+from notices import unseen_tracks
+from orphan_settings import load_trash_retention
 from own_songs import playlist_version
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
-from state_store import library_songs_file, load_library_songs, load_playlist_state, load_track_file_report
+from state_store import library_songs_file, load_library_songs, load_orphan_report, load_playlist_state, load_track_file_report
 from status_api import (
     TRACK_PAGE_SIZES, lossy_inventory, missing_tracks_response, positive_int, review_queue_response,
     saved_text, saved_track_rows, search_text, track_identity,
@@ -33,11 +37,12 @@ from upgrade_review import staged_lossless_reviews
 
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
-SORTS = ("title", "artist", "quality", "playlist")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove")
+SORTS = ("title", "artist", "added", "quality", "playlist")
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
-BULK_ACTIONS = ("look", "fine", "stop", "search", "add")
+SHOWN_DELETIONS = 5
+BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "delete")
 # The monitor calls the last step of a job something else.
 APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
 # Manual searches go ahead of the automatic ones, so a long list would hold up the downloads.
@@ -159,7 +164,7 @@ def active_tracks(active: object) -> dict[str, str]:
 class Library:
     """Everything that is saved about the files, read once for each request."""
 
-    def __init__(self, config_file: Path):
+    def __init__(self, config_file: Path, accounts: Path | None = None):
         self.config_file = config_file
         self.unavailable = set()
         self.file_report = self.read(load_track_file_report, {})
@@ -167,6 +172,7 @@ class Library:
         if not library_songs_file().is_file():
             self.unavailable.add("unused")
         self.song_ids = {media_path(song["path"]): beets_id for beets_id, song in self.songs.items()}
+        self.added = {path: self.songs[beets_id].get("added") for path, beets_id in self.song_ids.items()}
         self.details = {media_path(path): row for path, row in self.file_report.items() if isinstance(row, dict)}
         self.inventory, _ = lossy_inventory()
         if self.inventory is None and not self.file_report:
@@ -188,7 +194,7 @@ class Library:
             if isinstance(row.get("track_id"), str) and {"kind", "status", "playlist_refs"} <= row.keys():
                 self.work[row["track_id"]].append(row)
         owners, upgradable = self.read(lambda: track_owners(config_file), (None, None))
-        staged = self.read(lambda: {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}, None)
+        staged = self.read(lambda: {track_id: path for track_id, path, _ in staged_lossless_reviews(config_file)}, None)
         # Another track can use the same file, so nothing may change a file while its tracks aren't known.
         self.known = owners is not None and staged is not None
         self.owners = {media_path(path): users for path, users in (owners or {}).items()}
@@ -196,12 +202,19 @@ class Library:
         # A track has one search at a time, whichever of its files it is for. One that can't run gives way to another.
         self.searched = {row["track_id"]: row["path"] for row in findings.values()
                          if row["status"] == "looking" and (row["path"], row["track_id"]) in self.upgradable}
-        self.staged = staged or set()
+        self.staged = staged or {}
+        self.reviewed = {path: track_id for track_id, path in self.staged.items()}
         upgrades = self.read(lambda: download_sources.usable(config_file, "upgrade"), ())
         self.can_look = bool(upgrades)
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
         self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
+        self.can_delete = self.known and snapshot_request_file() is not None
+        self.deletions = self.read(song_deletion.saved_requests, {})
+        self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
+        self.can_delete = self.can_delete and self.unfinished is not None
+        # The folder of the accounts holds the dismissed notices.
+        self.unseen = self.read(lambda: unseen_tracks(config_file, accounts), set()) if accounts else set()
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
         self.has_soulseek = "soulseek" in upgrades and soulseek_queue.state_path().is_file()
@@ -263,16 +276,20 @@ class Library:
                     row["flags"].add("looking")
                 elsewhere = status == "open" and self.searched.get(track_id, path) != path
                 reason = ("old_search" if left_over else finding["reason"] or (
-                    "shared_file" if searched and not looking else "other_copy" if elsewhere else None)) or reason
+                    "shared_search" if searched and not looking else "other_copy" if elsewhere else None)) or reason
                 if self.editable and not waiting:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
                     if looking or left_over:
                         offered = {"stop"}
-                    elif not self.can_look or not TRACK_ID.fullmatch(track_id or "") or elsewhere or row["findings"]["look"]:
+                    elif (not self.can_look or (path, track_id) not in self.upgradable or not TRACK_ID.fullmatch(track_id or "")
+                          or elsewhere or row["findings"]["look"] or self.reviewed.get(path, track_id) != track_id):
                         offered = offered - {"look"}
                     for name in offered:
                         row["findings"][name].append(key)
                     actions |= offered
+            if self.reviewed.get(path, track_id) != track_id:
+                reason = "shared_review"
+                continue
             if track_id is None or not (lossy or looking) or waiting:
                 if lossy and not row["playlists"]:
                     reason = "no_playlist" if self.known else "unreadable"
@@ -298,17 +315,42 @@ class Library:
                 if lossy and self.editable and self.has_soulseek:
                     actions.add("names")
                     row["names_url"] = f"/api/tracks/{track_id}/names/{library_copy_id(path)}"
+        row["added"] = max((added for path in row["paths"] if type(added := self.added.get(path)) is int), default=None)
+        row["new"] = "missing" in row["flags"] and f"track:{track_id}" in self.unseen or any(
+            f"file:{self.found[path][0]}" in self.unseen for path in row["paths"] if path in self.found)
+        others = {other: song for path in row["paths"] for other, song in self.owners.get(path, {}).items() if track_id and other != track_id}
+        row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album"))}
+                              for song in others.values()]
         row["review_ids"] = self.reviews.get(track_id, []) if track_id else []
         if row["review_ids"]:
             row["flags"].add("review")
         if TRACK_ID.fullmatch(track_id or "") and row["status"] in ("resolved", "incorrect", "mixed"):
             actions.add("report")
         if self.can_add:
-            if any(path in self.song_ids for path in row["paths"]):
+            row["song_id"] = next((self.song_ids[path] for path in row["paths"] if path in self.song_ids), None)
+            if row["song_id"] is not None:
                 actions.add("add")
             if "entry_id" in row:
                 actions |= {"move", "remove"}
+        self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
+        deletion = self.deletions.get(row.get("deletes"))
+        # beets can give the number of a deleted song to a new one.
+        if deletion is not None and not row["playlists"] and media_path(deletion["path"]) in row["paths"]:
+            row["reason"] = "delete_failed" if deletion.get("failed") else "deleting"
+            if not deletion.get("failed"):
+                row["actions"] = set()
+
+    def judge_deletion(self, row: dict, actions: set[str]) -> None:
+        """Only a song that no playlist uses can leave the library, and nothing may wait for its file."""
+        if row["playlists"] or len(row["paths"]) != 1:
+            return
+        [path] = row["paths"]
+        if path not in self.song_ids or path in self.owners:
+            return
+        row["deletes"] = self.song_ids[path]
+        if self.can_delete and path not in self.reviewed and path not in self.unfinished and not has_pending_replacement(path):
+            actions.add("delete")
 
     def current_work(self, row: dict) -> dict | None:
         """Return the one thing that BeetList does or plans for this track, within the playlists in view."""
@@ -325,8 +367,8 @@ class Library:
         return {name: job[name] for name in WORK_FIELDS if name in job}
 
 
-def track_rows(config_file: Path, playlist: str = "") -> tuple[list[dict], Library, bool]:
-    library = Library(config_file)
+def track_rows(config_file: Path, playlist: str = "", accounts: Path | None = None) -> tuple[list[dict], Library, bool]:
+    library = Library(config_file, accounts)
     rows, own, available, library.unreadable = playlist_rows(config_file, playlist, library.file_report, library.songs)
     if library.unreadable:
         library.unavailable.update(("missing", "incorrect", "added", "unused"))
@@ -341,14 +383,6 @@ def track_rows(config_file: Path, playlist: str = "") -> tuple[list[dict], Libra
     for row in rows:
         library.judge(row)
     return rows, library, available
-
-
-def library_ids(config_file: Path, ids: list[str], playlist: str) -> list[int]:
-    """Return the beets item of every row that has one, in the given order."""
-    rows, library, _ = track_rows(config_file, playlist)
-    known = {row["id"]: row for row in rows}
-    found = (next((library.song_ids[path] for path in known[key]["paths"] if path in library.song_ids), None) for key in ids if key in known)
-    return list(dict.fromkeys(beets_id for beets_id in found if beets_id is not None))
 
 
 def matches(row: dict, terms: list[str], artist: list[str], album: list[str], file_format: str, library: Library) -> bool:
@@ -375,7 +409,7 @@ def sort_key(sort: str, library: Library):
         return 2 if "vinyl" in row["flags"] else 3, 0, title(row)
 
     return {
-        "title": title, "quality": quality, "playlist": lambda row: row["position"],
+        "title": title, "quality": quality, "added": lambda row: (-(row["added"] or 0), title(row)), "playlist": lambda row: row["position"],
         "artist": lambda row: (search_text(" ".join(row["artists"])), search_text(row["album"]), title(row)),
     }[sort]
 
@@ -414,16 +448,18 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
     add_missing_details(library.config_file, rows)
     return [{
         **{name: row[name] for name in ("id", "track_id", "title", "artists", "album", "position", "status", "playlists", "reported_in",
-                                        "review_ids", "reason")},
+                                        "review_ids", "reason", "shared_with", "new")},
+        "added": datetime.fromtimestamp(row["added"], timezone.utc).isoformat() if row["added"] else None,
         "flags": [name for name in FILTERS if name in row["flags"]],
         "files": [library.describe_file(path) for path in row["paths"]],
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
+        **({"song_id": row["song_id"]} if "add" in row["actions"] else {}),
         **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing") if name in row},
     } for row in rows]
 
 
-def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int, dict]:
+def manager_response(config_file: Path, params: Mapping[str, str], accounts: Path | None = None) -> tuple[int, dict]:
     show, sort, playlist = params.get("show", ""), params.get("sort", "title"), params.get("playlist", "")
     offset, limit, wanted = params.get("offset", "0"), params.get("limit", "50"), params.get("ids")
     texts = [params.get(name, "") for name in ("q", "artist", "album")]
@@ -436,17 +472,18 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
     try:
         if playlist and all(configured_playlist_id(entry) != playlist for entry in load_playlists(config_file)):
             return 404, {"error": "Playlist not found"}
-        rows, library, available = track_rows(config_file, playlist)
+        rows, library, available = track_rows(config_file, playlist, accounts)
         known = {row["id"]: row for row in rows}
         terms, artist, album = (search_text(text).split() for text in texts)
-        rows = [row for row in rows if matches(row, terms, artist, album, file_format, library)]
+        rows = [row for row in rows if (row["new"] or params.get("new") != "1") and matches(row, terms, artist, album, file_format, library)]
         counts = {"all": len(rows), **{name: None if name in library.unavailable else sum(name in row["flags"] for row in rows)
                                        for name in FILTERS}}
         rows = sorted((row for row in rows if not show or show in row["flags"]),
                       key=sort_key("title" if sort == "playlist" and not playlist else sort, library))
         if params.get("ids_only") == "1":
             offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
-            return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows)}
+            return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows),
+                         "songs": {row["id"]: row["song_id"] for row in rows if "add" in row["actions"]}}
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
@@ -460,37 +497,78 @@ def manager_response(config_file: Path, params: Mapping[str, str]) -> tuple[int,
         return 503, {"error": "The track list is unavailable"}
 
 
-def manager_action(config_file: Path, action: object, ids: object, playlist: object = "") -> tuple[int, dict]:
+def about_deletion(config_file: Path, rows: list[dict], library: Library) -> dict:
+    """Return what the page tells the operator before songs are deleted."""
+    sizes = [library.details.get(row["paths"][0], {}).get("size_bytes") for row in rows]
+    return {
+        "count": len(rows), "songs": [{name: row[name] for name in ("title", "artists", "album")} for row in rows[:SHOWN_DELETIONS]],
+        "size_bytes": sum(sizes) if all(positive_int(size) is not None for size in sizes) else None,
+        "trash": trash_is_managed(), "trash_days": load_trash_retention(config_file)["orphan_trash_days"],
+    }
+
+
+def trash_is_managed() -> bool:
+    report = load_orphan_report()
+    return isinstance(report, dict) and report.get("maintenance_enabled") is True
+
+
+def manager_action(config_file: Path, action: object, ids: object, playlist: object = "", *, shared: object = False,
+                   delete: object = None, accounts: Path | None = None) -> tuple[int, dict]:
     """Do one thing for several rows, with only the files that the chosen playlist uses.
 
-    Every row is judged again, because it can have changed since the page showed it.
+    Every row is judged again, because it can have changed since the page showed it. A search for a file of several songs
+    starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
+    once the page says how with delete.
     """
-    if (not isinstance(action, str) or action != "search" and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete") and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
-            or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)):
+            or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
+            or delete not in (None, "trash", "permanent")):
         return 400, {"error": "Invalid request."}
-    if action == "search" and snapshot_request_file() is None:
-        return 503, {"error": "The monitor can't be asked to search."}
+    if action in ("search", "delete") and snapshot_request_file() is None:
+        return 503, {"error": f"The monitor can't be asked to {action}."}
     try:
         if action in SEARCHES and (reason := download_sources.refusal(config_file, "upgrade")):
             return 409, {"error": reason}
         ids = list(dict.fromkeys(ids))
-        known = {row["id"]: row for row in track_rows(config_file, playlist)[0]}
+        rows, library, _ = track_rows(config_file, playlist)
+        known = {row["id"]: row for row in rows}
         fitting, skipped = [], {}
         for key in ids:
             row = known.get(key)
             if row is not None and action in row["actions"]:
                 fitting.append(row)
                 continue
-            skipped[key] = "changed" if row is None else row["reason"] or (
+            skipped[key] = "changed" if row is None else "in_playlist" if action == "delete" and row["playlists"] else row["reason"] or (
                 "review" if row["review_ids"] else "queued" if row["queued"] else "changed")
-        if action == "search":
+        # Songs that share a file also share its search, so the first one of them stands for all.
+        chosen = {}
+        for row in list(fitting) if action == "look" else ():
+            if chosen.keys() >= set(row["findings"]["look"]):
+                fitting.remove(row)
+                skipped[row["id"]] = "shared_search"
+            for finding in row["findings"]["look"]:
+                chosen.setdefault(finding, row["track_id"])
+        asks = [row for row in fitting if row["shared_with"] and "looking" not in row["flags"]] if action in ("look", "search") else []
+        if asks and shared is not True:
+            return 409, {"error": "Other songs use this file too.", "shared": [
+                {name: row[name] for name in ("title", "artists", "album", "shared_with")} for row in asks]}
+        if action == "delete" and fitting:
+            if delete is None:
+                return 409, {"error": "Choose how to delete these songs.", "deletion": about_deletion(config_file, fitting, library)}
+            if delete == "trash" and not trash_is_managed():
+                return 409, {"error": "The trash isn't set up, so songs can only be deleted permanently."}
+            # The monitor may only read the settings.
+            better_copies.forget_files(config_file, {path for row in fitting for path in row["paths"]})
+            for row in fitting:
+                song_deletion.request_deletion(row["deletes"], library.songs[row["deletes"]], permanent=delete == "permanent")
+        elif action == "search":
             for row in fitting:
                 for request in row["searches"]:
                     request_snapshot(request)
         elif fitting:
-            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]])
-        rows, library, _ = track_rows(config_file, playlist)
+            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]], chosen)
+        rows, library, _ = track_rows(config_file, playlist, accounts)
         known = {row["id"]: row for row in rows}
         return 200, {"done": len(fitting), "skipped": skipped,
                      "tracks": public_rows([known[key] for key in ids if key in known], library)}

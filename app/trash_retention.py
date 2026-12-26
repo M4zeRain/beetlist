@@ -16,7 +16,7 @@ from audio_formats import lyrics_sidecar_paths
 from failure_backoff import now_utc
 from local_playlist_tracks import configured_local_entries, local_library_paths
 from orphan_maintenance import candidate_audio, orphan_candidates, sidecar_paths
-from replacement_apply import audio_digest, copy_audio
+from replacement_apply import COPY_PREFIX, audio_digest, copy_audio
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _read_json, _write_json
 from track_replacements import has_pending_replacement
@@ -28,6 +28,7 @@ DELETION_STARTED = {"deletion_started": True}
 ORPHAN_DELETION_STARTED = {**DELETION_STARTED, "clean_orphan_index": True}
 RETENTION_BY_REASON = {
     "orphan_trash": "orphan_trash_days",
+    "deleted_by_user": "orphan_trash_days",
     "superseded_by_replacement": "incorrect_copy_days",
     "superseded_by_upgrade": "superseded_copy_days",
 }
@@ -49,9 +50,30 @@ def configured_expiry(row: dict, retention: dict) -> datetime | None:
     return archived_at + timedelta(days=days) if archived_at.utcoffset() is not None else None
 
 
+def has_shared_lyrics(path: Path) -> bool:
+    """Whether another song has the same name, and so uses the same lyrics files."""
+    return path.parent.is_dir() and any(
+        item != path and item.stem == path.stem and candidate_audio(str(item)) is not None
+        for item in path.parent.iterdir()
+    )
+
+
+def files_of_song(path: Path) -> list[Path]:
+    """Return a song's own lyrics files and then the song, so that an interrupted deletion still finds it."""
+    own = [] if has_shared_lyrics(path) else [item for item in sidecar_paths(path) if item.resolve() == item]
+    return [*own, path]
+
+
 def move_orphan(path: Path, removed_at: datetime, *, trash_dir: Path = TRASH_DIR) -> bool:
+    if path.exists() and has_pending_replacement(path):
+        return False
+    return archive_song(path, removed_at.isoformat(), {"orphaned_at": removed_at.isoformat()}, trash_dir=trash_dir)
+
+
+def archive_song(path: Path, since: str, details: dict, *, trash_dir: Path = TRASH_DIR) -> bool:
+    """Move a song to the trash and return whether anything was left to do. The same time continues an interrupted move."""
     root = orphan_archive_root(trash_dir)
-    key = sha256(f"{path}\0{removed_at.isoformat()}".encode()).hexdigest()
+    key = sha256(f"{path}\0{since}".encode()).hexdigest()
     folder = root / key
     receipt = folder / "archive.json"
     if not safe_path(receipt, root):
@@ -64,26 +86,19 @@ def move_orphan(path: Path, removed_at: datetime, *, trash_dir: Path = TRASH_DIR
             raise ValueError("The orphan archive record does not match the library file.")
         if journal.get("archived_at"):
             return False
-    if path.exists() and has_pending_replacement(path):
-        return False
 
     # An interrupted move may resume after another copy has started sharing the lyrics.
-    shared_sidecars = path.parent.is_dir() and any(
-        item != path and item.stem == path.stem and candidate_audio(str(item)) is not None
-        for item in path.parent.iterdir()
-    )
+    shared_sidecars = has_shared_lyrics(path)
     if journal is None:
         if candidate_audio(str(path)) is None or path.resolve() != path:
             return False
-        sources = [path]
-        if not shared_sidecars:
-            sources.extend(item for item in sidecar_paths(path) if item.resolve() == item)
+        sources = files_of_song(path)
         if folder.exists():
             if any(folder.iterdir()):
                 raise ValueError("The orphan archive destination is already occupied.")
         else:
             folder.mkdir(mode=0o700, parents=True)
-        journal = {"original_file": relative, "orphaned_at": removed_at.isoformat(),
+        journal = {"original_file": relative, **details,
                    "files": {item.name: audio_digest(item) for item in sources}}
         _write_json(receipt, journal)
 
@@ -109,15 +124,14 @@ def move_orphan(path: Path, removed_at: datetime, *, trash_dir: Path = TRASH_DIR
 
     for source in sorted(original_paths, key=lambda source: source == path):
         source.unlink(missing_ok=True)
+    # A copy that was cut off would keep this folder from being emptied later.
+    for unfinished in folder.glob(COPY_PREFIX + "*"):
+        unfinished.unlink(missing_ok=True)
     _write_json(receipt, {**journal, "files": archived_files, "archived_at": now_utc().isoformat()})
     return True
 
 
-def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TRASH_DIR) -> int:
-    cutoff = now_utc() - timedelta(days=grace_days)
-    due = [(Path(path), removed) for path, removed in orphan_candidates(config_file).items() if removed <= cutoff]
-    if not due:
-        return 0
+def prepare_orphan_trash(trash_dir: Path) -> None:
     root = orphan_archive_root(trash_dir)
     if not safe_path(root, trash_dir):
         raise ValueError("The orphan trash directory is a symbolic link.")
@@ -132,6 +146,14 @@ def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TR
     except FileExistsError:
         if not marker.is_file() or marker.read_bytes().strip():
             raise ValueError("The orphan trash directory needs an empty Navidrome ignore marker.")
+
+
+def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TRASH_DIR) -> int:
+    cutoff = now_utc() - timedelta(days=grace_days)
+    due = [(Path(path), removed) for path, removed in orphan_candidates(config_file).items() if removed <= cutoff]
+    if not due:
+        return 0
+    prepare_orphan_trash(trash_dir)
 
     moved = 0
     for path, removed in due:
@@ -249,20 +271,22 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
             archive = root / row["file"]
             managed_root = {
                 "orphan_trash": trash_dir / "orphaned",
+                "deleted_by_user": trash_dir / "orphaned",
                 "superseded_by_upgrade": trash_dir / "upgraded-lossy",
                 "superseded_by_replacement": state_root / "replacement-originals",
             }[reason]
             if not safe_path(archive, managed_root) or not archive.is_file():
                 continue
 
-            if reason == "orphan_trash":
+            if reason in ("orphan_trash", "deleted_by_user"):
                 record = managed_orphan(archive, trash_dir)
                 # If the track has been restored to the library, keep its recoverable copy.
                 if record is None:
                     continue
+                # A deleted song has left the library for good, but an orphan can still return to a playlist.
                 original = MEDIA_DIR / record["original_file"]
                 removed_at = confirmed.get(str(original))
-                if original.exists() or removed_at is None or removed_at.isoformat() != record["orphaned_at"]:
+                if reason == "orphan_trash" and (original.exists() or removed_at is None or removed_at.isoformat() != record["orphaned_at"]):
                     continue
                 files = []
                 for name, digest in record["files"].items():
@@ -281,7 +305,7 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                 files = [archive]
 
             marker = None
-            if reason in {"orphan_trash", "superseded_by_replacement"}:
+            if reason in {"orphan_trash", "deleted_by_user", "superseded_by_replacement"}:
                 marker = archive.parent / DELETION_RECEIPT
                 if not safe_path(marker, managed_root):
                     continue

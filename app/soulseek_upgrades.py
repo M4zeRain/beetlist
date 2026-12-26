@@ -28,7 +28,7 @@ from rejected_audio import rejected_sources, remember_values
 from service_problems import failed, worked
 from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
-    download_root, remove_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
+    download_root, end_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
 from soulseek_match import choose, has_plain_name, original_name, quality, search_text
 from spotiflac_download import DurationMismatch, validate_audio
@@ -83,7 +83,7 @@ def step(config_file: Path, *, automatic_upgrades: bool) -> bool:
         return False
     end_unwanted(config_file, state)
     end_turns(config_file, state)
-    clean_up(state)
+    clean_up(config_file, state)
     # A search that has to wait for its turn doesn't ask slskd anything.
     waits = state["job"] is None and state["queue"] and not queue.search_allowed(state, now_utc())
     try:
@@ -602,12 +602,14 @@ def discard(state: dict, *, refused: bool = False) -> None:
         state["cleanup"].append({"batch_id": job["batch_id"], "folder": job["folder"], "refused": refused, "since": now})
 
 
-def clean_up(state: dict) -> None:
-    """Remove BeetList's finished searches, transfers and folders. Anything left is tried again later."""
-    remaining = list(state["cleanup"])
+def clean_up(config_file: Path, state: dict) -> None:
+    """End BeetList's searches and transfers, and remove their folders. Anything left is tried again later."""
+    if not state["cleanup"]:
+        return
+    remaining, keep = list(state["cleanup"]), download_sources.load_settings(config_file).keep_slskd_history
     for entry in state["cleanup"]:
         try:
-            done = clean(entry)
+            done = clean(entry, keep)
         except SlskdUnavailable:
             # Give up only after a day. The other entries would run into the same outage.
             if past(entry.get("since"), CLEANUP_LIMIT):
@@ -622,21 +624,21 @@ def clean_up(state: dict) -> None:
         queue.save(state)
 
 
-def clean(entry: dict) -> bool:
+def clean(entry: dict, keep: bool) -> bool:
     if "search_id" in entry:
-        delete_search(entry["search_id"])
+        delete_search(entry["search_id"], keep_finished=keep)
         return True
     current, cut_off = transfer(entry["batch_id"]), cut_off_transfer(entry["batch_id"])
     if current is not None:
-        remove_transfer(current["username"], current["id"])
+        end_transfer(current["username"], current["id"], keep=keep)
     elif cut_off is None and not entry["refused"] and not entry.get("removed") and not past(entry["since"], REQUEST_LIMIT):
         # slskd may still be asking the peer, and would add the transfer afterwards.
         return False
     if cut_off is not None:
         resumed = resumed_transfer(cut_off)
-        if resumed is not None and "Completed" not in str(resumed.get("state")):
-            remove_transfer(resumed["username"], resumed["id"])
-        elif resumed is None and not past(entry["since"], REQUEST_LIMIT):
+        if resumed is not None:
+            end_transfer(resumed["username"], resumed["id"], keep=keep)
+        elif not entry.get("removed") and not past(entry["since"], REQUEST_LIMIT):
             # slskd starts the download again after its next login.
             return False
     entry["removed"] = True

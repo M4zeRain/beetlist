@@ -145,6 +145,8 @@ When it is Soulseek’s turn for a track, the track joins a queue. By default th
 
 **Limits.** BeetList leaves at least 10 seconds between searches and starts at most 30 per hour. A track without a usable file waits 30 minutes before the next attempt, then twice as long each time, up to **Longest wait between retries**. During that wait, a retry of a missing track skips Soulseek. A lossy copy that you import keeps the wait. For an upgrade, **Search now** skips it. BeetList removes only its own searches, downloads and folders from slskd.
 
+**History in slskd.** BeetList normally removes its searches and downloads from slskd’s pages once it is done with them. To look at them there, tick **Keep BeetList’s searches and downloads in slskd’s history** under **Settings → Automation → Downloads**. BeetList still cancels downloads that it no longer wants, and still moves or deletes the files, so slskd can list a download without having its file. What BeetList removed earlier doesn’t come back, and turning the choice off later leaves the kept entries in slskd. slskd keeps them until you remove them, or until the periods under [`retention`](https://github.com/slskd/slskd/blob/master/docs/config.md#data-retention) in its own settings, such as `search` and `transfers.download`, have passed.
+
 **If slskd restarts during a download**, it starts that download again outside BeetList’s folder. BeetList cancels it. A small file can finish before that and stay in slskd’s normal download folder.
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
@@ -268,7 +270,16 @@ A better copy must sound at least 85% similar to yours and have no transcode or 
 
 BeetList searches again after the **Longest wait between retries**. **Search now** skips the wait, for up to 10 selected tracks at once. This also works with upgrades set to **Only when I ask**, but not with **Never**. A better file waits for your review unless you [turned that off for Soulseek](#use-soulseek-files-without-review). After approval, your earlier copy moves to recoverable trash.
 
-BeetList can only look for a track in an enabled playlist, and only if no other track uses the same file.
+BeetList can only look for a track in an enabled playlist.
+
+#### Replace a file that several songs use
+
+Spotify often lists the same recording on a single, an album and a compilation, and one file can serve all of them. If you look for a better copy of such a file, BeetList first shows the other songs and searches once for all of them. When the new file is ready, the review asks what it should replace:
+
+- **Replace it for all songs that use it** gives every song the new file. This is the suggestion when the recordings match.
+- **Only for this song** keeps the current file for the other song. BeetList offers it when two songs share the file and you haven't added the file to a playlist yourself.
+
+A new file for a shared copy always waits for your review. If another song starts to use the file after you approved it, BeetList asks again.
 
 #### Decide about refused files yourself
 
@@ -307,7 +318,7 @@ The bell counts the tracks waiting for review and the notices. The browser tab s
 | **This Mornye version doesn’t work with BeetList** | The downloader was built with a Mornye version that has other options, another report or another extension format. The lossless providers wait, and your other sources continue. | Go back to the usual version, [choose another one](deployment.md#choose-the-mornye-version), or update BeetList. |
 | **YTPTube isn’t working** | Automatic downloads for at least three tracks failed in YTPTube over half an hour or longer, with none working in between. A track without a match doesn’t count. | Check that YTPTube runs, and that it still has the API key and the [preset](deployment.md#connect-ytptube) that BeetList uses. If so, restart it to update yt-dlp, or [update YTPTube](deployment.md#run-ytptube-beside-beetlist). |
 | **Tracks are hard to find** | A missing track failed at least three times, and no file for it waits for review. BeetList keeps trying. | Under **Tracks → Missing**, add a fallback URL or another name. |
-| **New possible transcodes or vinyl recordings** | A library check finished with files that you haven’t seen, marked as fine, or queued. | Select **Show tracks** and decide for each file. |
+| **New possible transcodes or vinyl recordings** | A library check finished with files that you haven’t seen, marked as fine, or queued. | Select **Show tracks** and decide for each file. The list has only the new ones. They keep a **New** label on the **Tracks** page until you dismiss the notice. |
 
 **Dismiss** hides a notice in all your browsers. It covers only what the notice showed. Another hard-to-find track, or a service that fails again later, brings a new notice. The dashboard saves dismissals in `.dismissed-notices.json` beside its account database.
 

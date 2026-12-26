@@ -25,6 +25,7 @@ from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, missing_track, queue_decision, queue_missing_source, review_candidate
 import download_sources
 from download_history import download_history_response, successful_audio_response
+from library_audio import open_song, reported_paths
 from library_checks import save_enabled, spectrum_file
 from better_copies import save_review_refused
 from notices import dismiss, notices_response
@@ -41,6 +42,7 @@ from possible_transcodes import MAX_DECISIONS, decide, possible_transcodes_respo
 from playlist_activity import recent_playlist_changes
 from playlist_additions import change_additions, playlist_version_response
 from playlist_cover_cache import cover_details, local_cover_status
+from playlist_order import change_order
 from playlist_writer import PLAYLIST_DIR
 from service_log_view import InvalidFilter, log_text, service_logs_response
 from snapshot_requests import (
@@ -48,7 +50,7 @@ from snapshot_requests import (
     snapshot_request_file, upgrade_retry_file,
 )
 from status_api import (
-    FAVICON, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
+    FAVICON, is_library_path, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
     status_response, track_file_details_response, tracks_response,
 )
 
@@ -60,7 +62,7 @@ from track_replacements import (
     approve_replacement, queue_replacement, reject_replacement, replacement_review, replacement_status, retry_playlist_replacements,
     save_replacement_source,
 )
-from upgrade_review import approve_lossless_upgrade, reject_lossless_upgrade, staged_lossless_reviews
+from upgrade_review import ChoiceNeeded, approve_lossless_upgrade, reject_lossless_upgrade, staged_lossless_reviews
 from ytptube_fallback import manual_fallback_url, manual_source_help, manual_web_urls_enabled
 
 
@@ -183,6 +185,25 @@ def track_file_details(request):
 
 @never_cache
 @require_safe
+def track_audio(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    path = request.GET.get("path", "")
+    if not is_library_path(path):
+        return JsonResponse({"error": "Choose a saved library copy."}, status=400)
+    try:
+        file = open_song(path) if path in reported_paths() else None
+    except (OSError, ValueError):
+        return JsonResponse({"error": "Track file details are unavailable."}, status=503)
+    if file is None:
+        return JsonResponse({"error": "This library copy is unavailable."}, status=404)
+    name = Path(path)
+    return ranged_file(request, file, content_type=CHECK_FILE_TYPES.get(name.suffix.casefold(), "application/octet-stream"),
+                       filename=name.name, attachment=False)
+
+
+@never_cache
+@require_safe
 def track_artwork(request, name):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -271,7 +292,7 @@ def download_replacement_review(request, track_id, copy_id):
             return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
         path, filename = candidate
         content_type = "audio/flac" if path.suffix == ".flac" else "audio/ogg"
-        return ranged_file(request, path, content_type=content_type, filename=filename,
+        return ranged_file(request, path.open("rb"), content_type=content_type, filename=filename,
                            attachment=request.GET.get("preview") != "1")
     except FileNotFoundError:
         return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
@@ -288,7 +309,7 @@ def download_upgrade_review(request, track_id):
         review = next(staged_lossless_reviews(CONFIG_FILE, track_id=track_id), None)
         if review is not None:
             _, original, candidate = review
-            return ranged_file(request, candidate, content_type="audio/flac", filename=f"{original.stem} (upgrade review).flac",
+            return ranged_file(request, candidate.open("rb"), content_type="audio/flac", filename=f"{original.stem} (upgrade review).flac",
                                attachment=request.GET.get("preview") != "1")
     except FileNotFoundError:
         pass
@@ -310,8 +331,10 @@ def approve_upgrade(request, track_id):
     except (AttributeError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid approval."}, status=400)
     try:
-        if not approve_lossless_upgrade(CONFIG_FILE, track_id, keep_looking=keep_looking):
+        if not approve_lossless_upgrade(CONFIG_FILE, track_id, keep_looking=keep_looking, scope=body.get("scope")):
             return JsonResponse({"error": "No enabled playlist uses this staged upgrade."}, status=409)
+    except ChoiceNeeded:
+        return JsonResponse({"error": "Other songs use this file too. Choose which songs get the new file."}, status=409)
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return JsonResponse({"error": "Could not queue approval for the upgrade."}, status=503)
     return JsonResponse({"status": "approved"}, status=202)
@@ -325,7 +348,7 @@ def review_check_file(request, key, copy, kind):
     try:
         path = saved_check_file(key, copy, kind)
         if path is not None:
-            return ranged_file(request, path, content_type=CHECK_FILE_TYPES.get(path.suffix, "application/octet-stream"),
+            return ranged_file(request, path.open("rb"), content_type=CHECK_FILE_TYPES.get(path.suffix, "application/octet-stream"),
                                filename=path.name, attachment=False)
     except FileNotFoundError:
         pass
@@ -567,7 +590,7 @@ def possible_transcodes(request):
 @never_cache
 @require_safe
 def manager_tracks(request):
-    return authenticated_json(request, manager_response, CONFIG_FILE, request.GET.dict())
+    return authenticated_json(request, manager_response, CONFIG_FILE, request.GET.dict(), dashboard_log_directory())
 
 
 @never_cache
@@ -578,9 +601,10 @@ def manager_actions(request):
     try:
         body = json.loads(request.body)
         action, ids, playlist = body["action"], body["ids"], body.get("playlist", "")
+        choices = {"shared": body.get("shared", False), "delete": body.get("delete")}
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
-    code, result = manager_action(CONFIG_FILE, action, ids, playlist)
+    code, result = manager_action(CONFIG_FILE, action, ids, playlist, **choices, accounts=dashboard_log_directory())
     return JsonResponse(result, status=code)
 
 
@@ -608,7 +632,7 @@ def possible_transcode_spectrum(request, key):
     try:
         path = spectrum_file(key)
         if path is not None:
-            return ranged_file(request, path, content_type="image/png", filename=path.name, attachment=False)
+            return ranged_file(request, path.open("rb"), content_type="image/png", filename=path.name, attachment=False)
     except OSError:
         pass
     return JsonResponse({"error": "The spectrum is unavailable."}, status=404)
@@ -693,7 +717,7 @@ def fallback_review(request, track_id):
             candidate = review_candidate(track_id)
             if candidate is None:
                 return JsonResponse({"error": "No fallback copy is ready for review."}, status=404)
-            return ranged_file(request, candidate, content_type=CHECK_FILE_TYPES[candidate.suffix], filename=track_id + candidate.suffix,
+            return ranged_file(request, candidate.open("rb"), content_type=CHECK_FILE_TYPES[candidate.suffix], filename=track_id + candidate.suffix,
                                attachment=request.GET.get("preview") != "1")
         try:
             values = json.loads(request.body)
@@ -783,6 +807,18 @@ def add_playlist(request):
 
 @never_cache
 @require_POST
+def order_playlists(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, change_order, CONFIG_FILE, body)
+
+
+@never_cache
+@require_POST
 def update_playlist_settings(request, playlist_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -813,6 +849,7 @@ urlpatterns = [
     path("api/service-logs", service_logs, name="service-logs"),
     path("api/service-logs/download", service_logs_download, name="service-logs-download"),
     path("api/playlists", add_playlist, name="add-playlist"),
+    path("api/playlist-order", order_playlists, name="playlist-order"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/delete-cover$",
             queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/cover$", playlist_cover, name="playlist-cover"),
@@ -854,6 +891,7 @@ urlpatterns = [
     path("api/orphans", orphans, name="orphans"),
     path("api/tracks", tracks, name="track-search"),
     path("api/track-file", track_file_details, name="track-file-details"),
+    path("api/track-audio", track_audio, name="track-audio"),
     re_path(r"^api/track-artwork/(?P<name>[a-f0-9]{64}\.jpg)$", track_artwork, name="track-artwork"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",

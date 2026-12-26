@@ -450,8 +450,9 @@ class LibraryCheckTests(unittest.TestCase):
         self.save_playlist("paused", "c.flac")
         rows = self.rows()
         self.assertEqual({name: (row["status"], row["reason"]) for name, row in rows.items()}, {
-            "a.flac": ("unavailable", "no_playlist"), "b.flac": ("unavailable", "shared_file"), "c.flac": ("unavailable", "no_playlist")})
-        self.assertEqual(self.decide("look", "a.flac", "b.flac", "c.flac"), {row["id"]: "unavailable" for row in rows.values()})
+            "a.flac": ("unavailable", "no_playlist"), "b.flac": ("open", None), "c.flac": ("unavailable", "no_playlist")})
+        # Without a chosen song, a shared file isn't looked for.
+        self.assertEqual(self.decide("look", "a.flac", "b.flac", "c.flac"), {row["id"]: row["status"] for row in rows.values()})
         self.assertEqual(better_copies.saved_marks(self.config), {})
         self.decide("fine", "a.flac")
         self.assertEqual(self.rows()["a.flac"]["status"], "fine")

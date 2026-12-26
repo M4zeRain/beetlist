@@ -12,7 +12,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 MONITOR_OVERLAYS = ("compose.soulseek.yaml", "compose.orphan-report.yaml", "compose.lossless-approval.yaml",
                     "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml", "compose.ytptube.yaml")
-DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml")
+DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml",
+                      "compose.dashboard.library.yaml")
 MORNYE_VERSION = "compose.mornye-version.yaml"
 BASES = {
     "compose.deploy.yaml": ({"beetlist", "downloader"}, (*MONITOR_OVERLAYS, MORNYE_VERSION)),
@@ -56,6 +57,13 @@ def check(base: str, *overlays: str) -> str | None:
         return "The monitor's downloader doesn't match the services."
     if "dashboard" in services and found["services"]["dashboard"]["environment"].get("BEETLIST_LIBRARY_ONLY"):
         return "The dashboard says that this installation doesn't download."
+    if "compose.dashboard.library.yaml" in overlays:
+        library = {service: mount for service in ("beetlist", "dashboard") for mount in found["services"][service]["volumes"]
+                   if mount["source"] == SETTINGS["BEETLIST_MEDIA_HOST_DIR"]}
+        if len(library) != 2 or library["dashboard"]["target"] != library["beetlist"]["target"]:
+            return "The dashboard doesn't see the library where the monitor does."
+        if not library["dashboard"].get("read_only"):
+            return "The dashboard can change the library."
     if "--library-only" in (monitor.get("command") or ()):
         return "The monitor doesn't download."
     if "compose.soulseek.yaml" in overlays and "slskd" not in monitor["networks"]:

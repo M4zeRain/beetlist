@@ -4,6 +4,8 @@
 
 With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. New playlists start in **Library only** and use the default metadata interval. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings. If the title has no usable characters, the generator suggests `playlist`. When an alias is already in use, BeetList offers the first available numbered suffix starting at `-2`. Select the suggestion to fill the alias field, then save.
 
+**Sort by** on **Playlists** lists playlists by **Oldest first** (the default), **Recently added**, **Name** or **My order**. With **My order**, select **Change order** to drag playlists or move them with the arrows, then **Save order**. New playlists go on top of your own order. The choice is saved in the SQLite settings for everyone who signs in, and the playlist menus on **Tracks** follow it. It doesn't change the order in which the monitor works through playlists.
+
 | Mode | Checks and audio jobs |
 | --- | --- |
 | **Sync enabled** | Checks the source, matches local audio, and queues eligible missing downloads and replacements. |
@@ -56,9 +58,17 @@ Tick several tracks to look for better copies, mark files as fine, stop looking,
 
 A track can use a different file in each playlist. With a playlist chosen, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.
 
-Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
+Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
+
+## Delete songs
+
+On **Tracks**, songs under **Not in a playlist** have **Delete file** in their **More** menu. For several songs, select them and use the bar at the bottom. BeetList removes the audio file, its own `.lrc` and `.txt` files, and the beets entry. The album entry goes with its last song.
+
+With [trash automation](deployment.md#enable-dashboard-actions), deleted songs go to the `orphaned/` directory of the trash and appear in **Activity → Orphans and trash** under **Deleted by you**. They follow the deletion period for orphans in trash. Without it, songs can only be deleted permanently. Either way, the monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
+
+The dashboard only leaves a request. The monitor checks the playlists, also disabled ones, then replacements and reviews, and keeps a file that something still needs. A restart in the middle continues the deletion. To restore a song, move its file out of the trash and import it with beets.
 
 ## Orphans and retention
 
@@ -85,7 +95,9 @@ You can put any song of your library at any place in BeetList’s version of a p
 
 1. On the **Tracks** page, select **Not in a playlist** or search for the song.
 2. Open **More** beside it and select **Add to playlist**. To add several songs in a row, tick them first and use the bar at the bottom.
-3. Choose the playlist, then the start, the end, or the song that comes before yours. The preview shows the new numbers.
+3. Choose the playlist, then the start, the end or the song that comes before yours, or type the number your song should have. The preview shows the new numbers.
+
+You can also start from the playlist. Open **Compare with Spotify** in its pencil menu and select **Add songs**. Tick up to 100 songs on the **Tracks** page, then select **Choose their place**. They go into the playlist in the order you ticked them.
 
 The monitor writes the new export within a few seconds, or after a download that is running.
 

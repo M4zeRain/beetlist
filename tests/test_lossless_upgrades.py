@@ -1011,6 +1011,24 @@ class LosslessUpgradeTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id, path, format FROM items").fetchall(),
                              [(19, os.fsencode(target.name), "FLAC")])
 
+    def test_a_file_of_two_songs_waits_for_one_review_at_a_time(self):
+        state_store = importlib.import_module("state_store")
+        [track] = state_store.load_playlist_state("example")["resolved"]
+        other = {**track, "spotify_track_id": "2" * 22}
+        state_store.save_playlist_state("example", {"resolved": [track, other]})
+
+        def candidates():
+            with patch.object(self.upgrades, "indexed_lossy_paths", return_value={self.original}):
+                return [row["spotify_track_id"] for row, _, _ in self.upgrades.upgrade_candidates(self.config, None, self.started, True)]
+        self.assertEqual(candidates(), [TRACK_ID, "2" * 22])
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            self.assertIsNotNone(self.upgrades.stage_due_upgrade(self.config, now=self.started, target=(TRACK_ID, self.upgrades.library_copy_id(self.original))))
+        self.assertEqual(candidates(), [])
+        with patch.object(self.upgrades, "indexed_lossy_paths", return_value={self.original}):
+            self.upgrades.publish_upgrade_queue(self.config, automatic_enabled=True)
+        queue = json.loads((state_store.STATE_DIR / ".audio-upgrade-queue.json").read_text())["tracks"]
+        self.assertEqual([(row["track_id"], row["status"]) for row in queue], [(TRACK_ID, "staged")])
+
     def test_apply_same_format_preserves_relative_index_path_and_cleans_review(self):
         apply = importlib.import_module("replacement_apply")
         db_path = self.state_root / "same-format.db"

@@ -26,6 +26,7 @@ class DownloadSettings:
     import_web: bool
     review_soulseek: bool = True
     review_soulseek_upgrades: bool = True
+    keep_slskd_history: bool = False
 
     def enabled(self, kind: str) -> tuple[str, ...]:
         if kind == "upgrade" and self.upgrades == "never":
@@ -36,7 +37,8 @@ class DownloadSettings:
         return {"steps": {kind: [{"source": source, "enabled": enabled} for source, enabled in steps]
                           for kind, steps in self.steps.items()},
                 "upgrades": self.upgrades, "import_web": self.import_web,
-                "review_soulseek": self.review_soulseek, "review_soulseek_upgrades": self.review_soulseek_upgrades}
+                "review_soulseek": self.review_soulseek, "review_soulseek_upgrades": self.review_soulseek_upgrades,
+                "keep_slskd_history": self.keep_slskd_history}
 
 
 def has_table(db, name: str) -> bool:
@@ -52,7 +54,7 @@ def load_settings(config_file: Path, *, automatic: bool | None = None) -> Downlo
         automatic = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
     older = load_fallback_settings(config_file)
     default = {"missing": {"web": older.search_enabled}, "incorrect": {"web": older.replacement_search_enabled}}
-    saved, mode, reviews = {kind: [] for kind in SOURCES}, None, (True, True)
+    saved, mode, reviews, history = {kind: [] for kind in SOURCES}, None, (True, True), False
     if is_settings_database(config_file):
         with open_settings(config_file) as db:
             if has_table(db, "download_sources"):
@@ -63,6 +65,8 @@ def load_settings(config_file: Path, *, automatic: bool | None = None) -> Downlo
                 mode = next((row[0] for row in db.execute("SELECT mode FROM upgrade_settings WHERE id=1")), None)
             if has_table(db, "soulseek_review"):
                 reviews = next((tuple(map(bool, row)) for row in db.execute("SELECT missing, upgrades FROM soulseek_review WHERE id=1")), reviews)
+            if has_table(db, "slskd_history"):
+                history = db.execute("SELECT 1 FROM slskd_history WHERE keep=1").fetchone() is not None
     steps = {}
     for kind, sources in SOURCES.items():
         order = [source for source, _ in saved[kind]]
@@ -73,14 +77,14 @@ def load_settings(config_file: Path, *, automatic: bool | None = None) -> Downlo
                 order.insert(order.index(sources[number - 1]) + 1 if saved[kind] and number else len(order), source)
         steps[kind] = tuple((source, enabled[source]) for source in order)
     return DownloadSettings(steps, mode if mode in UPGRADE_MODES else "automatic" if automatic else "ask",
-                            older.auto_import and dict(steps["missing"])["web"], *reviews)
+                            older.auto_import and dict(steps["missing"])["web"], *reviews, history)
 
 
-def parse_settings(values: object) -> DownloadSettings:
-    required, reviews = {"steps", "upgrades", "import_web"}, ("review_soulseek", "review_soulseek_upgrades")
-    # A page that was opened before an update doesn't know the reviews. They stay on without an answer.
-    if (not isinstance(values, dict) or not required <= values.keys() <= {*required, *reviews}
-            or any(type(values.get(name, True)) is not bool for name in reviews)):
+def parse_settings(values: object, *, keeps_history: bool) -> DownloadSettings:
+    required, later = {"steps", "upgrades", "import_web"}, ("review_soulseek", "review_soulseek_upgrades", "keep_slskd_history")
+    # A page that was opened before an update doesn't know these. The reviews stay on without an answer.
+    if (not isinstance(values, dict) or not required <= values.keys() <= {*required, *later}
+            or any(type(values.get(name, True)) is not bool for name in later)):
         raise ValueError("Invalid download settings.")
     rows, mode, import_web = values["steps"], values["upgrades"], values["import_web"]
     if (not isinstance(rows, dict) or rows.keys() != SOURCES.keys() or not isinstance(mode, str) or mode not in UPGRADE_MODES
@@ -101,11 +105,12 @@ def parse_settings(values: object) -> DownloadSettings:
     return DownloadSettings(
         steps, mode, import_web and enabled["missing"]["web"],
         values.get("review_soulseek", True) or not enabled["missing"]["soulseek"],
-        values.get("review_soulseek_upgrades", True) or not enabled["upgrade"]["soulseek"])
+        values.get("review_soulseek_upgrades", True) or not enabled["upgrade"]["soulseek"],
+        values.get("keep_slskd_history", keeps_history))
 
 
 def save_settings(config_file: Path, values: object) -> DownloadSettings:
-    settings = parse_settings(values)
+    settings = parse_settings(values, keeps_history=load_settings(config_file).keep_slskd_history)
     # An older version reads these after a rollback. Import without review is only saved here.
     save_fallback_settings(config_file, {
         "search_enabled": dict(settings.steps["missing"])["web"], "auto_import": settings.import_web,
@@ -126,6 +131,9 @@ def save_settings(config_file: Path, values: object) -> DownloadSettings:
             upgrades INTEGER NOT NULL CHECK (upgrades IN (0, 1))
         )""")
         db.execute("INSERT OR REPLACE INTO soulseek_review VALUES (1, ?, ?)", (settings.review_soulseek, settings.review_soulseek_upgrades))
+        # An older version fills the table above by position, so this has its own.
+        db.execute("CREATE TABLE IF NOT EXISTS slskd_history (id INTEGER PRIMARY KEY CHECK (id = 1), keep INTEGER NOT NULL CHECK (keep IN (0, 1)))")
+        db.execute("INSERT OR REPLACE INTO slskd_history VALUES (1, ?)", (settings.keep_slskd_history,))
     return settings
 
 

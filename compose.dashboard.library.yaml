@@ -1,0 +1,9 @@
+services:
+  dashboard:
+    volumes:
+      - type: bind
+        source: ${BEETLIST_MEDIA_HOST_DIR:?Set the beets media directory}
+        target: /mnt/media/library/music/beets/media
+        read_only: true
+        bind:
+          create_host_path: false

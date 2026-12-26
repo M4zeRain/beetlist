@@ -20,7 +20,7 @@ from upgrade_review import staged_lossless_reviews
 MAX_DECISIONS = 5000
 
 
-def track_owners(config_file: Path) -> tuple[dict[str, set[str]], set[tuple[str, str]]]:
+def track_owners(config_file: Path) -> tuple[dict[str, dict[str, dict]], set[tuple[str, str]]]:
     """Return every saved track that uses a file, and the ones that an enabled playlist can upgrade."""
     owners, upgradable = {}, set()
     for playlist in load_playlists(config_file):
@@ -29,7 +29,7 @@ def track_owners(config_file: Path) -> tuple[dict[str, set[str]], set[tuple[str,
             track_id, path, duration = track.get("spotify_track_id"), track.get("path"), track.get("duration_ms")
             if not isinstance(track_id, str) or not isinstance(path, str) or not path:
                 continue
-            owners.setdefault(path, set()).add(track_id)
+            owners.setdefault(path, {}).setdefault(track_id, track)
             if playlist.get("enabled", True) and type(duration) is int and duration > 0:
                 upgradable.add((path, track_id))
     return owners, upgradable
@@ -63,17 +63,17 @@ def listed_findings(config_file: Path) -> dict[str, dict]:
     rows = {}
     for key, finding in found.items():
         path = MEDIA_DIR / finding["file"]
-        users = owners.get(str(path), set())
+        users = owners.get(str(path), {})
         track_id = marked.get((path, finding["digest"]))
         reason = (
             "no_playlist" if not any((str(path), user) in upgradable for user in users)
-            else "shared_file" if len(users) > 1
             else "replacement" if has_pending_replacement(path) else None
         )
         status = ("fine" if accepted.get(str(path)) == finding["digest"] else "looking" if track_id
                   else "unavailable" if reason else "open")
         rows[key] = {**finding, "path": path, "status": status, "reason": reason if status in ("unavailable", "looking") else None,
-                     "track_id": track_id or (next(iter(users)) if len(users) == 1 else None)}
+                     "track_id": track_id or (next(iter(users)) if len(users) == 1 else None),
+                     "searchable": {user for user in users if (str(path), user) in upgradable}}
     return rows
 
 
@@ -110,8 +110,11 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
         return 503, {"error": "The library check is unavailable."}
 
 
-def decide(config_file: Path, action: str, keys: list[str]) -> dict[str, str]:
-    """Look for a better copy, accept a file as it is, allow refused files again, or undo. Files that changed since are left out."""
+def decide(config_file: Path, action: str, keys: list[str], tracks: dict[str, str] | None = None) -> dict[str, str]:
+    """Look for a better copy, accept a file as it is, allow refused files again, or undo. Files that changed since are left out.
+
+    For a file of several songs, the tracks say for which one of them BeetList looks.
+    """
     better_copies.require_settings_database(config_file)
     rows = listed_findings(config_file)
     statuses = {}
@@ -133,10 +136,10 @@ def decide(config_file: Path, action: str, keys: list[str]) -> dict[str, str]:
                 # The monitor forgets first and then searches.
                 request_snapshot(forget_refused_file(row["track_id"]))
                 request_snapshot(request)
-        elif row["reason"] is None and row["track_id"]:
-            better_copies.mark(config_file, row["track_id"], row["path"], row["digest"])
+        elif row["reason"] is None and (track_id := row["track_id"] or (tracks or {}).get(key)) in row["searchable"]:
+            better_copies.mark(config_file, track_id, row["path"], row["digest"])
             # One search can start now. Many at once would hold up the downloads, so they wait for the automatic checks.
-            request = upgrade_retry_file(row["track_id"], library_copy_id(row["path"]))
+            request = upgrade_retry_file(track_id, library_copy_id(row["path"]))
             if len(keys) == 1 and request is not None:
                 request_snapshot(request)
     current = listed_findings(config_file)

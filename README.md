@@ -11,6 +11,15 @@ Spotify is the first supported playlist source. The optional downloader uses [Mo
 - **Add downloads when you need them.** Connect a downloader for missing tracks and lossless upgrades. Review fallback downloads or replacements before applying them.
 - **See what happened.** The optional web dashboard shows playlist status, active transfers, and recent work.
 
+## Why BeetList exists
+
+BeetList started with one wish: keep Spotify playlists in a local library, song by song and always up to date. The tools at the time each covered a part of that.
+
+- [Lidarr](https://lidarr.audio/) can follow playlists, but it works with whole albums. A playlist of 100 songs can turn into 100 albums.
+- SpotiFLAC could download the songs of a playlist, but not very reliably, and it had no way to keep the playlist in sync.
+
+BeetList fetches only the songs that a playlist needs, keeps trying when a source fails, and follows the playlist as it changes.
+
 ## Start here
 
 Install from the [latest release](https://github.com/M4zeRain/beetlist/releases/latest). Download the source archive for the Compose files and use the matching [runtime image](https://github.com/M4zeRain/beetlist/pkgs/container/beetlist-runtime) and [dashboard image](https://github.com/M4zeRain/beetlist/pkgs/container/beetlist-dashboard) references listed in the release notes.
@@ -41,6 +50,8 @@ The [full Docker Compose example](compose.full-example.yaml) adds the Mornye dow
 - Listen in the same app, on the web or on your phone. BeetList has no player and leaves listening to servers such as Navidrome and Jellyfin.
 
 It can also sync Spotify playlists and download missing songs.
+
+[Lidarr](https://lidarr.audio/) suits you better if you collect whole albums and want new releases of your artists to arrive by themselves.
 
 [Mornye](https://github.com/mornyeapp/Mornye) is a player and downloader you run on your own device instead of a server. It has apps for Android and iOS, and a separate [desktop app](https://github.com/mornyeapp/Mornye-Desktop) for Windows, macOS, and Linux. BeetList's optional downloader is built on the same project.
 

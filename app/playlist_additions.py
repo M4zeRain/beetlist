@@ -1,7 +1,6 @@
 """Show BeetList's version of a playlist beside the source, and place the operator's own songs in it."""
 
 import logging
-import re
 import sqlite3
 from collections import Counter
 from pathlib import Path
@@ -12,12 +11,12 @@ from local_playlist_tracks import NotEditable, change_entries, entry_place, is_r
 from own_songs import current_places, is_exported, playlist_version, save_order
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from playlist_places import arranged, insert
+from song_deletion import saved_requests
 from snapshot_requests import export_request_file, request_pending, request_snapshot, snapshot_request_file
 from state_store import (
     load_library_songs, load_playlist_checks, load_playlist_state, load_spotify_check_outcomes, load_track_file_report,
 )
 from status_api import epoch_timestamp, saved_text
-from track_manager import library_ids
 
 
 LOG = logging.getLogger(__name__)
@@ -131,19 +130,23 @@ def chosen_place(place: str | dict, source: list[dict], places: list[dict]) -> t
 def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple[int, dict]:
     """Add library songs to a playlist, or move or remove own songs."""
     action = body.get("action") if isinstance(body, dict) else None
-    names = body.get("ids" if action == "add" else "entries") if action in ("add", "move", "remove") else None
-    place, scope = (body.get("place"), body.get("playlist", "")) if names is not None else (None, "")
-    if (not isinstance(names, list) or not 0 < len(names) <= MAX_SONGS or not all(isinstance(name, str) for name in names)
+    # Songs to add are known by their beets ID, and own songs in the playlist by their entry.
+    names = body.get("songs" if action == "add" else "entries") if action in ("add", "move", "remove") else None
+    place = body.get("place") if names is not None else None
+    if action == "add" and names is None and "ids" in body:
+        return 409, {"error": "BeetList was updated. Reload this page to add songs."}
+    if (not isinstance(names, list) or not 0 < len(names) <= MAX_SONGS
+            or not all(type(name) is (int if action == "add" else str) for name in names)
             or len(set(names)) != len(names) or action != "remove" and not valid_place(place)
-            or action == "move" and isinstance(place, dict) and place.get("entry_id") in names
-            or not isinstance(scope, str) or scope and not re.fullmatch(r"[A-Za-z0-9_-]+", scope)):
+            or action == "move" and isinstance(place, dict) and place.get("entry_id") in names):
         return 400, {"error": "Invalid request."}
     if snapshot_request_file() is None:
         return 503, {"error": "The monitor can't be asked to change the playlist."}
     try:
-        # This takes a moment in a large library, so the playlist is read after it.
-        songs = library_ids(config_file, names, scope) if action == "add" else []
-        library = library_songs() if songs else {}
+        library = load_library_songs() if action == "add" else {}
+        # A song that is being deleted is as good as gone. After a failed deletion it can be added.
+        leaving = {beets_id: request["path"] for beets_id, request in saved_requests().items() if not request.get("failed")} if action == "add" else {}
+        songs = [name for name in names if name in library and leaving.get(name) != library[name]["path"]] if action == "add" else []
         found = saved_playlist(config_file, playlist_id)
         if found is None:
             return 404, {"error": "Playlist not found"}
@@ -170,7 +173,7 @@ def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple
                     chosen = with_songs(entries, songs, source, position, after_entry)
                     for entry in chosen:
                         # The name is for a song that later leaves the library.
-                        entry.update({name: value for name, value in library.get(entry["beets_id"], {}).items() if name != "path"})
+                        entry.update({name: library[entry["beets_id"]][name] for name in ("title", "artist", "album")})
                 for entry in chosen:
                     if action == "move":
                         for name in ("position", "after_entry"):

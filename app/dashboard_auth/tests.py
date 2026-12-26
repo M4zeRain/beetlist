@@ -256,9 +256,91 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
-                                               "metadata": {"codec": "Opus"}})
+                                               "metadata": {"codec": "Opus"}, "audio": None})
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
+
+    @contextmanager
+    def library_songs(self, *names):
+        """Save a file report for these songs and mount them as the dashboard's library."""
+        from state_store import save_track_file_report
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        library, state = root / "library", root / "state"
+        for name in names:
+            (library / name).parent.mkdir(parents=True, exist_ok=True)
+            (library / name).write_bytes(f"audio of {name}".encode())
+        state.mkdir()
+        with patch("state_store.STATE_DIR", state), patch("library_audio.MEDIA_DIR", library):
+            save_track_file_report({name: {"library_path": name, "format": Path(name).suffix[1:].upper(), "size_bytes": 9,
+                                           "metadata": {"codec": "FLAC"}} for name in names})
+            yield library
+
+    def test_library_audio_is_served_to_signed_in_users_from_the_saved_report(self):
+        endpoint = "/api/track-audio"
+        names = {"Artist/Song é.flac": "audio/flac", "Artist/song.MP3": "audio/mpeg", "Artist/song.m4a": "audio/mp4",
+                 "Artist/song.opus": "audio/ogg", "Artist/song.wma": "application/octet-stream"}
+        with self.library_songs(*names) as library:
+            (library / "private.flac").write_bytes(b"not in the report")
+            self.assertEqual(self.client.get(endpoint, {"path": "Artist/song.MP3"}, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            for name, content_type in names.items():
+                with self.subTest(name):
+                    response = self.client.get(endpoint, {"path": name}, secure=True)
+                    self.assertEqual((response.status_code, response["Content-Type"]), (200, content_type))
+                    self.assertEqual(b"".join(response.streaming_content), f"audio of {name}".encode())
+                    self.assertIn("no-store", response["Cache-Control"])
+                    self.assertTrue(response["Content-Disposition"].startswith("inline"))
+                    self.assertTrue(self.client.get("/api/track-file", {"path": name}, secure=True).json()["audio"])
+            response = self.client.get(endpoint, {"path": "Artist/song.MP3"}, secure=True, HTTP_RANGE="bytes=0-4")
+            self.assertEqual((response.status_code, b"".join(response.streaming_content)), (206, b"audio"))
+            response = self.client.head(endpoint, {"path": "Artist/song.MP3"}, secure=True)
+            self.assertEqual((response.status_code, response["Content-Length"], response.streaming), (200, "24", False))
+            for path, code in (("private.flac", 404), ("Artist/../private.flac", 400), ("../state/.track-files.json", 400),
+                               (str(library / "Artist/song.MP3"), 400), ("Artist", 404), ("", 400), ("a\0b", 400)):
+                with self.subTest(path):
+                    self.assertEqual(self.client.get(endpoint, {"path": path}, secure=True).status_code, code)
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
+
+    def test_library_audio_follows_no_links_and_needs_the_library(self):
+        endpoint = "/api/track-audio"
+        with self.library_songs("Artist/song.flac", "Linked/song.flac", "gone.flac", "folder.flac", "pipe.flac") as library:
+            self.post_login(self.password)
+            outside = library.parent / "outside"
+            outside.mkdir()
+            (outside / "song.flac").write_bytes(b"secret")
+            (library / "Artist/song.flac").unlink()
+            (library / "Artist/song.flac").symlink_to(outside / "song.flac")
+            (library / "Linked/song.flac").unlink()
+            (library / "Linked").rmdir()
+            (library / "Linked").symlink_to(outside)
+            for name in ("gone.flac", "folder.flac", "pipe.flac"):
+                (library / name).unlink()
+            (library / "folder.flac").mkdir()
+            os.mkfifo(library / "pipe.flac")
+            for name in ("Artist/song.flac", "Linked/song.flac", "gone.flac", "folder.flac", "pipe.flac"):
+                with self.subTest(name):
+                    self.assertEqual(self.client.get(endpoint, {"path": name}, secure=True).status_code, 404)
+                    self.assertIs(self.client.get("/api/track-file", {"path": name}, secure=True).json()["audio"], False)
+            (library / "gone.flac").write_bytes(b"back")
+            self.assertTrue(self.client.get("/api/track-file", {"path": "gone.flac"}, secure=True).json()["audio"])
+            with patch("library_audio.MEDIA_DIR", library.parent / "not mounted"):
+                self.assertEqual(self.client.get(endpoint, {"path": "gone.flac"}, secure=True).status_code, 404)
+                self.assertIsNone(self.client.get("/api/track-file", {"path": "gone.flac"}, secure=True).json()["audio"])
+
+    def test_long_audio_is_sent_in_parts(self):
+        with self.library_songs("song.flac") as library, patch("dashboard_auth.ranged_files.PART_SIZE", 10):
+            self.post_login(self.password)
+            audio = bytes(range(25))
+            (library / "song.flac").write_bytes(audio)
+            received = b""
+            for start, end in ((0, 9), (10, 19), (20, 24)):
+                response = self.client.get("/api/track-audio", {"path": "song.flac"}, secure=True, HTTP_RANGE=f"bytes={start}-")
+                self.assertEqual((response.status_code, response["Content-Range"]), (206, f"bytes {start}-{end}/25"))
+                self.assertEqual(response["Content-Length"], str(end - start + 1))
+                received += b"".join(response.streaming_content)
+            self.assertEqual(received, audio)
 
     def test_track_artwork_requires_sign_in_and_serves_only_cached_jpeg(self):
         from io import BytesIO
@@ -530,7 +612,7 @@ class DashboardAuthTests(TestCase):
                      for kind, sources in download_sources.SOURCES.items()}
             self.assertEqual(defaults, {
                 "steps": steps, "upgrades": "automatic", "import_web": False, "review_soulseek": True, "review_soulseek_upgrades": True,
-                "downloads": True, "providers": [], "mornye": None,
+                "keep_slskd_history": False, "downloads": True, "providers": [], "mornye": None,
                 "connected": {"lossless": None, "soulseek": None, "web": None}, "editable": True})
             (root / "playlists" / ".download-sources.json").write_text(
                 '{"lossless": false, "soulseek": true, "web": true, "automatic_upgrades": false, "providers": ["ext:deezer"],'
@@ -542,7 +624,7 @@ class DashboardAuthTests(TestCase):
             choices = {"steps": steps, "upgrades": "never", "import_web": True}
             # An older page doesn't send the reviews, and they stay on.
             self.assertEqual(post(settings, choices).json(), {**shown, **choices})
-            choices.update(review_soulseek=False, review_soulseek_upgrades=False)
+            choices.update(review_soulseek=False, review_soulseek_upgrades=False, keep_slskd_history=True)
             self.assertEqual(post(settings, choices).json(), {**shown, **choices})
             self.assertEqual(self.client.get(settings, secure=True).json(), {**shown, **choices})
             for wrong in ({}, [], {**choices, "upgrades": "sometimes"}, {**choices, "review_soulseek": "no"}, {**choices, "steps": {"missing": []}}):
@@ -642,6 +724,16 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(pending["count"], 1)
             item, = pending["tracks"]
             self.assertEqual((item["kind"], item["download_url"], item["approve_url"]), ("upgrade", endpoint, approval_url))
+            # Another song of the same file has to be decided about first.
+            songs = [{"spotify_track_id": key, "title": "What If?", "path": str(original)} for key in (track_id, "V" * 22)]
+            save_playlist_state("something", {"resolved": songs})
+            [item] = self.client.get("/api/review-queue", secure=True).json()["tracks"]
+            self.assertEqual((item["scopes"], [song["title"] for song in item["shared_with"]]), (["all", "one"], ["What If?"]))
+            for body in ({}, {"scope": "both"}, {"scope": ["all"]}):
+                response = self.client.post(approval_url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=csrf)
+                self.assertEqual((response.status_code, "Choose which songs" in response.json()["error"]), (409, True))
+            self.assertEqual(list(requests.glob("approve-upgrade-*.json")), [])
+            save_playlist_state("something", {"resolved": songs[:1]})
             for _ in range(2):
                 response = self.client.post(approval_url, secure=True, HTTP_X_CSRFTOKEN=csrf)
                 self.assertEqual(response.status_code, 202)
@@ -1690,6 +1782,34 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post(remove, token).status_code, 409)
         self.assertEqual(post("[" * 100_000, token).status_code, 400)
         self.assertEqual(self.client.put(url, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
+
+    def test_the_playlist_order_needs_a_sign_in_and_a_csrf_token(self):
+        from playlist_config import import_playlist_settings
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        yaml, config = root / "playlists.yaml", root / "settings.sqlite3"
+        yaml.write_text("playlists: [{name: One, playlist_id: one, m3u_name: One.m3u8}, {name: Two, playlist_id: two, m3u_name: Two.m3u8}]")
+        import_playlist_settings(yaml, config)
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", config))
+        self.enterContext(patch("state_store.STATE_DIR", root / "state"))
+        url = "/api/playlist-order"
+
+        def post(body, token=None):
+            headers = {"HTTP_X_CSRFTOKEN": token} if token else {}
+            return self.client.post(url, body, content_type="application/json", secure=True, **headers)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        self.assertEqual(post({"sort": "newest"}, token).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(post({"sort": "newest"}).status_code, 403)
+        for body in ("{", "[" * 100_000, {}, {"sort": "random"}):
+            self.assertEqual(post(body, token).status_code, 400)
+        self.assertEqual(self.client.get(url, secure=True).status_code, 405)
+        response = post({"sort": "newest"}, token)
+        self.assertEqual((response.status_code, response.json()), (200, {"sort": "newest", "custom": False, "order": ["two", "one"]}))
+        status = self.client.get("/api/status", secure=True).json()
+        self.assertEqual([row["playlist_id"] for row in status["playlists"]], ["two", "one"])
 
     def test_rejects_missing_csrf_token(self):
         response = self.client.post("/login/", {"username": "operator", "password": self.password}, secure=True)
