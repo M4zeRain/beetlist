@@ -154,6 +154,14 @@ BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuse
 
 BeetList works on copies. Names you enter and the track IDs it adds are saved in the library copy, and your own files stay as they are. beets chooses the file names with your `paths` settings, but doesn’t look up any tags.
 
+If you add, change or rename files before the import, BeetList reads the folder again and asks for new decisions. Songs with the same file name or the same audio keep their places in playlists.
+
+### If an import fails
+
+A failed import is listed under **Needs your help** with the reason, and the **Logs** tab has the details. If BeetList hasn’t replaced a file yet, it takes back everything the import added to your library, and you can choose **Try again** or **Cancel import**. Once it has started to replace files, it can only go on with **Try again**.
+
+While an import runs, your library has a hidden folder whose name starts with `.beetlist-import-`. BeetList puts the files there first and removes the folder afterwards. After a restart it does that before it starts the import again.
+
 ### Choose what happens to the files
 
 Set the defaults in **Settings → Automation → Your own music**. Each import can differ.

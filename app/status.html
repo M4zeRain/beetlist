@@ -1580,6 +1580,7 @@
             <li><strong>Edit names</strong>: correct titles, artists and albums in the library copy. Your own files stay as they are.</li>
           </ul>
           <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of your lossy files. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
+          <p>If something goes wrong, the import shows up under <strong>Needs your help</strong> with the reason. <strong>Try again</strong> goes on with it. <strong>Cancel import</strong> brings back your choices, as long as BeetList hasn’t started to replace files.</p>
           <p>BeetList treats your files as yours. They never become orphans, and BeetList replaces one only if you ask for a better copy or allow lossless upgrades. You can change that later under <strong>More</strong> beside the song.</p>
         </section>
 
@@ -7453,7 +7454,7 @@
 
     async function removeMusic(row) {
       const answer = await askFirst({ heading: `Remove ${row.source}?`, yes: "Delete files", danger: true, content: [
-        element("p", `This deletes ${row.kind === "folder" ? "the folder and its files" : "the file"} (${byteSize(row.size)}) from the import folder. They don’t go to the trash.`)] });
+        element("p", `This deletes ${row.kind === "folder" ? "the folder and its files" : "the file"} (${byteSize(row.size)}) from the import folder. ${row.kind === "folder" ? "They don’t" : "It doesn’t"} go to the trash.`)] });
       if (answer) askMusic(row, { action: "remove" });
     }
 
