@@ -16,6 +16,7 @@ import better_copies
 import download_sources
 import library_checks
 import own_music_library
+import own_music_upload
 import song_deletion
 import soulseek_queue
 from audio_quality import LOSSY_FORMATS
@@ -39,12 +40,14 @@ from upgrade_review import staged_lossless_reviews
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
 SORTS = ("title", "artist", "added", "quality", "playlist")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "report", "source", "add", "move", "remove",
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove",
            "allow_upgrades", "keep_file", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
 BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "allow_upgrades", "keep_file", "delete")
+# A file of the user can be better than what the library has for these tracks.
+NEEDS_FILE = {"missing", "incorrect", "lossy", "transcode", "vinyl"}
 # Whether BeetList may look for lossless versions of the user's own lossy files.
 UPGRADE_CHOICES = {"allow_upgrades": True, "keep_file": False}
 # The monitor calls the last step of a job something else.
@@ -213,6 +216,7 @@ class Library:
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
         self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
+        self.can_upload = own_music_upload.is_enabled()
         self.can_delete = self.known and snapshot_request_file() is not None
         self.deletions = self.read(song_deletion.saved_requests, {})
         self.upgrade_choices = self.read(own_music_library.requested_changes, {})
@@ -331,6 +335,8 @@ class Library:
             row["flags"].add("review")
         if TRACK_ID.fullmatch(track_id or "") and row["status"] in ("resolved", "incorrect", "mixed"):
             actions.add("report")
+        if self.can_upload and TRACK_ID.fullmatch(track_id or "") and row["flags"] & NEEDS_FILE:
+            actions.add("own_file")
         if self.can_add:
             row["song_id"] = next((self.song_ids[path] for path in row["paths"] if path in self.song_ids), None)
             if row["song_id"] is not None:

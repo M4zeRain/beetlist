@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+from contextlib import suppress
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
@@ -31,6 +32,7 @@ from better_copies import save_review_refused
 from notices import dismiss, notices_response
 import own_music_page
 import own_music_settings
+import own_music_upload as own_music_upload_files
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -87,6 +89,8 @@ def dashboard(request):
     controls = '<span id="playlist-actions-enabled" hidden></span>' if snapshot_request_file() else ""
     if manual_web_urls_enabled():
         controls += '<span id="manual-web-urls-enabled" hidden></span>'
+    if own_music_upload_files.is_enabled():
+        controls += '<span id="music-uploads-enabled" hidden></span>'
     return HttpResponse(DASHBOARD.replace("<!-- account controls -->", controls + logout))
 
 
@@ -683,6 +687,58 @@ def own_music_audio(request, key, number):
 
 
 @never_cache
+@require_safe
+def own_music_cover(request, key, number):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        cover = own_music_page.import_cover(key, number)
+    except (OSError, ValueError):
+        return JsonResponse({"error": "The import folder can't be read."}, status=503)
+    if cover is None:
+        return JsonResponse({"error": "This song has no cover."}, status=404)
+    return HttpResponse(cover[0], content_type=cover[1])
+
+
+@never_cache
+@require_POST
+def own_music_uploads(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, own_music_page.start_upload, body)
+
+
+@never_cache
+@require_safe
+def own_music_upload(request, upload_id):
+    return authenticated_json(request, own_music_page.upload_response, upload_id)
+
+
+@never_cache
+@require_POST
+def own_music_upload_piece(request, upload_id, number):
+    """Take a piece of a file as it arrives, because the dashboard has little memory and no space of its own."""
+    length = int(request.META.get("CONTENT_LENGTH") or 0)
+    response = authenticated_json(request, own_music_page.receive_piece, upload_id, number, request.GET.get("offset", ""), request, length)
+    if response.status_code != 200 and length <= own_music_page.MAX_PIECE:
+        # Some proxies lose the answer if the rest of the piece isn't read.
+        with suppress(OSError):
+            while request.read(256 * 1024):
+                pass
+    return response
+
+
+@never_cache
+@require_POST
+def own_music_upload_end(request, upload_id, action):
+    return authenticated_json(request, own_music_page.end_upload, upload_id, action)
+
+
+@never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def own_music_defaults(request):
     if not request.user.is_authenticated:
@@ -956,6 +1012,11 @@ urlpatterns = [
     re_path(r"^api/own-music/(?P<key>[a-f0-9]{32})$", own_music_import),
     path("api/own-music/<str:key>/songs/<int:number>", own_music_match),
     path("api/own-music/<str:key>/songs/<int:number>/audio", own_music_audio),
+    path("api/own-music/<str:key>/songs/<int:number>/cover", own_music_cover),
+    path("api/own-music/uploads", own_music_uploads),
+    re_path(r"^api/own-music/uploads/(?P<upload_id>[a-f0-9]{32})$", own_music_upload),
+    re_path(r"^api/own-music/uploads/(?P<upload_id>[a-f0-9]{32})/(?P<action>finish|cancel)$", own_music_upload_end),
+    path("api/own-music/uploads/<str:upload_id>/files/<int:number>", own_music_upload_piece),
     path("api/settings/own-music", own_music_defaults),
     path("api/manager/tracks", manager_tracks, name="manager-tracks"),
     path("api/manager/actions", manager_actions, name="manager-actions"),

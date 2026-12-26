@@ -24,6 +24,8 @@ Open **Settings → Automation → Downloads** in the dashboard. Changing these 
 
 - **Missing tracks.** BeetList asks the ticked sources from top to bottom until one has a usable file. Move a source with **↑** and **↓**. A link that you saved for a track comes before all of them.
 - **Lossless upgrades.** With **Automatically**, BeetList looks for a FLAC for your lossy files. With **Only when I ask**, it looks only for files that you pick with **Look for a better copy** or **Search now**, or when you select **Check lossless upgrades** for a playlist. **Never** turns these searches off and hides them. The lossless providers always come before Soulseek here, because a search on Soulseek can take hours.
+
+  An automatic check tries one track. Fallback copies that wait for an upgrade come first, then your other lossy files in playlist order, and then the [possible transcodes](#find-possible-transcodes-in-your-library) you marked. A track that failed recently waits, so a transcode gets its turn while no lossy track is due. If you ask for a single track, its search starts right away.
 - **Incorrect tracks.** BeetList asks the ticked sources in your order, as for missing tracks. A new file always waits for your review. A link that you saved takes the place of the YTPTube search and doesn’t wait for Soulseek.
 - **Review.** Clear **Review YTPTube files before importing them** to import those files right away. Soulseek has [its own boxes](#use-soulseek-files-without-review).
 

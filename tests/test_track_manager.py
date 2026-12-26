@@ -148,6 +148,17 @@ class TrackManagerTests(unittest.TestCase):
         self.assertEqual(row["actions"], ["stop", "search", "report"])
         self.assertNotIn(str(self.root), str(row))
 
+    def test_an_own_file_can_be_uploaded_for_tracks_that_need_one(self):
+        self.save("one", self.track("A", "a.flac"), self.track("B", "b.mp3"), self.track("C", "c.flac"),
+                  missing=[self.track("M"), {**self.track("L"), "spotify_track_id": None}])
+        self.lossy("b.mp3")
+        self.lossy("loose.mp3")
+        self.flag("c.flac")
+        self.assertFalse(any("own_file" in row["actions"] for row in self.rows().values()))
+        (self.root / "own/uploads").mkdir(parents=True)
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": str(self.root / "own")}))
+        self.assertEqual({title for title, row in self.rows().items() if "own_file" in row["actions"]}, {"Song B", "Song C", "Song M"})
+
     def test_a_file_outside_playlists_is_listed_without_a_search(self):
         self.save("one", self.track("A", "a.flac"))
         self.flag("Loose/b.flac")

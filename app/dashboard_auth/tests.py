@@ -99,6 +99,54 @@ class DashboardAuthTests(TestCase):
         # A YAML setup has no place for the settings.
         self.assertEqual(post("/api/settings/own-music", {}).status_code, 503)
 
+    def test_music_can_only_be_uploaded_by_signed_in_users(self):
+        import own_music
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        requests, folder = root / "requests", root / "own"
+        for path in (requests, folder):
+            path.mkdir()
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": str(folder), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        self.enterContext(patch("own_music_archive.free_bytes", return_value=100 * 1024 ** 3))
+        own_music.create_folders()
+        start = "/api/own-music/uploads"
+        # More than Django keeps in memory for other requests.
+        sound = b"sound" * 700_000
+        files = {"files": [{"name": "Song.flac", "size": len(sound), "modified": 1}]}
+
+        def post(url, body, kind="application/json"):
+            return self.client.post(url, body, content_type=kind, secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        paths = [f"{start}/{'a' * 32}{end}" for end in ("/files/1?offset=0", "/finish", "/cancel")]
+        for url in (start, *paths):
+            self.assertEqual(post(url, "{}").status_code, 401, url)
+        self.assertEqual(self.client.get(f"{start}/{'a' * 32}", secure=True).status_code, 401)
+        self.assertEqual(self.client.get(f"/api/own-music/{'a' * 32}/songs/1/cover", secure=True).status_code, 401)
+        self.post_login(self.password)
+        for url in (start, *paths):
+            self.assertEqual(self.client.post(url, "{}", content_type="application/json", secure=True).status_code, 403, url)
+            self.assertEqual(self.client.put(url, "{}", content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token).status_code, 403)
+        self.assertContains(self.client.get("/", secure=True), '<span id="music-uploads-enabled" hidden></span>')
+        with patch.dict(os.environ, {"BEETLIST_OWN_MUSIC_DIR": ""}):
+            self.assertNotContains(self.client.get("/", secure=True), '<span id="music-uploads-enabled" hidden></span>')
+        self.assertEqual(list((folder / "uploads").iterdir()), [])
+        token = csrf_token(self.client.get("/", secure=True))
+        self.assertEqual(post(start, "{").status_code, 400)
+        response = post(start, files)
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        upload = f"{start}/{response.json()['id']}"
+        self.assertEqual(post(f"{upload}/files/1?offset=0", sound, "application/octet-stream").json(), {"received": len(sound)})
+        self.assertEqual(self.client.get(upload, secure=True).json()["received"], [len(sound)])
+        refused = post(f"{upload}/files/1?offset=0", sound, "application/octet-stream")
+        self.assertEqual((refused.status_code, refused.wsgi_request.read()), (409, b""))
+        with patch("own_music_page.MAX_PIECE", len(sound) - 1):
+            self.assertEqual(post(f"{upload}/files/1?offset=0", sound, "application/octet-stream").status_code, 413)
+        self.assertEqual(post(f"{upload}/finish", "").status_code, 202)
+        self.assertEqual(next((folder / "uploads").glob("*/1")).read_bytes(), sound)
+        self.assertEqual(self.client.get(f"/api/own-music/{'a' * 32}/songs/1/cover", secure=True).status_code, 404)
+
     def test_notices_are_shown_and_dismissed_only_when_signed_in(self):
         import service_problems
 

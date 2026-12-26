@@ -72,6 +72,11 @@ def compare(song: dict, title: str, artist: str, length: float | None, isrc: str
     return near and plain_title(own) == plain_title(title)
 
 
+def wanted_track(record: dict) -> str | None:
+    """Return the track that the user uploaded a file for."""
+    return (record.get("goal") or {}).get("track")
+
+
 class Catalog:
     """The playlist tracks and library files that a song can belong to, read once."""
 
@@ -153,12 +158,16 @@ class Catalog:
         paths += [path for path, file in self.files.items() if compare(song, file["title"], file["artist"], file["length"], file["isrc"])]
         return [self.files[path] for path in dict.fromkeys(paths)]
 
-    def propose(self, song: dict, track_ids: list[str] | None = None) -> dict:
-        """Return the tracks a song fits, the files it would replace, and what BeetList suggests."""
+    def propose(self, song: dict, track_ids: list[str] | None = None, *, wanted: str | None = None) -> dict:
+        """Return the tracks a song fits, the files it would replace, and what BeetList suggests. The user can want it for a certain track."""
         tracks = self.matching_tracks(song)
-        chosen = [track["track_id"] for track in tracks if track["clear"]] if track_ids is None else track_ids
-        tracks += [{**self.tracks[track_id], "clear": False} for track_id in chosen
+        wanted = wanted if wanted in self.tracks else None
+        chosen = [track["track_id"] for track in tracks if track["clear"] or track["track_id"] == wanted] if track_ids is None else track_ids
+        if track_ids is None and wanted and wanted not in chosen:
+            chosen.append(wanted)
+        tracks += [{**self.tracks[track_id], "clear": False} for track_id in dict.fromkeys([*chosen, *([wanted] if wanted else [])])
                    if track_id in self.tracks and all(track["track_id"] != track_id for track in tracks)]
+        tracks = [{**track, "wanted": track["track_id"] == wanted} for track in tracks]
         same = set(song.get("same_audio") or ())
         current = [{**file, "same": file["path"] in same} for file in self.current_files(song, [name for name in chosen if name in self.tracks])]
         warnings = []
@@ -170,6 +179,8 @@ class Catalog:
         if any(file["same"] for file in current):
             choice = "skip"
         elif any(file["reported"] for file in current):
+            choice = "use"
+        elif current and wanted in chosen and "lossy" not in warnings and all(file["path"] in self.tracks[wanted]["paths"] for file in current):
             choice = "use"
         elif current and song["lossless"] and all(file["lossless"] is False for file in current):
             choice = "use"

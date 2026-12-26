@@ -334,6 +334,7 @@ Include the relevant overlays after the base Compose file.
 | Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |
 | Apply reviewed lossless upgrades | Add [compose.lossless-approval.yaml](../compose.lossless-approval.yaml) after the report overlay. First create a writable `upgraded-lossy/` directory inside `BEETLIST_TRASH_HOST_DIR`. |
 | Import music that you bought or ripped yourself | [compose.own-music.yaml](../compose.own-music.yaml) mounts the import folder in the monitor, and [compose.dashboard.own-music.yaml](../compose.dashboard.own-music.yaml) shows it read-only in the dashboard. See [Add an import folder](#add-an-import-folder). |
+| Upload music in the browser | [compose.dashboard.own-music-uploads.yaml](../compose.dashboard.own-music-uploads.yaml) lets the dashboard write to `uploads/` in the import folder, and nowhere else. See [Allow uploads](#allow-uploads). |
 | Look for missing tracks, incorrect tracks and lossless upgrades on Soulseek | [compose.soulseek.yaml](../compose.soulseek.yaml) connects the monitor to your slskd. See [Connect slskd](#connect-slskd). |
 | Enable automatic orphan moves and archive expiry | Add [compose.trash-maintenance.yaml](../compose.trash-maintenance.yaml) after the report overlay. First create a writable `orphaned/` directory inside `BEETLIST_TRASH_HOST_DIR`. See [retention rules](playlists-and-library.md#orphans-and-retention). |
 
@@ -344,4 +345,15 @@ The import folder is for [music that you bought or ripped yourself](playlists-an
 1. Create an empty folder that the monitor’s user, UID 1000 by default, can write to. Choose a disk with room for the music, outside your library. If you copy files into it as another user, that user needs write access to `inbox/`, and the monitor’s user must be able to read and delete the files.
 2. Set `BEETLIST_OWN_MUSIC_HOST_DIR` in `deploy.env` to its path.
 3. Add `-f compose.own-music.yaml` to the monitor’s Compose files, and `-f compose.dashboard.own-music.yaml` to the dashboard’s. The dashboard also needs [the request directory](#enable-dashboard-actions) to pass on your decisions, and [compose.dashboard.library.yaml](../compose.dashboard.library.yaml) to play the files you have already.
-4. Start both services. The monitor creates `inbox/`, `imported/` and `work/`. Copy your music into `inbox/`, and leave `work/` alone.
+4. Start both services. The monitor creates `inbox/`, `imported/`, `uploads/` and `work/`. Copy your music into `inbox/`, and leave `uploads/` and `work/` alone.
+
+A file can have 2 GB and an import 10 GB. To change this, set `BEETLIST_OWN_MUSIC_MAX_FILE_GB` and `BEETLIST_OWN_MUSIC_MAX_IMPORT_GB` in `deploy.env`, and recreate both services.
+
+### Allow uploads
+
+With uploads, signed-in users can add music on the **Add music** page without access to the folder.
+
+1. [Add an import folder](#add-an-import-folder), and start the monitor once. It creates `uploads/`. The dashboard’s user, UID 1000 by default, must be able to write to that directory.
+2. Add `-f compose.dashboard.own-music-uploads.yaml` after `-f compose.dashboard.own-music.yaml` to the dashboard’s Compose files, and recreate the dashboard.
+
+The browser sends files in pieces of up to 8 MB. If your reverse proxy allows only smaller requests, the pieces shrink to as little as 256 KB. An upload that nobody continues for a day is deleted. If you change the limits, recreate the monitor and the dashboard, because both check them.

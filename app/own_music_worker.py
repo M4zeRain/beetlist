@@ -10,8 +10,9 @@ from time import monotonic
 from mutagen import MutagenError
 
 import own_music
+import own_music_intake
 import own_music_prepare
-from own_music_match import Catalog
+from own_music_match import Catalog, wanted_track
 from rejected_audio import content_digest
 
 
@@ -40,7 +41,7 @@ def compare_next(config_file: Path) -> bool:
     for song in record["songs"]:
         same, found = [], []
         if song["problem"] is None:
-            found = [file["path"] for file in catalog.propose(song)["current"]]
+            found = [file["path"] for file in catalog.propose(song, wanted=wanted_track(record))["current"]]
             own = found and (song["digest"] or digest(own_music.song_path(record, song)))
             same = [path for path in found if own and digest(Path(path)) == own]
         songs.append({**song, "same_audio": same, "current_file": next(iter(same or found), None)})
@@ -52,8 +53,8 @@ def step(scanner: own_music.Scanner, config_file: Path) -> bool:
     """Do a little of everything, and return True if there could be more to do at once."""
     parts = {
         "requests": lambda: own_music_prepare.process_requests(config_file), "originals": own_music_prepare.finish_next,
-        "preparation": lambda: own_music_prepare.prepare_next(config_file), "search": lambda: scanner.scan(limit=1),
-        "comparison": lambda: compare_next(config_file)}
+        "preparation": lambda: own_music_prepare.prepare_next(config_file), "uploads": lambda: own_music_intake.take_next(scanner),
+        "search": lambda: scanner.scan(limit=1), "comparison": lambda: compare_next(config_file)}
     busy = False
     for name, part in parts.items():
         if monotonic() < resting.get(name, 0):

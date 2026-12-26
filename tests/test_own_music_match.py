@@ -64,6 +64,36 @@ class MatchTests(unittest.TestCase):
         self.assertEqual((track["track_id"], track["clear"], track["playlists"]), (FIRST, True, ["Road"]))
         self.assertEqual((found["current"], found["choice"]), ([], None))
 
+    def test_a_file_for_a_certain_track_is_ticked_for_it(self):
+        self.playlist(self.track(), self.track(SECOND, title="Other", artists=("Someone",)), self.track(THIRD, title="Third"))
+        catalog = own_music_match.Catalog(self.config)
+        found = catalog.propose(self.song(), wanted=SECOND)
+        self.assertEqual(sorted(found["chosen"]), [FIRST, SECOND])
+        self.assertEqual({track["track_id"]: (track["clear"], track["wanted"]) for track in found["tracks"]}, {FIRST: (True, False), SECOND: (False, True)})
+        # The user can take the tick away, and set it again.
+        found = catalog.propose(self.song(), [FIRST], wanted=SECOND)
+        self.assertEqual((found["chosen"], len(found["tracks"])), ([FIRST], 2))
+        self.assertEqual(len(catalog.propose(self.song(), wanted="9" * 22)["tracks"]), 1)
+
+    def test_a_file_for_a_certain_track_replaces_its_file(self):
+        path = self.library("Someone/Other.flac", title="Other", artist="Someone", codec="FLAC")
+        other = self.track(SECOND, title="Other", artists=("Someone",))
+        self.playlist(other, found=[(other, path)])
+        catalog = own_music_match.Catalog(self.config)
+        found = catalog.propose(self.song(), wanted=SECOND)
+        self.assertEqual(([file["path"] for file in found["current"]], found["choice"]), ([path], "use"))
+        self.assertEqual(catalog.propose(self.song(same_audio=[path]), wanted=SECOND)["choice"], "skip")
+        self.assertEqual(catalog.propose(self.song(), [], wanted=SECOND)["choice"], None)
+        # A better file is only given up if the user says so.
+        found = catalog.propose(self.song(lossless=False), wanted=SECOND)
+        self.assertEqual((found["choice"], found["warnings"]), (None, ["lossy"]))
+
+    def test_a_file_for_a_certain_track_does_not_replace_the_file_of_another(self):
+        path = self.library("Artist/Song.flac", codec="FLAC")
+        self.playlist(self.track(), self.track(SECOND, title="Other", artists=("Someone",)), found=[(self.track(), path)])
+        found = own_music_match.Catalog(self.config).propose(self.song(), wanted=SECOND)
+        self.assertEqual(([file["path"] for file in found["current"]], found["choice"]), ([path], None))
+
     def test_only_the_same_recording_is_a_clear_match(self):
         for values, clear in (({"length": 204.5}, False), ({"title": "Song (Live)"}, None), ({"title": "Song (feat. Guest)"}, True),
                               ({"title": "SONG", "artist": "artist"}, True), ({"artist": "Someone Else"}, None),

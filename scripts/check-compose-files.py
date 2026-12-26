@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 MONITOR_OVERLAYS = ("compose.soulseek.yaml", "compose.orphan-report.yaml", "compose.lossless-approval.yaml",
                     "compose.trash-maintenance.yaml", "compose.playlist-cover-management.yaml", "compose.ytptube.yaml", "compose.own-music.yaml")
 DASHBOARD_OVERLAYS = ("compose.playlist-settings.yaml", "compose.dashboard.covers.yaml", "compose.dashboard.review.yaml",
-                      "compose.dashboard.library.yaml", "compose.dashboard.own-music.yaml")
+                      "compose.dashboard.library.yaml", "compose.dashboard.own-music.yaml", "compose.dashboard.own-music-uploads.yaml")
 MORNYE_VERSION = "compose.mornye-version.yaml"
 BASES = {
     "compose.deploy.yaml": ({"beetlist", "downloader"}, (*MONITOR_OVERLAYS, MORNYE_VERSION)),
@@ -21,13 +21,14 @@ BASES = {
     "compose.full-example.yaml": ({"beetlist", "downloader", "gluetun", "dashboard"}, (*MONITOR_OVERLAYS, *DASHBOARD_OVERLAYS, MORNYE_VERSION)),
 }
 MORNYE = "BEETLIST_MORNYE_BUNDLE_DIR"
+OWN_MUSIC_LIMITS = ("BEETLIST_OWN_MUSIC_MAX_FILE_GB", "BEETLIST_OWN_MUSIC_MAX_IMPORT_GB")
 SETTINGS = {
     **{f"BEETLIST_{name}_HOST_DIR": f"/srv/{name.lower()}" for name in (
         "CONFIG", "STATE", "BEETS", "MEDIA", "PLAYLIST", "TRASH", "DASHBOARD_ACCOUNT", "PLAYLIST_COVERS", "SLSKD_DOWNLOAD", "OWN_MUSIC")},
     **{f"BEETLIST_{name}_HOST_FILE": f"/srv/{name.lower()}" for name in ("DASHBOARD_SECRET", "SLSKD_API_KEY", "YTPTUBE_API_KEY", "WIREGUARD")},
     "BEETLIST_DASHBOARD_HOSTS": "beetlist.test", "BEETLIST_DASHBOARD_PROXY_NETWORK": "proxy",
     "BEETLIST_SLSKD_URL": "http://slskd:5030", "BEETLIST_SLSKD_NETWORK": "slskd", MORNYE: "/srv/bundles",
-    "BEETLIST_MORNYE_IMAGE": "example.test/mornye:next",
+    "BEETLIST_MORNYE_IMAGE": "example.test/mornye:next", **dict.fromkeys(OWN_MUSIC_LIMITS, "7"),
 }
 
 
@@ -66,9 +67,16 @@ def check(base: str, *overlays: str) -> str | None:
             return "The dashboard can change the library."
     for overlay, service in (("compose.own-music.yaml", "beetlist"), ("compose.dashboard.own-music.yaml", "dashboard")):
         if overlay in overlays:
-            [mount] = [mount for mount in found["services"][service]["volumes"] if mount["source"] == SETTINGS["BEETLIST_OWN_MUSIC_HOST_DIR"]]
-            if mount["target"] != "/own-music" or bool(mount.get("read_only")) != (service == "dashboard"):
+            folder, settings = SETTINGS["BEETLIST_OWN_MUSIC_HOST_DIR"], found["services"][service]
+            mounts = {mount["target"]: (mount["source"], not mount.get("read_only")) for mount in settings["volumes"]
+                      if mount["source"].startswith(folder)}
+            expected = {"/own-music": (folder, service == "beetlist")}
+            if service == "dashboard" and "compose.dashboard.own-music-uploads.yaml" in overlays:
+                expected["/own-music/uploads"] = (f"{folder}/uploads", True)
+            if mounts != expected:
                 return f"The import folder is wrong in the service {service}."
+            if any(settings["environment"].get(name) != SETTINGS[name] for name in OWN_MUSIC_LIMITS):
+                return f"The limits for your own music don't reach the service {service}."
     if "--library-only" in (monitor.get("command") or ()):
         return "The monitor doesn't download."
     if "compose.soulseek.yaml" in overlays and "slskd" not in monitor["networks"]:
@@ -87,11 +95,12 @@ def check(base: str, *overlays: str) -> str | None:
 
 
 def main() -> int:
-    needs_report = {"compose.lossless-approval.yaml", "compose.trash-maintenance.yaml"}
+    needs = {"compose.lossless-approval.yaml": "compose.orphan-report.yaml", "compose.trash-maintenance.yaml": "compose.orphan-report.yaml",
+             "compose.dashboard.own-music-uploads.yaml": "compose.dashboard.own-music.yaml"}
     setups = []
     for base, (_, overlays) in BASES.items():
         setups += [(base,), (base, *overlays)]
-        setups += [(base, *(["compose.orphan-report.yaml"] if overlay in needs_report else []), overlay) for overlay in overlays]
+        setups += [(base, *([needs[overlay]] if overlay in needs else []), overlay) for overlay in overlays]
     with ThreadPoolExecutor(4) as pool:
         problems = list(pool.map(lambda setup: check(*setup), setups))
     for setup, problem in zip(setups, problems):
