@@ -3,6 +3,8 @@ services:
   beetlist:
     environment:
       BEETLIST_OWN_MUSIC_DIR: /own-music
+      BEETLIST_OWN_MUSIC_MAX_FILE_GB: ${BEETLIST_OWN_MUSIC_MAX_FILE_GB:-2}
+      BEETLIST_OWN_MUSIC_MAX_IMPORT_GB: ${BEETLIST_OWN_MUSIC_MAX_IMPORT_GB:-10}
     volumes:
       - type: bind
         source: ${BEETLIST_OWN_MUSIC_HOST_DIR:?Set the folder for music that you add yourself}

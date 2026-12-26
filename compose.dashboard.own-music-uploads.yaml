@@ -1,0 +1,9 @@
+# Let users upload music on the Add music page. Use it after compose.dashboard.own-music.yaml. The dashboard can only write to the uploads folder.
+services:
+  dashboard:
+    volumes:
+      - type: bind
+        source: ${BEETLIST_OWN_MUSIC_HOST_DIR:?Set the folder for music that you add yourself}/uploads
+        target: /own-music/uploads
+        bind:
+          create_host_path: false
