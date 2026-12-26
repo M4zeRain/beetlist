@@ -256,9 +256,91 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
-                                               "metadata": {"codec": "Opus"}})
+                                               "metadata": {"codec": "Opus"}, "audio": None})
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
+
+    @contextmanager
+    def library_songs(self, *names):
+        """Save a file report for these songs and mount them as the dashboard's library."""
+        from state_store import save_track_file_report
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        library, state = root / "library", root / "state"
+        for name in names:
+            (library / name).parent.mkdir(parents=True, exist_ok=True)
+            (library / name).write_bytes(f"audio of {name}".encode())
+        state.mkdir()
+        with patch("state_store.STATE_DIR", state), patch("library_audio.MEDIA_DIR", library):
+            save_track_file_report({name: {"library_path": name, "format": Path(name).suffix[1:].upper(), "size_bytes": 9,
+                                           "metadata": {"codec": "FLAC"}} for name in names})
+            yield library
+
+    def test_library_audio_is_served_to_signed_in_users_from_the_saved_report(self):
+        endpoint = "/api/track-audio"
+        names = {"Artist/Song é.flac": "audio/flac", "Artist/song.MP3": "audio/mpeg", "Artist/song.m4a": "audio/mp4",
+                 "Artist/song.opus": "audio/ogg", "Artist/song.wma": "application/octet-stream"}
+        with self.library_songs(*names) as library:
+            (library / "private.flac").write_bytes(b"not in the report")
+            self.assertEqual(self.client.get(endpoint, {"path": "Artist/song.MP3"}, secure=True).status_code, 401)
+            self.assertEqual(self.post_login(self.password).status_code, 302)
+            for name, content_type in names.items():
+                with self.subTest(name):
+                    response = self.client.get(endpoint, {"path": name}, secure=True)
+                    self.assertEqual((response.status_code, response["Content-Type"]), (200, content_type))
+                    self.assertEqual(b"".join(response.streaming_content), f"audio of {name}".encode())
+                    self.assertIn("no-store", response["Cache-Control"])
+                    self.assertTrue(response["Content-Disposition"].startswith("inline"))
+                    self.assertTrue(self.client.get("/api/track-file", {"path": name}, secure=True).json()["audio"])
+            response = self.client.get(endpoint, {"path": "Artist/song.MP3"}, secure=True, HTTP_RANGE="bytes=0-4")
+            self.assertEqual((response.status_code, b"".join(response.streaming_content)), (206, b"audio"))
+            response = self.client.head(endpoint, {"path": "Artist/song.MP3"}, secure=True)
+            self.assertEqual((response.status_code, response["Content-Length"], response.streaming), (200, "24", False))
+            for path, code in (("private.flac", 404), ("Artist/../private.flac", 400), ("../state/.track-files.json", 400),
+                               (str(library / "Artist/song.MP3"), 400), ("Artist", 404), ("", 400), ("a\0b", 400)):
+                with self.subTest(path):
+                    self.assertEqual(self.client.get(endpoint, {"path": path}, secure=True).status_code, code)
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.post(endpoint, secure=True, HTTP_X_CSRFTOKEN=token).status_code, 405)
+
+    def test_library_audio_follows_no_links_and_needs_the_library(self):
+        endpoint = "/api/track-audio"
+        with self.library_songs("Artist/song.flac", "Linked/song.flac", "gone.flac", "folder.flac", "pipe.flac") as library:
+            self.post_login(self.password)
+            outside = library.parent / "outside"
+            outside.mkdir()
+            (outside / "song.flac").write_bytes(b"secret")
+            (library / "Artist/song.flac").unlink()
+            (library / "Artist/song.flac").symlink_to(outside / "song.flac")
+            (library / "Linked/song.flac").unlink()
+            (library / "Linked").rmdir()
+            (library / "Linked").symlink_to(outside)
+            for name in ("gone.flac", "folder.flac", "pipe.flac"):
+                (library / name).unlink()
+            (library / "folder.flac").mkdir()
+            os.mkfifo(library / "pipe.flac")
+            for name in ("Artist/song.flac", "Linked/song.flac", "gone.flac", "folder.flac", "pipe.flac"):
+                with self.subTest(name):
+                    self.assertEqual(self.client.get(endpoint, {"path": name}, secure=True).status_code, 404)
+                    self.assertIs(self.client.get("/api/track-file", {"path": name}, secure=True).json()["audio"], False)
+            (library / "gone.flac").write_bytes(b"back")
+            self.assertTrue(self.client.get("/api/track-file", {"path": "gone.flac"}, secure=True).json()["audio"])
+            with patch("library_audio.MEDIA_DIR", library.parent / "not mounted"):
+                self.assertEqual(self.client.get(endpoint, {"path": "gone.flac"}, secure=True).status_code, 404)
+                self.assertIsNone(self.client.get("/api/track-file", {"path": "gone.flac"}, secure=True).json()["audio"])
+
+    def test_long_audio_is_sent_in_parts(self):
+        with self.library_songs("song.flac") as library, patch("dashboard_auth.ranged_files.PART_SIZE", 10):
+            self.post_login(self.password)
+            audio = bytes(range(25))
+            (library / "song.flac").write_bytes(audio)
+            received = b""
+            for start, end in ((0, 9), (10, 19), (20, 24)):
+                response = self.client.get("/api/track-audio", {"path": "song.flac"}, secure=True, HTTP_RANGE=f"bytes={start}-")
+                self.assertEqual((response.status_code, response["Content-Range"]), (206, f"bytes {start}-{end}/25"))
+                self.assertEqual(response["Content-Length"], str(end - start + 1))
+                received += b"".join(response.streaming_content)
+            self.assertEqual(received, audio)
 
     def test_track_artwork_requires_sign_in_and_serves_only_cached_jpeg(self):
         from io import BytesIO

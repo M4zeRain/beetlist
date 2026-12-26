@@ -56,7 +56,7 @@ Tick several tracks to look for better copies, mark files as fine, stop looking,
 
 A track can use a different file in each playlist. With a playlist chosen, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.
 
-Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
+Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
 

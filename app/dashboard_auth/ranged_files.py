@@ -2,13 +2,15 @@
 
 import os
 import re
-from pathlib import Path
+from typing import BinaryIO
 
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.utils.http import content_disposition_header
 
 
 BLOCK_SIZE = 64 * 1024
+# A player that asks for the rest of a song gets this much and then asks again. A paused player keeps no thread busy.
+PART_SIZE = 1024 * 1024
 
 
 class FileRange:
@@ -39,8 +41,8 @@ def requested_range(header: str, size: int) -> tuple[int, int] | None:
     return int(first), min(int(last), size - 1) if last else size - 1
 
 
-def ranged_file(request, path: Path, *, content_type: str, filename: str, attachment: bool) -> HttpResponse:
-    file = path.open("rb")
+def ranged_file(request, file: BinaryIO, *, content_type: str, filename: str, attachment: bool) -> HttpResponse:
+    """Answer with this open file and close it afterwards."""
     size = os.fstat(file.fileno()).st_size
     # The dashboard sends no validators, so a conditional range can't be confirmed.
     wanted = None if "If-Range" in request.headers else requested_range(request.headers.get("Range", ""), size)
@@ -52,10 +54,15 @@ def ranged_file(request, path: Path, *, content_type: str, filename: str, attach
         response["Content-Range"] = f"bytes */{size}"
     else:
         first, last = wanted
+        if not attachment:
+            last = min(last, first + PART_SIZE - 1)
         file.seek(first)
         response = StreamingHttpResponse(FileRange(file, last - first + 1), status=206, content_type=content_type)
         response["Content-Length"] = str(last - first + 1)
         response["Content-Range"] = f"bytes {first}-{last}/{size}"
         response["Content-Disposition"] = content_disposition_header(attachment, filename)
     response["Accept-Ranges"] = "bytes"
+    if request.method == "HEAD" and response.streaming:
+        response.close()
+        return HttpResponse(status=response.status_code, headers=dict(response.items()))
     return response

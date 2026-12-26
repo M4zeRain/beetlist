@@ -539,10 +539,16 @@
     #track-file-copy-label { display: grid; gap: .25rem; margin-block: .65rem; }
     #track-file-copy-label[hidden] { display: none; }
     #track-file-copy { max-inline-size: 100%; }
-    #track-file-artwork img {
-      display: block; max-inline-size: 100%; max-block-size: 10rem;
-      inline-size: auto; block-size: auto; margin-block: .5rem .85rem; border-radius: .4rem;
+    .track-file-top { display: grid; grid-template-columns: 9rem minmax(0, 1fr); align-items: center; gap: .75rem 1rem; margin-block: .5rem .85rem; }
+    #track-file-artwork {
+      display: grid; place-items: center; block-size: 9rem; overflow: hidden;
+      border-radius: .4rem; color: var(--muted); background: var(--background);
     }
+    #track-file-artwork img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
+    .track-file-player { display: grid; align-items: center; min-block-size: 3.5rem; }
+    .track-file-player audio { inline-size: 100%; block-size: 2.5rem; }
+    .track-file-player p { margin: 0; }
+    @media (max-width: 40rem) { .track-file-top { grid-template-columns: minmax(0, 1fr); } #track-file-artwork { inline-size: 9rem; } }
     .track-file-details { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 1fr); gap: .45rem .8rem; }
     @media (max-width: 40rem) { .track-file-details { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); } }
     .track-file-details dt { color: var(--muted); }
@@ -1353,7 +1359,7 @@
           </ul>
           <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
-          <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
+          <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
           <p>A track can use a different file in each playlist. With a playlist chosen under <strong>Filters</strong>, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.</p>
           <p>The playlist counts and bar show incorrect tracks separately from resolved and missing ones. A report stays visible while the playlist still points to the reported copy, including when a replacement is ready for review.</p>
@@ -1459,7 +1465,13 @@
       </label>
       <p class="muted" id="track-file-summary" role="status" hidden></p>
       <div class="scrolling-tracks" id="track-file-content">
-        <div id="track-file-artwork"></div>
+        <div class="track-file-top">
+          <div id="track-file-artwork"></div>
+          <div class="track-file-player">
+            <audio id="track-file-audio" controls preload="none" aria-label="Song player" hidden></audio>
+            <p class="muted" id="track-file-audio-note" role="status" hidden></p>
+          </div>
+        </div>
         <dl class="track-file-details" id="track-file-fields"></dl>
       </div>
     </dialog>
@@ -3001,12 +3013,38 @@
     const trackFileFields = document.querySelector("#track-file-fields");
     let trackFileTrack;
     const trackFileArtwork = document.querySelector("#track-file-artwork");
+    const trackFileAudio = document.querySelector("#track-file-audio");
+    const trackFileAudioNote = document.querySelector("#track-file-audio-note");
     let trackFileRequest;
 
+    // Without an address, the player shows the note instead. Both use the same space.
+    function setTrackFilePlayer(url, note = "") {
+      trackFileAudio.pause();
+      trackFileAudio.hidden = !url;
+      if (url) {
+        trackFileAudio.src = url;
+      } else {
+        trackFileAudio.removeAttribute("src");
+        trackFileAudio.load();
+      }
+      trackFileAudioNote.textContent = note;
+      trackFileAudioNote.hidden = !note;
+    }
+
+    trackFileAudio.addEventListener("error", async () => {
+      const url = trackFileAudio.getAttribute("src");
+      if (!url) return;
+      const response = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(6000) }).catch(() => undefined);
+      if (trackFileAudio.getAttribute("src") !== url || !trackFileDialog.open) return;
+      if (response?.status === 401) return signInAgain();
+      setTrackFilePlayer("", response?.ok ? "Your browser can’t play this file."
+        : response?.status === 404 ? "This file isn’t in your library anymore." : "Could not load this file. Open the details again to retry.");
+    });
     trackFileCopy.addEventListener("change", loadTrackFileDetails);
     trackFileDialog.addEventListener("close", () => {
       if (trackFileDialog.open) return;
       trackFileRequest?.abort();
+      setTrackFilePlayer("");
       returnToTrack();
     });
 
@@ -3031,12 +3069,17 @@
       const path = trackFileCopy.value;
       trackFileFields.replaceChildren();
       trackFileArtwork.replaceChildren();
+      setTrackFilePlayer("", "Loading file details…");
       field("Artists", trackFileTrack.artists.join(", "));
       field("Album", trackFileTrack.album);
       field("Playlists", (trackFileTrack.playlists ?? []).map(playlist => playlist.name).join(", "));
       field("Library path", path);
-      trackFileSummary.hidden = false;
-      trackFileSummary.textContent = "Loading file details…";
+      trackFileSummary.hidden = true;
+      function showSummary(text) {
+        setTrackFilePlayer(trackFileAudio.getAttribute("src"));
+        trackFileSummary.textContent = text;
+        trackFileSummary.hidden = false;
+      }
       try {
         const response = await fetch(`/api/track-file?${new URLSearchParams({ path })}`,
           { signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]) });
@@ -3046,17 +3089,20 @@
           return;
         }
         if (response.status === 404) {
-          trackFileSummary.textContent = "This copy is no longer in the saved file report.";
+          showSummary("This copy is no longer in the saved file report.");
           return;
         }
         if (!response.ok) throw new Error("Track file request failed.");
         const data = await response.json();
         if (signal.aborted || !trackFileDialog.open) return;
         const metadata = data.metadata;
+        setTrackFilePlayer(data.audio ? `/api/track-audio?${new URLSearchParams({ path })}` : "",
+          data.audio === null ? "To listen here, the dashboard needs read-only access to your library, which compose.dashboard.library.yaml adds."
+            : data.audio ? "" : "This file can’t be opened right now.");
         field("File format", data.format);
         if (data.size_bytes != null) field("File size", byteSize(data.size_bytes));
         if (!metadata) {
-          trackFileSummary.textContent = "The saved report has no additional details for this copy.";
+          showSummary("The saved report has no additional details for this copy.");
           return;
         }
         if (metadata.codec !== data.format) field("Codec", metadata.codec);
@@ -3076,6 +3122,8 @@
             if (!signal.aborted && trackFileDialog.open) trackFileArtwork.append(image);
           }, { once: true });
           image.src = `/api/track-artwork/${encodeURIComponent(metadata.artwork_preview)}`;
+        } else {
+          trackFileArtwork.textContent = "No cover";
         }
 
         for (const [label, key] of [
@@ -3086,9 +3134,8 @@
         ]) {
           field(label, metadata.tags?.[key]);
         }
-        trackFileSummary.hidden = true;
       } catch {
-        if (!signal.aborted && trackFileDialog.open) trackFileSummary.textContent = "Could not load file details. Try again.";
+        if (!signal.aborted && trackFileDialog.open) showSummary("Could not load file details. Try again.");
       }
     }
 

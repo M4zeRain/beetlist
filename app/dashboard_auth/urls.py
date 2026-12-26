@@ -25,6 +25,7 @@ from audio_settings import load_audio_settings, save_audio_settings
 from fallback_reviews import list_reviews, missing_track, queue_decision, queue_missing_source, review_candidate
 import download_sources
 from download_history import download_history_response, successful_audio_response
+from library_audio import open_song, reported_paths
 from library_checks import save_enabled, spectrum_file
 from better_copies import save_review_refused
 from notices import dismiss, notices_response
@@ -48,7 +49,7 @@ from snapshot_requests import (
     snapshot_request_file, upgrade_retry_file,
 )
 from status_api import (
-    FAVICON, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
+    FAVICON, is_library_path, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
     status_response, track_file_details_response, tracks_response,
 )
 
@@ -183,6 +184,25 @@ def track_file_details(request):
 
 @never_cache
 @require_safe
+def track_audio(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    path = request.GET.get("path", "")
+    if not is_library_path(path):
+        return JsonResponse({"error": "Choose a saved library copy."}, status=400)
+    try:
+        file = open_song(path) if path in reported_paths() else None
+    except (OSError, ValueError):
+        return JsonResponse({"error": "Track file details are unavailable."}, status=503)
+    if file is None:
+        return JsonResponse({"error": "This library copy is unavailable."}, status=404)
+    name = Path(path)
+    return ranged_file(request, file, content_type=CHECK_FILE_TYPES.get(name.suffix.casefold(), "application/octet-stream"),
+                       filename=name.name, attachment=False)
+
+
+@never_cache
+@require_safe
 def track_artwork(request, name):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -271,7 +291,7 @@ def download_replacement_review(request, track_id, copy_id):
             return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
         path, filename = candidate
         content_type = "audio/flac" if path.suffix == ".flac" else "audio/ogg"
-        return ranged_file(request, path, content_type=content_type, filename=filename,
+        return ranged_file(request, path.open("rb"), content_type=content_type, filename=filename,
                            attachment=request.GET.get("preview") != "1")
     except FileNotFoundError:
         return JsonResponse({"error": "The staged replacement is unavailable."}, status=404)
@@ -288,7 +308,7 @@ def download_upgrade_review(request, track_id):
         review = next(staged_lossless_reviews(CONFIG_FILE, track_id=track_id), None)
         if review is not None:
             _, original, candidate = review
-            return ranged_file(request, candidate, content_type="audio/flac", filename=f"{original.stem} (upgrade review).flac",
+            return ranged_file(request, candidate.open("rb"), content_type="audio/flac", filename=f"{original.stem} (upgrade review).flac",
                                attachment=request.GET.get("preview") != "1")
     except FileNotFoundError:
         pass
@@ -327,7 +347,7 @@ def review_check_file(request, key, copy, kind):
     try:
         path = saved_check_file(key, copy, kind)
         if path is not None:
-            return ranged_file(request, path, content_type=CHECK_FILE_TYPES.get(path.suffix, "application/octet-stream"),
+            return ranged_file(request, path.open("rb"), content_type=CHECK_FILE_TYPES.get(path.suffix, "application/octet-stream"),
                                filename=path.name, attachment=False)
     except FileNotFoundError:
         pass
@@ -610,7 +630,7 @@ def possible_transcode_spectrum(request, key):
     try:
         path = spectrum_file(key)
         if path is not None:
-            return ranged_file(request, path, content_type="image/png", filename=path.name, attachment=False)
+            return ranged_file(request, path.open("rb"), content_type="image/png", filename=path.name, attachment=False)
     except OSError:
         pass
     return JsonResponse({"error": "The spectrum is unavailable."}, status=404)
@@ -695,7 +715,7 @@ def fallback_review(request, track_id):
             candidate = review_candidate(track_id)
             if candidate is None:
                 return JsonResponse({"error": "No fallback copy is ready for review."}, status=404)
-            return ranged_file(request, candidate, content_type=CHECK_FILE_TYPES[candidate.suffix], filename=track_id + candidate.suffix,
+            return ranged_file(request, candidate.open("rb"), content_type=CHECK_FILE_TYPES[candidate.suffix], filename=track_id + candidate.suffix,
                                attachment=request.GET.get("preview") != "1")
         try:
             values = json.loads(request.body)
@@ -856,6 +876,7 @@ urlpatterns = [
     path("api/orphans", orphans, name="orphans"),
     path("api/tracks", tracks, name="track-search"),
     path("api/track-file", track_file_details, name="track-file-details"),
+    path("api/track-audio", track_audio, name="track-audio"),
     re_path(r"^api/track-artwork/(?P<name>[a-f0-9]{64}\.jpg)$", track_artwork, name="track-artwork"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",

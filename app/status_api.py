@@ -21,6 +21,7 @@ from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_ca
 from own_songs import without_file
 from playlist_artwork import live_spotify_artwork
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
+from library_audio import can_play
 from playlist_config import (
     is_settings_database,
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
@@ -899,10 +900,14 @@ def tracks_response(
     }
 
 
+def is_library_path(value: str) -> bool:
+    """Return whether this could be the path of a song inside the library."""
+    path = Path(value)
+    return bool(path.parts) and not path.is_absolute() and ".." not in path.parts and "\0" not in value and len(value) <= 4096
+
+
 def track_file_details_response(library_path: str) -> tuple[int, dict]:
-    path = Path(library_path)
-    if (not path.parts or path.is_absolute() or ".." in path.parts or "\0" in library_path
-            or len(library_path) > 4096):
+    if not is_library_path(library_path):
         return 400, {"error": "Choose a saved library copy."}
     try:
         report = load_track_file_report()
@@ -917,6 +922,7 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
                 "format": details.get("format"),
                 "size_bytes": size if type(size) is int and size >= 0 else None,
                 "metadata": metadata if isinstance(metadata, dict) else None,
+                "audio": can_play(library_path),
             }
     return 404, {"error": "This library copy is no longer in the saved file report."}
 
