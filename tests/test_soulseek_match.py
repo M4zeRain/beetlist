@@ -279,6 +279,16 @@ class SoulseekMatchTests(unittest.TestCase):
                 self.assertIs(self.match.is_plain(name, {**track, "title": title}), plain)
         self.assertTrue(self.match.has_plain_name("Artist\\Other Album (1999)\\The Artist - Other Album - 03 - Track.flac", track))
 
+    def test_a_track_without_a_length_gets_the_one_that_most_files_have(self):
+        unknown = {**TRACK, "duration_ms": None}
+        responses = [peer("long", flac(PATH, length=600), free=True), peer("one", flac(PATH)), peer("two", flac(PATH, length=242)),
+                     peer("live", flac("UPLIFT SPICE\\Omega Rhythm (Live).flac", length=600)), peer("bad", flac(PATH, length=None))]
+        picks, reasons = self.match.choose(responses, unknown, set())
+        self.assertEqual(([pick["username"] for pick in picks], reasons), (["one", "two"], {"different length": 2, "different version": 1}))
+        self.assertEqual([pick["username"] for pick in self.match.choose(responses[:1], unknown, set())[0]], ["long"])
+        self.assertEqual(self.match.choose([], unknown, set()), ([], {}))
+        self.assertIsNone(self.match.shared_length([]))
+
     def test_malformed_results_are_ignored(self):
         broken = [None, {}, {"username": "a", "files": None}, {"username": "b", "files": [None, {"filename": 3}]},
                   peer("c", flac(PATH, length="x")), peer("", flac(PATH))]

@@ -339,7 +339,7 @@ def prepare(record: dict, config_file: Path) -> None:
     if own_music_archive.free_bytes(own_music.root()) - sum(song["size"] for song in chosen) < own_music_archive.KEEP_FREE:
         raise Outdated("no_space")
     songs, sizes, covers = [], {}, []
-    downloaded = "link" in (record.get("goal") or {})
+    downloaded = own_music.is_download(record)
     for song in chosen:
         sizes[song["group"]] = sizes.get(song["group"], 0) + 1
     for song, plan in zip(record["songs"], plans):
@@ -432,8 +432,8 @@ def put_away(record: dict) -> None:
     in_library = {song["file"] for song in record["songs"]} | set(record.get("covers", ()))
     # A ZIP file can't be deleted in part, so one that holds more stays.
     whole = record["kind"] != "zip" or not record["ignored"] and all(image["file"] in in_library for image in record["images"])
-    # A download from a link is no original of the user, and the library keeps its page.
-    downloaded = "link" in (record.get("goal") or {})
+    # A download is no original of the user, and the library knows where it came from.
+    downloaded = own_music.is_download(record)
     delete = (downloaded or record["decision"]["delete_originals"]) and complete and whole
     if "originals_to" not in record:
         # Save the place first, so that a restart goes on with the same one.

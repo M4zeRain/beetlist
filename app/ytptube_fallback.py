@@ -25,6 +25,7 @@ from runtime_paths import DOWNLOAD_DIR
 from library_artwork import embedded_artwork
 from rejected_audio import rejected_sources
 from song_source import YTPTUBE, site_name, write_source
+from soulseek_match import shared_length
 from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import set_active_stage, update_active_audio
 from tag_writer import write_track_metadata
@@ -417,11 +418,19 @@ def normalized_words(value: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", value).casefold()))
 
 
-def first_search_match(rows: list, title: str, seconds: float, excluded: set[str]) -> str | None:
+def names_song(name: str, title: str) -> bool:
+    """Return whether the name of a video has this title, and no word for another version."""
     versions = {"extended", "sorrow", "remix", "cover", "instrumental", "live", "slowed",
                 "nightcore", "karaoke", "reprise", "remaster", "remastered", "sped", "edit", "demo", "acoustic"}
-    phrase = re.compile(rf"\b{re.escape(title)}\b")
-    expected = set(title.split())
+    normalized = normalized_words(name)
+    match = re.search(rf"\b{re.escape(title)}\b", normalized)
+    if match is None or (set(normalized.split()) - set(title.split())) & versions:
+        return False
+    suffix = normalized[match.end():].split()
+    return not (suffix and suffix[0].isdecimal())
+
+
+def first_search_match(rows: list, title: str, seconds: float, excluded: set[str]) -> str | None:
     for row in rows[:8]:
         if not isinstance(row, dict):
             continue
@@ -431,15 +440,27 @@ def first_search_match(rows: list, title: str, seconds: float, excluded: set[str
                 or not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video)
                 or video in excluded):
             continue
-        normalized = normalized_words(name)
-        match = phrase.search(normalized)
-        if match is None or (set(normalized.split()) - expected) & versions:
-            continue
-        suffix = normalized[match.end():].split()
-        if suffix and suffix[0].isdecimal():
-            continue
-        return video
+        if names_song(name, title):
+            return video
     return None
+
+
+def likely_length(track: dict) -> float | None:
+    """Return the length that most search results have, for a song whose length nobody knows."""
+    title, lengths = normalized_words(track["title"]), []
+    query = f"{' '.join(track['artists'])} {track['title']}"[:300]
+    if not title:
+        return None
+    base_url, key = connection_settings()
+    with requests.Session() as session:
+        session.trust_env = False
+        session.headers["Authorization"] = f"Bearer {key}"
+        for search in ("ytsearch8", "scsearch8"):
+            for row in ytptube_search_entries(session, base_url, f"{search}:{query}")[:8]:
+                name, seconds = (row.get("title"), row.get("duration")) if isinstance(row, dict) else (None, None)
+                if isinstance(name, str) and type(seconds) in (int, float) and seconds > 0 and names_song(name, title):
+                    lengths.append(float(seconds))
+    return shared_length(lengths)
 
 
 def ytptube_search_entries(session: requests.Session, base_url: str, query: str) -> list:
@@ -650,8 +671,13 @@ def original_fallback_sources(original: Path | None) -> set[str]:
             source = canonical_fallback_url(url)
         except ValueError:
             continue
-        excluded.add(youtube_id(source) if urlsplit(source).netloc == "www.youtube.com" else source)
+        excluded.add(excluded_as(source))
     return excluded
+
+
+def excluded_as(source: str) -> str:
+    """Return what the searches compare with the sources that they leave out."""
+    return youtube_id(source) if urlsplit(source).netloc == "www.youtube.com" else source
 
 
 def download_fallback(

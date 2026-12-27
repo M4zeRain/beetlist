@@ -127,6 +127,12 @@ def save_goals(goals: dict[str, dict]) -> None:
     _write_json(root() / "work/goals.json", goals, ensure_ascii=True)
 
 
+def is_download(record: dict) -> bool:
+    """Return whether BeetList got the file from a link or for a wanted song. Such a file is no original of the user."""
+    goal = record.get("goal") or {}
+    return "link" in goal or "song" in goal
+
+
 def waiting_id(key: str, song_id: int) -> int:
     """Stand for a song in a playlist until the library gives it a number. Those are always positive."""
     return -1 - int(sha256(f"{key}:{song_id}".encode()).hexdigest()[:12], 16)

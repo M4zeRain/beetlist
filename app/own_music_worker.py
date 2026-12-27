@@ -13,6 +13,7 @@ import own_music
 import own_music_fetch
 import own_music_intake
 import own_music_prepare
+import wanted_arrivals
 from own_music_match import Catalog, wanted_track
 from rejected_audio import content_digest
 
@@ -55,7 +56,7 @@ def step(scanner: own_music.Scanner, config_file: Path) -> bool:
     parts = {
         "requests": lambda: own_music_prepare.process_requests(config_file), "originals": own_music_prepare.finish_next,
         "preparation": lambda: own_music_prepare.prepare_next(config_file), "uploads": lambda: own_music_intake.take_next(scanner),
-        "links": lambda: own_music_fetch.deliver_next(scanner),
+        "links": lambda: own_music_fetch.deliver_next(scanner), "wanted songs": lambda: wanted_arrivals.hand_over_next(scanner),
         "search": lambda: scanner.scan(limit=1), "comparison": lambda: compare_next(config_file)}
     busy = False
     for name, part in parts.items():

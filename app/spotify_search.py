@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import requests
 
 from failure_backoff import now_utc
+from playlist_artwork import spotify_artwork_url
 from search_service import Unavailable, found_song, name, rows
 from state_store import extend_spotify_backoff, load_spotify_backoff
 
@@ -82,16 +83,18 @@ def ask(path: str, params: dict | None = None) -> dict:
     return body
 
 
-def artists(value: object) -> str:
-    return ", ".join(filter(None, (name(artist.get("name")) for artist in rows(value))))
+def artists(value: object) -> list[str]:
+    return [found for artist in rows(value) if (found := name(artist.get("name")))]
 
 
 def describe(track: dict) -> dict | None:
     identifier, album = track.get("id"), track.get("album") if isinstance(track.get("album"), dict) else {}
     if not isinstance(identifier, str) or not TRACK_ID.fullmatch(identifier):
         return None
-    return found_song(KEY, identifier, track.get("name"), artists(track.get("artists")), album=album.get("name"), albumartist=artists(album.get("artists")),
-                      date=album.get("release_date"), track=track.get("track_number"), disc=track.get("disc_number"), milliseconds=track.get("duration_ms"))
+    credits, cover = artists(track.get("artists")), next(filter(None, (spotify_artwork_url(image.get("url")) for image in rows(album.get("images")))), None)
+    return found_song(KEY, identifier, track.get("name"), ", ".join(credits), artists=credits, album=album.get("name"),
+                      albumartist=", ".join(artists(album.get("artists"))), date=album.get("release_date"), track=track.get("track_number"),
+                      disc=track.get("disc_number"), milliseconds=track.get("duration_ms"), cover=cover)
 
 
 def search(text: str) -> list[dict]:

@@ -12,6 +12,7 @@ from uuid import uuid4
 from failure_backoff import now_utc, record_search, saved_time, search_due
 from own_music_link import check_goal
 from own_music_match import Catalog
+from rejected_audio import record_path
 from snapshot_requests import snapshot_request_file
 from song_details import valid_tags
 from song_search import LONGEST, answer_file, search_result
@@ -25,7 +26,7 @@ MAX_WANTED = 50
 KEY = re.compile(r"[0-9a-f]{32}")
 REQUEST = re.compile(r"wanted-song-([0-9a-f]{32})\.json")
 # What a search result says about a song, without how well it fit the search.
-DETAILS = ("id", "title", "artist", "album", "albumartist", "year", "track", "disc", "length")
+DETAILS = ("id", "title", "artist", "artists", "album", "albumartist", "year", "track", "disc", "length", "cover")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 GONE = 404, {"error": "This song is no longer on the list."}
 _damaged: set[str] = set()
@@ -54,7 +55,7 @@ def valid_names(names: object) -> dict:
     tags = {name: " ".join(value.split()) for name, value in tags.items()}
     if not words(tags["title"]) or not words(tags["artist"]):
         raise ValueError("Enter a title and an artist.")
-    return {**dict.fromkeys(DETAILS), **tags, "albumartist": "", "length": length}
+    return {**dict.fromkeys(DETAILS), **tags, "artists": [tags["artist"]], "albumartist": "", "length": length}
 
 
 def valid_request(body: object) -> dict:
@@ -132,7 +133,8 @@ def describe(request: dict) -> dict:
     state = load_state(request["id"]) or {"step": "waiting"}
     song = state.get("song") or chosen_song(request) or dict.fromkeys(DETAILS)
     return {**song, "id": request["id"], "song": song["id"], "playlist": request["playlist"], "started_at": request["started_at"],
-            "step": state["step"], "problem": state.get("problem"), "outcomes": state.get("outcomes") or [], "next_try": state.get("next_search_after")}
+            "step": state["step"], "source": state.get("source"), "site": state.get("site"), "problem": state.get("problem"),
+            "outcomes": state.get("outcomes") or [], "next_try": state.get("next_search_after")}
 
 
 def load_songs() -> list[dict]:
@@ -225,7 +227,7 @@ def try_again(name: str) -> tuple[int, dict]:
 
 
 def take_requests() -> None:
-    """Keep the details of new songs, because searches are deleted, and forget the songs that were cancelled."""
+    """Keep the details of new songs, because searches are deleted, and forget the songs that were cancelled or arrived."""
     if snapshot_request_file() is None:
         return
     for request in load_requests():
@@ -235,25 +237,47 @@ def take_requests() -> None:
     for path in folder().glob("*.json"):
         if (request := request_file(path.stem)) is None or not request.exists():
             path.unlink(missing_ok=True)
+            if KEY.fullmatch(path.stem):
+                record_path(short_id(path.stem)).unlink(missing_ok=True)
 
 
 def asked_again(request: dict, state: dict) -> datetime | None:
-    """Return when someone asked to skip the wait, unless there was a round since."""
+    """Return when someone asked for another search, unless there was one since."""
     again, last = saved_time(request["again_at"]), saved_time(state.get("last_search_at"))
     return again if again and (last is None or again > last) else None
 
 
 def due_songs(limit: timedelta) -> list[str]:
-    """Return the songs whose next round can start, those that someone asked for again first."""
+    """Return the songs whose round goes on or can start, those that someone asked for again first."""
     found = []
     for request in load_requests():
         state = load_state(request["id"])
-        if state is None or state["step"] != "waiting":
+        if state is None or state["step"] not in ("searching", "waiting", "removed"):
             continue
-        again = asked_again(request, state)
-        if again or search_due(state, limit):
-            found.append((again is None, again or EARLIEST, request["id"]))
-    return [name for *_, name in sorted(found, key=lambda row: row[:2])]
+        again, going_on = asked_again(request, state), state["step"] == "searching"
+        if going_on or again or state["step"] == "waiting" and search_due(state, limit):
+            found.append((not going_on, again is None, again or EARLIEST, request["id"]))
+    return [name for *_, name in sorted(found, key=lambda row: row[:3])]
+
+
+def short_id(name: str) -> str:
+    """Return the name in the form of a track ID, as the Soulseek work and the refused files need it."""
+    return name[:22]
+
+
+def find_song(track_id: str) -> tuple[str, dict] | None:
+    """Return the name and the state of a song that is still wanted."""
+    marker = snapshot_request_file()
+    for path in marker.parent.glob(f"wanted-song-{track_id}*.json") if marker else ():
+        if (match := REQUEST.fullmatch(path.name)) and (state := load_state(match[1])):
+            return match[1], state
+    return None
+
+
+def track_of(name: str, song: dict) -> dict:
+    """Describe a song like a playlist track, for the searches that both use. The ID isn't Spotify's."""
+    return {"spotify_track_id": short_id(name), "title": song["title"], "artists": song["artists"], "album": song["album"],
+            "duration_ms": round(song["length"] * 1000) if song["length"] else None}
 
 
 def finish_round(name: str, outcomes: list[dict], limit: timedelta) -> None:
@@ -262,4 +286,4 @@ def finish_round(name: str, outcomes: list[dict], limit: timedelta) -> None:
     if state is None or request is None or not request.exists():
         return
     record_search(state, limit)
-    save_state(name, {**state, "step": "waiting", "outcomes": outcomes})
+    save_state(name, {**state, "step": "waiting", "source": None, "round": None, "problem": None, "outcomes": outcomes})

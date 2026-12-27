@@ -35,6 +35,7 @@ from state_store import ReconciliationBusy, load_playlist_state, playlist_track_
 from sync_playlist import sync_playlist
 from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, apply_rejected_replacements, stage_queued_replacement
+from wanted_rounds import search_wanted_songs
 
 
 LOG = logging.getLogger(__name__)
@@ -200,6 +201,14 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         LOG.debug("Fallback approvals deferred while another reconciliation is running")
     except (OSError, KeyError, TypeError, ValueError):
         LOG.exception("Could not read fallback review decisions")
+
+    try:
+        # Someone waits for these songs, so they go before the missing tracks.
+        search_wanted_songs(config)
+    except ReconciliationBusy:
+        LOG.debug("Wanted songs deferred while another reconciliation is running")
+    except Exception:
+        LOG.exception("Could not look for the wanted songs")
 
     forget_requested()
     upgrades = download_sources.load_settings(config, automatic=stage_upgrades).upgrades

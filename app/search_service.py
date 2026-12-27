@@ -34,10 +34,11 @@ def rows(value: object) -> list[dict]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
-def found_song(service: str, identifier: str, title: object, artist: str, *, album: object = "", albumartist: str = "", date: object = None,
-               track: object = None, disc: object = None, milliseconds: object = None, note: object = "") -> dict | None:
+def found_song(service: str, identifier: str, title: object, artist: str, *, artists: list[str], album: object = "", albumartist: str = "",
+               date: object = None, track: object = None, disc: object = None, milliseconds: object = None, note: object = "",
+               cover: str | None = None) -> dict | None:
     """Return a result in the fields of a file, or None without a title and an artist."""
-    if not name(title) or not artist:
+    if not name(title) or not artist or not artists:
         return None
-    return {"id": f"{service}:{identifier}", "title": name(title), "artist": artist, "album": name(album), "albumartist": albumartist,
-            "year": year(date), "track": number(track), "disc": number(disc), "length": seconds(milliseconds), "note": name(note)}
+    return {"id": f"{service}:{identifier}", "title": name(title), "artist": artist, "artists": artists, "album": name(album), "albumartist": albumartist,
+            "year": year(date), "track": number(track), "disc": number(disc), "length": seconds(milliseconds), "note": name(note), "cover": cover}

@@ -75,8 +75,8 @@ class SpotifyTests(SearchCase):
 
     def test_a_search_returns_what_a_file_can_hold(self):
         self.assertEqual(self.found(spotify_track()), [{
-            "id": f"spotify:{SPOTIFY_ID}", "title": "Song", "artist": "Artist", "album": "Album", "albumartist": "Various Artists",
-            "year": 2009, "track": 3, "disc": 1, "length": 200.0, "note": ""}])
+            "id": f"spotify:{SPOTIFY_ID}", "title": "Song", "artist": "Artist", "artists": ["Artist"], "album": "Album", "albumartist": "Various Artists",
+            "year": 2009, "track": 3, "disc": 1, "length": 200.0, "note": "", "cover": None}])
         url, options = self.get.call_args.args[0], self.get.call_args.kwargs
         self.assertTrue(url.endswith("/v1/search"))
         self.assertEqual(options["params"], {"q": "song artist", "type": "track", "limit": 10})
@@ -162,6 +162,14 @@ class SpotifyTests(SearchCase):
                       SPOTIFY_ID, "spotify", "https://open.spotify.com/track/short", "https://[bad/track"):
             self.assertIsNone(spotify_search.link_id(other), other)
 
+    def test_artists_stay_apart_and_only_a_cover_from_spotify_counts(self):
+        images = [{"url": "https://example.com/a.jpg"}, None, {"url": "https://i.scdn.co/image/large"}, {"url": "https://i.scdn.co/image/small"}]
+        track = spotify_track(artists=[{"name": "Tyler, The Creator"}, {"name": "Guest"}])
+        track["album"]["images"] = images
+        [found] = self.found(track)
+        self.assertEqual((found["artist"], found["artists"], found["cover"]),
+                         ("Tyler, The Creator, Guest", ["Tyler, The Creator", "Guest"], "https://i.scdn.co/image/large"))
+
 
 class TokenTests(unittest.TestCase):
     def test_two_threads_renew_the_sign_in_once(self):
@@ -203,8 +211,8 @@ class MusicBrainzTests(SearchCase):
     def test_a_search_picks_the_original_album(self):
         self.ask.return_value = answer(body={"recordings": [recording(disambiguation="live"), None, {"id": "x", "title": "No id"}, {"id": RECORDING}]})
         self.assertEqual(musicbrainz_search.search("song & artist"), [{
-            "id": f"musicbrainz:{RECORDING}", "title": "Song", "artist": "Artist & Guest", "album": "Album", "albumartist": "Artist",
-            "year": 2009, "track": 5, "disc": 2, "length": 200.4, "note": "live"}])
+            "id": f"musicbrainz:{RECORDING}", "title": "Song", "artist": "Artist & Guest", "artists": ["Artist", "Guest"], "album": "Album", "albumartist": "Artist",
+            "year": 2009, "track": 5, "disc": 2, "length": 200.4, "note": "live", "cover": None}])
         session, address = self.ask.call_args.args
         self.assertEqual(self.ask.call_args.kwargs["params"], {"query": "song & artist", "dismax": "true", "limit": 10, "fmt": "json"})
         self.assertIn("https://github.com/M4zeRain/beetlist", session.headers["User-Agent"])

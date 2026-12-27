@@ -22,8 +22,8 @@ import wanted_songs
 
 NOW = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
 SEARCH, WEEK = "a" * 32, timedelta(days=7)
-SONG = {"id": "spotify:0VR6D8voTii804KGuO3nQR", "title": "Song", "artist": "Artist", "album": "Album", "albumartist": "Artist", "year": 2009,
-        "track": 3, "disc": 1, "length": 200.0, "note": "", "fits": True, "same_length": False}
+SONG = {"id": "spotify:0VR6D8voTii804KGuO3nQR", "title": "Song", "artist": "Artist", "artists": ["Artist"], "album": "Album", "albumartist": "Artist",
+        "year": 2009, "track": 3, "disc": 1, "length": 200.0, "cover": None, "note": "", "fits": True, "same_length": False}
 OTHER = {**SONG, "id": "musicbrainz:868917b2-5cd4-44d0-ac7d-7dec64c4775a", "title": "Other", "length": None}
 
 

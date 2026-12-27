@@ -95,7 +95,8 @@ def describe(recording: dict) -> dict | None:
         return None
     release = min(rows(recording.get("releases")), key=release_order, default={})
     track, disc = place(release)
-    return found_song(KEY, identifier, recording.get("title"), credit(recording.get("artist-credit")), album=release.get("title"),
+    artists = [found for part in rows(recording.get("artist-credit")) if (found := name(part.get("name")))]
+    return found_song(KEY, identifier, recording.get("title"), credit(recording.get("artist-credit")), artists=artists, album=release.get("title"),
                       albumartist=credit(release.get("artist-credit")), date=release.get("date"), track=track, disc=disc,
                       milliseconds=recording.get("length"), note=recording.get("disambiguation"))
 

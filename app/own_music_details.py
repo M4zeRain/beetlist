@@ -86,13 +86,18 @@ def file_name(details: dict, suffix: str) -> str:
     return (name or "Song") + suffix
 
 
-def write_tags(path: Path, details: dict, link: str) -> None:
-    """Replace all tags. The ones from the download include the day of the upload and long descriptions."""
+def replace_tags(path: Path, details: dict) -> None:
+    """Keep only the front cover of a file, and give it these details."""
     audio = MediaFile(path)
     pictures = sorted((image for image in audio.images or () if image.data), key=lambda image: image.type != ImageType.front)
     audio.delete()
     audio = MediaFile(path)
-    audio.update({name: details[name] for name in ("title", "artist", "album", "albumartist", "track", "year", "genre") if details[name]})
+    audio.update({name: details[name] for name in ("title", "artist", "album", "albumartist", "track", "disc", "year", "genre") if details.get(name)})
     audio.images = [Image(image.data, type=ImageType.front) for image in pictures[:1]]
     audio.save()
+
+
+def write_tags(path: Path, details: dict, link: str) -> None:
+    """Replace all tags. The ones from the download include the day of the upload and long descriptions."""
+    replace_tags(path, details)
     write_source(path, site_name(link), link)
