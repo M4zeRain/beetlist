@@ -7,7 +7,7 @@ from pathlib import Path
 from mediafile import Image, ImageType, MediaFile
 
 from song_details import NO_NAME
-from track_ids import write_link
+from song_source import site_name, write_source
 
 
 LONGEST = 500
@@ -95,4 +95,4 @@ def write_tags(path: Path, details: dict, link: str) -> None:
     audio.update({name: details[name] for name in ("title", "artist", "album", "albumartist", "track", "year", "genre") if details[name]})
     audio.images = [Image(image.data, type=ImageType.front) for image in pictures[:1]]
     audio.save()
-    write_link(path, link)
+    write_source(path, site_name(link), link)

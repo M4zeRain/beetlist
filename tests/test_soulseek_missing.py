@@ -191,6 +191,26 @@ class SoulseekReviewTests(MissingTrackTests):
         self.assertIn("applied_at", self.attempts()[0])
         self.assertFalse((self.root / "state" / "lossless-upgrades" / TRACK_ID / "retry.json").exists())
 
+    def test_a_file_from_soulseek_says_so_without_naming_anyone(self):
+        audio, _ = self.stage()
+        candidate = self.fallback_reviews.review_candidate(TRACK_ID)
+        source = importlib.import_module("song_source")
+        self.assertEqual((source.read_source(candidate)["name"], source.read_source(audio)), ("Soulseek", None))
+        self.assertNotIn(b"peer", candidate.read_bytes())
+
+    def test_a_lossless_download_says_which_provider_it_came_from(self):
+        def found(track_id, *, provider_outcomes, **_options):
+            provider_outcomes += [{"provider": "ext:tidal-web", "outcome": "not_found"}, {"provider": "ext:qobuz-web", "outcome": "downloaded"}]
+            self.downloads.mkdir(exist_ok=True)
+            audio = self.downloads / f"{track_id}.flac"
+            audio.write_bytes(SILENCE_FLAC)
+            return [audio]
+        self.lossless.side_effect = found
+        self.audio_pass(automatic=True)
+        [(name, _)] = self.imported
+        source = importlib.import_module("song_source").read_source(self.media / name)
+        self.assertEqual((source["name"], source.keys()), ("Qobuz", {"name", "date"}))
+
     def test_a_rejected_file_is_remembered(self):
         self.stage()
         candidate = self.fallback_reviews.review_candidate(TRACK_ID)

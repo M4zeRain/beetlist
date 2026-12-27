@@ -27,6 +27,7 @@ from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
 from song_details import edit_tags, embed_cover, valid_tags
 from state_store import ReconciliationBusy, _read_json, reconciliation_lock
+from song_source import OWN_FILE, read_source, write_source
 from track_ids import read_ids, write_track_ids
 
 
@@ -354,6 +355,8 @@ def prepare(record: dict, config_file: Path) -> None:
                 song["converted"], target = flac is not None, flac or target
             if plan["track_ids"] or read_ids(target)[0]:
                 write_track_ids(target, plan["track_ids"])
+            if read_source(target) is None:
+                write_source(target, OWN_FILE)
             song["ready"] = str(target.relative_to(ready))
             if song.get("cover"):
                 embed_cover(target, (work_folder(record["key"]) / "covers" / song["cover"]).read_bytes())

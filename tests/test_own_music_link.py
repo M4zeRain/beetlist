@@ -18,7 +18,7 @@ import own_music_intake
 import own_music_link
 import own_music_worker
 import ytptube_fallback
-from track_ids import read_link
+from song_source import read_source
 
 
 KEY = "ytp_fixture-key"
@@ -207,7 +207,8 @@ class FetchTests(LinkCase):
         self.assertEqual((own_music_link.load_links(), self.folder(link).exists()), ([], False))
         path = self.inbox / "Artist - Song.flac"
         audio = MediaFile(path)
-        self.assertEqual((audio.title, audio.artist, audio.year, read_link(path)), ("Song", "Artist", 2020, SONG))
+        self.assertEqual((audio.title, audio.artist, audio.year), ("Song", "Artist", 2020))
+        self.assertEqual((read_source(path)["name"], read_source(path)["url"]), ("SoundCloud", SONG))
         self.assertEqual(own_music.load_goals()[path.name], {
             "playlist": "road", "link": {"url": SONG, "site": "SoundCloud", "artist_from": "page"}})
         while own_music_worker.step(self.scanner, self.config):

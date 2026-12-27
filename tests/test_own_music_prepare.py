@@ -16,6 +16,7 @@ import own_music_archive
 import own_music_match
 import own_music_prepare
 import playlist_config
+import song_source
 import state_store
 from track_ids import read_ids
 
@@ -156,7 +157,16 @@ class PreparationTests(PrepareCase):
                          [{"track_ids": [FIRST], "replaces": [], "declined": []}, {"track_ids": [], "replaces": [], "declined": []}])
         copies = [own_music.work_folder(record["key"]) / "ready" / song["ready"] for song in record["songs"]]
         self.assertEqual([read_ids(path)[0] for path in copies], [[FIRST], []])
+        self.assertEqual([song_source.read_source(path)["name"] for path in copies], ["Your own file"] * 2)
         self.assertEqual({path: path.read_bytes() for path in folder.iterdir()}, before)
+
+    def test_an_import_keeps_the_source_that_a_file_already_has(self):
+        path = write_song(self.inbox / "song.flac", title="A", artist="One")
+        song_source.write_source(path, "SoundCloud", "https://soundcloud.com/one/a")
+        [record] = self.scan()
+        record = self.prepare(self.decide(record))
+        copy = own_music.work_folder(record["key"]) / "ready" / record["songs"][0]["ready"]
+        self.assertEqual(song_source.read_source(copy), song_source.read_source(path))
 
     def test_skipped_songs_and_single_songs(self):
         write_song(self.inbox / "Mix/a.flac", title="A", artist="One")

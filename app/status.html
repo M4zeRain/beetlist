@@ -1655,7 +1655,7 @@
           </ul>
           <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>. The page controls are above and below the list. To open a certain page, type its number and press Enter.</p>
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
-          <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
+          <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Source</strong> says where the file came from and when, or <strong>Unknown</strong> for files from before BeetList saved this. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
           <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too.</p>
           <p>For one song, <strong>Find metadata</strong> searches Spotify with the title and artist in the window. You can change the words or paste a link to the song. Results with the length of your file come first. Select one to fill in the fields, and nothing is saved until you select <strong>Save</strong>. <strong>Search MusicBrainz too</strong> asks a free database that is often busy. BeetList also asks it if Spotify can’t answer.</p>
@@ -1691,7 +1691,7 @@
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out. If your old copy has another name, tick <strong>Same song as</strong>, or find it under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
             <li><strong>Edit metadata</strong>: correct titles, artists and albums<span data-uploads>, and change the cover</span>. <strong>Find metadata</strong> in that window looks them up. BeetList saves this in the library copy, and your own files stay as they are. <strong>Use my file</strong> also takes the metadata of your new file, and the page shows what would change. <strong>Keep the library’s metadata</strong> fills in what the old file has.</li>
-            <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows where a song was downloaded.</li>
+            <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows the link under <strong>Source</strong>.</li>
             <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
           <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of lossy files. A choice that wouldn’t change anything isn’t shown: lossless versions can only be found for songs from a Spotify playlist<span data-links>, and a download from a link has no original to keep</span>. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
@@ -3568,10 +3568,11 @@
         if (metadata.sample_rate_hz) field("Sample rate", `${amount.format(metadata.sample_rate_hz / 1000)} kHz`);
         if (metadata.bit_depth) field("Bit depth", `${number.format(metadata.bit_depth)} bit`);
         field("Channels", metadata.channels);
-        if (metadata.source_url) {
+        // Details that an earlier version saved don't have a source yet.
+        if ("source" in metadata) {
           const value = element("dd");
-          value.append(sourceLink(metadata.source_url, metadata.source_url));
-          trackFileFields.append(element("dt", "Downloaded from"), value);
+          value.append(sourceText(metadata.source));
+          trackFileFields.append(element("dt", "Source"), value);
         }
         field("Artwork", embeddedArtworkLabels.get(metadata.artwork));
         if (metadata.artwork_preview) {
@@ -4474,7 +4475,7 @@
         ["Length", details => details.seconds && trackLength(details.seconds) +
           (expected && Math.abs(details.seconds - expected) >= 1 ? ` (expected ${trackLength(expected)})` : "")],
         ["Size", details => details.size_bytes && byteSize(details.size_bytes)],
-        ["Source", (_, copy) => copy === "candidate" && source],
+        ["Source", (_, copy) => copy === "current" ? sourceText(track.current_source) : track.new_source ? sourceText(track.new_source, false) : source],
         ...(track.found_as ? [["Found as", (_, copy) => copy === "candidate" && track.found_as]] : []),
         ...(track.file || track.original_file
           ? [["File", (_, copy) => copy === "candidate" ? track.original_file : track.file]] : []),
@@ -5458,6 +5459,7 @@
     });
 
     const number = new Intl.NumberFormat();
+    const sourceDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
     const shortTime = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
     const pauseTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
     const clockTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -8451,6 +8453,22 @@
         title: "Title and artist come from the title of the page. Check the names.", null: "The page doesn’t name an artist. Enter the names first." }[link.artist_from];
       line.append("Downloaded from ", sourceLink(link.url, link.site), ". ", ...(doubt ? [element("span", doubt, "review-warning")] : []));
       return line;
+    }
+
+    // Where a file came from and when, such as "SoundCloud · 27 Dec 2026" with a link.
+    function sourceText(source, dated = true) {
+      const text = element("span");
+      if (!source) {
+        text.append("Unknown");
+        return text;
+      }
+      text.append(source.url ? sourceLink(source.url, source.name) : source.name);
+      if (dated && source.date) {
+        const date = element("span", `· ${sourceDate.format(new Date(source.date))}`);
+        date.style.whiteSpace = "nowrap";
+        text.append(" ", date);
+      }
+      return text;
     }
 
     function sourceLink(url, name) {

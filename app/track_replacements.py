@@ -714,7 +714,7 @@ def stage_soulseek_replacement(
             path.unlink(missing_ok=True)
         artwork = embedded_artwork(audio)
         providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
-        candidate = publish_candidate(audio, folder, track, artwork_source=original)
+        candidate = publish_candidate(audio, folder, track, artwork_source=original, outcomes=results)
         with (request.parent / ".replacement-queue.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             job = read_request(request)

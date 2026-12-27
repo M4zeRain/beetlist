@@ -36,6 +36,7 @@ from state_store import (
     set_run_download,
     start_run_status,
 )
+from song_source import delivered_by, write_source
 from spotiflac_download import clear_download_dir, download_track
 from tag_writer import write_track_metadata
 from ytptube_fallback import download_discovered_fallback, fallback_provider
@@ -573,6 +574,7 @@ def _reconcile_playlist(
                     for new_file in new_files:
                         try:
                             write_track_metadata(new_file, track)
+                            write_source(new_file, delivered_by(outcomes) or "Lossless")
                         except Exception as tag_exc:
                             raise RuntimeError(f"Could not retag {new_file.name}: {tag_exc}") from tag_exc
 

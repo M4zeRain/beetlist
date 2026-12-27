@@ -32,6 +32,7 @@ from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from replacement_apply import users_of_files
 from runtime_paths import MEDIA_DIR
+from song_source import read_source
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
@@ -337,6 +338,16 @@ def add_release_details(row: dict, release: dict) -> None:
         row["other_album"] = release["album"]
 
 
+def file_sources() -> dict[str, dict]:
+    """Return where the library's files came from, as far as it is known."""
+    try:
+        report = load_track_file_report()
+        return {row["library_path"]: row["metadata"]["source"] for row in report.values()
+                if isinstance(row, dict) and isinstance(row.get("metadata"), dict) and row["metadata"].get("source")}
+    except (AttributeError, OSError, KeyError, ValueError):
+        return {}
+
+
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
@@ -345,8 +356,11 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
         durations = {track_id: round(track["duration_ms"] / 1000, 1) for track_id, track in known.items()
                      if positive_int(track.get("duration_ms"))}
 
+        sources = file_sources()
+
         def add(candidate: Path | None, row: dict, release: dict | None = None) -> None:
-            tracks.append({**row, "comparison": audio_comparison(
+            tracks.append({**row, "current_source": sources.get(row.get("file")),
+                           "new_source": read_source(candidate) if candidate else None, "comparison": audio_comparison(
                 row["id"], candidate, row["download_url"] + "?preview=1", durations.get(row["track_id"]))})
             add_release_details(tracks[-1], (load_release_details(candidate) if candidate else {}) if release is None else release)
 

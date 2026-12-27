@@ -107,7 +107,7 @@ class IncorrectTrackTests(test_upgrade_sources.ReplacementSourceCase):
         job = self.finish()
         self.assertEqual((job["status"], self.order), ("staged", ["lossless"]))
         self.assertEqual(job["title"], "Track")
-        self.assertTrue((self.state_root / job["review_file"]).is_file())
+        self.assertEqual(importlib.import_module("song_source").read_source(self.state_root / job["review_file"])["name"], "Soulseek")
         row = self.review_row()
         self.assertEqual((row["original_file"], row["provider"]), ("0 / Track.flac", "slskd"))
         self.assertEqual(self.tried()[0], ["slskd"])

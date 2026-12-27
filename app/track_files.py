@@ -1,7 +1,9 @@
 import fcntl
+from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 from math import isfinite
+from operator import itemgetter
 import os
 from pathlib import Path
 import re
@@ -14,14 +16,15 @@ from mutagen import MutagenError
 
 import state_store
 from audio_formats import lyrics_sidecar_paths
+from download_history import delivered_sources
 from library_artwork import tagged_artwork_details
 from playlist_config import configured_playlist_id, load_playlists
 from playlist_cover_cache import read_jpeg
 from playlist_writer import write_cover_jpeg
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from runtime_paths import MEDIA_DIR
+from song_source import source_in
 from state_store import load_library_songs, load_playlist_state, load_track_file_report, save_track_file_report
-from track_ids import link_in
 
 
 TEXT_TAGS = ("title", "artist", "album", "albumartist", "genre", "isrc", "mb_trackid", "mb_albumid")
@@ -88,13 +91,11 @@ def audio_metadata(path: Path) -> dict | None:
             if type(value) is int and value > 0:
                 tags[field] = value
         artwork, _ = tagged_artwork_details(audio)
-        link = link_in(audio.mgfile.tags)
         metadata = {
             "codec": audio.format, "artwork": artwork, "tags": tags,
             **{name: value for name, value in fields.items()
                if type(value) in (int, float) and value > 0 and isfinite(value)},
-            # The file can come from anywhere, and the page makes this a link.
-            **({"source_url": link} if re.fullmatch(r"https?://[^\s]{1,2000}", link) else {}),
+            "source": source_in(audio.mgfile.tags),
         }
     except (OSError, ValueError, KeyError, TypeError, MutagenError, UnreadableFileError):
         return None
@@ -118,6 +119,13 @@ def is_current(saved: object, library_path: str, fingerprint: list[int]) -> bool
                                and (state_store.STATE_DIR / ".track-artwork" / preview).is_file())
 
 
+def saved_source(saved: object, library_path: str, metadata: dict) -> dict | None:
+    """Return what was known about a file before its tags changed. The history forgets old downloads."""
+    earlier = saved.get("metadata") if isinstance(saved, dict) and saved.get("library_path") == library_path else None
+    same = isinstance(earlier, dict) and all(earlier.get(name) == metadata.get(name) for name in ("codec", "duration_seconds"))
+    return earlier.get("source") if same else None
+
+
 def publish_track_files(config_file: Path) -> None:
     directory = state_store.STATE_DIR
     directory.mkdir(parents=True, exist_ok=True)
@@ -127,13 +135,15 @@ def publish_track_files(config_file: Path) -> None:
 
 
 def _publish_track_files(config_file: Path) -> None:
-    paths = set()
+    paths, files_of = set(), defaultdict(set)
     for playlist in load_playlists(config_file):
         state = load_playlist_state(configured_playlist_id(playlist)) or {}
         for track in [*(state.get("resolved") or ()), *state.get("local_tracks", ())]:
             path = track.get("path")
             if isinstance(path, str) and path:
                 paths.add(path)
+                if track.get("spotify_track_id"):
+                    files_of[track["spotify_track_id"]].add(path)
 
     root = MEDIA_DIR.resolve()
     listed = {os.path.normpath(MEDIA_DIR / path) for path in paths}
@@ -146,6 +156,12 @@ def _publish_track_files(config_file: Path) -> None:
         previous = load_track_file_report()
     except (OSError, ValueError):
         previous = {}
+    # The history names the song and not the file, so it says nothing about a song with several files.
+    delivered = {}
+    for track_id, source in delivered_sources().items():
+        if len(files_of[track_id]) == 1:
+            [path] = files_of[track_id]
+            delivered[path] = max(source, delivered.get(path, source), key=itemgetter("date"))
     report = {}
     previews = set()
     reading_ends = None
@@ -165,11 +181,15 @@ def _publish_track_files(config_file: Path) -> None:
         fingerprint = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
         cached = previous.get(saved_path)
         metadata = cached["metadata"] if is_current(cached, library_path, fingerprint) else None
-        outside = saved_path not in paths
-        if metadata is None and (not outside or reading_ends is None or time.monotonic() < reading_ends):
-            if outside and reading_ends is None:
+        # Details from an earlier version don't have the source. They stay until the file's turn comes.
+        can_wait = saved_path not in paths or metadata is not None
+        if (metadata is None or "source" not in metadata) and (not can_wait or reading_ends is None or time.monotonic() < reading_ends):
+            if can_wait and reading_ends is None:
                 reading_ends = time.monotonic() + LIBRARY_READ_SECONDS
-            metadata = audio_metadata(resolved)
+            found = audio_metadata(resolved)
+            if found and found["source"] is None:
+                found["source"] = saved_source(cached, library_path, found) or delivered.get(saved_path)
+            metadata = found or metadata
         if metadata and metadata.get("artwork_preview"):
             previews.add(metadata["artwork_preview"])
         report[saved_path] = {

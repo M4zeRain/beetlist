@@ -80,6 +80,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         stack.enter_context(patch.object(self.sync, "process_lyrics_for_tracks"))
         stack.enter_context(patch.object(self.sync, "clear_download_dir"))
         self.tag = stack.enter_context(patch.object(self.sync, "write_track_metadata"))
+        stack.enter_context(patch.object(self.sync, "write_source"))
         self.real_download = self.sync.download_track
         self.download = stack.enter_context(patch.object(self.sync, "download_track"))
         self.import_downloads = stack.enter_context(patch.object(self.sync, "import_downloads"))

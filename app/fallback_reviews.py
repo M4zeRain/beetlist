@@ -26,6 +26,7 @@ from replacement_apply import audio_digest, copy_audio
 from runtime_paths import DOWNLOAD_DIR
 import soulseek_queue
 from snapshot_requests import snapshot_request_file
+from song_source import delivered_by, write_source
 from spotiflac_download import duration_matches
 
 import state_store
@@ -125,6 +126,7 @@ def stage_soulseek_review(
             tagged = folder / f"{track_id}.flac"
             shutil.copyfile(audio, tagged)
             write_track_metadata(tagged, track)
+            write_source(tagged, delivered_by(results) or "Soulseek")
             reuse_library_cover(tagged)
             artwork = embedded_artwork(tagged)
             save_review(track, tagged, "candidate.flac", source=None, duration_warning=None, queue_upgrade=False,

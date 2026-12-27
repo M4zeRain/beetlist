@@ -13,8 +13,9 @@ from audio_settings import AudioSettings, load_audio_settings
 from library_artwork import artwork_details
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists
 from provider_cooldowns import ProvidersPaused
-from provider_outcomes import validated_outcomes
+from provider_outcomes import PROVIDER_NAMES, validated_outcomes
 from runtime_paths import MEDIA_DIR
+from song_source import OWN_FILE
 
 
 LOG = logging.getLogger(__name__)
@@ -94,6 +95,21 @@ def successful_audio_response(config_file=CONFIG_FILE) -> tuple[int, dict]:
         return 200, {"entries": log.get("entries", [])[:limit]}
     except (OSError, ValueError, TypeError):
         return 503, {"error": "Successful audio history is unavailable."}
+
+
+def delivered_sources() -> dict[str, dict]:
+    """Return where the latest file of each song came from, as far as the history still knows."""
+    latest = {}
+    try:
+        log = state_store._read_json(state_store.STATE_DIR / ".audio-success-history.json") or {}
+        for entry in sorted(log.get("entries", []), key=lambda row: datetime.fromisoformat(row["completed_at"]), reverse=True):
+            if (track_id := entry.get("track_id")) and track_id not in latest:
+                provider = next(reversed(entry.get("providers") or []), None)
+                name = OWN_FILE if entry["kind"] == "own_music" else PROVIDER_NAMES.get(provider, provider)
+                latest[track_id] = {"name": name, "date": entry["completed_at"]}
+    except (AttributeError, OSError, KeyError, TypeError, ValueError):
+        LOG.warning("Could not look up earlier downloads in the history.")
+    return {track_id: source for track_id, source in latest.items() if source["name"]}
 
 
 def trim_success_history(limit: int) -> None:

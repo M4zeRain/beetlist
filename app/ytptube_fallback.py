@@ -24,6 +24,7 @@ from provider_outcomes import described
 from runtime_paths import DOWNLOAD_DIR
 from library_artwork import embedded_artwork
 from rejected_audio import rejected_sources
+from song_source import YTPTUBE, site_name, write_source
 from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import set_active_stage, update_active_audio
 from tag_writer import write_track_metadata
@@ -276,11 +277,10 @@ def stage_job(session: requests.Session, base_url: str, track: dict, job_id: str
         except MutagenError as error:
             raise YTPTubeValidationError("YTPTube completed the job, but BeetList could not read the Opus.") from error
         write_track_metadata(candidate, track)
+        write_source(candidate, site_name(source) or YTPTUBE, source if known_fallback_url(source) else "")
         audio = OggOpus(candidate)
         audio["BEETLIST_DOWNLOAD_SOURCE"] = ["ytptube"]
         audio["BEETLIST_UPGRADE_NEEDED"] = ["1"]
-        if known_fallback_url(source):
-            audio["BEETLIST_SOURCE_URL"] = [source]
         audio.save()
         destination.hardlink_to(candidate)
     return destination

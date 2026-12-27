@@ -60,6 +60,8 @@ A track can use a different file in each playlist. With a playlist chosen, an ac
 
 Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them. [**Edit metadata**](#edit-metadata) changes what the file says.
 
+**Source** says where the file came from and when: a provider such as TIDAL, Soulseek, a site with a link to the song, or **Your own file** for an import. BeetList saves this in every file that it adds, in the tags `BEETLIST_SOURCE`, `BEETLIST_SOURCE_DATE` and, if there is a link, `BEETLIST_SOURCE_URL`. It never saves the name of a Soulseek user. For files from before BeetList saved this, it uses the history of applied downloads if that still has the song. Otherwise the source is **Unknown**.
+
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
 
 ## Edit metadata
@@ -169,7 +171,7 @@ The monitor downloads the song, so you can close the page. **From links** shows 
 - **Format.** BeetList keeps the format that the site gives, for example FLAC from Bandcamp or AAC from SoundCloud. Only WAV and AIFF become FLAC.
 - **Names.** Title, artist, album, year and cover come from the page, as far as it has them. If it doesn’t name an artist, BeetList takes the artist from the title or the uploader and says so. Correct the names before you add the song.
 - **For a playlist.** **Add songs → Download from a link** in **Compare** takes a song for that playlist. **Choose the place** on the import then opens the playlist.
-- **The link.** It is saved in the file, and **File details** shows it under **Downloaded from**.
+- **The link.** It is saved in the file, and **File details** shows it under **Source**.
 
 BeetList removes the download from YTPTube afterwards. YTPTube deletes the file only if `YTP_REMOVE_FILES` is `true` there. If YTPTube has an older finished entry for the same link, it drops that entry from its history, but its file stays.
 

@@ -239,7 +239,7 @@ After approving a review, open **View queued track actions** to follow it while 
 The bell beside **Help** opens the [notifications](#notifications). Under **To review**, select **Review** to open one track.
 
 - **Player.** The **Current/New** switch moves between the library copy and the new file at the same position.
-- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. **File** shows the library path of your current copy. For a new file from Soulseek, it shows the last folder and file name as the other user named them, which often tells you the edition.
+- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. The source of your current copy can be **Unknown** if the file is from before [BeetList saved it](playlists-and-library.md#exports-covers-and-lyrics). **File** shows the library path of your current copy. For a new file from Soulseek, it shows the last folder and file name as the other user named them, which often tells you the edition.
 - **Previous and Next** move between tracks. After you approve or reject a file, the next review opens.
 
 ### Audio checks
