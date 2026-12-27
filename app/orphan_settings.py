@@ -7,6 +7,7 @@ from pathlib import Path
 
 from failure_backoff import iso, now_utc
 from playlist_config import is_settings_database, open_settings
+from state_store import load_orphan_report
 
 
 DEFAULT_GRACE_DAYS = 14
@@ -78,6 +79,20 @@ def next_rule(saved: LeavingRule, choice: str, days: int, *, keep_due: bool = Fa
         limit = now - rule.wait
         rule = LeavingRule(choice, days, since, max(limit, saved.stays_before) if saved.stays_before else limit)
     return rule
+
+
+def songs_due_at_once(path: Path, rule: LeavingRule) -> int:
+    """Count the songs that the new rule moves to the trash at the next check, but the saved one wouldn't."""
+    report = load_orphan_report()
+    if not isinstance(report, dict) or report.get("maintenance_enabled") is not True:
+        return 0
+    now, saved = now_utc(), load_leaving_rule(path)
+
+    def moves(which: LeavingRule, removed_at: datetime) -> bool:
+        return (moves_at := which.moves_at(removed_at)) is not None and moves_at <= now
+
+    removed = [datetime.fromisoformat(row["orphaned_at"]) for row in report["tracks"] if row.get("status") in ("waiting", "eligible", "kept")]
+    return sum(moves(rule, date) and not moves(saved, date) for date in removed)
 
 
 def save_leaving_rule(path: Path, choice: str, days: int, retention: dict | None = None, *, keep_due: bool = False) -> None:

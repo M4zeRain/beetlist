@@ -715,6 +715,55 @@ class DashboardAuthTests(TestCase):
                                         secure=True, HTTP_X_CSRFTOKEN=token)
             self.assertEqual(response.status_code, 503)
 
+    def test_the_choice_for_songs_that_leave_the_playlists(self):
+        import state_store
+        from datetime import datetime, timedelta, timezone
+        from orphan_settings import load_leaving_rule
+        from playlist_config import import_playlist_settings
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / "playlists.yaml").write_text("playlists: []")
+        config = root / "settings.sqlite3"
+        import_playlist_settings(root / "playlists.yaml", config)
+        self.enterContext(patch.object(state_store, "STATE_DIR", root / "state"))
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", config))
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+
+        def save(code=200, **values):
+            response = self.client.post("/api/settings/orphan-policy", {
+                "orphan_trash_days": 30, "incorrect_copy_days": None, "superseded_copy_days": None, **values},
+                content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(response.status_code, code, response.content)
+            return response.json()
+
+        def publish(automatic=True, *removed):
+            now = datetime.now(timezone.utc)
+            state_store.save_orphan_report({"maintenance_enabled": automatic, "tracks": [
+                {"file": f"{days}.flac", "status": "waiting", "orphaned_at": (now - timedelta(days=days)).isoformat()} for days in removed]
+                + [{"file": "x.flac", "status": "in_trash", "orphaned_at": (now - timedelta(days=99)).isoformat()}]})
+
+        policy = self.client.get("/api/settings/orphan-policy", secure=True).json()
+        self.assertEqual((policy["choice"], policy["days"], policy["grace_days"]), ("days", 14, 14))
+        for wrong in ({"choice": "later", "days": 3}, {"choice": "days", "days": 0}, {"choice": "keep"}, {"choice": "keep", "days": 3, "earlier": "maybe"},
+                      {"choice": "keep", "days": 3, "other": 1}):
+            save(400, **wrong)
+        publish(True, 1, 6, 10, 20)
+        # Only songs that the new choice moves, and the old one didn't, are worth a question.
+        self.assertEqual(save(409, choice="now", days=14)["due"], 3)
+        self.assertEqual(save(409, choice="days", days=5)["due"], 2)
+        self.assertEqual(load_leaving_rule(config).choice, "days")
+        self.assertEqual(save(choice="days", days=20)["days"], 20)
+        saved = save(choice="now", days=14, earlier="keep")
+        self.assertEqual((saved["choice"], saved["days"], saved["grace_days"]), ("now", 14, 0))
+        self.assertIsNotNone(load_leaving_rule(config).stays_before)
+        self.assertEqual(save(choice="keep", days=14)["choice"], "keep")
+        # The songs that were kept get the whole time, so there is nothing to ask.
+        self.assertEqual(save(choice="days", days=5)["choice"], "days")
+        save(choice="keep", days=14)
+        publish(False, 20)
+        self.assertEqual(save(choice="now", days=14)["choice"], "now")
+
     def test_recent_playlist_changes_reuse_retained_history_and_require_sign_in(self):
         import state_store
         from download_history import record_audio_successes, success_entry, success_playlists
