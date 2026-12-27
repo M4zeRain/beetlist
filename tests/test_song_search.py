@@ -283,6 +283,11 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(self.judged("song artist", songs, 200.0), [
             ("Song", True, True), ("Song (Live)", True, False), ("Song", True, False), ("Other", False, True)])
 
+    def test_notes_in_the_title_of_a_file_dont_hide_the_song(self):
+        for text in ("Song (Official Music Video) [HD] Artist", "Song [Remastered in 4K for the anniversary] Artist"):
+            self.assertEqual(self.judged(text, [song(), song("Unrelated", "Nobody", album="")]), [("Song", True, False), ("Unrelated", False, False)])
+        self.assertEqual(self.judged("(Song) Artist", [song()]), [("Song", True, False)])
+
     def test_only_signs_fit_nothing_instead_of_failing(self):
         self.assertEqual(self.judged("???", [song()]), [("Song", False, False)])
 
@@ -353,6 +358,7 @@ class RequestTests(SearchCase):
         identifier = self.ask()
         self.work()
         self.assertEqual((seen[0]["done"], [part["service"] for part in seen[0]["parts"]]), (False, ["spotify"]))
+        self.assertEqual(seen[0]["more"], [{"service": "musicbrainz", "name": "MusicBrainz"}])
 
     def test_a_link_asks_only_its_service_for_one_song(self):
         with patch.object(spotify_search, "song", return_value=song("Linked", "Someone")) as one:
@@ -391,8 +397,6 @@ class RequestTests(SearchCase):
     def test_without_the_monitors_folder_nothing_is_searched(self):
         with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}):
             self.assertEqual(song_search.start_search({"text": "song"})[0], 503)
-            self.assertFalse(song_search.can_search())
-        self.assertTrue(song_search.can_search())
 
     def test_unknown_searches_are_gone(self):
         for identifier in ("0" * 32, "", "../../x", "0" * 31 + "\n"):

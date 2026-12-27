@@ -12,7 +12,7 @@ import spotify_search
 from failure_backoff import now_utc
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
-from soulseek_match import words
+from soulseek_match import NOTES, words
 import state_store
 
 
@@ -36,10 +36,6 @@ def answer_file(identifier: str) -> Path:
 def request_file(identifier: str) -> Path | None:
     marker = snapshot_request_file()
     return marker and marker.with_name(f"search-songs-{identifier}.json")
-
-
-def can_search() -> bool:
-    return snapshot_request_file() is not None
 
 
 def linked_song(text: str) -> tuple[str, str] | None:
@@ -112,9 +108,10 @@ def search_result(identifier: str) -> tuple[int, dict]:
 
 def judge(songs: list[dict], text: str, length: float | None) -> list[dict]:
     """Mark the results that fit the words and the length of the file, and put them first."""
-    wanted, judged = words(text).split(), []
+    # The title of a file can have notes such as "(Official Video)", which no service knows.
+    searches, judged = [wanted for part in (text, NOTES.sub(" ", text)) if (wanted := words(part).split())], []
     for song in songs:
         known = set(words(" ".join((song["title"], song["artist"], song["album"]))).split())
-        judged.append({**song, "fits": bool(wanted) and sum(word in known for word in wanted) / len(wanted) >= FITTING_WORDS,
+        judged.append({**song, "fits": any(sum(word in known for word in wanted) / len(wanted) >= FITTING_WORDS for wanted in searches),
                        "same_length": length is not None and song["length"] is not None and abs(song["length"] - length) <= SAME_LENGTH})
     return sorted(judged, key=lambda song: (not song["fits"], not song["same_length"]))

@@ -42,8 +42,9 @@ def search(name: str, request: dict) -> None:
     parts = []
     while wanted:
         parts.append(ask(wanted.pop(0), request, link and link[1]))
+        # The rest is still searched if this service couldn't answer. Otherwise the page offers it.
         done = not wanted or parts[-1]["problem"] is None
-        _write_json(answer_file(name), {"done": done, "parts": parts, "more": [{"service": key, "name": SERVICES[key].NAME} for key in wanted] if done else []})
+        _write_json(answer_file(name), {"done": done, "parts": parts, "more": [{"service": key, "name": SERVICES[key].NAME} for key in wanted]})
         if done:
             break
 

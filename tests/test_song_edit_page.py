@@ -38,7 +38,8 @@ class PageTests(EditCase):
         [song] = self.details(1)
         self.assertEqual(song, {"id": 1, "restorable": False, "renamed": False, "reason": None, "failed": None, "name": "Artist/Song 1.flac", "song": "Song 1", "title": "Song 1",
                                 "artist": "Artist", "album": "Album", "albumartist": None, "genre": "Rock", "track": 3, "disc": None, "year": 1999,
-                                "cover_url": None, "spotify": None})
+                                "cover_url": None, "spotify": None, "length": song["length"]})
+        self.assertGreater(song["length"], 0)
 
     def test_what_spotify_says_about_a_playlist_track(self):
         self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: self.song})

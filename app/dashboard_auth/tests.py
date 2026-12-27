@@ -503,6 +503,25 @@ class DashboardAuthTests(TestCase):
             response = self.client.post("/api/songs/metadata", "[", "application/json", secure=True, headers=headers)
             self.assertEqual(response.status_code, 400)
 
+    def test_a_song_search_requires_sign_in_and_a_token(self):
+        requests = Path(self.enterContext(TemporaryDirectory()))
+        search = json.dumps({"text": "Some song"})
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}):
+            headers = {"X-CSRFToken": csrf_token(self.client.get("/login/", secure=True))}
+            self.assertEqual(self.client.post("/api/songs/search", search, "application/json", secure=True, headers=headers).status_code, 401)
+            self.assertEqual(self.client.get("/api/songs/search", {"id": "0" * 32}, secure=True).status_code, 401)
+            self.post_login(self.password)
+            self.assertEqual(self.client.post("/api/songs/search", search, "application/json", secure=True).status_code, 403)
+            self.assertEqual(list(requests.iterdir()), [])
+            headers = {"X-CSRFToken": csrf_token(self.client.get("/", secure=True))}
+            response = self.client.post("/api/songs/search", search, "application/json", secure=True, headers=headers)
+            self.assertEqual(response.status_code, 202)
+            waiting = self.client.get("/api/songs/search", {"id": response.json()["id"]}, secure=True)
+            self.assertEqual((waiting.status_code, waiting.json()["done"]), (200, False))
+            self.assertEqual(self.client.get("/api/songs/search", secure=True).status_code, 404)
+            self.assertEqual(self.client.post("/api/songs/search", "[", "application/json", secure=True, headers=headers).status_code, 400)
+            self.assertEqual(len(list(requests.iterdir())), 1)
+
     def test_long_audio_is_sent_in_parts(self):
         with self.library_songs("song.flac") as library, patch("dashboard_auth.ranged_files.PART_SIZE", 10):
             self.post_login(self.password)

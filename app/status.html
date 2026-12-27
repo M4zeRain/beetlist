@@ -762,13 +762,13 @@
     .music-by-touch { display: none; }
     .music-row > progress { grid-column: 1 / -1; }
     .music-row .muted { font-variant-numeric: tabular-nums; }
-    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #music-link input {
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #find-dialog :is(input, button), #music-link input {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
     }
-    #music-view button, #match-list button, #tags-form button { cursor: pointer; }
+    #music-view button, #match-list button, #tags-form button, #find-dialog button { cursor: pointer; }
     #music-view :is(button, select):hover:not(:disabled) { border-color: var(--muted); }
     #music-view :is(button, select):disabled { opacity: .5; cursor: default; }
-    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible, #find-dialog :is(input, button, summary, h3):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     #music-view .danger { color: var(--danger); }
     .music-card { margin-block-start: .85rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
     .music-card-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
@@ -801,7 +801,7 @@
     .music-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .3rem 1rem; }
     .music-row .playlist-actions { margin: 0; }
     #tags-form { display: grid; gap: .8rem; margin-block-start: .75rem; min-block-size: 0; overflow-y: auto; padding: .25rem .5rem .5rem .25rem; }
-    #tags-dialog, #match-dialog { width: min(44rem, calc(100% - 2rem)); }
+    #tags-dialog, #match-dialog, #find-dialog { width: min(44rem, calc(100% - 2rem)); }
     .tags-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem .8rem; }
     .tags-grid label { display: grid; gap: .2rem; }
     .tags-grid input, #match-dialog input, .tags-song input { inline-size: 100%; min-inline-size: 0; }
@@ -820,6 +820,21 @@
     #match-list { margin: .75rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; }
     #match-list li { padding: .2rem 0; }
     #match-list button { inline-size: 100%; text-align: start; }
+    /* The results arrive later, so the window has its size from the start. */
+    #find-dialog[open] { block-size: min(40rem, calc(100dvh - 2rem)); }
+    #find-form div { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .5rem; margin-block-start: .2rem; }
+    #find-form input { min-inline-size: 0; inline-size: 100%; }
+    #find-status { margin: .6rem 0 0; min-block-size: 1.4em; }
+    #find-results { margin-block-start: .4rem; padding: .25rem .5rem .5rem .25rem; }
+    #find-results h3 { margin: .6rem 0 .3rem; font-size: 1rem; }
+    #find-results section:first-child h3 { margin-block-start: 0; }
+    #find-results ul { margin: 0; padding: 0; list-style: none; }
+    #find-results li { padding: .2rem 0; }
+    #find-results li button { inline-size: 100%; text-align: start; overflow-wrap: anywhere; }
+    #find-results li p { margin: .15rem 0 0; }
+    #find-results summary { padding: .5rem 0; cursor: pointer; color: var(--muted); }
+    #find-results .same-length { color: var(--success); }
+    .find-more { margin-block-start: .6rem; }
     @media (hover: none) {
       .music-by-mouse { display: none; }
       .music-by-touch { display: inline; }
@@ -1642,7 +1657,9 @@
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
-          <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too. <strong>Restore earlier metadata</strong> takes back the last change, including a new file name. <strong>Also rename the file</strong> uses the file names from your beets settings. Music players can lose the play counts of a renamed file.</p>
+          <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too.</p>
+          <p>For one song, <strong>Find metadata</strong> searches Spotify with the title and artist in the window. You can change the words or paste a link to the song. Results with the length of your file come first. Select one to fill in the fields, and nothing is saved until you select <strong>Save</strong>. <strong>Search MusicBrainz too</strong> asks a free database that is often busy. BeetList also asks it if Spotify can’t answer.</p>
+          <p><strong>Restore earlier metadata</strong> takes back the last change, including a new file name. <strong>Also rename the file</strong> uses the file names from your beets settings. Music players can lose the play counts of a renamed file.</p>
           <p><strong>Delete file</strong> removes a song that isn’t in any playlist from your library, with its lyrics files and its beets entry. It is under <strong>More</strong>, and in the bar for several songs. The song goes to the trash if trash automation is set up. Tick <strong>Delete permanently now</strong> to skip the trash. Before it deletes a song, the monitor checks again that no playlist, report, or review needs the file. A song that needs to stay remains in the list, and <strong>Logs</strong> says why.</p>
           <p>One file can serve several songs, for example a single and the same recording on an album. If you look for a better copy of such a file, BeetList shows the other songs first. The review of the new file then asks whether to <strong>Replace it for all songs that use it</strong> or <strong>Only for this song</strong>. The second choice is available when two songs share the file and you haven’t added the file to a playlist yourself.</p>
           <p>A track can use a different file in each playlist. With a playlist chosen under <strong>Filters</strong>, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.</p>
@@ -1673,7 +1690,7 @@
             <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another one under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out. If your old copy has another name, tick <strong>Same song as</strong>, or find it under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
-            <li><strong>Edit metadata</strong>: correct titles, artists and albums<span data-uploads>, and change the cover</span>. BeetList saves this in the library copy, and your own files stay as they are. <strong>Use my file</strong> also takes the metadata of your new file, and the page shows what would change. <strong>Keep the library’s metadata</strong> fills in what the old file has.</li>
+            <li><strong>Edit metadata</strong>: correct titles, artists and albums<span data-uploads>, and change the cover</span>. <strong>Find metadata</strong> in that window looks them up. BeetList saves this in the library copy, and your own files stay as they are. <strong>Use my file</strong> also takes the metadata of your new file, and the page shows what would change. <strong>Keep the library’s metadata</strong> fills in what the old file has.</li>
             <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows where a song was downloaded.</li>
             <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
@@ -2095,6 +2112,7 @@
         <div class="tags-grid" id="tags-fields"></div>
         <ol id="tags-songs"></ol>
         <div class="playlist-actions" id="tags-library" hidden>
+          <button type="button" id="tags-find" aria-haspopup="dialog">Find metadata</button>
           <button type="button" id="tags-spotify">Use Spotify’s metadata</button>
           <button type="button" id="tags-restore">Restore earlier metadata</button>
         </div>
@@ -2107,6 +2125,21 @@
         <p class="muted" id="tags-result" role="status"></p>
         <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save</button></div>
       </div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="find-dialog" aria-labelledby="find-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="find-heading">Find metadata</h2>
+          <p class="muted" id="find-song"></p>
+        </div>
+        <form method="dialog"><button>Cancel</button></form>
+      </header>
+      <form class="missing-policy" id="find-form">
+        <label class="muted" for="find-query">Title and artist, or a link to the song</label>
+        <div><input type="search" id="find-query" maxlength="300" autocomplete="off" required><button type="submit">Search</button></div>
+      </form>
+      <p class="muted" id="find-status" role="status"></p>
+      <div class="scrolling-tracks" id="find-results"></div>
     </dialog>
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
       <header class="dialog-heading">
@@ -8839,6 +8872,7 @@
     const tagsCoverFile = document.querySelector("#tags-cover-file");
     let tagging;
     const tagsLibrary = document.querySelector("#tags-library");
+    const tagsFind = document.querySelector("#tags-find");
     const tagsSpotify = document.querySelector("#tags-spotify");
     const tagsRestore = document.querySelector("#tags-restore");
     const tagsRename = document.querySelector("#tags-rename");
@@ -8972,10 +9006,11 @@
         return item;
       })));
       const restorable = songs.filter(song => song.restorable).length;
+      tagsFind.hidden = !single;
       tagsSpotify.hidden = !library || !single || !songs[0].spotify;
       tagsRestore.hidden = !library || !restorable;
       tagsRestore.textContent = "Restore earlier metadata" + (single ? "" : ` (${number.format(restorable)})`);
-      tagsLibrary.hidden = tagsSpotify.hidden && tagsRestore.hidden;
+      tagsLibrary.hidden = [tagsFind, tagsSpotify, tagsRestore].every(button => button.hidden);
       tagsRename.hidden = !library;
       tagsRename.querySelector("input").checked = false;
       tagsRename.querySelector("span").firstChild.data = single ? "Also rename the file" : "Also rename the files";
@@ -9023,16 +9058,160 @@
       return "";
     }
 
-    tagsSpotify.addEventListener("click", () => {
-      const { spotify } = tagging.songs[0];
-      for (const [name, value] of Object.entries(spotify)) {
+    // Fill in what a service knows, and say which fields that changes.
+    function fillTags(found, service) {
+      const inputs = [...tagsFields.querySelectorAll("input")];
+      const before = inputs.map(input => input.value);
+      for (const name of Object.keys(tagNames)) {
         const input = tagsFields.querySelector(`[name=${name}]`);
-        if (!value || !input) continue;
-        input.value = value;
+        if (!found[name] || !input) continue;
+        input.value = found[name];
         input.dispatchEvent(new Event("input"));
       }
-      tagsResult.textContent = "Filled in from Spotify. Select Save to use it.";
+      const changed = inputs.filter((input, index) => input.value !== before[index]).map(input => tagNames[input.name].toLowerCase());
+      tagsResult.textContent = changed.length ? `Filled in from ${service}: ${changed.join(", ")}. Select Save to use it.` : `${service} has the same metadata.`;
+    }
+    tagsSpotify.addEventListener("click", () => fillTags(tagging.songs[0].spotify, "Spotify"));
+
+    // Look for the metadata of one song
+
+    const findDialog = document.querySelector("#find-dialog");
+    const findQuery = document.querySelector("#find-query");
+    const findStatus = document.querySelector("#find-status");
+    const findResults = document.querySelector("#find-results");
+    let finding;
+    const findProblems = {
+      waiting: (name, until) => `${name} asked BeetList to wait until ${shortTime.format(new Date(until))}.`,
+      sign_in: name => `BeetList has to be signed in to ${name} again.`,
+      off: name => `${name} isn’t set up.`,
+      refused: name => `${name} refused the search.`,
+      busy: name => `${name} is too busy to answer right now.`,
+      gone: name => `${name} doesn’t have this song.`,
+      unreachable: name => `Could not reach ${name}.`,
+    };
+
+    function findRow(song, service) {
+      const item = element("li");
+      const button = element("button");
+      button.type = "button";
+      button.append(element("strong", song.title), element("p", [song.artist, song.album, song.year, song.length && trackLength(song.length), song.note].filter(Boolean).join(" · "), "muted"));
+      if (song.same_length) button.append(element("p", "Same length as your file", "same-length"));
+      button.addEventListener("click", () => {
+        findDialog.close();
+        fillTags(song, service);
+      });
+      item.append(button);
+      return item;
+    }
+
+    function findSection({ service, name, songs, problem }) {
+      const section = element("section");
+      const heading = element("h3", name);
+      heading.tabIndex = -1;
+      section.append(heading);
+      const list = rows => {
+        const items = element("ul");
+        items.append(...rows.map(song => findRow(song, name)));
+        return items;
+      };
+      const fitting = songs.filter(song => song.fits);
+      const others = songs.filter(song => !song.fits);
+      if (problem) {
+        section.append(element("p", (findProblems[problem.code] ?? (() => `The search on ${name} failed. The log has the details.`))(name, problem.until), "muted"));
+        if (["busy", "unreachable", "error"].includes(problem.code)) {
+          const again = element("button", "Try again");
+          again.type = "button";
+          again.addEventListener("click", () => searchSong(service, section, name));
+          section.append(again);
+        }
+      } else if (fitting.length) {
+        section.append(list(fitting));
+      } else {
+        section.append(element("p", songs.length ? "No result fits your words." : "Nothing found.", "muted"));
+      }
+      if (others.length) {
+        const more = element("details");
+        more.append(element("summary", `Other results (${number.format(others.length)})`), list(others));
+        section.append(more);
+      }
+      return section;
+    }
+
+    // Ask the usual service first. A chosen one adds its results below, or in the place of an earlier attempt.
+    async function searchSong(service, replaced, serviceName) {
+      const text = findQuery.value.trim();
+      if (!text) return;
+      const current = finding;
+      const request = current.request = {};
+      const active = () => finding === current && current.request === request;
+      const kept = service ? [...findResults.querySelectorAll("section")] : [];
+      const shown = (parts, more, done) => {
+        const sections = parts.map(findSection);
+        const all = kept.includes(replaced) ? kept.flatMap(section => section === replaced ? sections.length ? sections : [section] : [section]) : [...kept, ...sections];
+        findResults.replaceChildren(...all);
+        for (const { service: key, name } of done ? more : []) {
+          const button = element("button", `Search ${name} too`);
+          button.type = "button";
+          button.className = "find-more";
+          button.addEventListener("click", () => searchSong(key, undefined, name));
+          findResults.append(button);
+        }
+        return sections;
+      };
+      if (!service) current.text = text;
+      findStatus.textContent = serviceName ? `Searching ${serviceName}…` : "Searching…";
+      for (const button of findResults.querySelectorAll("section > button, .find-more")) button.disabled = true;
+      let problem = "Could not search. Try again.";
+      try {
+        const { id } = await askSongs("search", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: service ? current.text : text, length: current.length, service }) });
+        const begun = Date.now();
+        let answered = 0;
+        while (active()) {
+          await new Promise(resolve => window.setTimeout(resolve, 600));
+          if (!active()) return;
+          const { done, parts, more } = await askSongs("search?" + new URLSearchParams({ id }));
+          if (!active()) return;
+          if (parts.length > answered || done) {
+            const sections = shown(parts, more, done);
+            if (service && done) sections[0].querySelector("h3").focus();
+            answered = parts.length;
+          }
+          if (done) {
+            findStatus.textContent = "";
+            return;
+          }
+          if (more.length) findStatus.textContent = `Searching ${more[0].name}…`;
+          if (Date.now() - begun > 90000) {
+            problem = "BeetList’s monitor doesn’t answer. Try again later.";
+            break;
+          }
+        }
+      } catch (error) {
+        if (error.told) problem = error.message;
+      }
+      if (!active()) return;
+      findStatus.textContent = problem;
+      for (const button of findResults.querySelectorAll("section > button, .find-more")) button.disabled = false;
+    }
+
+    tagsFind.addEventListener("click", () => {
+      const [song] = tagging.songs;
+      const value = name => tagsFields.querySelector(`[name=${name}]`).value.trim();
+      finding = { length: song.length || null };
+      document.querySelector("#find-song").textContent = [song.name.split("/").at(-1), song.length && trackLength(song.length)].filter(Boolean).join(" · ");
+      findQuery.value = [value("title"), value("artist")].filter(Boolean).join(" ").slice(0, 300) || namesFromFile(song).title;
+      findStatus.textContent = "";
+      findResults.replaceChildren();
+      findDialog.showModal();
+      findQuery.select();
+      searchSong();
     });
+    document.querySelector("#find-form").addEventListener("submit", event => {
+      event.preventDefault();
+      searchSong();
+    });
+    findDialog.addEventListener("close", () => { finding = undefined; });
 
     tagsRestore.addEventListener("click", async () => {
       const current = tagging;

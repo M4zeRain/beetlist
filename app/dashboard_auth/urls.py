@@ -35,6 +35,7 @@ import own_music_page
 import own_music_settings
 import own_music_upload as own_music_upload_files
 import song_edit_page
+import song_search
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -209,6 +210,21 @@ def song_metadata(request):
     except (RecursionError, ValueError):
         return JsonResponse({"error": "Invalid request."}, status=400)
     return authenticated_json(request, song_edit_page.save_edits, CONFIG_FILE, body)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def song_searches(request):
+    """Ask the monitor to look for a song, or show what it found."""
+    if request.method != "POST":
+        return authenticated_json(request, song_search.search_result, request.GET.get("id", ""))
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, song_search.start_search, body)
 
 
 @never_cache
@@ -1102,6 +1118,7 @@ urlpatterns = [
     path("api/tracks", tracks, name="track-search"),
     path("api/songs/metadata", song_metadata, name="song-metadata"),
     path("api/songs/cover", song_cover, name="song-cover"),
+    path("api/songs/search", song_searches, name="song-search"),
     path("api/track-file", track_file_details, name="track-file-details"),
     path("api/track-audio", track_audio, name="track-audio"),
     path("api/track-cover", track_cover, name="track-cover"),
