@@ -283,6 +283,15 @@ class ResultTests(unittest.TestCase):
         songs = [song("Pitied Be The Dragon Hunter", "The Buckinghams"), song("$4 Vic", "El-P", album="Cancer 4 Cure")]
         self.assertEqual([fits for _, fits, _ in self.judged("the cure dragon hunters", songs)], [False, False])
 
+    def test_songs_that_share_only_some_words_dont_fit_beside_the_right_one(self):
+        songs = [song("Dragon Hunters Theme", "The Cure"), song("Boolean Hunters", "The Henrys", album="Desert Cure"), song("Hunters", "the NIGHTCHILD"),
+                 song("The Dragon/Final Log", "Blood Hunters"), song("The Dragon Hunters Song", "The Cure")]
+        self.assertEqual([title for title, fits, _ in self.judged("The Dragon Hunters The Cure", songs) if fits], ["Dragon Hunters Theme", "The Dragon Hunters Song"])
+
+    def test_a_repeated_word_counts_once(self):
+        self.assertEqual(self.judged("The Dragon Hunters The Cure", [song("Hunters", "the NIGHTCHILD")]), [("Hunters", False, False)])
+        self.assertEqual(self.judged("The The", [song("This Is the Day", "The The")]), [("This Is the Day", True, False)])
+
     def test_an_artist_in_another_script_still_fits(self):
         self.assertEqual(self.judged("Аквариум Капитан Африка", [song("Капитан Африка", "Aquarium")]), [("Капитан Африка", True, False)])
 

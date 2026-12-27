@@ -23,6 +23,8 @@ REQUEST_NAME = re.compile(r"search-songs-([0-9a-f]{32})\.json")
 MAX_TEXT, MAX_WAITING = 300, 10
 # Of ten real searches, this kept every right answer and left out the unrelated ones.
 FITTING_WORDS = 0.6
+# A result with fewer of the words than this share of the best one is another song.
+NEAR_THE_BEST = 0.8
 SAME_LENGTH = 2
 LONGEST = 7 * 24 * 60 * 60
 
@@ -129,9 +131,11 @@ def search_result(identifier: str) -> tuple[int, dict]:
 def judge(songs: list[dict], text: str, length: float | None) -> list[dict]:
     """Mark the results that fit the words and the length of the file, and put them first."""
     # The title of a file can have notes such as "(Official Video)", which no service knows.
-    searches, judged = [wanted for part in (text, NOTES.sub(" ", text)) if (wanted := words(part).split())], []
-    for song in songs:
-        known = set(words(" ".join((song["title"], song["artist"], song["album"]))).split())
-        judged.append({**song, "fits": any(sum(word in known for word in wanted) / len(wanted) >= FITTING_WORDS for wanted in searches),
-                       "same_length": length is not None and song["length"] is not None and abs(song["length"] - length) <= SAME_LENGTH})
+    searches = [wanted for part in (text, NOTES.sub(" ", text)) if (wanted := set(words(part).split()))]
+    found = [set(words(" ".join((song["title"], song["artist"], song["album"]))).split()) for song in songs]
+    shares = [max((len(wanted & known) / len(wanted) for wanted in searches), default=0) for known in found]
+    enough = max(FITTING_WORDS, NEAR_THE_BEST * max(shares, default=0))
+    judged = [{**song, "fits": share >= enough,
+               "same_length": length is not None and song["length"] is not None and abs(song["length"] - length) <= SAME_LENGTH}
+              for song, share in zip(songs, shares)]
     return sorted(judged, key=lambda song: (not song["fits"], not song["same_length"]))
