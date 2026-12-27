@@ -717,6 +717,7 @@
     #tracks-form > .track-toolbar { margin-block-start: .6rem; }
     #track-filters-toggle { min-inline-size: 6.5rem; }
     .track-toolbar label.track-sort { flex: 0 1 14rem; }
+    #track-trash-reason[hidden] { display: none; }
     .track-shows { display: flex; flex-wrap: wrap; gap: .4rem; margin-block-start: .75rem; }
     .track-shows button, .track-filter-bar button, .track-dock button, #tracks-view > .playlist-actions button, #tracks-notice button,
     :is(#ask-dialog, #discard-playlist-dialog) .playlist-actions button {
@@ -844,6 +845,7 @@
     #review-choices button[aria-pressed="true"] { border-color: var(--accent); }
     @media (max-width: 40rem) {
       #tracks-form label.track-sort { flex-basis: 100%; }
+      #tracks-form .track-toolbar:has(#track-trash-reason:not([hidden])) label.track-sort { flex: 1 1 calc(50% - .3rem); }
       #track-filters-toggle, #add-music { flex: 1 1 0; }
       .music-card { padding: .85rem; }
       .music-song { grid-template-columns: 1.3rem minmax(0, 1fr); gap: .45rem .5rem; }
@@ -1190,9 +1192,11 @@
               <option value="artist">Artist</option>
               <option value="added">Recently added</option>
               <option value="quality">Worst quality first</option>
+              <option value="leaving" hidden disabled>Leaving soonest</option>
               <option value="playlist" hidden disabled>Playlist order</option>
             </select>
           </label>
+          <label class="muted track-sort" id="track-trash-reason" hidden>Why it is there <select name="reason"></select></label>
           <button type="button" id="track-filters-toggle" aria-expanded="false" aria-controls="track-filter-fields">Filters</button>
           <a id="add-music" href="#add-music">Add music</a>
         </div>
@@ -1651,6 +1655,8 @@
             <li><strong>To review</strong>: a new file waits for your decision.</li>
             <li><strong>Added by you</strong>: songs that you put in a playlist yourself.</li>
             <li><strong>Not in a playlist</strong>: library songs that no playlist uses.</li>
+            <li><strong>Leaving the library</strong>: songs that were removed from their last playlist, with the day they move to the trash. Add one to a playlist to keep it.</li>
+            <li><strong>In the trash</strong>: files that left your library, with the reason, the size and the day they are deleted. <strong>All</strong> doesn’t count them. See <a href="#help-trash">Orphans and trash</a>.</li>
             <li><strong>Marked as fine</strong>: files that you accepted despite a warning. Select <strong>Undo marked as fine</strong> to change your mind.</li>
           </ul>
           <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>. The page controls are above and below the list. To open a certain page, type its number and press Enter.</p>
@@ -1747,6 +1753,7 @@
 
         <section>
           <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
+          <p>On <strong>Tracks</strong>, <strong>Leaving the library</strong> and <strong>In the trash</strong> show the same songs with search and sorting. Choose <strong>Leaving soonest</strong> or <strong>Deleted soonest</strong> to see what goes next.</p>
           <p>Open <strong>Activity → View orphans and trash</strong> to review tracks removed from playlists and copies already in recoverable trash. Each trash section shows audio sizes from the saved report.</p>
           <p>Once BeetList observes the last playlist reference removed, the orphan grace period begins. Disabling a playlist preserves its saved references. The grace period defaults to 14 days. Change it in <strong>Settings → Automation → Orphans and trash</strong>. If trash automation is enabled on the monitor, confirmed orphaned tracks move automatically to recoverable trash when their grace period ends.</p>
           <p>Songs that you deleted on Tracks are under <strong>Deleted by you</strong>. They follow the same deletion period as orphans in trash. To get one back, move its file out of the trash and import it with beets again.</p>
@@ -5459,7 +5466,7 @@
     });
 
     const number = new Intl.NumberFormat();
-    const sourceDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+    const mediumDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
     const shortTime = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
     const pauseTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
     const clockTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
@@ -5867,8 +5874,18 @@
     const trackShowNames = new Map([
       ["", "All"], ["missing", "Missing"], ["incorrect", "Incorrect"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"],
       ["vinyl", "Possible vinyl"], ["looking", "Looking"], ["review", "To review"], ["fine", "Marked as fine"],
-      ["added", "Added by you"], ["unused", "Not in a playlist"],
+      ["added", "Added by you"], ["unused", "Not in a playlist"], ["leaving", "Leaving the library"], ["trash", "In the trash"],
     ]);
+    const trashChoices = new Map([
+      ["", "Any reason"], ["orphan", "Removed from playlists"], ["deleted", "Deleted by you"], ["replaced", "Replaced"], ["upgraded", "Upgraded"], ["unknown", "Unknown"],
+    ]);
+    const trashReasons = {
+      orphan_trash: "Removed from its last playlist", deleted_by_user: "Deleted by you", superseded_by_upgrade: "Replaced by an upgrade",
+      superseded_by_replacement: "Replaced, because you reported it as incorrect", superseded_by_own_music: "Replaced by your own file",
+      replacement_backup: "Backup from a replacement that BeetList can’t confirm",
+    };
+    // Songs that will leave can also be sorted among the others without a playlist.
+    const leavingShows = ["unused", "leaving", "trash"];
     const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"], ["new", "New only"]]);
     const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", add: "Add to playlist", edit: "Edit metadata",
       allow_upgrades: "Allow lossless upgrades", keep_file: "Keep my file", delete: "Delete file" };
@@ -5879,7 +5896,7 @@
     const trackOutcomes = {
       resolved: "Resolved", missing: "Missing", incorrect: "Reported incorrect", lossy: "Resolved · lossy",
       unknown: "No saved match result", mixed: "Results vary by playlist", library: "Not in a playlist",
-      added: "Added by you", deleted: "Deleted",
+      added: "Added by you", deleted: "Deleted", trash: "In the trash",
     };
     const trackReasons = {
       no_playlist: "BeetList can only look for tracks in an enabled playlist.",
@@ -5961,19 +5978,20 @@
       const view = {
         show: trackShowNames.has(values.show) ? values.show : "", q: text("q"), playlist, artist: text("artist"), album: text("album"),
         format: text("format", 16).replace(/[^\p{L}\p{N}]/gu, ""),
-        sort: ["title", "artist", "added", "quality", "playlist"].includes(values.sort) ? values.sort : "",
+        sort: ["title", "artist", "added", "quality", "playlist", "leaving"].includes(values.sort) ? values.sort : "",
+        reason: values.show === "trash" && trashChoices.has(values.reason) ? values.reason : "",
         page: Number.isSafeInteger(page) && page > 0 && page < 1e6 ? page : 1,
         // Only the tracks of the notices that aren't dismissed.
         new: values.new === "1" ? "1" : "",
         // The playlist that songs are chosen for.
         pick: /^[A-Za-z0-9_-]+$/.test(values.pick ?? "") ? values.pick : "",
       };
-      if (view.sort === defaultTrackSort(view) || (view.sort === "playlist" && !playlist)) view.sort = "";
+      if (view.sort === defaultTrackSort(view) || (view.sort === "playlist" && !playlist) || (view.sort === "leaving" && !leavingShows.includes(view.show))) view.sort = "";
       return view;
     }
 
     function defaultTrackSort(view) {
-      return view.playlist ? "playlist" : "title";
+      return ["leaving", "trash"].includes(view.show) ? "leaving" : view.playlist ? "playlist" : "title";
     }
 
     function tracksAddress(view) {
@@ -6043,6 +6061,19 @@
       const { elements } = tracksForm;
       const order = elements.sort.querySelector("[value=playlist]");
       order.hidden = order.disabled = !trackView.playlist;
+      const trash = trackView.show === "trash";
+      const leaving = elements.sort.querySelector("[value=leaving]");
+      leaving.hidden = leaving.disabled = !leavingShows.includes(trackView.show);
+      leaving.textContent = trash ? "Deleted soonest" : "Leaving soonest";
+      elements.sort.querySelector("[value=added]").textContent = trash ? "Recently moved there" : "Recently added";
+      document.querySelector("#track-trash-reason").hidden = !trash;
+      const reasons = trash && trackReport?.reasons;
+      const choices = JSON.stringify([...trashChoices].map(([reason, name]) => [reasons ? `${name} (${number.format(reasons[reason || "all"])})` : name, reason]));
+      if (elements.reason.dataset.options !== choices) {
+        elements.reason.dataset.options = choices;
+        elements.reason.replaceChildren(...JSON.parse(choices).map(([name, reason]) => new Option(name, reason)));
+      }
+      elements.reason.value = trackView.reason;
       elements.sort.value = trackView.sort || defaultTrackSort(trackView);
       const options = [["", "All playlists"], ...trackPlaylists.map(row => [row.playlist_id, row.display_name ?? row.name])];
       if (trackView.playlist && !options.some(([id]) => id === trackView.playlist)) options.push([trackView.playlist, trackView.playlist]);
@@ -6084,6 +6115,8 @@
       const playlist = trackPlaylists.find(row => row.playlist_id === trackView.playlist);
       const hint = ["transcode", "vinyl"].includes(trackView.show)
         ? "The library check only suspects these files. A genuine recording can look the same, so listen or check the spectrum first." :
+        trackView.show === "leaving" ? "These songs were removed from their last playlist. Add one to a playlist to keep it." :
+        trash ? "These files aren’t part of your library anymore. Settings → Automation → Orphans and trash says how long they stay." :
         trackView.show !== "missing" || !playlist ? "" : playlist.enabled === false ? "All playlist actions are paused." :
         playlist.library_only ? "Automatic downloads are paused in library-only mode." : "";
       const unreadable = trackReport?.unreadable.length
@@ -6105,15 +6138,17 @@
     function showTrackCounts(counts) {
       for (const button of trackShows.children) {
         const count = counts[button.dataset.show || "all"];
-        const text = count === null ? "–" : number.format(count);
+        // Without a trash, the monitor saves no report about it.
+        button.hidden = count === undefined && button.dataset.show !== trackView.show;
+        const text = count == null ? "–" : number.format(count);
         button.querySelector("span").textContent = text;
-        button.title = count === null ? "This count is unavailable at the moment." : "";
+        button.title = count == null ? "This count is unavailable at the moment." : "";
       }
     }
 
     async function fetchTracks(view, options, signal) {
       const params = new URLSearchParams();
-      for (const name of ["show", "q", "artist", "album", "playlist", "format", "new"]) if (view[name]) params.set(name, view[name]);
+      for (const name of ["show", "q", "artist", "album", "playlist", "format", "new", "reason"]) if (view[name]) params.set(name, view[name]);
       params.set("sort", view.sort || defaultTrackSort(view));
       for (const [name, value] of Object.entries(options)) if (name !== "ids") params.set(name, value);
       // A page of IDs would get too long for the server with every separator escaped.
@@ -6197,7 +6232,8 @@
         showTrackFilters();
         const start = (view.page - 1) * size;
         const end = start + report.tracks.length;
-        const total = `${number.format(report.total)} ${report.total === 1 ? "track" : "tracks"}`;
+        const counted = view.show === "trash" ? ["file", "files"] : ["track", "tracks"];
+        const total = `${number.format(report.total)} ${counted[report.total === 1 ? 0 : 1]}${report.total && validAudioSize(report.size_bytes) ? " · " + byteSize(report.size_bytes) : ""}`;
         const { library_check: check } = report;
         const checking = ["transcode", "vinyl", "fine"].includes(view.show) && check.total && !check.complete
           ? ` · ${number.format(check.checked)} of ${number.format(check.total)} files checked` : "";
@@ -6234,6 +6270,9 @@
         for (const name of ["q", "artist", "album", "format"]) tracksForm.elements[name].value = "";
         goToTracks({ show: "", playlist: "" });
       };
+      if (["leaving", "trash"].includes(show) && report.counts[show] === undefined) {
+        return showTracksNotice("The monitor hasn’t saved a report about the trash yet.", "Show all tracks", clear);
+      }
       if (show && report.counts[show] === null) {
         const checked = ["transcode", "vinyl", "fine"].includes(show);
         return showTracksNotice(!checked || report.counts.looking === null ? "This list is unavailable at the moment."
@@ -6244,13 +6283,14 @@
       if (report.unreadable.length && !searching) return showTracksNotice("This list is unavailable at the moment.");
       if (!report.available && !searching && !show) return showTracksNotice("No saved tracks yet.");
       if (rest.new) return showTracksNotice("Nothing is new here. You dismissed the notice, or its tracks are taken care of.", "Remove the New only filter", () => goToTracks({ new: "" }));
-      if (searching || playlist) return showTracksNotice("No tracks match.", "Show all tracks", clear);
+      if (searching || playlist || rest.reason) return showTracksNotice(show === "trash" ? "No files in the trash match." : "No tracks match.", "Show all tracks", clear);
       showTracksNotice({
         missing: "No missing tracks.", incorrect: "No tracks reported incorrect.", lossy: "No lossy tracks.",
         transcode: report.library_check.complete ? "No possible transcodes." : "No possible transcodes found so far.",
         vinyl: report.library_check.complete ? "No possible vinyl recordings." : "No possible vinyl recordings found so far.",
         looking: "BeetList isn't looking for a better copy of any FLAC.", review: "No new files wait for your review.",
         fine: "No files marked as fine.", added: "You haven’t added any songs to a playlist yet.", unused: "Every song of the library is in a playlist.",
+        leaving: "No songs are leaving your library.", trash: "The trash is empty.",
       }[show] ?? "No tracks.");
     }
 
@@ -6327,6 +6367,32 @@
       return { primary: main.slice(0, 2), more: [...main.slice(2), ...other] };
     }
 
+    function leavingText({ at, automatic }) {
+      const date = new Date(at);
+      const due = date <= Date.now();
+      if (automatic) return due ? "Moves to the trash soon" : `Moves to the trash on ${mediumDate.format(date)}`;
+      return (due ? "Ready for the trash" : `Ready for the trash on ${mediumDate.format(date)}`) + ". Trash automation is off, so it stays until you move it.";
+    }
+
+    function trashLines(trash) {
+      const moved = trash.moved_at ? mediumDate.format(new Date(trash.moved_at)) : "";
+      const size = validAudioSize(trash.size_bytes) ? byteSize(trash.size_bytes) : "";
+      const date = trash.delete_at && new Date(trash.delete_at);
+      const kept = {
+        orphan_restored_or_unconfirmed: "Kept, because the song is back in your library or its removal isn’t confirmed",
+        replacement_unavailable: "Kept, because the file that replaced it is gone",
+      }[trash.blocked] ?? (trash.blocked ? "Kept, because it can’t be deleted safely" : "");
+      const until = kept || (!date ? "Kept until you remove it" : !trash.automatic ? "Kept, because trash automation is off"
+        : date <= Date.now() ? "Will be deleted soon" : `Will be deleted on ${mediumDate.format(date)}`);
+      return [
+        element("p", [trashReasons[trash.reason] ?? "BeetList didn’t save why it is here", moved].filter(Boolean).join(" · "), "muted"),
+        element("p", [until, trash.format, size].filter(Boolean).join(" · "), !kept && date && trash.automatic ? "muted orphan-waiting" : "muted"),
+        ...(trash.playlists.length ? [shortLine("p", "Was in: " + trash.playlists.join(", "), "muted")] : []),
+        ...(trash.replacement_file ? [shortLine("p", "New file: " + trash.replacement_file, "muted")] : []),
+        shortLine("p", (trash.location === "beetlist_state" ? "In BeetList’s state folder: " : "In the trash: ") + trash.file, "muted"),
+      ];
+    }
+
     function renderTrackRow(row) {
       const { track, item, extra } = row;
       const focused = item.contains(document.activeElement) ? document.activeElement.dataset.control ?? "more" : null;
@@ -6353,7 +6419,9 @@
       details.append(titleLine);
       const release = [...track.artists, track.album].filter(Boolean).join(" · ");
       if (release) details.append(shortLine("p", release, "muted"));
-      if (trackView.sort === "added" && track.added) details.append(element("p", "Added " + shortTime.format(new Date(track.added)), "muted"));
+      if (track.leaves) details.append(element("p", leavingText(track.leaves), "muted orphan-waiting"));
+      if (track.trash) details.append(...trashLines(track.trash));
+      else if (trackView.sort === "added" && track.added) details.append(element("p", "Added " + shortTime.format(new Date(track.added)), "muted"));
       const playlistNames = track.playlists.map(playlist => playlist.name).join(", ");
       if (playlistNames && !trackView.playlist) details.append(shortLine("p", "Playlists: " + playlistNames, "muted"));
       if (track.reported_in.length && track.reported_in.length < track.playlists.length) {
@@ -7372,6 +7440,7 @@
     });
     tracksForm.addEventListener("compositionend", queueTrackSearch);
     tracksForm.elements.sort.addEventListener("change", event => goToTracks({ sort: event.target.value }));
+    tracksForm.elements.reason.addEventListener("change", event => goToTracks({ reason: event.target.value }));
     tracksForm.elements.playlist.addEventListener("change", event => goToTracks({ playlist: event.target.value }));
     trackFiltersToggle.addEventListener("click", () => {
       trackFilterFields.hidden = !trackFilterFields.hidden;
@@ -8464,7 +8533,7 @@
       }
       text.append(source.url ? sourceLink(source.url, source.name) : source.name);
       if (dated && !Number.isNaN(Date.parse(source.date))) {
-        const date = element("span", `· ${sourceDate.format(new Date(source.date))}`);
+        const date = element("span", `· ${mediumDate.format(new Date(source.date))}`);
         date.style.whiteSpace = "nowrap";
         text.append(" ", date);
       }
