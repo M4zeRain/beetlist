@@ -28,7 +28,7 @@ from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
 from library_artwork import read_separate_cover
 from local_playlist_tracks import exportable_file, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
-from orphan_status import follow_replacement
+from orphan_status import follow_leaving_song, follow_replacement
 from own_music import IMAGES, files_of_unfinished_imports
 from own_music_archive import free_bytes
 from own_music_import import run_beets
@@ -533,6 +533,7 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
     rename_in_histories(old, new)
     rename_in_report(old, new)
     follow_replacement(old, new)
+    follow_leaving_song(old, new)
     if "to" not in request:
         remember_name(beets_id, old)
     for member in files_of_song(old) if old.exists() else ():

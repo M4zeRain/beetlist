@@ -18,6 +18,7 @@ DOWNLOADER = "BEETLIST_DOWNLOAD_SOURCE"
 YTPTUBE, OWN_FILE = "YTPTube", "Your own file"
 SITES = {"soundcloud.com": "SoundCloud", "youtube.com": "YouTube", "music.youtube.com": "YouTube", "youtu.be": "YouTube"}
 LONGEST_NAME = 100
+ONLY_YTPTUBE = {"name": YTPTUBE}
 
 
 def site_name(url: str) -> str:
@@ -74,5 +75,7 @@ def source_of(details: object) -> dict | None:
     if not isinstance(details, dict):
         return None
     metadata = details.get("metadata")
-    found = (metadata.get("source") if isinstance(metadata, dict) else None, details.get("history_source"))
+    own, earlier = metadata.get("source") if isinstance(metadata, dict) else None, details.get("history_source")
+    # The oldest tag only says that YTPTube downloaded the file, and the history can know the site.
+    found = (earlier, own) if own == ONLY_YTPTUBE else (own, earlier)
     return next((source for source in found if isinstance(source, dict) and isinstance(source.get("name"), str) and source["name"]), None)

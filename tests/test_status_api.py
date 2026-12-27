@@ -345,6 +345,8 @@ class StatusApiTests(unittest.TestCase):
         media.mkdir()
         path = media / "saved.flac"
         path.write_bytes(SILENCE_FLAC)
+        # An empty library would look like a disk that isn't there.
+        (media / "other.flac").touch()
         tags = MediaFile(path)
         tags.title, tags.albumartist, tags.comments = "Original title", "Fixture artist", "Private comment"
         tags.save()
@@ -496,6 +498,77 @@ class StatusApiTests(unittest.TestCase):
         self.assertIsNone(source())
         song_source.write_source(file, "Soulseek")
         self.assertEqual(source(), "Soulseek")
+
+    def test_the_newest_known_source_of_a_shared_file_stays(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files, history = importlib.import_module("track_files"), importlib.import_module("download_history")
+        media = self.config.parent / "media"
+        media.mkdir()
+        self.enterContext(patch.object(track_files, "MEDIA_DIR", media))
+        (media / "song.flac").write_bytes(SILENCE_FLAC)
+        first, second = ({"path": "song.flac", "spotify_track_id": letter * 22, "title": "Song"} for letter in "12")
+        history.record_audio_successes([history.success_entry(
+            "missing", f"event{month}", track, f"2026-{month}-01T10:00:00+00:00", [{"provider": provider, "outcome": "downloaded"}])
+            for track, month, provider in ((first, 12, "ext:qobuz-web"), (second, 10, "ext:tidal-web"))], self.config)
+        for tracks in ([first, second], [second]):
+            self.state.save_playlist_state(PLAYLIST_ID, {"resolved": tracks})
+            track_files.publish_track_files(self.config)
+            self.assertEqual(self.api.file_sources(), {"song.flac": {"name": "Qobuz", "date": "2026-12-01T10:00:00+00:00"}})
+
+    def test_a_pass_that_cannot_read_a_file_does_not_forget_its_source(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files = importlib.import_module("track_files")
+        media, away = self.config.parent / "media", self.config.parent / "away"
+        media.mkdir()
+        self.enterContext(patch.object(track_files, "MEDIA_DIR", media))
+        song, source = media / "song.flac", {"name": "Qobuz", "date": "2026-12-01T10:00:00+00:00"}
+        song.write_bytes(SILENCE_FLAC)
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [{"path": "song.flac"}]})
+        track_files.publish_track_files(self.config)
+        report = self.state.load_track_file_report()
+        report["song.flac"]["history_source"] = source
+        self.state.save_track_file_report(report)
+
+        os.utime(song, (1, 1))
+        with patch.object(track_files, "audio_metadata", return_value=None):
+            for _ in range(2):
+                track_files.publish_track_files(self.config)
+                self.assertEqual(self.api.file_sources(), {"song.flac": source})
+        track_files.publish_track_files(self.config)
+        self.assertEqual((self.api.file_sources(), self.state.load_track_file_report()["song.flac"]["metadata"]["codec"]), ({"song.flac": source}, "FLAC"))
+        # The disk with the music isn't there for a while.
+        media.rename(away)
+        for _ in range(2):
+            track_files.publish_track_files(self.config)
+            media.mkdir(exist_ok=True)
+        self.assertEqual(self.api.file_sources(), {"song.flac": source})
+        media.rmdir()
+        away.rename(media)
+        # Another recording that took its place has another length.
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=duration=3", str(song)], check=True)
+        with patch.object(track_files, "audio_metadata", return_value=None):
+            track_files.publish_track_files(self.config)
+        track_files.publish_track_files(self.config)
+        self.assertEqual(self.api.file_sources(), {})
+
+    def test_the_history_knows_more_than_the_oldest_tag_of_ytptube(self):
+        track_files, song_source = importlib.import_module("track_files"), importlib.import_module("song_source")
+        delivery = {"name": "Bandcamp", "date": "2026-12-20T10:00:00+00:00", "opus": True}
+        old, exact = {"name": "YTPTube"}, {"name": "SoundCloud", "date": "2026-12-01T10:00:00+00:00"}
+        found = track_files.history_source(delivery, ".opus")
+        self.assertEqual(song_source.source_of({"metadata": {"source": old}, "history_source": found})["name"], "Bandcamp")
+        self.assertEqual(song_source.source_of({"metadata": {"source": old}}), old)
+        self.assertEqual(song_source.source_of({"metadata": {"source": exact}, "history_source": found}), exact)
+
+    def test_the_lossless_providers_do_not_deliver_mp3_files(self):
+        track_files = importlib.import_module("track_files")
+        delivery = {"name": "TIDAL", "date": "2026-12-20T10:00:00+00:00", "opus": False}
+        self.assertEqual([bool(track_files.history_source(delivery, suffix)) for suffix in (".flac", ".FLAC", ".mp3", ".m4a", ".opus")],
+                         [True, True, False, False, False])
+        # Nobody knows which files the others are.
+        self.assertTrue(track_files.history_source({**delivery, "opus": None}, ".mp3"))
 
     def test_a_damaged_history_row_hides_only_itself(self):
         history = importlib.import_module("download_history")

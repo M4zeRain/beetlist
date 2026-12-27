@@ -410,7 +410,7 @@ def track_rows(config_file: Path, playlist: str = "", accounts: Path | None = No
     library = Library(config_file, accounts)
     rows, own, available, library.unreadable = playlist_rows(config_file, playlist, library.file_report, library.songs)
     if library.unreadable:
-        library.unavailable.update(("missing", "incorrect", "added", "unused"))
+        library.unavailable.update(("missing", "incorrect", "added", "unused", "leaving"))
     if playlist:
         rows.extend(own)
     else:
@@ -419,8 +419,8 @@ def track_rows(config_file: Path, playlist: str = "", accounts: Path | None = No
         for row in rows:
             if not row["playlists"]:
                 row["flags"].add("unused")
-                # The saved report can be older than the playlists.
-                if leaves := next((library.leaving[path] for path in row["paths"] if path in library.leaving), None):
+                # The saved report can be older than the playlists, and a playlist that can't be read could have the song.
+                if not library.unreadable and (leaves := next((library.leaving[path] for path in row["paths"] if path in library.leaving), None)):
                     row["flags"].add("leaving")
                     row["leaves"] = {name: leaves[name] for name in ("at", "automatic")}
     for row in rows:
@@ -453,7 +453,7 @@ def sort_key(sort: str, library: Library):
         return 2 if "vinyl" in row["flags"] else 3, 0, title(row)
 
     def leaving(row: dict) -> tuple:
-        ends = row["trash"]["delete_at"] if "trash" in row else row.get("leaves", {}).get("at")
+        ends = None if row.get("trash", {}).get("blocked") else row["trash"]["delete_at"] if "trash" in row else row.get("leaves", {}).get("at")
         return ends is None, ends or "", title(row)
 
     return {

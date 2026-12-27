@@ -64,7 +64,7 @@ def trash_rows(report: object) -> list[dict]:
             "id": "trash:" + sha256(f"{location}:{file}".encode()).hexdigest()[:24], "track_id": None, "title": text(row.get("title")) or file.stem,
             "artists": texts(row.get("artists")), "album": "", "position": None, "status": "trash", "playlists": [], "missing_in": [], "reported_in": [],
             "paths": [], "flags": {"trash"}, "review_ids": [], "reason": None, "shared_with": [], "new": False, "actions": set(), "song_id": None,
-            "cutoff_hz": None, "added": int(moved.timestamp()) if moved else None, "choice": CHOICE_OF.get(row.get("archive_reason"), UNKNOWN),
+            "cutoff_hz": None, "added": int(moved.timestamp()) if moved else None, "choice": CHOICE_OF.get(text(row.get("archive_reason")), UNKNOWN),
             "trash": {
                 "reason": text(row.get("archive_reason")), "moved_at": moved and moved.isoformat(), "delete_at": iso(row.get("delete_at")),
                 "blocked": text(row.get("deletion_blocked")), "automatic": is_automatic(report),

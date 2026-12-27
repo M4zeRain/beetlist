@@ -13,7 +13,7 @@ from orphan_maintenance import candidate_audio, now_utc, orphan_candidates
 from orphan_settings import load_orphan_grace_days, load_trash_retention
 from playlist_config import CONFIG_FILE
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
-from state_store import _read_json, _write_json, save_orphan_report
+from state_store import _read_json, _write_json, load_orphan_report, save_orphan_report
 from track_replacements import replacement_queue, saved_requests
 from trash_retention import (
     CHOSEN_BY_USER, configured_expiry, managed_orphan, move_due_orphans, orphan_archive_root, purge_expired_archives, safe_path,
@@ -96,6 +96,25 @@ def upgrade_archives(history: dict) -> dict[Path, dict]:
             "replacement_file": replacement.relative_to(MEDIA_DIR).as_posix(),
         }
     return archives
+
+
+def follow_leaving_song(old: Path, new: Path | None = None) -> None:
+    """Rename a song in the saved report, or take it out after it was deleted, because the next report can take a while."""
+    try:
+        report = load_orphan_report()
+    except ValueError:
+        return
+    rows = report.get("tracks") if isinstance(report, dict) else None
+    if not isinstance(rows, list) or not old.is_relative_to(MEDIA_DIR):
+        return
+    found = [row for row in rows if isinstance(row, dict) and row.get("status") in ("waiting", "eligible") and row.get("file") == old.relative_to(MEDIA_DIR).as_posix()]
+    if not found:
+        return
+    if new is None:
+        rows[:] = [row for row in rows if all(row is not gone for gone in found)]
+    for row in found if new is not None else ():
+        row["file"] = new.relative_to(MEDIA_DIR).as_posix()
+    save_orphan_report(report)
 
 
 def replacement_receipts() -> dict:

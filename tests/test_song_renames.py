@@ -59,6 +59,15 @@ class RenameTests(EditCase):
         [row] = state_store.load_track_file_report().values()
         self.assertEqual((row["library_path"], row["history_source"]), ("Artist/New 1.flac", source))
 
+    def test_the_date_when_it_leaves_the_library_follows_the_file(self):
+        self.library_song(1, "Folder/Song.flac")
+        state_store.save_orphan_report({"tracks": [{"file": "Folder/Song.flac", "status": "eligible"}]})
+        self.assertEqual(self.edit(1, title="New 1", rename=True), 1)
+        self.assertEqual(state_store.load_orphan_report(), {"tracks": [{"file": "Artist/New 1.flac", "status": "eligible"}]})
+        # A damaged report is written anew later, and stops nothing until then.
+        (state_store.STATE_DIR / ".orphan-report.json").write_text("damaged")
+        self.assertEqual(self.edit(1, title="New 2", rename=True), 1)
+
     def test_only_the_name_of_the_file(self):
         self.library_song(1, "Song.flac", title="New 1")
         self.assertEqual(self.edit(1, rename=True), 1)

@@ -16,6 +16,7 @@ from failure_backoff import now_utc
 from local_playlist_tracks import exportable_file, library_database, local_library_paths, open_library, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
 from orphan_maintenance import playlist_states, saved_playlist_paths
+from orphan_status import follow_leaving_song
 from replacement_apply import shared_copy_path
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from snapshot_requests import snapshot_request_file
@@ -187,6 +188,7 @@ def process_deletions(config_file: Path) -> int:
             try:
                 if delete_song(config_file, beets_id, request, file):
                     finished.append(file)
+                    follow_leaving_song(Path(os.path.normpath(MEDIA_DIR / request["path"])))
             except FAILED as error:
                 # Keep what the deletion already noted.
                 request = saved_request(file) or request

@@ -39,6 +39,18 @@ class TrashFilterTests(TrackManagerCase):
         self.publish(self.leaves("due", 2), automatic=False)
         self.assertEqual(self.rows(show="leaving")["due"]["leaves"]["automatic"], False)
 
+    def test_nothing_is_said_to_leave_while_a_playlist_cannot_be_read(self):
+        self.publish(self.leaves("kept", 1), self.leaves("due", 2), self.trashed("orphan", "orphan_trash"))
+        (state_store.STATE_DIR / "one.json").write_text("damaged")
+        report = self.ask()
+        self.assertEqual((report["counts"]["leaving"], report["counts"]["trash"]), (None, 1))
+        self.assertFalse(any("leaves" in row or "leaving" in row["flags"] for row in report["tracks"]))
+
+    def test_files_that_stay_come_after_those_that_are_deleted(self):
+        self.publish(self.trashed("kept", "orphan_trash", delete_at="2026-12-01T00:00:00+00:00", deletion_blocked="replacement_unavailable"),
+                     self.trashed("next", "orphan_trash", delete_at="2027-01-05T00:00:00+00:00"))
+        self.assertEqual(self.titles(show="trash", sort="leaving"), ["next", "kept"])
+
     def test_files_in_the_trash_are_a_list_of_their_own(self):
         self.publish(
             self.trashed("orphan", "orphan_trash", delete_at="2027-02-03T00:00:00+00:00", deletion_blocked="orphan_restored_or_unconfirmed"),
@@ -49,7 +61,7 @@ class TrashFilterTests(TrackManagerCase):
             {"file": "loose.flac", "title": "loose", "artists": [], "playlists": [], "status": "in_trash", "size_bytes": 5}, self.leaves("due", 2))
         self.assertNotIn("orphan", self.rows())
         report = self.ask(show="trash", sort="leaving")
-        self.assertEqual([row["title"] for row in report["tracks"]], ["deleted", "orphan", "backup", "better", "loose", "mine", "wrong"])
+        self.assertEqual([row["title"] for row in report["tracks"]], ["deleted", "backup", "better", "loose", "mine", "orphan", "wrong"])
         self.assertEqual((report["counts"]["trash"], report["counts"]["all"], report["total"], report["size_bytes"]), (7, 4, 7, 6005))
         self.assertEqual(report["reasons"], {"all": 7, "orphan": 1, "deleted": 1, "replaced": 3, "upgraded": 1, "unknown": 1})
         rows = {row["title"]: row for row in report["tracks"]}
@@ -87,7 +99,8 @@ class TrashFilterTests(TrackManagerCase):
     def test_without_a_usable_report(self):
         self.assertFalse({"leaving", "trash"} & self.ask()["counts"].keys())
         state_store.save_orphan_report({"tracks": [None, 5, {"file": 5, "status": "in_trash"}, {"file": "a.flac", "status": "waiting"},
-                                                   {"file": "b.flac", "status": "in_trash", "size_bytes": "x", "archived_at": 5, "artists": [5], "playlists": "x"},
+                                                   {"file": "b.flac", "status": "in_trash", "size_bytes": "x", "archived_at": 5, "artists": [5], "playlists": "x",
+                                                    "archive_reason": ["x"]},
                                                    {"file": "../c.flac", "status": "waiting", "eligible_at": "2027-01-02T00:00:00+00:00"}]})
         self.assertEqual((self.titles(show="trash"), self.titles(show="leaving")), (["b"], []))
         self.assertIsNone(self.ask(show="trash")["size_bytes"])

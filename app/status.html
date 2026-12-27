@@ -5973,7 +5973,8 @@
     // The address holds the filters, so Back, reload and bookmarks keep them.
     function cleanTrackView(values) {
       const text = (name, length = 160) => [...String(values[name] ?? "").trim()].slice(0, length).join("");
-      const playlist = /^[A-Za-z0-9_-]+$/.test(values.playlist ?? "") ? values.playlist : "";
+      // The files in the trash aren't in any playlist, and none of them is new.
+      const playlist = values.show !== "trash" && /^[A-Za-z0-9_-]+$/.test(values.playlist ?? "") ? values.playlist : "";
       const page = Number(values.page);
       const view = {
         show: trackShowNames.has(values.show) ? values.show : "", q: text("q"), playlist, artist: text("artist"), album: text("album"),
@@ -5982,7 +5983,7 @@
         reason: values.show === "trash" && trashChoices.has(values.reason) ? values.reason : "",
         page: Number.isSafeInteger(page) && page > 0 && page < 1e6 ? page : 1,
         // Only the tracks of the notices that aren't dismissed.
-        new: values.new === "1" ? "1" : "",
+        new: values.new === "1" && values.show !== "trash" ? "1" : "",
         // The playlist that songs are chosen for.
         pick: /^[A-Za-z0-9_-]+$/.test(values.pick ?? "") ? values.pick : "",
       };
@@ -6067,6 +6068,7 @@
       leaving.textContent = trash ? "Deleted soonest" : "Leaving soonest";
       elements.sort.querySelector("[value=added]").textContent = trash ? "Recently moved there" : "Recently added";
       document.querySelector("#track-trash-reason").hidden = !trash;
+      elements.playlist.disabled = trash;
       const reasons = trash && trackReport?.reasons;
       const choices = JSON.stringify([...trashChoices].map(([reason, name]) => [reasons ? `${name} (${number.format(reasons[reason || "all"])})` : name, reason]));
       if (elements.reason.dataset.options !== choices) {
@@ -6119,7 +6121,7 @@
         trash ? "These files aren’t part of your library anymore. Settings → Automation → Orphans and trash says how long they stay." :
         trackView.show !== "missing" || !playlist ? "" : playlist.enabled === false ? "All playlist actions are paused." :
         playlist.library_only ? "Automatic downloads are paused in library-only mode." : "";
-      const unreadable = trackReport?.unreadable.length
+      const unreadable = trackReport?.unreadable.length && !trash
         ? `BeetList can't read the saved tracks of ${trackReport.unreadable.join(", ")}, so this list is incomplete.` : "";
       showTrackHint([unreadable, hint].filter(Boolean).join(" "));
       showMissingControls(playlist);
@@ -6203,6 +6205,17 @@
       });
     }
 
+    function showTracksSummary(view, report, size) {
+      const start = (view.page - 1) * size;
+      const end = start + trackRows.size;
+      const counted = view.show === "trash" ? ["file", "files"] : ["track", "tracks"];
+      const total = `${number.format(report.total)} ${counted[report.total === 1 ? 0 : 1]}${report.total && validAudioSize(report.size_bytes) ? " · " + byteSize(report.size_bytes) : ""}`;
+      const { library_check: check } = report;
+      const checking = ["transcode", "vinyl", "fine"].includes(view.show) && check.total && !check.complete
+        ? ` · ${number.format(check.checked)} of ${number.format(check.total)} files checked` : "";
+      tracksSummary.textContent = (report.total > size ? `${number.format(start + 1)}–${number.format(end)} of ${total}` : total) + checking;
+    }
+
     async function loadTracks(focusList = false, quiet = false) {
       tracksRequest?.abort();
       trackRefreshRequest?.abort();
@@ -6230,14 +6243,7 @@
         trackResults.replaceChildren(...[...trackRows.values()].map(row => row.item));
         showTrackCounts(report.counts);
         showTrackFilters();
-        const start = (view.page - 1) * size;
-        const end = start + report.tracks.length;
-        const counted = view.show === "trash" ? ["file", "files"] : ["track", "tracks"];
-        const total = `${number.format(report.total)} ${counted[report.total === 1 ? 0 : 1]}${report.total && validAudioSize(report.size_bytes) ? " · " + byteSize(report.size_bytes) : ""}`;
-        const { library_check: check } = report;
-        const checking = ["transcode", "vinyl", "fine"].includes(view.show) && check.total && !check.complete
-          ? ` · ${number.format(check.checked)} of ${number.format(check.total)} files checked` : "";
-        tracksSummary.textContent = (report.total > size ? `${number.format(start + 1)}–${number.format(end)} of ${total}` : total) + checking;
+        showTracksSummary(view, report, size);
         showTrackPages(view.page, Math.max(1, Math.ceil(report.total / size)));
         showEmptyTracks(report);
         trackResults.classList.toggle("selectable", selectableTracks().length > 0);
@@ -6280,7 +6286,7 @@
           ? "The library check has no results yet." : "The library check is off. Turn it on under Settings → Automation → Library check.",
         "Show all tracks", clear);
       }
-      if (report.unreadable.length && !searching) return showTracksNotice("This list is unavailable at the moment.");
+      if (report.unreadable.length && !searching && show !== "trash") return showTracksNotice("This list is unavailable at the moment.");
       if (!report.available && !searching && !show) return showTracksNotice("No saved tracks yet.");
       if (rest.new) return showTracksNotice("Nothing is new here. You dismissed the notice, or its tracks are taken care of.", "Remove the New only filter", () => goToTracks({ new: "" }));
       if (searching || playlist || rest.reason) return showTracksNotice(show === "trash" ? "No files in the trash match." : "No tracks match.", "Show all tracks", clear);
@@ -6375,7 +6381,7 @@
     }
 
     function trashLines(trash) {
-      const moved = trash.moved_at ? mediumDate.format(new Date(trash.moved_at)) : "";
+      const moved = trash.moved_at ? "Moved here on " + mediumDate.format(new Date(trash.moved_at)) : "";
       const size = validAudioSize(trash.size_bytes) ? byteSize(trash.size_bytes) : "";
       const date = trash.delete_at && new Date(trash.delete_at);
       const kept = {
@@ -6419,7 +6425,7 @@
       details.append(titleLine);
       const release = [...track.artists, track.album].filter(Boolean).join(" · ");
       if (release) details.append(shortLine("p", release, "muted"));
-      if (track.leaves) details.append(element("p", leavingText(track.leaves), "muted orphan-waiting"));
+      if (track.leaves && !["deleting", "deleted"].includes(track.reason)) details.append(element("p", leavingText(track.leaves), "muted orphan-waiting"));
       if (track.trash) details.append(...trashLines(track.trash));
       else if (trackView.sort === "added" && track.added) details.append(element("p", "Added " + shortTime.format(new Date(track.added)), "muted"));
       const playlistNames = track.playlists.map(playlist => playlist.name).join(", ");
@@ -6654,6 +6660,11 @@
         // A song outside the playlists is listed by its file, so it comes back as another row after it was renamed.
         if ([...trackRows.values()].some(row => row.track.edit === "editing" && !left.has(row.track.id))) return loadTracks(false, true);
         trackReport.unreadable = report.unreadable;
+        if (report.reasons) {
+          // Files leave the trash by themselves, so its numbers follow.
+          for (const name of ["reasons", "total", "size_bytes"]) trackReport[name] = report[name];
+          showTracksSummary(trackView, trackReport, Number(trackPageSizeSelect.value));
+        }
         showTrackCounts(report.counts);
         showTrackFilters();
         showTrackSelection();

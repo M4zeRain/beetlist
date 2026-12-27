@@ -23,7 +23,7 @@ from playlist_cover_cache import read_jpeg
 from playlist_writer import write_cover_jpeg
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from runtime_paths import MEDIA_DIR
-from song_source import source_in
+from song_source import ONLY_YTPTUBE, source_in
 from state_store import load_library_songs, load_playlist_state, load_track_file_report, save_track_file_report
 
 
@@ -119,16 +119,40 @@ def is_current(saved: object, library_path: str, fingerprint: list[int]) -> bool
                                and (state_store.STATE_DIR / ".track-artwork" / preview).is_file())
 
 
-def saved_source(saved: object, library_path: str, metadata: dict) -> dict | None:
+def last_reading(saved: object, library_path: str) -> dict:
+    """Return what identified the audio when the file could last be read."""
+    if not isinstance(saved, dict) or saved.get("library_path") != library_path:
+        return {}
+    known = saved.get("metadata") or saved.get("last_reading")
+    return {name: known.get(name) for name in ("codec", "duration_seconds")} if isinstance(known, dict) else {}
+
+
+def saved_source(saved: object, library_path: str, metadata: dict | None) -> dict | None:
     """Return what the history knew about a file before its tags changed. The history forgets old downloads."""
-    earlier = saved.get("metadata") if isinstance(saved, dict) and saved.get("library_path") == library_path else None
-    same = isinstance(earlier, dict) and all(earlier.get(name) == metadata.get(name) for name in ("codec", "duration_seconds"))
-    return saved.get("history_source") if same else None
+    known = last_reading(saved, library_path)
+    source = saved.get("history_source") if known else None
+    # A file that can't be read now gets its answer when it can.
+    same = metadata is None or all(metadata.get(name) == value for name, value in known.items())
+    return source if same and isinstance(source, dict) else None
+
+
+def newest_source(delivery: dict | None, saved: dict | None, suffix: str) -> dict | None:
+    """Return what is known from the history now, unless it knew of a later download before."""
+    if delivery is None or saved and datetime.fromisoformat(saved["date"]) > datetime.fromisoformat(delivery["date"]):
+        return saved
+    return history_source(delivery, suffix)
+
+
+def library_is_empty() -> bool:
+    try:
+        return next(MEDIA_DIR.iterdir(), None) is None
+    except OSError:
+        return True
 
 
 def history_source(delivery: dict, suffix: str) -> dict | None:
-    """Return the source if the history is about this file. YTPTube delivers Opus files, and nothing else does."""
-    fits = delivery["opus"] is None or delivery["opus"] == (suffix.lower() == ".opus")
+    """Return the source if the history is about this file. YTPTube delivers Opus files, and the lossless providers FLAC."""
+    fits = delivery["opus"] is None or suffix.lower() == (".opus" if delivery["opus"] else ".flac")
     return {"name": delivery["name"], "date": delivery["date"]} if delivery["name"] and fits else None
 
 
@@ -154,6 +178,13 @@ def publish_track_files(config_file: Path) -> None:
 
 
 def _publish_track_files(config_file: Path) -> None:
+    try:
+        previous = load_track_file_report()
+    except (OSError, ValueError):
+        previous = {}
+    if previous and library_is_empty():
+        # The disk with the music isn't there, so nothing is known about the files.
+        return
     paths, files_of = set(), defaultdict(set)
     for playlist in load_playlists(config_file):
         state = load_playlist_state(configured_playlist_id(playlist)) or {}
@@ -171,10 +202,6 @@ def _publish_track_files(config_file: Path) -> None:
                          if os.path.normpath(MEDIA_DIR / song["path"]) not in listed})
     except (OSError, ValueError):
         others = []
-    try:
-        previous = load_track_file_report()
-    except (OSError, ValueError):
-        previous = {}
     # The history names the song and not the file, so it says nothing about a song with several files.
     delivered = {}
     for track_id, delivery in delivered_sources().items():
@@ -206,9 +233,9 @@ def _publish_track_files(config_file: Path) -> None:
             if can_wait and reading_ends is None:
                 reading_ends = time.monotonic() + LIBRARY_READ_SECONDS
             metadata = audio_metadata(resolved) or metadata
-        earlier = None
-        if metadata and metadata.get("source") is None:
-            earlier = history_source(delivered[saved_path], path.suffix) if saved_path in delivered else saved_source(cached, library_path, metadata)
+        earlier = saved_source(cached, library_path, metadata)
+        if metadata:
+            earlier = newest_source(delivered.get(saved_path), earlier, path.suffix) if metadata.get("source") in (None, ONLY_YTPTUBE) else None
         if metadata and metadata.get("artwork_preview"):
             previews.add(metadata["artwork_preview"])
         report[saved_path] = {
@@ -216,6 +243,7 @@ def _publish_track_files(config_file: Path) -> None:
             "size_bytes": stat.st_size,
             **({"fingerprint": fingerprint, "metadata": metadata} if metadata is not None else {}),
             **({"history_source": earlier} if earlier else {}),
+            **({"last_reading": last_reading(cached, library_path)} if earlier and metadata is None else {}),
         }
     save_track_file_report(report)
     directory = state_store.STATE_DIR / ".track-artwork"
