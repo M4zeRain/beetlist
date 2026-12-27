@@ -11,9 +11,10 @@ from uuid import uuid4
 
 from failure_backoff import now_utc, record_search, saved_time, search_due
 from own_music_link import check_goal
+from own_music_match import Catalog
 from snapshot_requests import snapshot_request_file
 from song_details import valid_tags
-from song_search import LONGEST, answer_file
+from song_search import LONGEST, answer_file, search_result
 from soulseek_match import words
 import state_store
 from state_store import _read_json, _write_json
@@ -142,6 +143,34 @@ def same_song(one: dict, other: dict) -> bool:
     if one["song"] or other["song"]:
         return one["song"] == other["song"]
     return all(words(one[name]) == words(other[name]) for name in ("title", "artist", "album")) and one["length"] == other["length"]
+
+
+def known_song(song: dict, catalog: Catalog, wanted: list[dict]) -> dict | None:
+    """Return where a result is already: in the library, missing in a playlist or on the list of wanted songs."""
+    recording = {**song, "isrc": None}
+    tracks = [track for track in catalog.matching_tracks(recording) if track["clear"]]
+    service, _, identifier = song["id"].partition(":")
+    if service == "spotify" and identifier in catalog.tracks:
+        tracks.insert(0, catalog.tracks[identifier])
+    track, files = next(iter(tracks), None), catalog.current_files(recording, [track["track_id"] for track in tracks])
+    if files:
+        file = files[0]
+        return {"state": "library", "title": file["title"], "artist": file["artist"], "path": file["library_path"],
+                "track_id": next(iter(file["track_ids"]), None), "playlists": file["playlists"]}
+    if request := next((other for other in wanted if same_song({**song, "song": song["id"]}, other)), None):
+        return {"state": "wanted", "id": request["id"]}
+    return track and {"state": "missing", "title": track["title"], "artist": track["artists"][0], "path": None,
+                      "track_id": track["track_id"], "playlists": track["playlists"]}
+
+
+def known_results(config_file: Path, identifier: str) -> tuple[int, dict]:
+    """Return the answer to a search, with a mark at the songs that nobody has to look for."""
+    status, answer = search_result(identifier)
+    if status != 200 or not answer["parts"]:
+        return status, answer
+    catalog, wanted = Catalog(config_file), load_songs()
+    return 200, {**answer, "parts": [{**part, "songs": [{**song, "known": known_song(song, catalog, wanted)} for song in part["songs"]]}
+                                     for part in answer["parts"]]}
 
 
 def start_song(body: object) -> tuple[int, dict]:

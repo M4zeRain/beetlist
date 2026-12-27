@@ -13,6 +13,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import failure_backoff
+import own_music_match
+import playlist_config
 import song_search
 import state_store
 import wanted_songs
@@ -25,7 +27,7 @@ SONG = {"id": "spotify:0VR6D8voTii804KGuO3nQR", "title": "Song", "artist": "Arti
 OTHER = {**SONG, "id": "musicbrainz:868917b2-5cd4-44d0-ac7d-7dec64c4775a", "title": "Other", "length": None}
 
 
-class WantedSongTests(unittest.TestCase):
+class WantedCase(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.requests = root / "requests"
@@ -51,6 +53,8 @@ class WantedSongTests(unittest.TestCase):
         wanted_songs.take_requests()
         return song["id"]
 
+
+class WantedSongTests(WantedCase):
     def test_a_chosen_result_is_looked_for_with_its_own_details(self):
         name = self.wanted(playlist="something")
         [song] = wanted_songs.load_songs()
@@ -161,6 +165,65 @@ class WantedSongTests(unittest.TestCase):
         (wanted_songs.folder() / f"{name}.json").write_text("[")
         wanted_songs.take_requests()
         self.assertEqual(wanted_songs.due_songs(WEEK), [name])
+
+
+class KnownSongTests(WantedCase):
+    """Results say which songs are in the library or on a list already, so that nobody downloads them twice."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.requests.parent
+        self.media = root / "media"
+        yaml = root / "playlists.yaml"
+        yaml.write_text("playlists: [{name: Road trip, playlist_id: road, m3u_name: road.m3u8}]")
+        self.config = root / "settings.sqlite3"
+        playlist_config.import_playlist_settings(yaml, self.config)
+        self.enterContext(patch.object(own_music_match, "MEDIA_DIR", self.media))
+
+    def library(self, title="Song", artist="Artist", seconds=200):
+        path = str(self.media / f"{artist}/{title}.flac")
+        state_store.save_library_songs({1: {"path": path, "title": title, "artist": artist, "album": "Album", "added": 1}})
+        state_store.save_track_file_report({path: {"format": "FLAC", "library_path": f"{artist}/{title}.flac", "size_bytes": 5, "lyrics": [],
+                                                   "metadata": {"codec": "FLAC", "duration_seconds": seconds, "tags": {}}}})
+        return path
+
+    def playlist(self, track_id, title="Song", path=None, seconds=200):
+        track = {"spotify_track_id": track_id, "title": title, "artists": ["Artist"], "album": "Album", "isrc": None, "duration_ms": seconds * 1000}
+        state_store.save_playlist_state("road", {"name": "Road", "tracks": [track], "resolved": [{**track, "path": path}] if path else [],
+                                                 "missing": [] if path else [track], "local_tracks": [], "m3u_path": "x"})
+
+    def known(self):
+        status, answer = wanted_songs.known_results(self.config, SEARCH)
+        self.assertEqual(status, 200)
+        return [song["known"] for song in answer["parts"][0]["songs"]]
+
+    def test_a_song_in_the_library(self):
+        self.library()
+        self.assertEqual(self.known(), [{"state": "library", "title": "Song", "artist": "Artist", "path": "Artist/Song.flac", "track_id": None, "playlists": []}, None])
+
+    def test_a_song_of_another_length_or_version_is_not_known(self):
+        self.library(seconds=260)
+        self.assertEqual(self.known(), [None, None])
+        self.library("Song (Live)")
+        self.assertEqual(self.known(), [None, None])
+
+    def test_a_track_that_a_playlist_misses(self):
+        self.playlist("1" * 22)
+        self.assertEqual(self.known()[0], {"state": "missing", "title": "Song", "artist": "Artist", "path": None, "track_id": "1" * 22, "playlists": ["Road"]})
+
+    def test_the_same_track_is_known_whatever_it_is_called_now(self):
+        path = self.library("Renamed", "Someone")
+        self.playlist(SONG["id"].partition(":")[2], "Renamed", path, 300)
+        self.assertEqual((self.known()[0]["state"], self.known()[0]["path"]), ("library", "Someone/Renamed.flac"))
+
+    def test_a_song_that_is_looked_for_already(self):
+        name = self.wanted()
+        self.assertEqual(self.known(), [{"state": "wanted", "id": name}, None])
+        self.library()
+        self.assertEqual(self.known()[0]["state"], "library")
+
+    def test_a_search_without_an_answer_stays_as_it_is(self):
+        self.assertEqual(wanted_songs.known_results(self.config, "c" * 32)[0], 404)
 
 
 if __name__ == "__main__":
