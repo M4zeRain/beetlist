@@ -10,6 +10,8 @@ from spotiflac_download import duration_matches
 
 
 MAX_PICKS = 3
+# How far the listed length may be off for a file that somebody will review, in seconds.
+REVIEWED_TOLERANCE = 5.0
 # Artwork and tags come on top of the audio, which is never larger than uncompressed samples.
 EXTRA_BYTES = 20_000_000
 VERSIONS = {"extended", "remix", "cover", "instrumental", "live", "slowed", "nightcore", "karaoke", "reprise",
@@ -199,7 +201,7 @@ def original_name(filename: str, username: str = "") -> str:
     return " / ".join(part for part in (folder, name) if part and not (peer and peer in part.casefold()))[:300]
 
 
-def judge(file: dict, track: dict) -> str:
+def judge(file: dict, track: dict, *, tolerance: float = 3.0) -> str:
     """Return "cd", "high" or "hires" for a matching file, or why it is unsuitable."""
     path = file["filename"].replace("\\", "/")
     base = path.rsplit("/", 1)[-1]
@@ -224,7 +226,7 @@ def judge(file: dict, track: dict) -> str:
     ):
         return "vinyl"
     length, rate, depth, size = (file.get(key) for key in ("length", "sampleRate", "bitDepth", "size"))
-    if not length or not duration_matches(track["duration_ms"] / 1000, length):
+    if not length or not duration_matches(track["duration_ms"] / 1000, length, minimum_seconds=tolerance):
         return "different length"
     if not rate or not depth:
         return "unknown quality"
@@ -239,8 +241,11 @@ def quality(rate: int, depth: int) -> str:
     return "high" if rate in (44100, 48000) and depth in (16, 24) else "hires"
 
 
-def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[dict], dict[str, int]]:
-    """Return the best file of up to three peers, and how many files were passed over for each reason."""
+def choose(responses: list[dict], track: dict, refused: set[str], *, other_lengths: bool = False) -> tuple[list[dict], dict[str, int]]:
+    """Return the best file of up to three peers, and how many files were passed over for each reason.
+
+    With other lengths, files that are a little too short or too long come after all others.
+    """
     found, reasons = [], Counter()
     for response in responses:
         try:
@@ -251,7 +256,7 @@ def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[
             continue
         for file in files if isinstance(username, str) and username else ():
             try:
-                result = judge(file, track)
+                result = judge(file, track, **({"tolerance": REVIEWED_TOLERANCE} if other_lengths else {}))
             except (AttributeError, KeyError, TypeError):
                 continue
             if result not in ("cd", "high"):
@@ -265,7 +270,8 @@ def choose(responses: list[dict], track: dict, refused: set[str]) -> tuple[list[
                         "key": source_key(username, file["filename"])}
                 path = file["filename"].replace("\\", "/")
                 name = path.rsplit("/", 1)[-1].rpartition(".")[0]
-                found.append(((has_exact_name(path, track), is_right_album(path, name, track), result == "cd", *rank), pick))
+                right_length = duration_matches(track["duration_ms"] / 1000, file["length"])
+                found.append(((right_length, has_exact_name(path, track), is_right_album(path, name, track), result == "cd", *rank), pick))
     picks = {}
     for _, pick in sorted(found, key=lambda row: row[0], reverse=True):
         picks.setdefault(pick["username"], pick)

@@ -30,8 +30,8 @@ from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, end_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
-from soulseek_match import choose, has_plain_name, original_name, quality, search_text
-from spotiflac_download import DurationMismatch, validate_audio
+from soulseek_match import REVIEWED_TOLERANCE, choose, has_plain_name, original_name, quality, search_text
+from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
 from track_names import load_names, search_names
 from upgrade_review import file_signature
@@ -308,7 +308,8 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
     tried = job.setdefault("tried", [])
-    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried))
+    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried),
+                            other_lengths=queue.is_incorrect(job))
     picks = picks[:PEERS_PER_ATTEMPT - len(tried)]
     if picks:
         LOG.info("Soulseek has %d suitable %s for %s", len(picks), "file" if len(picks) == 1 else "files", job["track_id"])
@@ -412,7 +413,16 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                 job.pop("review", None)
             job["compared_with"] = copy
             if not job["checked"]:
-                check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                job.pop("duration_warning", None)
+                try:
+                    check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                except DurationMismatch as error:
+                    # The operator hears every replacement. Peers list whole seconds, so the file can be up to one more off.
+                    if not queue.is_incorrect(job) or not duration_matches(
+                            error.expected, error.received, minimum_seconds=REVIEWED_TOLERANCE + 1):
+                        raise
+                    check_file(audio, job["pick"]["quality"], None)
+                    job["duration_warning"] = {"expected_seconds": round(error.expected, 1), "received_seconds": round(error.received, 1)}
                 if replaces_flac(job, track):
                     # Only a file that can be offered may take the place of another one.
                     check_candidate(track, audio)
@@ -437,7 +447,8 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
             elif queue.is_incorrect(job):
                 # Its review has no place for other details, because every such file waits for the operator.
                 del details["review"]
-                staged = stage_soulseek_replacement(config_file, job["track_id"], job["replace_id"], audio, key=job["pick"]["key"], **details)
+                staged = stage_soulseek_replacement(config_file, job["track_id"], job["replace_id"], audio, key=job["pick"]["key"],
+                                                    duration_warning=job.get("duration_warning"), **details)
             else:
                 staged = stage_arrived_upgrade(config_file, (job["track_id"], job["copy_id"]), audio, source=job["pick"]["key"], **details)
     except ReconciliationBusy:
@@ -543,7 +554,7 @@ def arrived_file(job: dict) -> Path | None:
     return entries[0]
 
 
-def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
+def check_file(audio: Path, advertised: str, duration_ms: int | None) -> None:
     """Confirm that a stranger's file is the FLAC they offered and is undamaged."""
     # A file that can't be opened says nothing about the peer's copy, so this error isn't caught below.
     audio.open("rb").close()

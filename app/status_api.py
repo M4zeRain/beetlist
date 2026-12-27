@@ -362,6 +362,10 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
             tracks.append({**row, "current_source": sources.get(row.get("file")),
                            "new_source": read_source(candidate) if candidate else None, "comparison": audio_comparison(
                 row["id"], candidate, row["download_url"] + "?preview=1", durations.get(row["track_id"]))})
+            if row["kind"] == "replacement":
+                # The copy was reported as incorrect, so other audio is what the operator expects.
+                comparison = tracks[-1]["comparison"]
+                comparison["warnings"] = [warning for warning in comparison["warnings"] if warning["code"] != "different"]
             add_release_details(tracks[-1], (load_release_details(candidate) if candidate else {}) if release is None else release)
 
         for review in list_reviews(config_file):

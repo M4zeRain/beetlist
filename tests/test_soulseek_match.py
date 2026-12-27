@@ -147,6 +147,14 @@ class SoulseekMatchTests(unittest.TestCase):
         picks, _ = self.match.choose([peer("other", flac("Band\\Hits\\Some Song.flac"), free=True), peer("right", deluxe, queue=9)], track, set())
         self.assertEqual([pick["username"] for pick in picks], ["right", "other"])
 
+    def test_other_lengths_are_only_for_reviewed_files_and_come_last(self):
+        near, far = peer("near", flac(PATH, length=245), free=True), peer("far", flac(PATH, length=247), free=True)
+        exact = peer("exact", flac("UPLIFT SPICE\\Hits\\Omega Rhythm.flac"), queue=9)
+        self.assertEqual(self.names([near, far, exact]), ["exact"])
+        picks, reasons = self.match.choose([near, far, exact], TRACK, set(), other_lengths=True)
+        self.assertEqual([pick["username"] for pick in picks], ["exact", "near"])
+        self.assertEqual(reasons, {"different length": 1})
+
     def test_the_folder_does_not_supply_the_rest_of_another_title(self):
         for path, title in (("Band\\Broken\\03 Broken Heart.flac", "Heart"), ("Band\\Broken (2005)\\Band - Broken Heart.flac", "Heart"),
                             ("Band\\Unplugged\\Layla (Unplugged).flac", "Layla"),

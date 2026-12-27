@@ -7,6 +7,7 @@ import re
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+from shutil import rmtree
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -1045,6 +1046,8 @@ class DashboardAuthTests(TestCase):
         return folder
 
     def test_review_queue_describes_audio_checks_without_exposing_paths(self):
+        from audio_check_worker import review_key
+
         state, candidates, _ = self.staged_reviews_fixture()
         measured = {
             "codec": "FLAC", "bit_depth": 16, "sample_rate_hz": 44100, "bitrate_bps": 821000, "size_bytes": 17248456,
@@ -1080,6 +1083,14 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(queue["fallback"]["comparison"]["warnings"], [])
         self.save_check(state, queue["replacement"]["id"], candidates["replacement"], error=True)
         self.assertEqual(self.review_queue()["replacement"]["comparison"]["state"], "unavailable")
+
+        # An incorrect track should sound different, but the other warnings still count.
+        vinyl = {"code": "vinyl", "text": "Possible vinyl: the file's tags say “Vinyl”."}
+        rmtree(state / "audio-checks" / review_key(queue["replacement"]["id"]))
+        self.save_check(state, queue["replacement"]["id"], candidates["replacement"], candidate=measured, current=measured,
+                        similarity=0.52, warnings=[vinyl, warning])
+        comparison = self.review_queue()["replacement"]["comparison"]
+        self.assertEqual((comparison["warnings"], comparison["similarity"]), ([vinyl], 0.52))
 
         for url, body, content_type in (
             (f"{base}/candidate/spectrum", b"\x89PNG candidate.png", "image/png"),
