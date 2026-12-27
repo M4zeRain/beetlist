@@ -39,7 +39,7 @@ import song_edit_page
 import song_search
 import wanted_songs
 from orphan_settings import (
-    MAX_GRACE_DAYS, RETENTION_FIELDS, load_leaving_rule, load_trash_retention, next_rule, save_leaving_rule, save_orphan_grace_days, songs_due_at_once,
+    MAX_GRACE_DAYS, RETENTION_FIELDS, load_leaving_rule, load_trash_retention, next_rule, save_leaving_rule, save_orphan_grace_days, songs_due_at_once, trash_is_managed,
 )
 from state_store import load_audio_interval_default
 from playlist_config import (
@@ -978,7 +978,7 @@ def orphan_policy(request):
     try:
         if request.method == "POST":
             if not editable:
-                return JsonResponse({"error": "Editing the orphan grace period requires SQLite settings."}, status=503)
+                return JsonResponse({"error": "Editing the trash settings requires SQLite settings."}, status=503)
             values = json.loads(request.body)
             if not isinstance(values, dict) or values.keys() - {"earlier"} not in (
                     {"grace_days"}, {"grace_days", *RETENTION_FIELDS}, {"choice", "days", *RETENTION_FIELDS}):
@@ -994,14 +994,18 @@ def orphan_policy(request):
             else:
                 save_orphan_grace_days(CONFIG_FILE, values["grace_days"], retention)
         rule, retention = load_leaving_rule(CONFIG_FILE), load_trash_retention(CONFIG_FILE)
+        try:
+            automatic = trash_is_managed()
+        except OSError:
+            automatic = None
     except ValueError as error:
         return JsonResponse({"error": "Enter valid retention settings." if isinstance(error, json.JSONDecodeError)
                              else str(error)}, status=400)
     except RecursionError:
         return JsonResponse({"error": "Enter valid retention settings."}, status=400)
     except OSError:
-        return JsonResponse({"error": "The orphan grace period is unavailable."}, status=503)
-    return JsonResponse({"choice": rule.choice, "days": rule.days, "grace_days": rule.grace_days, **retention, "editable": editable, "max_grace_days": MAX_GRACE_DAYS})
+        return JsonResponse({"error": "The trash settings are unavailable."}, status=503)
+    return JsonResponse({"automatic": automatic, "choice": rule.choice, "days": rule.days, "grace_days": rule.grace_days, **retention, "editable": editable, "max_grace_days": MAX_GRACE_DAYS})
 
 
 @never_cache

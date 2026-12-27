@@ -81,11 +81,20 @@ def next_rule(saved: LeavingRule, choice: str, days: int, *, keep_due: bool = Fa
     return rule
 
 
+def trash_is_managed() -> bool:
+    """Return whether the monitor moves songs to the trash by itself, which its last report says."""
+    try:
+        report = load_orphan_report()
+    except ValueError as error:
+        raise OSError("The trash report is unreadable") from error
+    return isinstance(report, dict) and report.get("maintenance_enabled") is True
+
+
 def songs_due_at_once(path: Path, rule: LeavingRule) -> int:
     """Count the songs that the new rule moves to the trash at the next check, but the saved one wouldn't."""
-    report = load_orphan_report()
-    if not isinstance(report, dict) or report.get("maintenance_enabled") is not True:
+    if not trash_is_managed():
         return 0
+    report = load_orphan_report()
     now, saved = now_utc(), load_leaving_rule(path)
 
     def moves(which: LeavingRule, removed_at: datetime) -> bool:

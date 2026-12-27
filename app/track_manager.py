@@ -27,7 +27,7 @@ from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
 from notices import unseen_tracks
-from orphan_settings import load_trash_retention
+from orphan_settings import load_trash_retention, trash_is_managed
 from own_songs import playlist_version
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
@@ -610,11 +610,6 @@ def trash_action(config_file: Path, action: str, ids: list[str], accounts: Path 
     asked, (known, library) = {row["id"] for row in fitting}, rows()
     return 200, {"done": len(fitting), "skipped": {key: "changed" for key in ids if key not in asked},
                  "tracks": public_rows([known[key] for key in ids if key in known], library)}
-
-
-def trash_is_managed() -> bool:
-    report = load_orphan_report()
-    return isinstance(report, dict) and report.get("maintenance_enabled") is True
 
 
 def manager_action(config_file: Path, action: object, ids: object, playlist: object = "", *, shared: object = False,

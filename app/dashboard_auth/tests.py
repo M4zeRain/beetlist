@@ -761,6 +761,10 @@ class DashboardAuthTests(TestCase):
         # The songs that were kept get the whole time, so there is nothing to ask.
         self.assertEqual(save(choice="days", days=5)["choice"], "days")
         save(choice="keep", days=14)
+        # An unreadable report can't say what would move, but the settings can still be seen.
+        (state_store.STATE_DIR / ".orphan-report.json").write_text("{")
+        save(503, choice="now", days=14)
+        self.assertEqual(self.client.get("/api/settings/orphan-policy", secure=True).json()["choice"], "keep")
         publish(False, 20)
         self.assertEqual(save(choice="now", days=14)["choice"], "now")
 

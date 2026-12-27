@@ -172,7 +172,7 @@ The review is on by default. Under **Settings → Automation → Downloads**, cl
 
 The review says which of these applies. If an import without review fails, the file waits for you as well. Clipping isn’t one of them, because BeetList doesn’t measure it.
 
-**Recently applied** and the download history say **without review** for these files. An upgrade still moves your old file to **Superseded copies** in **Orphans and trash**. If you turn the review on again, files that BeetList hasn’t started to import wait for you. Files for incorrect tracks always wait for your review.
+**Recently applied** and the download history say **without review** for these files. An upgrade still moves your old file to the trash, where you can [restore it](playlists-and-library.md#restore-or-delete-files-in-the-trash). If you turn the review on again, files that BeetList hasn’t started to import wait for you. Files for incorrect tracks always wait for your review.
 
 ### Search by other names
 
