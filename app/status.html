@@ -846,6 +846,7 @@
     #find-status { margin: .6rem 0 0; min-block-size: 1.4em; }
     #find-results { margin-block-start: .4rem; padding: .25rem .5rem .5rem .25rem; }
     .found-songs h3 { margin: .6rem 0 .3rem; font-size: 1rem; }
+    .found-songs section + section { margin-block-start: 1.2rem; }
     .found-songs section:first-child h3 { margin-block-start: 0; }
     .found-songs ul { margin: 0; padding: 0; list-style: none; }
     #find-results li { padding: .2rem 0; }
@@ -1707,7 +1708,7 @@
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Source</strong> says where the file came from and when, or <strong>Unknown</strong> for files from before BeetList saved this. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
           <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too.</p>
-          <p>For one song, <strong>Find metadata</strong> searches Spotify with the title and artist in the window. You can change the words or paste a link to the song. Results with the length of your file come first. Select one to fill in the fields, and nothing is saved until you select <strong>Save</strong>. <strong>Search MusicBrainz too</strong> asks a free database that is often busy. BeetList also asks it if Spotify can’t answer.</p>
+          <p>For one song, <strong>Find metadata</strong> searches Spotify with the title and artist in the window. You can change the words or paste a link to the song. Results with the length of your file come first. Select one to fill in the fields, and nothing is saved until you select <strong>Save</strong>. A file without a cover also gets the album picture from Spotify, and a cover that is there stays. <strong>Search MusicBrainz too</strong> asks a free database that is often busy. BeetList also asks it if Spotify can’t answer.</p>
           <p><strong>Restore earlier metadata</strong> takes back the last change, including a new file name. <strong>Also rename the file</strong> uses the file names from your beets settings. Music players can lose the play counts of a renamed file.</p>
           <p><strong>Delete file</strong> removes a song that isn’t in any playlist from your library, with its lyrics files and its beets entry. It is under <strong>More</strong>, and in the bar for several songs. The song goes to the trash if trash automation is set up. Tick <strong>Delete permanently now</strong> to skip the trash. Before it deletes a song, the monitor checks again that no playlist, report, or review needs the file. A song that needs to stay remains in the list, and <strong>Logs</strong> says why.</p>
           <p>One file can serve several songs, for example a single and the same recording on an album. If you look for a better copy of such a file, BeetList shows the other songs first. The review of the new file then asks whether to <strong>Replace it for all songs that use it</strong> or <strong>Only for this song</strong>. The second choice is available when two songs share the file and you haven’t added the file to a playlist yourself.</p>
@@ -9330,7 +9331,7 @@
     // Show the form for songs of an import, or of the library.
     function showTags({ songs, values, source, cover, library = false, ...rest }) {
       const single = songs.length === 1;
-      tagging = { songs, values, library, ...rest };
+      tagging = { songs, values, library, covered: Boolean(cover), ...rest };
       document.querySelector("#tags-heading").textContent = "Edit metadata" + (single ? "" : ` of ${number.format(songs.length)} songs`);
       document.querySelector("#tags-cover").hidden = !library && !uploadsEnabled;
       showTagsCover(cover);
@@ -9408,8 +9409,38 @@
       return "";
     }
 
-    // Fill in what a service knows, and say which fields that changes.
+    // Load the album picture of a service into the form. The file gets it with Save. Return whether it can be used.
+    async function loadCover(current, address, wanted) {
+      try {
+        const response = await fetch(address, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
+        const data = response.ok && await response.blob();
+        if (!data || !wanted()) return false;
+        const picture = new File([data], "cover", { type: data.type });
+        if (!await chooseCover(current, picture)) return false;
+        current.found = picture;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    // Ask for the album picture of a playlist track, which the saved playlist doesn't have.
+    async function coverOf(link, wanted) {
+      const { id } = await askSongs("search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: link }) });
+      for (const begun = Date.now(); wanted() && Date.now() - begun < 30000;) {
+        await new Promise(resolve => window.setTimeout(resolve, 600));
+        const { done, parts } = await askSongs("search?" + new URLSearchParams({ id }));
+        if (done || parts.length) {
+          if (!parts[0] || parts[0].problem) throw new Error("No answer");
+          return parts[0].songs[0]?.cover;
+        }
+      }
+      throw new Error("No answer");
+    }
+
+    // Fill in what a service knows, and say which fields that changes. A file with a cover keeps it.
     function fillTags(found, service) {
+      const current = tagging;
       const inputs = [...tagsFields.querySelectorAll("input")];
       const before = inputs.map(input => input.value);
       for (const name of Object.keys(tagNames)) {
@@ -9419,7 +9450,34 @@
         input.dispatchEvent(new Event("input"));
       }
       const changed = inputs.filter((input, index) => input.value !== before[index]).map(input => tagNames[input.name].toLowerCase());
-      tagsResult.textContent = changed.length ? `Filled in from ${service}: ${changed.join(", ")}. Select Save to use it.` : `${service} has the same metadata.`;
+      const tell = (names, rest = "") => {
+        tagsResult.textContent = names.length ? `Filled in from ${service}: ${names.join(", ")}. ${rest}Select Save to use it.` : `${service} has the same metadata.${rest && ` ${rest.trim()}`}`;
+      };
+      const filling = current.filling = {};
+      // The picture of an earlier result belongs to another album. One that the user chose stays.
+      if (current.cover && current.cover === current.found) {
+        current.cover = current.found = undefined;
+        showTagsCover();
+      }
+      if (current.covered || current.cover || document.querySelector("#tags-cover").hidden) return tell(changed);
+      const wanted = () => tagging === current && current.filling === filling && !current.cover;
+      tagsResult.textContent = "Loading the cover…";
+      current.checking = (async () => {
+        let address = found.cover, problem = "";
+        try {
+          if (!address && found.link) address = await coverOf(found.link, wanted);
+          if (!address) problem = `${service} has no cover for it. `;
+        } catch {
+          problem = "Could not load the cover. ";
+        }
+        const loaded = address && wanted() && await loadCover(current, address, wanted);
+        if (address && !loaded) problem = "Could not load the cover. ";
+        if (tagging !== current || current.filling !== filling) return true;
+        // The user can choose another one in the meantime.
+        if (current.cover && !loaded) problem = "";
+        tell(loaded ? [...changed, "cover"] : changed, problem);
+        return true;
+      })();
     }
     tagsSpotify.addEventListener("click", () => fillTags(tagging.songs[0].spotify, "Spotify"));
 

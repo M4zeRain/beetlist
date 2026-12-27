@@ -68,14 +68,15 @@ def file_state(config_file: Path, saved: str) -> dict | None:
         return None
 
 
-def from_spotify(track: dict) -> dict:
-    """Return a saved Spotify track in the fields of a file."""
+def from_spotify(track_id: str, track: dict) -> dict:
+    """Return a saved Spotify track in the fields of a file, and the link to look up the rest."""
     def number(value: object) -> int | None:
         return int(value) if str(value or "").isdecimal() and 0 < int(value) <= 9999 else None
 
     artists = [name for name in track.get("artists") or () if isinstance(name, str)]
     return {"title": track.get("title") or "", "artist": ", ".join(artists), "album": track.get("album") or "",
-            "year": number(track.get("year")), "track": number(track.get("track_number")), "disc": number(track.get("disc_number"))}
+            "year": number(track.get("year")), "track": number(track.get("track_number")), "disc": number(track.get("disc_number")),
+            "link": f"https://open.spotify.com/track/{track_id}"}
 
 
 def edit_response(config_file: Path, ids: list[str]) -> tuple[int, dict]:
@@ -95,7 +96,7 @@ def edit_response(config_file: Path, ids: list[str]) -> tuple[int, dict]:
             found.append({
                 **songs.state(beets_id), "name": library_path(path), "song": song["title"], **{name: tags.get(name) for name in FIELDS},
                 "cover_url": f"/api/track-artwork/{preview}" if preview else None, "length": metadata.get("duration_seconds") or None,
-                "spotify": from_spotify(next(iter(tracks.values()))) if tracks else None})
+                "spotify": from_spotify(*next(iter(tracks.items()))) if tracks else None})
         return 200, {"songs": found}
     except UNREADABLE:
         return 503, {"error": "The metadata of these songs is unavailable."}
