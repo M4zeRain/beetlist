@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any
 
@@ -15,6 +16,8 @@ SETTINGS = load_spotify_settings()
 
 API_BASE = "https://api.spotify.com/v1"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
+# Song searches run beside the playlist checks.
+TOKEN_LOCK = threading.Lock()
 
 
 class SignInNeeded(RuntimeError):
@@ -55,6 +58,11 @@ def refresh_access_token(refresh_token: str) -> dict[str, Any]:
 
 
 def get_valid_access_token() -> str:
+    with TOKEN_LOCK:
+        return current_access_token()
+
+
+def current_access_token() -> str:
     try:
         token_data = load_token()
     except (FileNotFoundError, ValueError):

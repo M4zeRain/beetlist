@@ -63,6 +63,7 @@ class MonitorTests(unittest.TestCase):
         self.state = importlib.import_module("state_store")
         self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
         self.start_own_music = stack.enter_context(patch.object(self.monitor, "start_own_music"))
+        self.start_song_search = stack.enter_context(patch.object(self.monitor, "start_song_search"))
         self.now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state"))
         self.clock = stack.enter_context(patch.object(self.monitor, "now_utc", return_value=self.now))
@@ -629,6 +630,34 @@ class MonitorTests(unittest.TestCase):
 
         self.lookup_snapshot.assert_not_called()
         sleep.assert_called_once_with(1800)
+
+    def test_a_wait_that_a_search_was_told_holds_the_next_playlist_check(self):
+        elapsed, checks = 0, []
+
+        def advance(seconds):
+            nonlocal elapsed
+            if elapsed >= 7200:
+                raise KeyboardInterrupt
+            elapsed += seconds
+            self.clock.return_value = self.now + timedelta(seconds=elapsed)
+            if elapsed == 1800 and len(checks) == 2:
+                # A song search asked Spotify just before the next check was due.
+                self.state.save_spotify_backoff(self.clock.return_value + timedelta(seconds=3000), "unspecified")
+
+        self.lookup_snapshot.side_effect = lambda _: checks.append(elapsed) or {"snapshot_id": "current"}
+        with (
+            patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(self.monitor.time, "sleep", side_effect=advance),
+        ):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+        self.assertEqual(checks[:4], [0, 0, 4800, 4800])
+
+    def test_song_searches_start_with_the_monitor(self):
+        with patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.start_song_search.assert_called_once_with()
+        self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 0)
+        self.start_song_search.assert_called_once_with()
 
     def test_queued_manual_request_does_not_override_active_backoff(self):
         folder = self.config.parent

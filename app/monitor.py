@@ -27,6 +27,7 @@ from orphan_status import publish_report
 from own_music_import import import_next
 from own_music_library import process_upgrade_requests
 from own_music_worker import start as start_own_music
+from song_search_worker import start as start_song_search
 from playlist_artwork import spotify_artwork_reference
 from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
 from playlist_config import (
@@ -311,15 +312,20 @@ def metadata_request_lock(directory: Path):
         yield
 
 
-def startup_backoff() -> int:
+def saved_retry_window() -> str | None:
     try:
-        record = load_spotify_backoff()
-        if record:
-            seconds = (datetime.fromisoformat(record["retry_until"]) - now_utc()).total_seconds()
-            return max(0, math.ceil(seconds))
-    except (OSError, ValueError, TypeError, KeyError):
+        return (load_spotify_backoff() or {}).get("retry_until")
+    except (AttributeError, OSError, ValueError):
         LOG.warning("Could not read the saved Spotify retry window.")
-    return 0
+        return None
+
+
+def startup_backoff(retry_until: str | None) -> int:
+    try:
+        return max(0, math.ceil((datetime.fromisoformat(retry_until) - now_utc()).total_seconds())) if retry_until else 0
+    except (TypeError, ValueError):
+        LOG.warning("Could not read the saved Spotify retry window.")
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -347,6 +353,7 @@ def run(args: argparse.Namespace) -> int:
     if not args.once:
         start_audio_checks(args.config)
         start_own_music(args.config)
+        start_song_search()
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
@@ -354,7 +361,8 @@ def run(args: argparse.Namespace) -> int:
     try:
         interval = args.interval
         published_interval = None
-        remaining = startup_backoff()
+        retry_window = saved_retry_window()
+        remaining = startup_backoff(retry_window)
         if remaining:
             LOG.info("Spotify retry window is still active. Waiting %s seconds.", remaining)
             if args.once:
@@ -450,6 +458,10 @@ def run(args: argparse.Namespace) -> int:
                         LOG.warning("Could not publish the default Spotify polling interval.")
                     else:
                         published_interval = interval
+            # A song search can be told to wait too.
+            if not args.once and (saved_window := saved_retry_window()) != retry_window:
+                retry_window = saved_window
+                spotify_resume = max(spotify_resume, now + startup_backoff(retry_window))
             if args.once:
                 due, deadline = None, now
             elif now < spotify_resume:
