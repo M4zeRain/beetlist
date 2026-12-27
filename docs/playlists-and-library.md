@@ -72,7 +72,7 @@ The dashboard only leaves a request. Within about 15 seconds, the monitor change
 - **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
 - **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
 - **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
-- **Restore earlier metadata** takes back the last change, with the cover. BeetList keeps one earlier version for each song.
+- **Restore earlier metadata** takes back the last change, with the cover and the file name. BeetList keeps one earlier version for each song. If another file has the earlier name by now, the song keeps its present one.
 - **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
 
 A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces or imports it. If a change fails, the song’s row says why, and your file stays as it was. If only the new file name fails, the metadata is saved and the file keeps its old name. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.

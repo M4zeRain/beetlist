@@ -36,7 +36,7 @@ class PageTests(EditCase):
 
     def test_the_form_shows_what_the_file_has(self):
         [song] = self.details(1)
-        self.assertEqual(song, {"id": 1, "restorable": False, "reason": None, "failed": None, "name": "Artist/Song 1.flac", "song": "Song 1", "title": "Song 1",
+        self.assertEqual(song, {"id": 1, "restorable": False, "renamed": False, "reason": None, "failed": None, "name": "Artist/Song 1.flac", "song": "Song 1", "title": "Song 1",
                                 "artist": "Artist", "album": "Album", "albumartist": None, "genre": "Rock", "track": 3, "disc": None, "year": 1999,
                                 "cover_url": None, "spotify": None})
 
@@ -114,7 +114,7 @@ class PageTests(EditCase):
             self.assertNotIn("edit", self.row()["actions"])
 
     def test_file_details_know_the_song(self):
-        self.assertEqual(song_edit_page.file_state(self.config, "Artist/Song 1.flac"), {"id": 1, "restorable": False, "reason": None, "failed": None})
+        self.assertEqual(song_edit_page.file_state(self.config, "Artist/Song 1.flac"), {"id": 1, "restorable": False, "renamed": False, "reason": None, "failed": None})
         self.assertIsNone(song_edit_page.file_state(self.config, "Other.flac"))
 
     def row(self):

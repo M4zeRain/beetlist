@@ -38,7 +38,7 @@ class Songs:
 
     def state(self, beets_id: int) -> dict:
         """Return whether a song can be edited now, and how the last change went."""
-        return {"id": beets_id, "restorable": self.songs[beets_id].get("restorable") is True,
+        return {"id": beets_id, "restorable": self.songs[beets_id].get("restorable") is True, "renamed": self.songs[beets_id].get("renamed") is True,
                 "reason": self.reason(beets_id), "failed": self.request(beets_id).get("failed")}
 
     def request(self, beets_id: int) -> dict:

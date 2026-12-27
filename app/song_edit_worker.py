@@ -350,6 +350,9 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
         raise Unfinished("The library is busy.") from error
 
 
+KEEPS_NAME = {"twice": "beets lists the file twice", "playlist_file": "a playlist file differs from what BeetList saved"}
+
+
 def check_rename(beets_id: int, path: Path) -> None:
     """Find out what would stop a new file name, before anything changes."""
     with closing(open_library()) as db:
@@ -377,11 +380,24 @@ def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
             return False
         if not request.get("unfinished") and (reason := reason_to_wait(path, files_in_review(config_file))):
             raise NotEditable(reason)
-        if request["rename"]:
-            check_rename(beets_id, path)
+        if request["restore"] and "to" not in request and (earlier := earlier_name(beets_id, path)):
+            request = {**request, "to": earlier}
+            _write_json(file, request)
+        keeps_name = False
+        if request["rename"] or "to" in request:
+            try:
+                check_rename(beets_id, path)
+            except NotEditable as error:
+                # Nobody chose a name here, so it doesn't stop the metadata.
+                if "to" not in request or error.code not in KEEPS_NAME:
+                    raise
+                LOG.warning("%s can't get its earlier file name back, because %s", request["title"], KEEPS_NAME[error.code])
+                keeps_name = True
         if request["tags"] or request["cover"] or request["restore"]:
             change_details(beets_id, path, request)
-        if request["rename"]:
+        if keeps_name:
+            raise NotEditable("name")
+        if request["rename"] or "to" in request:
             # The clock of a disk can be a little behind.
             request = {**request, "from": str(path), "renamed_at": time.time() - 2}
             _write_json(file, request)
@@ -392,6 +408,44 @@ def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
 
 
 # File names
+
+
+def earlier_name(beets_id: int, path: Path) -> str | None:
+    """Return the name that the last change took from a file, if it isn't its present one. A later copy can have another format."""
+    with closing(open_library()) as db:
+        saved = load_edits(db, beets_id)
+    name = (saved.get("previous", saved).get("earlier") or {}).get("path")
+    if not name:
+        return None
+    earlier = (MEDIA_DIR / name).with_suffix(path.suffix)
+    return None if earlier == path else earlier.relative_to(MEDIA_DIR).as_posix()
+
+
+def remember_name(beets_id: int, old: Path) -> None:
+    """Let the earlier metadata bring the file name back too. Of several names, the first one belongs to it."""
+    with closing(open_library()) as db, db:
+        saved = load_edits(db, beets_id)
+        earlier = saved.get("earlier") or {"tags": {}, "edits": {name: saved[name] for name in ("tags", "cover") if name in saved}}
+        save_edits(db, beets_id, {**saved, "earlier": {"path": old.relative_to(MEDIA_DIR).as_posix(), **earlier}})
+
+
+def copy_back(beets_id: int, old: Path, name: str) -> None:
+    """Give a file the name that it had, as `beet move -c` does with a new one."""
+    target = MEDIA_DIR / name
+    with closing(open_library()) as db:
+        taken = ".." in target.parts or bool(rows_of(db, target))
+    if taken or target.exists() and audio_digest(target) != audio_digest(old):
+        LOG.warning("Did not rename %s, because another file is called %s now", old.name, target.name)
+        raise NotEditable("name")
+    if not target.exists():
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            copy_audio(old, target, mode=S_IMODE(old.stat().st_mode))
+        except OSError:
+            LOG.warning("Could not copy %s to its earlier name", old.name, exc_info=True)
+            raise NotEditable("name") from None
+    with closing(open_library()) as db, db:
+        db.execute("UPDATE items SET path = ? WHERE id = ?", (os.fsencode(name), beets_id))
 
 
 def remove_unfinished_copies(old: Path, since: float) -> None:
@@ -412,8 +466,15 @@ def remove_unfinished_copies(old: Path, since: float) -> None:
             copy.unlink()
 
 
+def remove_pending_files(since: float) -> None:
+    """Remove the hidden files that a stopped attempt was still writing. Nothing else writes to the library now."""
+    for pending in MEDIA_DIR.rglob(COPY_PREFIX + "*"):
+        if pending.is_file() and not pending.is_symlink() and pending.stat().st_mtime >= since:
+            pending.unlink()
+
+
 def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool) -> None:
-    """Give a file the name from the beets settings. Until everything else knows it, both files are there."""
+    """Give a file the name from the beets settings, or its earlier one. Until everything else knows it, both files are there."""
     old, title = Path(request["from"]), request["title"]
 
     def saved_path() -> str | bytes | None:
@@ -430,14 +491,19 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
         with closing(open_library()) as db, db:
             db.execute("UPDATE items SET path = ? WHERE id = ?", (before if playable_path(before) == old else os.fsencode(old.relative_to(MEDIA_DIR)), beets_id))
 
+    if again:
+        remove_pending_files(request["renamed_at"])
     if playable_path(before) == old:
         if again:
             remove_unfinished_copies(old, request["renamed_at"])
-        try:
-            run_beets({"source": title}, "move", "-c", f"id:{beets_id}", purpose="rename")
-        except subprocess.SubprocessError:
-            remove_unfinished_copies(old, request["renamed_at"])
-            raise NotEditable("name") from None
+        if "to" in request:
+            copy_back(beets_id, old, request["to"])
+        else:
+            try:
+                run_beets({"source": title}, "move", "-c", f"id:{beets_id}", purpose="rename")
+            except subprocess.SubprocessError:
+                remove_unfinished_copies(old, request["renamed_at"])
+                raise NotEditable("name") from None
     after = saved_path()
     new, copy = playable_path(after), Path(os.path.normpath(MEDIA_DIR / os.fsdecode(after)))
     if copy == old:
@@ -466,6 +532,8 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
     save_playlists(*playlist_updates(old, new, "", shared=True, required=False))
     rename_in_histories(old, new)
     follow_replacement(old, new)
+    if "to" not in request:
+        remember_name(beets_id, old)
     for member in files_of_song(old) if old.exists() else ():
         member.unlink(missing_ok=True)
     tidy_folder(old.parent, new.parent)

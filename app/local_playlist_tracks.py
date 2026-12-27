@@ -83,12 +83,13 @@ def local_library_paths(entries: list[dict]) -> dict[int, Path]:
     return paths
 
 
-def restorable_songs(connection: sqlite3.Connection) -> set[int]:
-    """Return the songs whose last change of metadata can be taken back."""
+def restorable_songs(connection: sqlite3.Connection) -> dict[int, bool]:
+    """Return the songs whose last change of metadata can be taken back, and whether that includes the file name."""
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_attributes'").fetchone() is None:
-        return set()
-    return {row[0] for row in connection.execute(
-        "SELECT entity_id FROM item_attributes WHERE key = ? AND json_valid(value) AND json_type(value, '$.earlier') = 'object'", (EDITS,))}
+        return {}
+    return {song: bool(renamed) for song, renamed in connection.execute(
+        "SELECT entity_id, json_type(value, '$.earlier.path') = 'text' FROM item_attributes "
+        "WHERE key = ? AND json_valid(value) AND json_type(value, '$.earlier') = 'object'", (EDITS,))}
 
 
 def publish_library_songs() -> None:
@@ -105,7 +106,8 @@ def publish_library_songs() -> None:
                 songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album,
                                   "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None,
                                   **({"own": {"upgrades": own[item_id][1]}} if item_id in own else {}),
-                                  **({"restorable": True} if item_id in restorable else {})}
+                                  **({"restorable": True} if item_id in restorable else {}),
+                                  **({"renamed": True} if restorable.get(item_id) else {})}
     try:
         saved = load_library_songs()
     except (OSError, ValueError):

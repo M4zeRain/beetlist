@@ -49,9 +49,80 @@ class RenameTests(EditCase):
     def test_only_the_name_of_the_file(self):
         self.library_song(1, "Song.flac", title="New 1")
         self.assertEqual(self.edit(1, rename=True), 1)
-        self.assertEqual((self.path(1), self.remembered(1)), (self.renamed(), {}))
+        remembered = {"earlier": {"path": "Song.flac", "tags": {}, "edits": {}}}
+        self.assertEqual((self.path(1), self.remembered(1)), (self.renamed(), remembered))
+        # The name fits already, so the first one stays the earlier one.
         self.assertEqual(self.edit(1, rename=True), 1)
-        self.assertEqual(self.library_files(), [self.renamed()])
+        self.assertEqual((self.library_files(), self.remembered(1)), ([self.renamed()], remembered))
+
+    def test_the_earlier_name_comes_back(self):
+        old = self.library_song(1, "Folder/Song.flac", album="Album")
+        old.with_suffix(".lrc").write_text("lyrics")
+        (old.parent / "cover.jpg").write_bytes(b"cover")
+        export = self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        self.accept(old)
+        before = self.library_files()
+        self.edit(1, title="New 1", rename=True)
+        self.assertTrue(state_store.load_library_songs()[1]["renamed"])
+        self.assertEqual(self.edit(1, restore=True), 1)
+        self.assertEqual((self.path(1), self.library_files(), self.tags(old, "title"), self.item(1, "title")), (old, before, "Song 1", "Song 1"))
+        self.assertFalse(self.renamed().parent.exists())
+        self.assertEqual(self.lines(export), [os.path.relpath(old, self.playlists)])
+        self.assertEqual(list(better_copies.accepted_copies(self.config)), [str(old)])
+        self.assertEqual((list(self.remembered(1)), "restorable" in state_store.load_library_songs()[1]), (["request"], False))
+
+    def test_a_name_without_other_changes_comes_back_too(self):
+        old = self.library_song(1, "Song.flac", title="New 1")
+        self.edit(1, rename=True)
+        self.edit(1, restore=True)
+        self.assertEqual((self.path(1), self.library_files(), list(self.remembered(1))), (old, [old], ["request"]))
+
+    def test_a_later_rename_belongs_to_the_change_before_it(self):
+        old = self.library_song(1, "Song.flac")
+        self.edit(1, title="New 1")
+        self.assertNotIn("renamed", state_store.load_library_songs()[1])
+        self.edit(1, rename=True)
+        self.edit(1, restore=True)
+        self.assertEqual((self.path(1), self.tags(old, "title")), (old, "Song 1"))
+
+    def test_only_the_last_change_gives_its_name_back(self):
+        self.library_song(1, "Song.flac")
+        self.edit(1, title="New 1", rename=True)
+        self.edit(1, title="New 2")
+        self.edit(1, restore=True)
+        self.assertEqual((self.path(1), self.tags(self.renamed(), "title")), (self.renamed(), "New 1"))
+
+    def test_an_earlier_name_that_is_taken_now(self):
+        old = self.library_song(1, "Song.flac")
+        self.edit(1, title="New 1", rename=True)
+        other = write_song(old, title="Someone else's")
+        before = other.read_bytes()
+        with self.assertLogs(song_edit_worker.LOG, "WARNING") as log:
+            self.edit(1, restore=True)
+        self.assertEqual((self.path(1), self.tags(self.renamed(), "title"), other.read_bytes(), self.failure(1)), (self.renamed(), "Song 1", before, "name"))
+        self.assertIn("Song.flac", "".join(log.output))
+
+    def test_an_earlier_name_that_cannot_be_written(self):
+        self.library_song(1, "Folder/Song.flac")
+        self.edit(1, title="New 1", rename=True)
+        with patch.object(song_edit_worker, "copy_audio", side_effect=PermissionError("denied")), self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.edit(1, restore=True)
+        self.assertEqual((self.path(1), self.library_files(), self.tags(self.renamed(), "title"), self.failure(1)),
+                         (self.renamed(), [self.renamed()], "Song 1", "name"))
+
+    def test_a_playlist_file_that_differs_only_keeps_the_name_of_a_restored_song(self):
+        old = self.library_song(1, "Folder/Song.flac")
+        export = self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        self.edit(1, title="New 1", rename=True)
+        export.unlink()
+        with self.assertLogs(song_edit_worker.LOG, "WARNING") as log:
+            self.edit(1, restore=True)
+        self.assertEqual((self.path(1), self.library_files(), self.tags(self.renamed(), "title"), self.failure(1)),
+                         (self.renamed(), [self.renamed()], "Song 1", "name"))
+        self.assertIn("a playlist file differs", "".join(log.output))
+
+    def test_a_restart_before_any_step_of_a_restore(self):
+        self.stop_at_each_step(1, restore=True)
 
     def test_a_name_that_is_taken(self):
         other = write_song(self.renamed(), title="Someone else's")
@@ -227,7 +298,7 @@ class RenameTests(EditCase):
     def test_a_restart_after_any_step_finishes_the_change(self):
         self.stop_at_each_step(2)
 
-    def stop_at_each_step(self, first):
+    def stop_at_each_step(self, first, restore=False):
         class Stop(BaseException):
             pass
 
@@ -246,7 +317,11 @@ class RenameTests(EditCase):
                 old.with_suffix(".lrc").write_text("lyrics")
                 export = self.saved(tracks=[(FIRST, "Song 1"), (SECOND, "Song 1")], files={FIRST: old, SECOND: old})
                 self.accept(old)
+                files = self.library_files()
                 self.ask(1, title="New 1", artist="Artist", album="Other album", rename=True)
+                if restore:
+                    song_edit_worker.process_edits(self.config)
+                    self.ask(1, restore=True)
                 calls = 0
 
                 def interrupted(original):
@@ -277,6 +352,15 @@ class RenameTests(EditCase):
                 for _ in range(2):
                     song_edit_worker.process_edits(self.config)
                 new = self.path(1)
+                if restore:
+                    self.assertEqual((new, self.library_files(), self.tags(new, "title", "album"), self.item(1, "title", "album")),
+                                     (old, files, ("Song 1", "Album"), ("Song 1", "Album")))
+                    self.assertEqual(self.lines(export), [os.path.relpath(old, self.playlists)] * 2)
+                    self.assertEqual((song_edits.saved_requests(), list(better_copies.accepted_copies(self.config))), ({}, [str(old)]))
+                    self.doCleanups()
+                    if stopped:
+                        continue
+                    break
                 self.assertEqual((new.parent, new.stem.startswith("New 1")), (self.media / "Artist", True))
                 self.assertFalse(old.exists())
                 self.assertEqual(self.tags(new, "title", "album"), ("New 1", "Other album"))
@@ -331,6 +415,7 @@ paths:
         codecs = {"flac": "flac", "alac.m4a": "alac", "aac.m4a": "aac", "mp3": "libmp3lame", "ogg": "libvorbis", "opus": "libopus", "wav": "pcm_s16le", "aiff": "pcm_s16be"}
         for number, (suffix, codec) in enumerate(codecs.items(), 1):
             self.tone(self.media / f"In/{number}.{suffix}", codec, number)
+        before = self.library_files()
         subprocess.run([*self.command, "import", "-q", self.media / "In"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         song_edit_worker.publish_library_songs()
         ids = {title: number for number, title in self.rows("SELECT id, title FROM items")}
@@ -347,10 +432,28 @@ paths:
         again = subprocess.run([*self.command, "update", "-p"], check=True, capture_output=True, text=True).stdout
         self.assertEqual(again.strip(), "")
         for number in ids.values():
-            self.assertTrue(self.ask(number, restore=True, rename=True))
+            self.assertTrue(self.ask(number, restore=True))
         self.assertEqual(song_edit_worker.process_edits(self.config), 8)
         self.assertEqual(self.rows("SELECT album, albumartist, year, genres FROM albums"), [("Album", "Artist", 0, "")])
-        self.assertEqual({path.parent for path in self.library_files()}, {self.media / "Artist/Album"})
+        self.assertEqual(self.library_files(), before)
+        again = subprocess.run([*self.command, "update", "-p"], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(again.strip(), "")
+
+    def test_an_earlier_name_for_a_file_of_another_format(self):
+        self.tone(self.media / "In/Song 1.5.mp3", "libmp3lame", 1)
+        subprocess.run([*self.command, "import", "-q", self.media / "In"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        song_edit_worker.publish_library_songs()
+        [[number]] = self.rows("SELECT id FROM items")
+        self.assertEqual(self.edit(number, title="New", rename=True), 1)
+        lossy = self.path(number)
+        better = lossy.with_suffix(".flac")
+        self.tone(better, "flac", 1, title="New")
+        lossy.unlink()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE items SET path = ?", (os.fsencode(better.relative_to(self.media)),))
+        song_edit_worker.publish_library_songs()
+        self.edit(number, restore=True)
+        self.assertEqual((self.path(number), self.library_files()), (self.media / "In/Song 1.5.flac", [self.media / "In/Song 1.5.flac"]))
 
 
 if __name__ == "__main__":
