@@ -368,6 +368,14 @@ class LosslessUpgradeTests(unittest.TestCase):
             candidate = self.upgrades.stage_replacement_candidate(track, replacement, [], original=self.original)
         self.assertEqual(details.load(candidate), {})
 
+    def test_a_file_without_a_named_provider_does_not_get_an_earlier_one(self):
+        earlier = {"provider": "ext:qobuz-web", "outcome": "downloaded"}
+        track = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0]
+        self.review.mkdir(parents=True)
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            candidate = self.upgrades.stage_candidate(track, track["duration_ms"], self.review, provider_outcomes=[earlier])
+        self.assertEqual(importlib.import_module("song_source").read_source(candidate)["name"], "Lossless")
+
     def test_the_details_are_saved_before_the_candidate_appears(self):
         def download(*_args, **_kwargs):
             [audio] = self.fake_download()

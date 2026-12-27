@@ -9,6 +9,7 @@ from pathlib import Path
 from audio_quality import LOSSY_FORMATS
 from playlist_config import configured_playlist_id, load_playlists
 from runtime_paths import MEDIA_DIR
+from song_source import source_of
 import soulseek_match
 from soulseek_match import core_title
 from state_store import load_library_songs, load_playlist_state, load_track_file_report
@@ -156,7 +157,7 @@ class Catalog:
             "path": path, "library_path": os.path.relpath(path, MEDIA_DIR), "title": text(names.get("title")), "artist": text(names.get("artist")),
             "album": text(names.get("album")), "format": kind, "lossless": lossless, "length": seconds(metadata.get("duration_seconds")),
             "bit_depth": metadata.get("bit_depth"), "sample_rate": metadata.get("sample_rate_hz"), "bitrate": metadata.get("bitrate_bps"),
-            "size": details.get("size_bytes"), "isrc": text(tags.get("isrc")),
+            "size": details.get("size_bytes"), "source": source_of(details), "isrc": text(tags.get("isrc")),
             "tags": {name: tags[name] for name in METADATA if tags.get(name)},
             "playlists": [], "track_ids": [], "reported": False}
         return self.files[path]

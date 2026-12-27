@@ -196,7 +196,7 @@ def stage_candidate(
                 require_better_copy(track, better_than, audio,
                                     leftover=None if leftover is None else {**leftover, "provider": provider})
                 check_wanted()  # Measuring takes a while.
-            return publish_candidate(audio, folder, track, artwork_source=artwork_source, outcomes=outcomes)
+            return publish_candidate(audio, folder, track, artwork_source=artwork_source, outcomes=outcomes[reported:])
         except (RejectedAudioError, NotBetterError) as error:
             # A file that was no better last time is remembered, so it comes back as rejected audio.
             refusal = NotBetterError("refused_before") if better_than and isinstance(error, RejectedAudioError) else error

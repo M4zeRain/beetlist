@@ -1,9 +1,9 @@
 import fcntl
 from collections import defaultdict
+from datetime import datetime
 from hashlib import sha256
 from io import BytesIO
 from math import isfinite
-from operator import itemgetter
 import os
 from pathlib import Path
 import re
@@ -120,10 +120,29 @@ def is_current(saved: object, library_path: str, fingerprint: list[int]) -> bool
 
 
 def saved_source(saved: object, library_path: str, metadata: dict) -> dict | None:
-    """Return what was known about a file before its tags changed. The history forgets old downloads."""
+    """Return what the history knew about a file before its tags changed. The history forgets old downloads."""
     earlier = saved.get("metadata") if isinstance(saved, dict) and saved.get("library_path") == library_path else None
     same = isinstance(earlier, dict) and all(earlier.get(name) == metadata.get(name) for name in ("codec", "duration_seconds"))
-    return earlier.get("source") if same else None
+    return saved.get("history_source") if same else None
+
+
+def history_source(delivery: dict, suffix: str) -> dict | None:
+    """Return the source if the history is about this file. YTPTube delivers Opus files, and nothing else does."""
+    fits = delivery["opus"] is None or delivery["opus"] == (suffix.lower() == ".opus")
+    return {"name": delivery["name"], "date": delivery["date"]} if delivery["name"] and fits else None
+
+
+def rename_in_report(old: Path, new: Path) -> None:
+    """Keep what is known about a file that gets another name."""
+    with (state_store.STATE_DIR / ".track-files.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            report = load_track_file_report()
+        except (OSError, ValueError):
+            return
+        if isinstance(details := report.pop(str(old), None), dict):
+            report[str(new)] = {**details, "library_path": new.relative_to(MEDIA_DIR).as_posix()}
+            save_track_file_report(report)
 
 
 def publish_track_files(config_file: Path) -> None:
@@ -158,10 +177,10 @@ def _publish_track_files(config_file: Path) -> None:
         previous = {}
     # The history names the song and not the file, so it says nothing about a song with several files.
     delivered = {}
-    for track_id, source in delivered_sources().items():
+    for track_id, delivery in delivered_sources().items():
         if len(files_of[track_id]) == 1:
             [path] = files_of[track_id]
-            delivered[path] = max(source, delivered.get(path, source), key=itemgetter("date"))
+            delivered[path] = max(delivery, delivered.get(path, delivery), key=lambda row: datetime.fromisoformat(row["date"]))
     report = {}
     previews = set()
     reading_ends = None
@@ -186,16 +205,17 @@ def _publish_track_files(config_file: Path) -> None:
         if (metadata is None or "source" not in metadata) and (not can_wait or reading_ends is None or time.monotonic() < reading_ends):
             if can_wait and reading_ends is None:
                 reading_ends = time.monotonic() + LIBRARY_READ_SECONDS
-            found = audio_metadata(resolved)
-            if found and found["source"] is None:
-                found["source"] = saved_source(cached, library_path, found) or delivered.get(saved_path)
-            metadata = found or metadata
+            metadata = audio_metadata(resolved) or metadata
+        earlier = None
+        if metadata and metadata.get("source") is None:
+            earlier = history_source(delivered[saved_path], path.suffix) if saved_path in delivered else saved_source(cached, library_path, metadata)
         if metadata and metadata.get("artwork_preview"):
             previews.add(metadata["artwork_preview"])
         report[saved_path] = {
             "format": path.suffix[1:].upper(), "lyrics": lyrics, "library_path": library_path,
             "size_bytes": stat.st_size,
             **({"fingerprint": fingerprint, "metadata": metadata} if metadata is not None else {}),
+            **({"history_source": earlier} if earlier else {}),
         }
     save_track_file_report(report)
     directory = state_store.STATE_DIR / ".track-artwork"

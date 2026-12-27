@@ -32,7 +32,7 @@ from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from replacement_apply import users_of_files
 from runtime_paths import MEDIA_DIR
-from song_source import read_source
+from song_source import read_source, source_of
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
@@ -342,10 +342,10 @@ def file_sources() -> dict[str, dict]:
     """Return where the library's files came from, as far as it is known."""
     try:
         report = load_track_file_report()
-        return {row["library_path"]: row["metadata"]["source"] for row in report.values()
-                if isinstance(row, dict) and isinstance(row.get("metadata"), dict) and row["metadata"].get("source")}
-    except (AttributeError, OSError, KeyError, ValueError):
+    except (OSError, ValueError):
         return {}
+    return {row["library_path"]: source for row in report.values()
+            if (source := source_of(row)) and isinstance(row.get("library_path"), str)}
 
 
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
@@ -942,7 +942,7 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
                 "library_path": library_path,
                 "format": details.get("format"),
                 "size_bytes": size if type(size) is int and size >= 0 else None,
-                "metadata": metadata if isinstance(metadata, dict) else None,
+                "metadata": {**metadata, "source": source_of(details)} if isinstance(metadata, dict) else None,
                 "audio": can_play(library_path),
             }
     return 404, {"error": "This library copy is no longer in the saved file report."}

@@ -45,7 +45,7 @@ from song_details import cover_source, earlier_tags, edit_tags, embed_cover, fro
 from song_edits import reason_to_wait, request_file, requested_cover, saved_request, saved_requests
 from state_store import _read_json, _write_json, reconciliation_lock
 from track_ids import read_ids, write_track_ids
-from track_files import publish_track_files
+from track_files import publish_track_files, rename_in_report
 from trash_retention import files_of_song
 
 
@@ -531,6 +531,7 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
         better_copies.follow_file(config_file, old, new)
     save_playlists(*playlist_updates(old, new, "", shared=True, required=False))
     rename_in_histories(old, new)
+    rename_in_report(old, new)
     follow_replacement(old, new)
     if "to" not in request:
         remember_name(beets_id, old)

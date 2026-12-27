@@ -8463,7 +8463,7 @@
         return text;
       }
       text.append(source.url ? sourceLink(source.url, source.name) : source.name);
-      if (dated && source.date) {
+      if (dated && !Number.isNaN(Date.parse(source.date))) {
         const date = element("span", `· ${sourceDate.format(new Date(source.date))}`);
         date.style.whiteSpace = "nowrap";
         text.append(" ", date);
@@ -8779,7 +8779,7 @@
       const file = compared ?? match.current[0];
       return {
         id: `own:${card.row.key}:${song.id}`, kind: "own", title: song.title, artists: [song.artist].filter(Boolean), playlists: file?.playlists ?? [],
-        file: file?.library_path, original_file: song.name, source: card.row.source, download_url: song.audio_url,
+        file: file?.library_path, current_source: file?.source, new_source: { name: card.view.link?.site ?? "Your own file" }, original_file: song.name, source: card.row.source, download_url: song.audio_url,
         comparison: compared && song.comparison || { state: "unavailable", candidate: { audio_url: song.audio_url + "?preview=1" },
           current: file?.size ? { audio_url: "/api/track-audio?" + new URLSearchParams({ path: file.library_path }) } : null, warnings: [] },
         facts: compared ? undefined : [`${file ? "New file: " : ""}${musicFacts(song)}`, file && `Current file: ${musicFacts(file)}`].filter(Boolean).join(". "),

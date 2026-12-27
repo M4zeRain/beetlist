@@ -62,6 +62,9 @@ class SourceTests(TrackFileCase):
         path = self.flac(BEETLIST_SOURCE="a\nb" + "c" * 500, BEETLIST_SOURCE_DATE="yesterday", BEETLIST_SOURCE_URL="https://a b")
         self.assertEqual(song_source.read_source(path), {"name": "a b" + "c" * 97})
         self.assertNotIn("date", song_source.read_source(self.flac(BEETLIST_SOURCE="TIDAL", BEETLIST_SOURCE_DATE="2026-12-27T12:00:00")))
+        # The page sorts and shows these, so they all use the same time zone.
+        for date, saved in (("2026-12-27T14:00:00+02:00", NOW.isoformat()), ("0001-01-01T00:00:00+05:00", None)):
+            self.assertEqual(song_source.read_source(self.flac(BEETLIST_SOURCE="TIDAL", BEETLIST_SOURCE_DATE=date)).get("date"), saved)
         broken = self.root / "broken.flac"
         broken.write_bytes(b"not audio")
         for path in (broken, self.root / "missing.flac"):

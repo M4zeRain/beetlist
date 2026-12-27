@@ -7,6 +7,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from mediafile import MediaFile
+from mutagen import MutagenError
 from mutagen.flac import FLAC
 
 from own_music_case import FIRST, SECOND, OwnMusicCase, write_song
@@ -46,7 +48,7 @@ class PrepareCase(OwnMusicCase):
     def decide(self, record, **values):
         songs = {str(song["id"]): {"tracks": [], "choice": None, "replaces": []} for song in record["songs"] if not song["problem"]}
         songs.update(values.pop("songs", {}))
-        return self.ask(record, "approve", songs=songs, convert=False, delete_originals=False, upgrade=False, **values)
+        return self.ask(record, "approve", songs=songs, **{"convert": False, "delete_originals": False, "upgrade": False, **values})
 
     def prepare(self, record):
         own_music_prepare.prepare_next(self.config)
@@ -160,13 +162,43 @@ class PreparationTests(PrepareCase):
         self.assertEqual([song_source.read_source(path)["name"] for path in copies], ["Your own file"] * 2)
         self.assertEqual({path: path.read_bytes() for path in folder.iterdir()}, before)
 
-    def test_an_import_keeps_the_source_that_a_file_already_has(self):
+    def imported_source(self, link=None, **choices):
+        [record] = self.scan()
+        if link:
+            record = own_music.save_import({**record, "goal": {"link": link}})
+        record = self.prepare(self.decide(record, **choices))
+        self.assertEqual(record["status"], "ready")
+        return song_source.read_source(own_music.work_folder(record["key"]) / "ready" / record["songs"][0]["ready"])
+
+    def test_a_download_from_a_link_keeps_its_source(self):
         path = write_song(self.inbox / "song.flac", title="A", artist="One")
         song_source.write_source(path, "SoundCloud", "https://soundcloud.com/one/a")
+        before = song_source.read_source(path)
+        self.assertEqual(self.imported_source(link={"url": "https://soundcloud.com/one/a", "site": "SoundCloud"}), before)
+
+    def test_a_file_from_somebody_else_is_the_users_own(self):
+        path = write_song(self.inbox / "song.flac", title="A", artist="One")
+        song_source.write_source(path, "Soulseek", "https://soundcloud.com/one/a")
+        source = self.imported_source()
+        self.assertEqual((source["name"], "url" in source), ("Your own file", False))
+
+    @unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")
+    def test_a_converted_download_keeps_its_source(self):
+        path = self.inbox / "song.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=duration=1", path], check=True, timeout=30)
+        audio = MediaFile(path)
+        audio.title, audio.artist = "A", "One"
+        audio.save()
+        song_source.write_source(path, "example.org", "https://example.org/song")
+        before = song_source.read_source(path)
+        self.assertEqual(self.imported_source(link={"url": "https://example.org/song", "site": "example.org"}, convert=True), before)
+
+    def test_an_import_whose_tags_cannot_be_written_waits_again(self):
+        write_song(self.inbox / "song.flac", title="A", artist="One")
         [record] = self.scan()
-        record = self.prepare(self.decide(record))
-        copy = own_music.work_folder(record["key"]) / "ready" / record["songs"][0]["ready"]
-        self.assertEqual(song_source.read_source(copy), song_source.read_source(path))
+        with patch.object(own_music_prepare, "write_source", side_effect=MutagenError("broken")), self.assertLogs(own_music_prepare.LOG, "ERROR"):
+            record = self.prepare(self.decide(record))
+        self.assertEqual((record["status"], record["error"]), ("waiting", "failed"))
 
     def test_skipped_songs_and_single_songs(self):
         write_song(self.inbox / "Mix/a.flac", title="A", artist="One")

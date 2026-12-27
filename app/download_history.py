@@ -15,7 +15,7 @@ from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists
 from provider_cooldowns import ProvidersPaused
 from provider_outcomes import PROVIDER_NAMES, validated_outcomes
 from runtime_paths import MEDIA_DIR
-from song_source import OWN_FILE
+from song_source import OWN_FILE, read_source, utc_date
 
 
 LOG = logging.getLogger(__name__)
@@ -98,18 +98,27 @@ def successful_audio_response(config_file=CONFIG_FILE) -> tuple[int, dict]:
 
 
 def delivered_sources() -> dict[str, dict]:
-    """Return where the latest file of each song came from, as far as the history still knows."""
+    """Return what the history still knows about the latest file of each song.
+
+    The name is None if that file says itself where it came from, or if nobody knows. "opus" tells which files a provider delivers.
+    """
     latest = {}
     try:
-        log = state_store._read_json(state_store.STATE_DIR / ".audio-success-history.json") or {}
-        for entry in sorted(log.get("entries", []), key=lambda row: datetime.fromisoformat(row["completed_at"]), reverse=True):
-            if (track_id := entry.get("track_id")) and track_id not in latest:
-                provider = next(reversed(entry.get("providers") or []), None)
-                name = OWN_FILE if entry["kind"] == "own_music" else PROVIDER_NAMES.get(provider, provider)
-                latest[track_id] = {"name": name, "date": entry["completed_at"]}
-    except (AttributeError, OSError, KeyError, TypeError, ValueError):
+        rows = (state_store._read_json(state_store.STATE_DIR / ".audio-success-history.json") or {}).get("entries", [])
+    except (AttributeError, OSError, ValueError):
         LOG.warning("Could not look up earlier downloads in the history.")
-    return {track_id: source for track_id, source in latest.items() if source["name"]}
+        return {}
+    for row in rows if isinstance(rows, list) else ():
+        if not isinstance(row, dict) or not isinstance(track_id := row.get("track_id"), str) or not (date := utc_date(row.get("completed_at"))):
+            continue
+        if track_id in latest and datetime.fromisoformat(latest[track_id]["date"]) >= datetime.fromisoformat(date):
+            continue
+        providers = row.get("providers")
+        provider = providers[-1] if isinstance(providers, list) and providers and isinstance(providers[-1], str) else None
+        own = row.get("kind") == "own_music"
+        name = None if row.get("tagged") else OWN_FILE if own else PROVIDER_NAMES.get(provider, provider)
+        latest[track_id] = {"name": name, "date": date, "opus": None if own or provider is None else provider.startswith("ytptube")}
+    return latest
 
 
 def trim_success_history(limit: int) -> None:
@@ -135,6 +144,7 @@ def success_entry(kind: str, event_id: str, track: dict, completed_at: str, prov
         **({"without_review": True} if without_review else {}),
         **({"embedded_artwork": artwork} if artwork is not None else {}),
         **({"artwork_source": artwork_source} if artwork_source is not None else {}),
+        **({"tagged": True} if library_path and read_source(MEDIA_DIR / library_path) else {}),
         "providers": [row["provider"] for row in validated_outcomes(list(providers)) if row["outcome"] == "downloaded"],
     }
 

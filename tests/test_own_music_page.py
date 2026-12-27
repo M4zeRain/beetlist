@@ -119,6 +119,17 @@ class PageTests(PageCase):
         self.assertEqual(first["comparison"]["candidate"]["audio_url"], f"/api/own-music/{record['key']}/songs/1/audio?preview=1")
         self.assertNotIn("compared", second)
 
+    def test_the_comparison_says_where_the_library_file_came_from(self):
+        old, other = self.owned("Artist/Old.flac", 7, title="Song 1"), self.owned("Artist/Other.flac", 8, title="Song 2")
+        self.saved(tracks=[(FIRST, "Song 1"), (SECOND, "Song 2")], files={FIRST: old, SECOND: other})
+        source = {"name": "Qobuz", "date": "2026-12-27T12:00:00+00:00"}
+        state_store.save_track_file_report({str(old): {"library_path": "Artist/Old.flac", "metadata": {"codec": "FLAC", "source": None}, "history_source": source},
+                                            str(other): {"library_path": "Artist/Other.flac", "metadata": {"codec": "FLAC"}}})
+        self.album(songs=2)
+        [record] = self.scan()
+        first, second = self.view(record)["songs"]
+        self.assertEqual([song["match"]["current"][0]["source"] for song in (first, second)], [source, None])
+
     def test_a_comparison_of_an_old_file_can_still_be_running(self):
         old = self.owned("Artist/Old.flac", 7, title="Song 1")
         folder = self.album(songs=1)

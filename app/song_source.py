@@ -1,7 +1,7 @@
 """Save in a file where it came from, and read that back. The name is text, so any later service fits."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -31,6 +31,15 @@ def delivered_by(outcomes: object) -> str | None:
     return provider and PROVIDER_NAMES.get(provider, provider)
 
 
+def utc_date(value: object) -> str | None:
+    """Return a time that has a time zone as UTC."""
+    try:
+        date = datetime.fromisoformat(value)
+        return date.astimezone(timezone.utc).isoformat() if date.utcoffset() is not None else None
+    except (OverflowError, TypeError, ValueError):
+        return None
+
+
 def source_in(tags) -> dict | None:
     """Return the name of the source, and the date and address if they are known. The tags can come from anywhere."""
     if tags is None:
@@ -42,12 +51,9 @@ def source_in(tags) -> dict | None:
         site = site_name(link) if re.fullmatch(r"https?://[^\s]{1,2000}", link) else ""
     except ValueError:
         site = ""
-    try:
-        known_date = datetime.fromisoformat(date).utcoffset() is not None
-    except ValueError:
-        known_date = False
+    date = utc_date(date)
     name = name or site or (YTPTUBE if tag_values(tags, DOWNLOADER) == ["ytptube"] else "")
-    return {"name": name, **({"date": date} if known_date else {}), **({"url": link} if site else {})} if name else None
+    return {"name": name, **({"date": date} if date else {}), **({"url": link} if site else {})} if name else None
 
 
 def read_source(path: Path) -> dict | None:
@@ -58,6 +64,15 @@ def read_source(path: Path) -> dict | None:
         return None
 
 
-def write_source(path: Path, name: str, link: str = "") -> None:
-    """Replace what the file says about its source, and leave the audio and all other tags alone."""
-    write_values(path, {NAME: [name], DATE: [now_utc().isoformat()], LINK: [link] if link else []})
+def write_source(path: Path, name: str, link: str = "", date: str | None = None) -> None:
+    """Replace what the file says about its source, and leave the audio and all other tags alone. Without a date, it came just now."""
+    write_values(path, {NAME: [name], DATE: [date or now_utc().isoformat()], LINK: [link] if link else []})
+
+
+def source_of(details: object) -> dict | None:
+    """Return where a file in the track file report came from. Its own tag counts first, then what the history knew."""
+    if not isinstance(details, dict):
+        return None
+    metadata = details.get("metadata")
+    found = (metadata.get("source") if isinstance(metadata, dict) else None, details.get("history_source"))
+    return next((source for source in found if isinstance(source, dict) and isinstance(source.get("name"), str) and source["name"]), None)

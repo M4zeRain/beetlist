@@ -13,6 +13,7 @@ from pathlib import Path
 from time import monotonic
 
 from mediafile import MediaFile
+from mutagen import MutagenError
 
 import own_music
 import own_music_archive
@@ -338,6 +339,7 @@ def prepare(record: dict, config_file: Path) -> None:
     if own_music_archive.free_bytes(own_music.root()) - sum(song["size"] for song in chosen) < own_music_archive.KEEP_FREE:
         raise Outdated("no_space")
     songs, sizes, covers = [], {}, []
+    downloaded = "link" in (record.get("goal") or {})
     for song in chosen:
         sizes[song["group"]] = sizes.get(song["group"], 0) + 1
     for song, plan in zip(record["songs"], plans):
@@ -348,6 +350,8 @@ def prepare(record: dict, config_file: Path) -> None:
             target = ready / folder / f"{song['id']}{source.suffix.lower()}"
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+            # Tags from anywhere else describe how somebody got the file, not how it came to this library.
+            origin = read_source(target) if downloaded else None
             if song.get("edited"):
                 edit_tags(target, song["edited"])
             if record["decision"]["convert"] and song["format"] in ("WAVE", "AIFF") and own_music.has_ffmpeg():
@@ -355,8 +359,8 @@ def prepare(record: dict, config_file: Path) -> None:
                 song["converted"], target = flac is not None, flac or target
             if plan["track_ids"] or read_ids(target)[0]:
                 write_track_ids(target, plan["track_ids"])
-            if read_source(target) is None:
-                write_source(target, OWN_FILE)
+            origin = origin or {"name": OWN_FILE}
+            write_source(target, origin["name"], origin.get("url", ""), origin.get("date"))
             song["ready"] = str(target.relative_to(ready))
             if song.get("cover"):
                 embed_cover(target, (work_folder(record["key"]) / "covers" / song["cover"]).read_bytes())
@@ -387,7 +391,7 @@ def prepare_next(config_file: Path) -> bool:
     except Outdated as problem:
         LOG.info("The import of %s waits for you again: %s", record["source"], problem.code)
         back_to_waiting(record, problem.code)
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, MutagenError, subprocess.SubprocessError):
         LOG.exception("Could not prepare %s for the library", record["source"])
         back_to_waiting(record, "failed")
     return True
