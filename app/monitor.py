@@ -43,6 +43,7 @@ from snapshot_requests import (
 )
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
+import kept_songs
 import state_store
 from song_deletion import process_deletions
 from song_edit_worker import process_edits
@@ -434,6 +435,13 @@ def run(args: argparse.Namespace) -> int:
                     pass
                 except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not process requests to change metadata")
+                try:
+                    if kept_songs.process_requests():
+                        next_report = now
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, ValueError, sqlite3.Error):
+                    LOG.exception("Could not process requests to keep songs")
                 try:
                     if process_deletions(args.config):
                         next_report = now

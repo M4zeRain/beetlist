@@ -9,8 +9,8 @@ from pathlib import Path
 from stat import S_ISREG
 
 from audio_formats import AUDIO_EXTS
-from orphan_maintenance import candidate_audio, now_utc, orphan_candidates
-from orphan_settings import load_orphan_grace_days, load_trash_retention
+from orphan_maintenance import candidate_audio, leaving_rule, leaving_songs, now_utc, orphan_candidates
+from orphan_settings import load_trash_retention
 from playlist_config import CONFIG_FILE
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
 from state_store import _read_json, _write_json, load_orphan_report, save_orphan_report
@@ -107,7 +107,7 @@ def follow_leaving_song(old: Path, new: Path | None = None) -> None:
     rows = report.get("tracks") if isinstance(report, dict) else None
     if not isinstance(rows, list) or not old.is_relative_to(MEDIA_DIR):
         return
-    found = [row for row in rows if isinstance(row, dict) and row.get("status") in ("waiting", "eligible") and row.get("file") == old.relative_to(MEDIA_DIR).as_posix()]
+    found = [row for row in rows if isinstance(row, dict) and row.get("status") in ("waiting", "eligible", "kept") and row.get("file") == old.relative_to(MEDIA_DIR).as_posix()]
     if not found:
         return
     if new is None:
@@ -198,26 +198,23 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
         raise ValueError(f"Media directory is unavailable: {MEDIA_DIR}")
     reported_at = now_utc()
     config = config_file or CONFIG_FILE
-    if grace_days is None:
-        grace_days = load_orphan_grace_days(config)
+    rule = leaving_rule(config, grace_days)
     retention = load_trash_retention(config)
-    grace = timedelta(days=grace_days)
     history = playlist_history()
     tracks = []
     candidates = orphan_candidates(config_file)
-    for path, orphaned_at in candidates.items():
+    for path, (orphaned_at, eligible_at) in leaving_songs(rule, candidates).items():
         audio = candidate_audio(path)
         if audio is None:
             continue
-        eligible_at = orphaned_at + grace
         row = {
             **describe(audio.relative_to(MEDIA_DIR), history),
-            "status": "eligible" if reported_at >= eligible_at else "waiting",
+            "status": "kept" if eligible_at is None else "eligible" if reported_at >= eligible_at else "waiting",
             "orphaned_at": orphaned_at.isoformat(),
-            "eligible_at": eligible_at.isoformat(),
+            "eligible_at": eligible_at and eligible_at.isoformat(),
         }
         days_in_trash = retention["orphan_trash_days"]
-        if days_in_trash is not None:
+        if days_in_trash is not None and eligible_at is not None:
             row["delete_earliest_at"] = (max(eligible_at, reported_at) + timedelta(days=days_in_trash)).isoformat()
         tracks.append(row)
 
@@ -270,7 +267,7 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
                 replacement = MEDIA_DIR / row["replacement_file"]
                 if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
                     row["deletion_blocked"] = "replacement_unavailable"
-    return {"generated_at": reported_at.isoformat(), "grace_days": grace_days, "tracks": tracks,
+    return {"generated_at": reported_at.isoformat(), "grace_days": rule.grace_days, "tracks": tracks,
             "retention": retention, "maintenance_enabled": maintain}
 
 
@@ -279,9 +276,7 @@ def publish_report(grace_days: int | None = None, *, config_file: Path | None = 
         raise ValueError(f"Trash directory is unavailable: {TRASH_DIR}")
     config = config_file or CONFIG_FILE
     if maintain:
-        if grace_days is None:
-            grace_days = load_orphan_grace_days(config)
-        move_due_orphans(config, grace_days, trash_dir=TRASH_DIR)
+        move_due_orphans(config, leaving_rule(config, grace_days), trash_dir=TRASH_DIR)
     report = build_report(grace_days, config_file=config_file, maintain=maintain)
     if maintain and purge_expired_archives(report, load_trash_retention(config), config_file=config,
                                            trash_dir=TRASH_DIR, state_root=PLAYLIST_STATE_DIR.parent):

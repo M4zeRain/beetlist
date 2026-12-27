@@ -14,6 +14,7 @@ from yaml import YAMLError
 
 import better_copies
 import download_sources
+import kept_songs
 import library_checks
 import own_music_library
 import own_music_upload
@@ -42,12 +43,12 @@ from upgrade_review import staged_lossless_reviews
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused", "leaving", "trash")
 SORTS = ("title", "artist", "added", "quality", "playlist", "leaving")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove",
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove", "keep",
            "allow_upgrades", "keep_file", "edit", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
-BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "edit", "allow_upgrades", "keep_file", "delete")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "keep", "add", "edit", "allow_upgrades", "keep_file", "delete")
 # A file of the user can be better than what the library has for these tracks.
 NEEDS_FILE = {"missing", "incorrect", "lossy", "transcode", "vinyl"}
 # Whether BeetList may look for lossless versions of the user's own lossy files.
@@ -229,7 +230,9 @@ class Library:
         # The folder of the accounts holds the dismissed notices.
         self.unseen = self.read(lambda: unseen_tracks(config_file, accounts), set()) if accounts else set()
         self.trash_report = self.read(load_orphan_report, None, "leaving", "trash")
-        self.leaving = {media_path(file): row for file, row in track_trash.leaving_songs(self.trash_report).items()}
+        # The monitor marks a song that the user keeps a little later.
+        keeping = self.read(lambda: {media_path(path) for path in kept_songs.requested().values()}, set())
+        self.leaving = {path: row for file, row in track_trash.leaving_songs(self.trash_report).items() if (path := media_path(file)) not in keeping}
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
         self.has_soulseek = "soulseek" in upgrades and soulseek_queue.state_path().is_file()
@@ -359,6 +362,8 @@ class Library:
                 row["own"], row["own_song"] = {"upgrades": allowed}, beets_id
                 if possible and snapshot_request_file() is not None:
                     actions.add("keep_file" if allowed else "allow_upgrades")
+        if "leaving" in row["flags"] and row["song_id"] is not None and snapshot_request_file() is not None:
+            actions.add("keep")
         self.judge_edit(row, actions)
         self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
@@ -582,7 +587,7 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
     starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
     once the page says how with delete.
     """
-    if (not isinstance(action, str) or action not in ("search", "delete", *UPGRADE_CHOICES) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete", "keep", *UPGRADE_CHOICES) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
             or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
             or delete not in (None, "trash", "permanent")):
@@ -628,6 +633,9 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
             for row in fitting:
                 for request in row["searches"]:
                     request_snapshot(request)
+        elif action == "keep":
+            for row in fitting:
+                kept_songs.request_keep(row["song_id"], library.songs[row["song_id"]]["path"])
         elif action in UPGRADE_CHOICES:
             for row in fitting:
                 own_music_library.request_upgrades(row["own_song"], library.songs[row["own_song"]]["path"], UPGRADE_CHOICES[action])

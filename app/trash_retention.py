@@ -15,7 +15,8 @@ from yaml import YAMLError
 from audio_formats import lyrics_sidecar_paths
 from failure_backoff import now_utc
 from local_playlist_tracks import configured_local_entries, local_library_paths
-from orphan_maintenance import candidate_audio, orphan_candidates, sidecar_paths
+from orphan_maintenance import candidate_audio, leaving_songs, orphan_candidates, sidecar_paths
+from orphan_settings import LeavingRule
 from replacement_apply import COPY_PREFIX, audio_digest, copy_audio
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _read_json, _write_json
@@ -151,9 +152,10 @@ def prepare_orphan_trash(trash_dir: Path) -> None:
             raise ValueError("The orphan trash directory needs an empty Navidrome ignore marker.")
 
 
-def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TRASH_DIR) -> int:
-    cutoff = now_utc() - timedelta(days=grace_days)
-    due = [(Path(path), removed) for path, removed in orphan_candidates(config_file).items() if removed <= cutoff]
+def move_due_orphans(config_file: Path, rule: LeavingRule, *, trash_dir: Path = TRASH_DIR) -> int:
+    now = now_utc()
+    due = [(Path(path), removed) for path, (removed, moves_at) in leaving_songs(rule, orphan_candidates(config_file)).items()
+           if moves_at is not None and moves_at <= now]
     if not due:
         return 0
     prepare_orphan_trash(trash_dir)
