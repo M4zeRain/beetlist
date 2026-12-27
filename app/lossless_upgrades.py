@@ -34,6 +34,7 @@ from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_pl
 from provider_cooldowns import ProvidersPaused
 from rejected_audio import content_digest, is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
+from song_source import delivered_by, write_source
 from spotiflac_download import DurationMismatch, download_track
 import release_details
 import soulseek_queue
@@ -195,7 +196,7 @@ def stage_candidate(
                 require_better_copy(track, better_than, audio,
                                     leftover=None if leftover is None else {**leftover, "provider": provider})
                 check_wanted()  # Measuring takes a while.
-            return publish_candidate(audio, folder, track, artwork_source=artwork_source)
+            return publish_candidate(audio, folder, track, artwork_source=artwork_source, outcomes=outcomes[reported:])
         except (RejectedAudioError, NotBetterError) as error:
             # A file that was no better last time is remembered, so it comes back as rejected audio.
             refusal = NotBetterError("refused_before") if better_than and isinstance(error, RejectedAudioError) else error
@@ -290,8 +291,9 @@ def keep_existing_front_cover(original: Path, staged: Path) -> None:
 
 
 def publish_candidate(
-    audio: Path, folder: Path, track: dict | None = None, *, artwork_source: Path | None = None,
+    audio: Path, folder: Path, track: dict | None = None, *, artwork_source: Path | None = None, outcomes: list[dict] | None = None,
 ) -> Path:
+    """Save a file for review. With a track, it gets the track's tags and the source that the outcomes name."""
     candidate = folder / f"candidate{audio.suffix.lower()}"
     # The new tags name Spotify's release, so look at the file's own ones first.
     details = release_details.release_details(track, audio) if track is not None and candidate.suffix == ".flac" else {}
@@ -300,6 +302,7 @@ def publish_candidate(
         shutil.copyfile(audio, staged)
         if track is not None:
             write_track_metadata(staged, track)
+            write_source(staged, delivered_by(outcomes) or "Lossless")
         reuse_library_cover(staged)
         if artwork_source is not None:
             keep_existing_front_cover(artwork_source, staged)
@@ -979,7 +982,7 @@ def stage_arrived_upgrade(
         folder.mkdir(parents=True, exist_ok=True)
         artwork = embedded_artwork(audio)
         providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
-        candidate = publish_candidate(audio, folder, track, artwork_source=original_path)
+        candidate = publish_candidate(audio, folder, track, artwork_source=original_path, outcomes=results)
         keep_applied_record(folder)
         _write_json(folder / "retry.json", {
             **details, "spotify_track_id": track["spotify_track_id"], "current_path": track["path"], "attempted_at": now.isoformat(),

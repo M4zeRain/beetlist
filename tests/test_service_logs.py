@@ -265,6 +265,7 @@ class KeptLogTests(ServiceLogCase):
             logging.getLogger("audio_jobs").debug("Nothing due")
             logging.getLogger("urllib3.connectionpool").debug("GET /secret")
             logging.getLogger("urllib3.connectionpool").warning("Retrying")
+            logging.getLogger("urllib3.connection").warning("Failed to parse headers (url=/search?q=words)")
         self.assertEqual([entry["text"] for entry in self.entries()], ["Nothing due", "Retrying"])
         self.assertEqual(root.handlers, before)
         logging.getLogger("audio_jobs").warning("After it ended")

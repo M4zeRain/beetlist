@@ -13,8 +13,8 @@ from PIL import Image as Picture
 from own_music_case import write_song
 
 import own_music_details
+import song_source
 import track_files
-import track_ids
 
 
 LINK = "https://soundcloud.com/someone/some-song"
@@ -119,12 +119,12 @@ class TagTests(unittest.TestCase):
                          ["Song", "Artist", None, None, None, 2003, "Electronic", None])
         self.assertEqual([bytes(image.data) for image in audio.images], [picture()])
         self.assertIn(audio.images[0].type, (ImageType.front, None))  # MP4 files don't say what a picture shows.
-        self.assertEqual(track_ids.read_link(path), LINK)
+        self.assertEqual(song_source.read_source(path)["url"], LINK)
 
     def test_only_clean_tags_are_left(self):
         path = write_song(self.root / "song.flac", description="A long text", synopsis="A long text", purl="x", encoder="Lavf")
         self.check(path)
-        self.assertEqual(sorted(name for name, _ in FLAC(path).tags), ["ARTIST", "BEETLIST_SOURCE_URL", "DATE", "GENRE", "TITLE", "YEAR"])
+        self.assertEqual(sorted(name for name, _ in FLAC(path).tags), ["ARTIST", "BEETLIST_SOURCE", "BEETLIST_SOURCE_DATE", "BEETLIST_SOURCE_URL", "DATE", "GENRE", "TITLE", "YEAR"])
 
     @unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")
     def test_every_format_that_a_site_can_give(self):
@@ -142,12 +142,12 @@ class TagTests(unittest.TestCase):
 
     def test_file_details_show_where_a_song_came_from(self):
         path = write_song(self.root / "song.flac")
-        self.assertNotIn("source_url", track_files.audio_metadata(path))
+        self.assertIsNone(track_files.audio_metadata(path)["source"])
         own_music_details.write_tags(path, self.details, LINK)
-        self.assertEqual(track_files.audio_metadata(path)["source_url"], LINK)
+        self.assertEqual(track_files.audio_metadata(path)["source"], song_source.read_source(path))
         for wrong in ("javascript:alert(1)", "file:///etc/passwd", "https://" + "x" * 3000):
             own_music_details.write_tags(path, self.details, wrong)
-            self.assertNotIn("source_url", track_files.audio_metadata(path))
+            self.assertNotIn("url", track_files.audio_metadata(path)["source"] or {})
 
 
 if __name__ == "__main__":

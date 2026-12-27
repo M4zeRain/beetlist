@@ -52,13 +52,15 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. The **Tracks** page shows the file format and any sidecars found beside that copy.
 
-The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, or **Not in a playlist** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
+The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, **Not in a playlist**, **Leaving the library**, or **In the trash** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
 
 Tick several tracks to look for better copies, mark files as fine, stop looking, or search now in one step. BeetList checks every track again before it acts, and says how many it skipped and why.
 
 A track can use a different file in each playlist. With a playlist chosen, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.
 
 Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them. [**Edit metadata**](#edit-metadata) changes what the file says.
+
+**Source** says where the file came from and when: a provider such as TIDAL, Soulseek, a site with a link to the song, or **Your own file** for an import. BeetList saves this in every file that it adds, in the tags `BEETLIST_SOURCE`, `BEETLIST_SOURCE_DATE` and, if there is a link, `BEETLIST_SOURCE_URL`. It never saves the name of a Soulseek user. For files from before BeetList saved this, it uses the history of applied downloads if that still has the song. Otherwise the source is **Unknown**.
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
 
@@ -71,6 +73,9 @@ The dashboard only leaves a request. Within about 15 seconds, the monitor change
 - **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
 - **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
 - **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
+- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields, and nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre or the cover.
+  - Spotify is asked first. **Search MusicBrainz too** adds results from [MusicBrainz](https://musicbrainz.org), a free music database that is often busy. BeetList asks it by itself if Spotify can't answer.
+  - BeetList sends only your words or the ID in your link. Each Spotify search counts as one request in the header, and a wait that Spotify asks for holds searches and playlist checks alike.
 - **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
 - **Restore earlier metadata** takes back the last change, with the cover and the file name. BeetList keeps one earlier version for each song. If another file has the earlier name by now, the song keeps its present one.
 - **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
@@ -92,6 +97,8 @@ When a confirmed orphan expires from BeetList-managed trash, BeetList can also r
 When reconciliation confirms that the last watched reference to a file was removed, the orphan grace period begins. Disabling a playlist, importing unrelated audio, or losing a match alone leaves a file in place. The default grace period is 14 days.
 
 In **Settings → Automation → Orphans and trash**, set the grace period and optional permanent deletion periods for orphans in trash, archived incorrect originals, and superseded copies. Each group defaults to keeping its files. The deletion clock starts when the copy is archived. With [trash automation](deployment.md#enable-dashboard-actions) enabled, the monitor moves due orphans to recoverable trash and deletes tracked archives when eligible. A restored or referenced orphan, an archive with no history, and a superseded copy whose replacement is unavailable are retained.
+
+On **Tracks**, **Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Add one to a playlist to keep it. **In the trash** lists the files that left your library, with the reason, the size, and the day they are deleted. You can narrow it down to one reason, and search and sort both lists. The playlist filter doesn't apply to the trash, and **All** doesn't count its files. Both appear once the monitor has saved a trash report.
 
 **Activity → Orphans and trash** shows waiting orphans, time until eligibility, saved playlist names, and recoverable trash. The same view includes archived incorrect copies, superseded copies, and recovery backups. Each archive section shows individual and total audio sizes when the saved report includes them. Tracks still in the library and lyrics sidecars are outside those totals. The retention summary shows the earliest date an archived file can be deleted and how many files are held for recovery. Orphans still in the library keep their estimated dates on their own rows. For missing and incorrect tracks, use the filters on the **Tracks** page. **Recent changes** in playlist settings shows the last ten downloads, upgrades, replacements, or orphan events for that playlist. When more events from the past 30 days are available, **View earlier changes** shows up to 40 more from the retained history.
 
@@ -157,16 +164,34 @@ With an [import folder](deployment.md#add-an-import-folder), you can add music t
 
 BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuses files with copy protection, damaged files, and whole CDs in one file with a cue sheet. An import can have up to 500 files and 10 GB, with 2 GB for one file. You can [change the sizes](deployment.md#add-an-import-folder). BeetList always leaves 5 GB of the disk free.
 
+### Find a song
+
+**Find a song** on **Tracks → Add music** gets a song that none of your playlists has. It needs the import folder and at least one [download source](downloads-and-review.md#choose-your-sources) that is turned on for missing tracks.
+
+1. Enter the title and artist, or paste a link to the song on Spotify or MusicBrainz, and select **Find**. Songs that you have, that a playlist is missing, or that BeetList looks for already are marked.
+2. Select **Download** beside the right result. **Search MusicBrainz too** adds results from there. If no result is right, open **Look for it with your own names** and enter a title and an artist.
+3. **Looking for songs** shows which source is being asked. The first file that fits waits under **Waiting for you**. Listen to it, choose a place in a playlist if you want one, and add it to the library.
+
+BeetList asks the sources that you chose for missing tracks, in the same order. If none has the song, it tries again after the same waiting times, until you select **Cancel**. **Try now** skips the wait, and **What the sources answered** says why each one had nothing.
+
+- **Lossless providers** find a song by its Spotify ID, so they are only asked for results from Spotify. Soulseek and YTPTube are asked for all songs.
+- **Names.** Title, artist, album, year and track number come from the result, not from the file. A file without a cover gets the album picture from Spotify.
+- **Length.** Files with another length are refused. If the result or your own names have none, BeetList takes the length that most of the matching files share, and the import says that it couldn’t be checked.
+- **Remove.** If you remove a file that BeetList found, the same one doesn’t come back. **Look for another** starts a new search.
+- **For a playlist.** **Add songs → Find a song** in **Compare** looks for a song for that playlist. **Choose the place** on the import then opens the playlist.
+
+A song outside your streaming playlists doesn’t get lossless upgrades later.
+
 ### Add a song from a link
 
-If BeetList is [connected to YTPTube](deployment.md#connect-ytptube), **Tracks → Add music** has the field **Add a song from a link**. Paste the link of one song on YouTube, SoundCloud or Bandcamp and select **Download**. If your installation allows [other web links](downloads-and-review.md#optional-yt-dlp-fallback), those work too. Playlists, albums and live streams don’t.
+If BeetList is [connected to YTPTube](deployment.md#connect-ytptube), the field **Find a song** also takes the link of one song on YouTube, SoundCloud or Bandcamp, and downloads it right away. If your installation allows [other web links](downloads-and-review.md#optional-yt-dlp-fallback), those work too. Playlists, albums and live streams don’t.
 
 The monitor downloads the song, so you can close the page. **From links** shows how far it is. **Cancel** stops a download, and a failed one says why and offers **Try again**. A finished song waits under **Waiting for you**, like a file that you copied into the import folder.
 
 - **Format.** BeetList keeps the format that the site gives, for example FLAC from Bandcamp or AAC from SoundCloud. Only WAV and AIFF become FLAC.
 - **Names.** Title, artist, album, year and cover come from the page, as far as it has them. If it doesn’t name an artist, BeetList takes the artist from the title or the uploader and says so. Correct the names before you add the song.
-- **For a playlist.** **Add songs → Download from a link** in **Compare** takes a song for that playlist. **Choose the place** on the import then opens the playlist.
-- **The link.** It is saved in the file, and **File details** shows it under **Downloaded from**.
+- **For a playlist.** **Add songs → Find a song** in **Compare** takes a link for that playlist too.
+- **The link.** It is saved in the file, and **File details** shows it under **Source**.
 
 BeetList removes the download from YTPTube afterwards. YTPTube deletes the file only if `YTP_REMOVE_FILES` is `true` there. If YTPTube has an older finished entry for the same link, it drops that entry from its history, but its file stays.
 

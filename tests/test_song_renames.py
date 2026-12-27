@@ -19,6 +19,7 @@ import playlist_config
 import song_edit_worker
 import song_edits
 import state_store
+import track_files
 from rejected_audio import content_digest
 
 
@@ -45,6 +46,27 @@ class RenameTests(EditCase):
         self.assertEqual(self.lines(export), [os.path.relpath(new, self.playlists)] * 2)
         self.assertEqual(state_store.load_library_songs()[1]["path"], str(new))
         self.assertEqual(song_edits.saved_requests(), {})
+
+    def test_what_was_known_about_the_source_follows_the_file(self):
+        source = {"name": "Qobuz", "date": "2026-12-20T10:00:00+00:00"}
+        old = self.library_song(1, "Folder/Song.flac")
+        self.saved(tracks=[(FIRST, "Song 1")], files={FIRST: old})
+        track_files.publish_track_files(self.config)
+        report = state_store.load_track_file_report()
+        report[str(old)]["history_source"] = source
+        state_store.save_track_file_report(report)
+        self.assertEqual(self.edit(1, title="New 1", rename=True), 1)
+        [row] = state_store.load_track_file_report().values()
+        self.assertEqual((row["library_path"], row["history_source"]), ("Artist/New 1.flac", source))
+
+    def test_the_date_when_it_leaves_the_library_follows_the_file(self):
+        self.library_song(1, "Folder/Song.flac")
+        state_store.save_orphan_report({"tracks": [{"file": "Folder/Song.flac", "status": "eligible"}]})
+        self.assertEqual(self.edit(1, title="New 1", rename=True), 1)
+        self.assertEqual(state_store.load_orphan_report(), {"tracks": [{"file": "Artist/New 1.flac", "status": "eligible"}]})
+        # A damaged report is written anew later, and stops nothing until then.
+        (state_store.STATE_DIR / ".orphan-report.json").write_text("damaged")
+        self.assertEqual(self.edit(1, title="New 2", rename=True), 1)
 
     def test_only_the_name_of_the_file(self):
         self.library_song(1, "Song.flac", title="New 1")

@@ -169,6 +169,17 @@ class SongDeletionTests(unittest.TestCase):
         self.run_monitor()
         self.assertEqual((self.items(), self.items("albums"), self.items("album_attributes")), ([], [], []))
 
+    def test_a_deleted_song_leaves_the_saved_report_at_once(self):
+        song, other = self.song(1, "Song.flac"), self.song(2, "Other.flac")
+        state_store.save_orphan_report({"maintenance_enabled": True, "tracks": [
+            {"file": path.name, "status": "waiting", "eligible_at": "2027-01-02T00:00:00+00:00"} for path in (song, other)] + [
+            {"file": song.name, "status": "in_trash"}]})
+        song_deletion.request_deletion(1, state_store.load_library_songs()[1], permanent=True)
+        self.assertEqual(song_deletion.process_deletions(self.config), 1)
+        report = state_store.load_orphan_report()
+        self.assertEqual([(row["file"], row["status"]) for row in report["tracks"]], [("Other.flac", "waiting"), ("Song.flac", "in_trash")])
+        self.assertTrue(report["maintenance_enabled"])
+
     def test_deleted_songs_are_listed_and_expire_with_the_orphan_setting(self):
         song = self.song(1, "Song.flac")
         self.queue(1, song)

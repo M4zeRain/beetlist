@@ -20,6 +20,7 @@ import own_music_upload
 import song_deletion
 import song_edits
 import soulseek_queue
+import track_trash
 from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
@@ -39,8 +40,8 @@ from track_replacements import has_pending_replacement, library_copy_id, reporte
 from upgrade_review import staged_lossless_reviews
 
 
-FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
-SORTS = ("title", "artist", "added", "quality", "playlist")
+FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused", "leaving", "trash")
+SORTS = ("title", "artist", "added", "quality", "playlist", "leaving")
 ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove",
            "allow_upgrades", "keep_file", "edit", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
@@ -143,11 +144,12 @@ def add_own_songs(rows: list[dict], own: list[dict]) -> None:
                 row["playlists"].append(playlist)
 
 
-def file_rows(owned: set[Path], inventory: dict, found: dict, songs: dict) -> list[dict]:
+def file_rows(owned: set[Path], inventory: dict, found: dict, songs: dict, leaving: dict) -> list[dict]:
     """Return the library's files that no source playlist uses."""
     loose = {media_path(song["path"]): song for song in songs.values()}
     loose |= {Path(path): {"title": row["title"], "artist": row["artist"]} for path, row in inventory.items() if Path(path) not in loose}
     loose |= {row["path"]: {name: saved_text(row.get(name)) for name in ("title", "artist")} for _, row in found.values() if row["path"] not in loose}
+    loose |= {path: {"title": row["title"], "artist": ", ".join(row["artists"])} for path, row in leaving.items() if path not in loose}
     rows = []
     for path, names in loose.items():
         file = library_path(path)
@@ -226,6 +228,8 @@ class Library:
         self.can_delete = self.can_delete and self.unfinished is not None
         # The folder of the accounts holds the dismissed notices.
         self.unseen = self.read(lambda: unseen_tracks(config_file, accounts), set()) if accounts else set()
+        self.trash_report = self.read(load_orphan_report, None, "leaving", "trash")
+        self.leaving = {media_path(file): row for file, row in track_trash.leaving_songs(self.trash_report).items()}
         self.review_refused = better_copies.review_refused(config_file)
         # The dashboard doesn't know the slskd settings, but the monitor saves this file once it uses them.
         self.has_soulseek = "soulseek" in upgrades and soulseek_queue.state_path().is_file()
@@ -406,15 +410,19 @@ def track_rows(config_file: Path, playlist: str = "", accounts: Path | None = No
     library = Library(config_file, accounts)
     rows, own, available, library.unreadable = playlist_rows(config_file, playlist, library.file_report, library.songs)
     if library.unreadable:
-        library.unavailable.update(("missing", "incorrect", "added", "unused"))
+        library.unavailable.update(("missing", "incorrect", "added", "unused", "leaving"))
     if playlist:
         rows.extend(own)
     else:
-        rows.extend(file_rows({path for row in rows for path in row["paths"]}, library.inventory or {}, library.found, library.songs))
+        rows.extend(file_rows({path for row in rows for path in row["paths"]}, library.inventory or {}, library.found, library.songs, library.leaving))
         add_own_songs(rows, own)
         for row in rows:
             if not row["playlists"]:
                 row["flags"].add("unused")
+                # The saved report can be older than the playlists, and a playlist that can't be read could have the song.
+                if not library.unreadable and (leaves := next((library.leaving[path] for path in row["paths"] if path in library.leaving), None)):
+                    row["flags"].add("leaving")
+                    row["leaves"] = {name: leaves[name] for name in ("at", "automatic")}
     for row in rows:
         library.judge(row)
     return rows, library, available
@@ -425,7 +433,8 @@ def matches(row: dict, terms: list[str], artist: list[str], album: list[str], fi
         return False
     if album and not all(term in search_text(row["album"]) for term in album):
         return False
-    if file_format and not any(library.describe_file(path)["format"].casefold() == file_format for path in row["paths"]):
+    formats = [row["trash"]["format"]] if "trash" in row else [library.describe_file(path)["format"] for path in row["paths"]] if file_format else []
+    if file_format and not any(kind.casefold() == file_format for kind in formats):
         return False
     text = search_text(" ".join((row["title"], *row["artists"], row["album"]))) if terms else ""
     return all(term in text for term in terms)
@@ -443,8 +452,12 @@ def sort_key(sort: str, library: Library):
             return 1, row["cutoff_hz"] or math.inf, title(row)
         return 2 if "vinyl" in row["flags"] else 3, 0, title(row)
 
+    def leaving(row: dict) -> tuple:
+        ends = None if row.get("trash", {}).get("blocked") else row["trash"]["delete_at"] if "trash" in row else row.get("leaves", {}).get("at")
+        return ends is None, ends or "", title(row)
+
     return {
-        "title": title, "quality": quality, "added": lambda row: (-(row["added"] or 0), title(row)), "playlist": lambda row: row["position"],
+        "title": title, "quality": quality, "leaving": leaving, "added": lambda row: (-(row["added"] or 0), title(row)), "playlist": lambda row: row["position"],
         "artist": lambda row: (search_text(" ".join(row["artists"])), search_text(row["album"]), title(row)),
     }[sort]
 
@@ -490,7 +503,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
         **({"song_id": row["song_id"]} if {"add", "edit"} & row["actions"] else {}),
-        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "edit") if name in row},
+        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "edit", "leaves", "trash") if name in row},
     } for row in rows]
 
 
@@ -498,9 +511,10 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
     show, sort, playlist = params.get("show", ""), params.get("sort", "title"), params.get("playlist", "")
     offset, limit, wanted = params.get("offset", "0"), params.get("limit", "50"), params.get("ids")
     texts = [params.get(name, "") for name in ("q", "artist", "album")]
+    reason = params.get("reason", "")
     file_format = params.get("format", "").strip().removeprefix(".").casefold()
     ids = wanted.split(",") if wanted else []
-    if (show and show not in FILTERS or sort not in SORTS or limit not in TRACK_PAGE_SIZES or not re.fullmatch(r"[0-9]{1,9}", offset)
+    if (show and show not in FILTERS or reason and reason not in track_trash.REASONS or sort not in SORTS or limit not in TRACK_PAGE_SIZES or not re.fullmatch(r"[0-9]{1,9}", offset)
             or any(len(text) > 160 for text in texts) or len(file_format) > 16 or not file_format.isprintable()
             or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist) or len(ids) > 100):
         return 400, {"error": "Invalid track search"}
@@ -508,11 +522,24 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         if playlist and all(configured_playlist_id(entry) != playlist for entry in load_playlists(config_file)):
             return 404, {"error": "Playlist not found"}
         rows, library, available = track_rows(config_file, playlist, accounts)
-        known = {row["id"]: row for row in rows}
+        trash = track_trash.trash_rows(library.trash_report)
+        known = {row["id"]: row for row in (*rows, *trash)}
         terms, artist, album = (search_text(text).split() for text in texts)
         rows = [row for row in rows if (row["new"] or params.get("new") != "1") and matches(row, terms, artist, album, file_format, library)]
         counts = {"all": len(rows), **{name: None if name in library.unavailable else sum(name in row["flags"] for row in rows)
                                        for name in FILTERS}}
+        # These files aren't part of the library, so they are only counted on their own.
+        trash = [row for row in trash if not playlist and params.get("new") != "1" and matches(row, terms, artist, album, file_format, library)]
+        if "trash" not in library.unavailable:
+            counts["trash"] = len(trash)
+        if library.trash_report is None and "trash" not in library.unavailable:
+            del counts["leaving"], counts["trash"]
+        about = {}
+        if show == "trash":
+            rows = [row for row in trash if reason in ("", row["choice"])]
+            sizes = [row["trash"]["size_bytes"] for row in rows]
+            about = {"reasons": {"all": len(trash), **{name: sum(row["choice"] == name for row in trash) for name in track_trash.REASONS}},
+                     "size_bytes": None if None in sizes else sum(sizes)}
         rows = sorted((row for row in rows if not show or show in row["flags"]),
                       key=sort_key("title" if sort == "playlist" and not playlist else sort, library))
         if params.get("ids_only") == "1":
@@ -524,7 +551,7 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
         return 200, {
             "available": available, "unreadable": library.unreadable, "total": len(rows), "page_size": int(limit), "counts": counts,
-            "tracks": public_rows(listed, library),
+            "tracks": public_rows(listed, library), **about,
             "library_check": {"enabled": library_checks.is_enabled(config_file), "readable": library_checks.results_readable(), **{
                 name: library.report.get(name) for name in ("checked", "total", "complete")}},
         }

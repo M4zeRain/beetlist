@@ -13,6 +13,7 @@ from own_music_case import FIRST, SECOND, write_song
 from test_own_music_import import ImportCase
 from test_own_music_intake import IntakeCase, picture
 
+import download_sources
 import local_playlist_tracks
 import own_music
 import own_music_link
@@ -27,6 +28,7 @@ import playlist_additions
 import playlist_config
 import state_store
 import track_manager
+import wanted_songs
 
 
 REAL_READ_SONG = own_music.read_song
@@ -118,6 +120,17 @@ class PageTests(PageCase):
         self.assertEqual((first["compared"], first["match"]["current"][0]["path"]), (str(old), str(old)))
         self.assertEqual(first["comparison"]["candidate"]["audio_url"], f"/api/own-music/{record['key']}/songs/1/audio?preview=1")
         self.assertNotIn("compared", second)
+
+    def test_the_comparison_says_where_the_library_file_came_from(self):
+        old, other = self.owned("Artist/Old.flac", 7, title="Song 1"), self.owned("Artist/Other.flac", 8, title="Song 2")
+        self.saved(tracks=[(FIRST, "Song 1"), (SECOND, "Song 2")], files={FIRST: old, SECOND: other})
+        source = {"name": "Qobuz", "date": "2026-12-27T12:00:00+00:00"}
+        state_store.save_track_file_report({str(old): {"library_path": "Artist/Old.flac", "metadata": {"codec": "FLAC", "source": None}, "history_source": source},
+                                            str(other): {"library_path": "Artist/Other.flac", "metadata": {"codec": "FLAC"}}})
+        self.album(songs=2)
+        [record] = self.scan()
+        first, second = self.view(record)["songs"]
+        self.assertEqual([song["match"]["current"][0]["source"] for song in (first, second)], [source, None])
 
     def test_a_comparison_of_an_old_file_can_still_be_running(self):
         old = self.owned("Artist/Old.flac", 7, title="Song 1")
@@ -411,6 +424,49 @@ class LinkPageTests(PageCase):
         song = {**record["songs"][0], "edited": {"artist": "Someone"}}
         own_music.save_import({**record, "songs": [song]})
         self.assertEqual(self.view(record)["link"], {**link, "artist_from": "page"})
+
+
+class WantedPageTests(PageCase):
+    def start(self, code=202, **more):
+        answer, song = own_music_page.start_song(self.config, {"names": {"title": "Song", "artist": "Artist", "album": "", "length": None}, **more})
+        self.assertEqual(answer, code, song)
+        return song
+
+    def test_songs_that_are_looked_for_are_listed(self):
+        self.assertEqual(self.page()["songs"], {"problem": None, "list": []})
+        song = self.start(playlist="road")
+        self.assertEqual((song["title"], song["step"], song["playlist"]), ("Song", "waiting", "road"))
+        self.assertEqual(self.page()["songs"]["list"], [song])
+
+    def test_a_song_that_waits_as_an_import_is_shown_once(self):
+        song = self.start()
+        wanted_songs.take_requests()
+        wanted_songs.save_state(song["id"], {**wanted_songs.load_state(song["id"]), "step": "arrived"})
+        self.assertEqual(len(self.page()["songs"]["list"]), 1)
+        self.album(songs=1)
+        [record] = self.scan()
+        own_music.save_import({**record, "goal": {"song": {"id": song["id"], "site": "Soulseek", "length_known": True}}})
+        self.assertEqual(self.page()["songs"]["list"], [])
+
+    def test_nothing_is_looked_for_without_a_source_or_a_folder(self):
+        with patch.object(download_sources, "usable", return_value=()):
+            problem = self.page()["songs"]["problem"]
+            self.assertIn("Settings", problem)
+            self.assertEqual(self.start(409)["error"], problem)
+        with patch.object(own_music_page.own_music, "root", return_value=None):
+            self.start(503)
+        self.assertEqual(self.page()["songs"]["list"], [])
+
+    def test_an_import_says_which_source_it_came_from_and_what_nobody_checked(self):
+        self.album(songs=1)
+        [record] = self.scan()
+        for song, expected in (
+                ({"site": "Soulseek", "length_known": True}, {"site": "Soulseek", "url": None, "artist_from": "page", "length_known": True}),
+                ({"site": "Bandcamp", "url": "https://a.bandcamp.com/track/b", "length_known": False},
+                 {"site": "Bandcamp", "url": "https://a.bandcamp.com/track/b", "artist_from": "page", "length_known": False})):
+            own_music.save_import({**record, "goal": {"playlist": "road", "song": {"id": "a" * 32, **song}}})
+            view = self.view(record)
+            self.assertEqual((view["link"], view["site"], view["goal"]["playlist_id"]), (expected, song["site"], "road"))
 
 
 class SettingsTests(PageCase):

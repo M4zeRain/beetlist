@@ -147,6 +147,14 @@ class SoulseekMatchTests(unittest.TestCase):
         picks, _ = self.match.choose([peer("other", flac("Band\\Hits\\Some Song.flac"), free=True), peer("right", deluxe, queue=9)], track, set())
         self.assertEqual([pick["username"] for pick in picks], ["right", "other"])
 
+    def test_other_lengths_are_only_for_reviewed_files_and_come_last(self):
+        near, far = peer("near", flac(PATH, length=245), free=True), peer("far", flac(PATH, length=247), free=True)
+        exact = peer("exact", flac("UPLIFT SPICE\\Hits\\Omega Rhythm.flac"), queue=9)
+        self.assertEqual(self.names([near, far, exact]), ["exact"])
+        picks, reasons = self.match.choose([near, far, exact], TRACK, set(), other_lengths=True)
+        self.assertEqual([pick["username"] for pick in picks], ["exact", "near"])
+        self.assertEqual(reasons, {"different length": 1})
+
     def test_the_folder_does_not_supply_the_rest_of_another_title(self):
         for path, title in (("Band\\Broken\\03 Broken Heart.flac", "Heart"), ("Band\\Broken (2005)\\Band - Broken Heart.flac", "Heart"),
                             ("Band\\Unplugged\\Layla (Unplugged).flac", "Layla"),
@@ -270,6 +278,16 @@ class SoulseekMatchTests(unittest.TestCase):
             with self.subTest(title=title, name=name):
                 self.assertIs(self.match.is_plain(name, {**track, "title": title}), plain)
         self.assertTrue(self.match.has_plain_name("Artist\\Other Album (1999)\\The Artist - Other Album - 03 - Track.flac", track))
+
+    def test_a_track_without_a_length_gets_the_one_that_most_files_have(self):
+        unknown = {**TRACK, "duration_ms": None}
+        responses = [peer("long", flac(PATH, length=600), free=True), peer("one", flac(PATH)), peer("two", flac(PATH, length=242)),
+                     peer("live", flac("UPLIFT SPICE\\Omega Rhythm (Live).flac", length=600)), peer("bad", flac(PATH, length=None))]
+        picks, reasons = self.match.choose(responses, unknown, set())
+        self.assertEqual(([pick["username"] for pick in picks], reasons), (["one", "two"], {"different length": 2, "different version": 1}))
+        self.assertEqual([pick["username"] for pick in self.match.choose(responses[:1], unknown, set())[0]], ["long"])
+        self.assertEqual(self.match.choose([], unknown, set()), ([], {}))
+        self.assertIsNone(self.match.shared_length([]))
 
     def test_malformed_results_are_ignored(self):
         broken = [None, {}, {"username": "a", "files": None}, {"username": "b", "files": [None, {"filename": 3}]},

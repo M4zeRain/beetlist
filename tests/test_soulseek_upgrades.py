@@ -156,7 +156,9 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.start_download()
         self.fake.deliver(data)
         self.step()
-        info = FLAC(self.review / "candidate.flac").info
+        candidate = FLAC(self.review / "candidate.flac")
+        self.assertEqual(candidate["BEETLIST_SOURCE"], ["Soulseek"])
+        info = candidate.info
         self.assertEqual((info.sample_rate, info.bits_per_sample), (48000, 24))
 
     def test_a_stalled_offline_or_failing_peer_gives_the_next_one_a_turn(self):

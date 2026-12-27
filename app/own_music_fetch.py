@@ -20,7 +20,8 @@ import own_music_archive
 import own_music_details
 import ytptube_fallback
 from own_music_intake import DISK_PROBLEMS, pending_copy, put_into_inbox, remove
-from own_music_link import PREFIX, link_folder, load_request, load_requests, load_state, report_readiness, request_file, save_state, site_name
+from own_music_link import PREFIX, link_folder, load_request, load_requests, load_state, report_readiness, request_file, save_state
+from song_source import site_name
 from state_store import _write_json
 
 

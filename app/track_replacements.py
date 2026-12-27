@@ -697,7 +697,7 @@ def add_replacement_attempt(config: Path, track_id: str, copy_id: str, attempt: 
 
 def stage_soulseek_replacement(
     config: Path, track_id: str, copy_id: str, audio: Path, *, key: str, original_file: str, found_as: str | None,
-    results: list[dict], started_at: str,
+    results: list[dict], started_at: str, duration_warning: dict | None = None,
 ) -> Path | None:
     """Stage a checked download for review, unless the report no longer needs it."""
     from library_artwork import embedded_artwork
@@ -714,7 +714,7 @@ def stage_soulseek_replacement(
             path.unlink(missing_ok=True)
         artwork = embedded_artwork(audio)
         providers = [*results[:-1], {**results[-1], **({"embedded_artwork": artwork} if artwork is not None else {})}]
-        candidate = publish_candidate(audio, folder, track, artwork_source=original)
+        candidate = publish_candidate(audio, folder, track, artwork_source=original, outcomes=results)
         with (request.parent / ".replacement-queue.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             job = read_request(request)
@@ -726,6 +726,7 @@ def stage_soulseek_replacement(
             limit = audio_settings_for_history(config).replacement_history_limit
             found = {"key": key, "original_file": original_file, **({"found_as": found_as} if found_as else {}), "turn": job.pop("soulseek")}
             _write_json(request, {**job, **staged_details(track, original, candidate), "finished_at": attempt["finished_at"],
+                                  **({"duration_warning": duration_warning} if duration_warning else {}),
                                   "attempts": [attempt, *replacement_attempts(job)][:limit], "soulseek_file": found})
         return candidate
 

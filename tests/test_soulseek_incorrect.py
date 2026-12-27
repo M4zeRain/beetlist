@@ -107,7 +107,7 @@ class IncorrectTrackTests(test_upgrade_sources.ReplacementSourceCase):
         job = self.finish()
         self.assertEqual((job["status"], self.order), ("staged", ["lossless"]))
         self.assertEqual(job["title"], "Track")
-        self.assertTrue((self.state_root / job["review_file"]).is_file())
+        self.assertEqual(importlib.import_module("song_source").read_source(self.state_root / job["review_file"])["name"], "Soulseek")
         row = self.review_row()
         self.assertEqual((row["original_file"], row["provider"]), ("0 / Track.flac", "slskd"))
         self.assertEqual(self.tried()[0], ["slskd"])
@@ -132,6 +132,49 @@ class IncorrectTrackTests(test_upgrade_sources.ReplacementSourceCase):
         self.fake.responses[0]["files"][0].update(size=len(self.files[0]), length=40)
         self.replace()
         self.assertEqual(self.finish()["status"], "staged")
+
+    def with_length(self, seconds, *, listed=15):
+        """Give the track another length than the file, which has 15 seconds."""
+        self.save_tracks(self.track(), {**self.track(LOSSY_ID, self.lossy), "duration_ms": round(seconds * 1000)})
+        self.offer("unlike")
+        self.fake.responses[0]["files"][0]["length"] = listed
+
+    def test_a_slightly_different_length_waits_for_review_with_a_warning(self):
+        # The list has whole seconds, so a file that looked close enough can be further off.
+        for expected, listed in ((11.5, 14), (10.2, 15)):
+            with self.subTest(expected):
+                self.with_length(expected, listed=listed)
+                self.now += WEEK
+                self.replace()
+                job, warning = self.finish(), {"expected_seconds": expected, "received_seconds": 15.0}
+                self.assertEqual((job["status"], job["duration_warning"]), ("staged", warning))
+                self.assertEqual((self.review_row()["duration_warning"], self.report()["duration_warning"]), (warning, warning))
+                self.assertEqual(self.rejected.rejected_sources(LOSSY_ID), set())
+                self.replacements.reject_replacement(self.config, LOSSY_ID, self.copy)
+                self.replacements.apply_rejected_replacements()
+                self.assertNotIn("duration_warning", self.job())
+                self.rejected.record_path(LOSSY_ID).unlink()
+
+    def test_the_length_is_still_known_after_the_staging_had_to_wait(self):
+        self.with_length(11.5, listed=14)
+        self.replace()
+        with patch.object(self.steps, "stage_soulseek_replacement", side_effect=self.state.ReconciliationBusy("busy")), \
+                self.assertRaises(AssertionError):
+            self.turn()
+        self.assertEqual(self.finish()["duration_warning"], {"expected_seconds": 11.5, "received_seconds": 15.0})
+
+    def test_a_file_with_the_right_length_has_no_warning(self):
+        self.with_length(15)
+        self.replace()
+        self.assertNotIn("duration_warning", self.finish())
+        self.assertIsNone(self.review_row()["duration_warning"])
+
+    def test_a_much_different_length_is_refused(self):
+        self.with_length(8, listed=8)
+        self.replace()
+        self.assertEqual(self.finish()["status"], "failed")
+        self.assertEqual(self.job()["attempts"][1]["providers"], [
+            {"provider": "slskd", "outcome": "duration_mismatch", "expected_seconds": 8.0, "received_seconds": 15.0}])
 
     def test_a_copy_that_changed_before_the_staging_is_compared_again(self):
         self.offer("unlike")

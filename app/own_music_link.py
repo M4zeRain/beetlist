@@ -3,13 +3,13 @@
 import logging
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 import own_music
 from own_music import KEY
 from own_music_upload import PLAYLIST_ID
 from snapshot_requests import snapshot_request_file
+from song_source import site_name
 from state_store import _read_json, _timestamp, _write_json
 from ytptube_fallback import manual_fallback_url
 
@@ -19,7 +19,6 @@ MAX_LINKS = 20
 MAX_LENGTH = 2000
 PREFIX = "link-"
 REQUEST = re.compile(r"own-music-link-([a-f0-9]{32})\.json")
-SITES = {"soundcloud.com": "SoundCloud", "www.youtube.com": "YouTube"}
 
 
 class TooManyLinks(ValueError):
@@ -53,11 +52,6 @@ def is_enabled() -> bool:
     except (OSError, ValueError):
         return False
     return isinstance(report, dict) and report.get("ready") is True
-
-
-def site_name(url: str) -> str:
-    host = urlsplit(url).netloc.lower()
-    return SITES.get(host) or ("Bandcamp" if host.endswith(".bandcamp.com") else host.removeprefix("www."))
 
 
 def check_goal(goal: object) -> dict | None:

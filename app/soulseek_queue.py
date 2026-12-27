@@ -36,8 +36,13 @@ def is_incorrect(entry: dict) -> bool:
     return entry.get("kind") == "incorrect"
 
 
+def is_wanted(entry: dict) -> bool:
+    """A song outside the playlists that someone chose from a search. It has no copy_id either, so older versions drop it."""
+    return entry.get("kind") == "wanted"
+
+
 def is_upgrade(entry: dict) -> bool:
-    return not is_missing(entry) and not is_incorrect(entry)
+    return not is_missing(entry) and not is_incorrect(entry) and not is_wanted(entry)
 
 
 def _valid_id(track_id: object) -> bool:
@@ -46,7 +51,7 @@ def _valid_id(track_id: object) -> bool:
 
 def _valid_target(entry: object) -> bool:
     return isinstance(entry, dict) and _valid_id(entry.get("track_id")) and (
-        is_missing(entry) or isinstance(entry.get("replace_id" if is_incorrect(entry) else "copy_id"), str))
+        is_missing(entry) or is_wanted(entry) or isinstance(entry.get("replace_id" if is_incorrect(entry) else "copy_id"), str))
 
 
 def _work(entry: dict) -> tuple[str, str | None, str | None]:
@@ -117,7 +122,7 @@ def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: d
         if requested_at is not None:
             entry["requested"], place = True, 0
         elif not is_upgrade(entry):
-            place = sum(1 for other in others if other.get("requested") or is_missing(other) or is_incorrect(entry) and is_incorrect(other))
+            place = sum(1 for other in others if other.get("requested") or is_wanted(other) or is_missing(other) or is_incorrect(entry) and is_incorrect(other))
         if is_missing(entry):
             state["lossy"].pop(track_id, None)
         save({**state, "queue": [*others[:place], entry, *others[place:]]})
@@ -125,6 +130,21 @@ def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: d
     except OSError:
         LOG.warning("Could not queue %s for Soulseek.", track_id, exc_info=True)
         return False
+
+
+def add_wanted(track_id: str) -> None:
+    """Let a wanted song wait for Soulseek. Someone is waiting for it, so it goes before the missing tracks."""
+    state = load()
+    if not wanted_waits(track_id):
+        place = sum(1 for other in state["queue"] if other.get("requested") or is_wanted(other))
+        state["queue"].insert(place, {"track_id": track_id, "kind": "wanted", "queued_at": now_utc().isoformat()})
+        save(state)
+
+
+def wanted_waits(track_id: str) -> bool:
+    """Return whether Soulseek still has its turn for a wanted song."""
+    state = load()
+    return any(is_wanted(entry) and entry["track_id"] == track_id for entry in (*state["queue"], *([state["job"]] if state["job"] else [])))
 
 
 def waiting_tracks() -> set[str]:

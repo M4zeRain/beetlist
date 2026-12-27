@@ -21,6 +21,7 @@ import beets_query
 import lossless_upgrades
 import playlist_config
 import replacement_apply
+import song_source
 import state_store
 import status_api
 import upgrade_review
@@ -141,6 +142,20 @@ class SharedUpgradeTests(unittest.TestCase):
     def review(self):
         [row] = status_api.review_queue_response(self.config)[1]["tracks"]
         return row
+
+    def test_the_review_shows_where_the_current_copy_came_from(self):
+        self.stage()
+        self.assertIsNone(self.review()["current_source"])
+        self.assertIsNone(self.review()["new_source"])
+        song_source.write_source(self.folder / "candidate.flac", "Qobuz")
+        self.assertEqual(self.review()["new_source"]["name"], "Qobuz")
+        source = {"name": "SoundCloud", "url": "https://soundcloud.com/artist/track"}
+        state_store.save_track_file_report({str(self.original): {"library_path": self.original.name, "metadata": {"source": source}}})
+        self.assertEqual(self.review()["current_source"], source)
+        # A report from an earlier version has no sources, and a damaged one doesn't hide the review.
+        for report in ({str(self.original): {"library_path": self.original.name, "metadata": None}}, {"x": 5}, []):
+            state_store.save_track_file_report(report)
+            self.assertIsNone(self.review()["current_source"])
 
     def test_the_new_file_can_serve_every_song(self):
         self.stage()

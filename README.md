@@ -2,6 +2,8 @@
 
 BeetList is a self-hosted tool that keeps playlists in sync with your local music library. It matches tracks against a [beets](https://beets.io/) library and exports an M3U8 playlist file with relative paths to the tracks. [M3U8 playlists](https://en.wikipedia.org/wiki/M3U) are UTF-8 text files that many music players and servers can open, including VLC, Navidrome, and Jellyfin, when the paths resolve from the playlist's folder.
 
+![The Playlists tab: each playlist with its cover, its last sync, and how many tracks are resolved, missing or lossy](docs/images/playlists.png)
+
 Spotify is the first supported playlist source. The optional downloader uses [Mornye-Python](https://github.com/mornyeapp/Mornye-Python), part of [Mornye](https://github.com/mornyeapp/Mornye), formerly SpotiFLAC.
 
 - **Sync your playlists.** Keep playlist order, reuse music you already own, and see what’s missing.
@@ -11,6 +13,16 @@ Spotify is the first supported playlist source. The optional downloader uses [Mo
 - **Find and fix weak spots.** Filter your tracks by missing, lossy, or possibly transcoded files, and act on several at once.
 - **Add downloads when you need them.** Connect a downloader for missing tracks and lossless upgrades. Review fallback downloads or replacements before applying them.
 - **See what happened.** The optional web dashboard shows playlist status, active transfers, and recent work.
+
+## A look at the dashboard
+
+| Tracks, worst quality first | Find a song that no playlist has |
+| --- | --- |
+| [![The Tracks tab with filters such as Missing, Lossy and Possible transcodes above the list of songs](docs/images/tracks.png)](docs/images/tracks.png) | [![Search results for a song, each with a Download button](docs/images/find-a-song.png)](docs/images/find-a-song.png) |
+| **A playlist beside your own version of it** | **A new file beside the current one** |
+| [![Spotify's list next to BeetList's, where two songs are marked as added by you](docs/images/compare.png)](docs/images/compare.png) | [![The review of a lossless upgrade: a switch to listen to both files, their format, bitrate and size, and buttons to reject or approve](docs/images/review.png)](docs/images/review.png) |
+
+The songs, artists and covers in these pictures are made up.
 
 ## Why BeetList exists
 

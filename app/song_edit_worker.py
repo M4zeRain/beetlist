@@ -28,7 +28,7 @@ from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
 from library_artwork import read_separate_cover
 from local_playlist_tracks import exportable_file, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
-from orphan_status import follow_replacement
+from orphan_status import follow_leaving_song, follow_replacement
 from own_music import IMAGES, files_of_unfinished_imports
 from own_music_archive import free_bytes
 from own_music_import import run_beets
@@ -45,7 +45,7 @@ from song_details import cover_source, earlier_tags, edit_tags, embed_cover, fro
 from song_edits import reason_to_wait, request_file, requested_cover, saved_request, saved_requests
 from state_store import _read_json, _write_json, reconciliation_lock
 from track_ids import read_ids, write_track_ids
-from track_files import publish_track_files
+from track_files import publish_track_files, rename_in_report
 from trash_retention import files_of_song
 
 
@@ -531,7 +531,9 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
         better_copies.follow_file(config_file, old, new)
     save_playlists(*playlist_updates(old, new, "", shared=True, required=False))
     rename_in_histories(old, new)
+    rename_in_report(old, new)
     follow_replacement(old, new)
+    follow_leaving_song(old, new)
     if "to" not in request:
         remember_name(beets_id, old)
     for member in files_of_song(old) if old.exists() else ():

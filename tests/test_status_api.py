@@ -345,6 +345,8 @@ class StatusApiTests(unittest.TestCase):
         media.mkdir()
         path = media / "saved.flac"
         path.write_bytes(SILENCE_FLAC)
+        # An empty library would look like a disk that isn't there.
+        (media / "other.flac").touch()
         tags = MediaFile(path)
         tags.title, tags.albumartist, tags.comments = "Original title", "Fixture artist", "Private comment"
         tags.save()
@@ -416,6 +418,203 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(len(self.state.load_track_file_report()), 3)
         for path in (first, second):
             self.assertEqual(self.api.track_file_details_response(path.name)[1]["metadata"]["codec"], "FLAC")
+
+    def test_file_details_say_where_songs_from_earlier_versions_came_from(self):
+        from mediafile import MediaFile
+        from stub_downloader import SILENCE_FLAC
+
+        track_files, song_source, history = (importlib.import_module(name) for name in ("track_files", "song_source", "download_history"))
+        media = self.config.parent / "media"
+        media.mkdir()
+        names = ("tagged", "lossless", "own", "unknown", "two-a", "two-b")
+        ids = {name: str(number) * 22 for number, name in enumerate(names)}
+        ids["two-b"] = ids["two-a"]
+        for name in names:
+            (media / f"{name}.flac").write_bytes(SILENCE_FLAC)
+        song_source.write_source(media / "tagged.flac", "Soulseek")
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [
+            {"path": f"{name}.flac", "spotify_track_id": ids[name], "title": name} for name in names]})
+
+        def entry(name, kind, hour, *providers):
+            return history.success_entry(kind, f"{name}{hour}", {"spotify_track_id": ids[name]}, f"2026-12-20T{hour}:00:00+00:00",
+                                         [{"provider": provider, "outcome": "downloaded"} for provider in providers])
+        history.record_audio_successes([
+            entry("tagged", "missing", 10, "ext:tidal-web"), entry("lossless", "missing", 10, "ext:tidal-web"),
+            entry("lossless", "upgrade", 11, "ext:qobuz-web"), entry("own", "missing", 10, "ext:tidal-web"), entry("own", "own_music", 11),
+            entry("unknown", "missing", 10, "ext:tidal-web"), entry("unknown", "replacement", 11), entry("two-a", "missing", 10, "ext:deezer"),
+        ], self.config)
+
+        def sources():
+            track_files.publish_track_files(self.config)
+            return [(self.api.track_file_details_response(f"{name}.flac")[1]["metadata"].get("source") or {}).get("name") for name in names]
+        expected = ["Soulseek", "Qobuz", "Your own file", None, None, None]
+        with patch.object(track_files, "MEDIA_DIR", media):
+            self.assertEqual(sources(), expected)
+            self.assertEqual(self.api.track_file_details_response("lossless.flac")[1]["metadata"]["source"],
+                             {"name": "Qobuz", "date": "2026-12-20T11:00:00+00:00"})
+            # The histories are short. A song that was edited afterwards still says where it came from.
+            history.trim_success_history(0)
+            audio = MediaFile(media / "lossless.flac")
+            audio.title = "Renamed"
+            audio.save()
+            self.assertEqual(sources(), expected)
+
+    def test_the_history_only_describes_the_file_it_is_about(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files, song_source, history = (importlib.import_module(name) for name in ("track_files", "song_source", "download_history"))
+        media = self.config.parent / "media"
+        media.mkdir()
+        self.enterContext(patch.object(track_files, "MEDIA_DIR", media))
+        self.enterContext(patch.object(history, "MEDIA_DIR", media))
+        track_id, file = "1" * 22, media / "song.flac"
+        file.write_bytes(SILENCE_FLAC)
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [{"path": "song.flac", "spotify_track_id": track_id, "title": "Song"}]})
+
+        def record(hour, provider, **options):
+            history.record_audio_successes([history.success_entry(
+                "upgrade", f"event{hour}", {"spotify_track_id": track_id}, f"2026-12-20T{hour}:00:00+00:00",
+                [{"provider": provider, "outcome": "downloaded"}], **options)], self.config)
+
+        def source():
+            track_files.publish_track_files(self.config)
+            shown = (self.api.track_file_details_response("song.flac")[1]["metadata"].get("source") or {}).get("name")
+            self.assertEqual((self.api.file_sources().get("song.flac") or {}).get("name"), shown)
+            return shown
+        self.assertIsNone(source())
+        # The history knows the download a moment after the file was read.
+        record(10, "ext:qobuz-web")
+        self.assertEqual(source(), "Qobuz")
+        # YTPTube only delivers Opus files, so the next one is about another file.
+        record(11, "ytptube:soundcloud")
+        self.assertIsNone(source())
+        record(12, "ext:deezer")
+        self.assertEqual(source(), "Deezer")
+        # What was guessed from the history never outlives a file of its own.
+        tagged = media / "tagged.flac"
+        tagged.write_bytes(SILENCE_FLAC)
+        song_source.write_source(tagged, "TIDAL")
+        record(13, "ext:tidal-web", library_path=tagged)
+        self.assertIsNone(source())
+        song_source.write_source(file, "Soulseek")
+        self.assertEqual(source(), "Soulseek")
+
+    def test_the_newest_known_source_of_a_shared_file_stays(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files, history = importlib.import_module("track_files"), importlib.import_module("download_history")
+        media = self.config.parent / "media"
+        media.mkdir()
+        self.enterContext(patch.object(track_files, "MEDIA_DIR", media))
+        (media / "song.flac").write_bytes(SILENCE_FLAC)
+        first, second = ({"path": "song.flac", "spotify_track_id": letter * 22, "title": "Song"} for letter in "12")
+        history.record_audio_successes([history.success_entry(
+            "missing", f"event{month}", track, f"2026-{month}-01T10:00:00+00:00", [{"provider": provider, "outcome": "downloaded"}])
+            for track, month, provider in ((first, 12, "ext:qobuz-web"), (second, 10, "ext:tidal-web"))], self.config)
+        for tracks in ([first, second], [second]):
+            self.state.save_playlist_state(PLAYLIST_ID, {"resolved": tracks})
+            track_files.publish_track_files(self.config)
+            self.assertEqual(self.api.file_sources(), {"song.flac": {"name": "Qobuz", "date": "2026-12-01T10:00:00+00:00"}})
+
+    def test_a_pass_that_cannot_read_a_file_does_not_forget_its_source(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files = importlib.import_module("track_files")
+        media, away = self.config.parent / "media", self.config.parent / "away"
+        media.mkdir()
+        self.enterContext(patch.object(track_files, "MEDIA_DIR", media))
+        song, source = media / "song.flac", {"name": "Qobuz", "date": "2026-12-01T10:00:00+00:00"}
+        song.write_bytes(SILENCE_FLAC)
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [{"path": "song.flac"}]})
+        track_files.publish_track_files(self.config)
+        report = self.state.load_track_file_report()
+        report["song.flac"]["history_source"] = source
+        self.state.save_track_file_report(report)
+
+        os.utime(song, (1, 1))
+        with patch.object(track_files, "audio_metadata", return_value=None):
+            for _ in range(2):
+                track_files.publish_track_files(self.config)
+                self.assertEqual(self.api.file_sources(), {"song.flac": source})
+        track_files.publish_track_files(self.config)
+        self.assertEqual((self.api.file_sources(), self.state.load_track_file_report()["song.flac"]["metadata"]["codec"]), ({"song.flac": source}, "FLAC"))
+        # The disk with the music isn't there for a while.
+        media.rename(away)
+        for _ in range(2):
+            track_files.publish_track_files(self.config)
+            media.mkdir(exist_ok=True)
+        self.assertEqual(self.api.file_sources(), {"song.flac": source})
+        media.rmdir()
+        away.rename(media)
+        # Another recording that took its place has another length.
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=duration=3", str(song)], check=True)
+        with patch.object(track_files, "audio_metadata", return_value=None):
+            track_files.publish_track_files(self.config)
+        track_files.publish_track_files(self.config)
+        self.assertEqual(self.api.file_sources(), {})
+
+    def test_the_history_knows_more_than_the_oldest_tag_of_ytptube(self):
+        track_files, song_source = importlib.import_module("track_files"), importlib.import_module("song_source")
+        delivery = {"name": "Bandcamp", "date": "2026-12-20T10:00:00+00:00", "opus": True}
+        old, exact = {"name": "YTPTube"}, {"name": "SoundCloud", "date": "2026-12-01T10:00:00+00:00"}
+        found = track_files.history_source(delivery, ".opus")
+        self.assertEqual(song_source.source_of({"metadata": {"source": old}, "history_source": found})["name"], "Bandcamp")
+        self.assertEqual(song_source.source_of({"metadata": {"source": old}}), old)
+        self.assertEqual(song_source.source_of({"metadata": {"source": exact}, "history_source": found}), exact)
+
+    def test_the_lossless_providers_do_not_deliver_mp3_files(self):
+        track_files = importlib.import_module("track_files")
+        delivery = {"name": "TIDAL", "date": "2026-12-20T10:00:00+00:00", "opus": False}
+        self.assertEqual([bool(track_files.history_source(delivery, suffix)) for suffix in (".flac", ".FLAC", ".mp3", ".m4a", ".opus")],
+                         [True, True, False, False, False])
+        # Nobody knows which files the others are.
+        self.assertTrue(track_files.history_source({**delivery, "opus": None}, ".mp3"))
+
+    def test_a_damaged_history_row_hides_only_itself(self):
+        history = importlib.import_module("download_history")
+        good = {"track_id": "1" * 22, "kind": "missing", "completed_at": "2026-12-20T12:00:00+02:00", "providers": ["ext:deezer"]}
+        self.state._write_json(self.state.STATE_DIR / ".audio-success-history.json", {"entries": [
+            None, 5, {}, {**good, "completed_at": "yesterday"}, {**good, "completed_at": "2026-12-21T12:00:00"}, {**good, "track_id": ["x"]},
+            {**good, "track_id": "2" * 22, "providers": [["x"]]}, {**good, "track_id": "3" * 22, "providers": 5}, good]})
+        self.assertEqual(history.delivered_sources()["1" * 22], {"name": "Deezer", "date": "2026-12-20T10:00:00+00:00", "opus": False})
+
+    def test_damaged_sources_in_the_report_are_left_out(self):
+        def row(name, source):
+            return {"library_path": name, "metadata": {"codec": "FLAC", "source": source}}
+        self.state.save_track_file_report({"a": row("a.flac", {"name": "TIDAL"}), "b": row(["b"], {"name": "TIDAL"}), "c": row("c.flac", "TIDAL"),
+                                           "d": row("d.flac", {"name": 5}), "e": {"library_path": "e.flac", "metadata": None}})
+        self.assertEqual(self.api.file_sources(), {"a.flac": {"name": "TIDAL"}})
+
+    def test_files_without_a_saved_source_are_read_again_bit_by_bit(self):
+        from stub_downloader import SILENCE_FLAC
+
+        track_files, song_source = importlib.import_module("track_files"), importlib.import_module("song_source")
+        media = self.config.parent / "media"
+        media.mkdir()
+        paths = [media / f"{number}.flac" for number in range(3)]
+        for path in paths:
+            path.write_bytes(SILENCE_FLAC)
+            song_source.write_source(path, "Qobuz")
+        self.state.save_playlist_state(PLAYLIST_ID, {"resolved": [{"path": path.name} for path in paths]})
+
+        def known():
+            report = self.state.load_track_file_report()
+            self.assertEqual({row["metadata"]["codec"] for row in report.values()}, {"FLAC"})
+            return sum("source" in row["metadata"] for row in report.values())
+        with patch.object(track_files, "MEDIA_DIR", media):
+            track_files.publish_track_files(self.config)
+            self.assertEqual(known(), 3)
+            report = self.state.load_track_file_report()
+            for row in report.values():
+                del row["metadata"]["source"]
+            self.state.save_track_file_report(report)
+            clock = iter(range(0, 10_000, track_files.LIBRARY_READ_SECONDS))
+            with patch.object(track_files.time, "monotonic", side_effect=lambda: next(clock)):
+                counts = []
+                for _ in range(4):
+                    track_files.publish_track_files(self.config)
+                    counts.append(known())
+            self.assertEqual(counts, [1, 2, 3, 3])
 
     def test_file_details_share_and_prune_bounded_artwork_previews(self):
         from io import BytesIO

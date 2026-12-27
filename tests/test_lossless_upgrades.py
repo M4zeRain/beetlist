@@ -332,6 +332,7 @@ class LosslessUpgradeTests(unittest.TestCase):
         self.assertEqual(self.original.read_bytes(), self.original_bytes)
         [attempt] = importlib.import_module("download_history").download_history_response()[1]["attempts"]
         self.assertEqual(attempt["status"], "staged")
+        self.assertEqual(FLAC(candidate)["BEETLIST_SOURCE"], ["Lossless"])
         self.assertEqual(attempt["duration_warning"], warning)
         status = importlib.import_module("status_api")
         with patch.object(status, "MEDIA_DIR", self.original.parent):
@@ -366,6 +367,14 @@ class LosslessUpgradeTests(unittest.TestCase):
         with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
             candidate = self.upgrades.stage_replacement_candidate(track, replacement, [], original=self.original)
         self.assertEqual(details.load(candidate), {})
+
+    def test_a_file_without_a_named_provider_does_not_get_an_earlier_one(self):
+        earlier = {"provider": "ext:qobuz-web", "outcome": "downloaded"}
+        track = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0]
+        self.review.mkdir(parents=True)
+        with patch.object(self.upgrades, "download_track", side_effect=self.fake_download):
+            candidate = self.upgrades.stage_candidate(track, track["duration_ms"], self.review, provider_outcomes=[earlier])
+        self.assertEqual(importlib.import_module("song_source").read_source(candidate)["name"], "Lossless")
 
     def test_the_details_are_saved_before_the_candidate_appears(self):
         def download(*_args, **_kwargs):
@@ -406,6 +415,18 @@ class LosslessUpgradeTests(unittest.TestCase):
             candidate = self.upgrades.stage_replacement_candidate(track, folder, [], source_url=link, original=reported)
         fallback.assert_called_once()
         self.assertEqual(candidate.name, "candidate.opus")
+
+    def test_a_replacement_says_which_provider_it_came_from(self):
+        folder = self.state_root / "replacement"
+        folder.mkdir()
+        track = importlib.import_module("state_store").load_playlist_state("example")["resolved"][0]
+
+        def download(*_args, provider_outcomes, **_kwargs):
+            provider_outcomes.append({"provider": "ext:tidal-web", "outcome": "downloaded"})
+            return self.fake_download()
+        with patch.object(self.upgrades, "download_track", side_effect=download):
+            candidate = self.upgrades.stage_replacement_candidate(track, folder, [], original=self.original)
+        self.assertEqual(FLAC(candidate)["BEETLIST_SOURCE"], ["TIDAL"])
 
     def test_upgrade_reports_validation_failure_after_provider_download(self):
         def mismatched(*_args, provider_outcomes, **_kwargs):
@@ -1188,6 +1209,8 @@ class LosslessUpgradeTests(unittest.TestCase):
             tags = OggOpus(candidate)
             self.assertEqual(tags["BEETLIST_UPGRADE_NEEDED"], ["1"])
             self.assertEqual(tags["BEETLIST_SOURCE_URL"], [source])
+            self.assertEqual(tags["BEETLIST_SOURCE"], ["SoundCloud"])
+            self.assertEqual(tags["BEETLIST_DOWNLOAD_SOURCE"], ["ytptube"])
             self.assertEqual(queued, [source])
             self.assertEqual(self.original.read_bytes(), self.original_bytes)
 

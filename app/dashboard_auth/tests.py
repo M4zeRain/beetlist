@@ -7,6 +7,7 @@ import re
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+from shutil import rmtree
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -183,6 +184,37 @@ class DashboardAuthTests(TestCase):
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertEqual(self.client.get(start, secure=True).status_code, 405)
         self.assertEqual(post(f"{start}/{response.json()['id']}/cancel", {}, token).status_code, 200)
+        self.assertEqual(list(requests.iterdir()), [])
+
+    def test_songs_are_only_looked_for_when_signed_in_with_a_token(self):
+        folder, requests = (Path(self.enterContext(TemporaryDirectory())) for _ in range(2))
+        (folder / "work").mkdir()
+        self.enterContext(patch.dict("os.environ", {"BEETLIST_OWN_MUSIC_DIR": str(folder), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        start, marker = "/api/own-music/songs", '<span id="music-songs-enabled" hidden></span>'
+        body = {"names": {"title": "Song", "artist": "Artist", "album": "", "length": None}}
+
+        def post(url, body, token):
+            return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token, changes = csrf_token(self.client.get("/login/", secure=True)), [f"{start}/{'a' * 32}/{action}" for action in ("cancel", "again")]
+        for url in (start, *changes):
+            self.assertEqual(post(url, body, token).status_code, 401, url)
+        self.post_login(self.password)
+        page = self.client.get("/", secure=True)
+        self.assertContains(page, marker)
+        for url in (start, *changes):
+            self.assertEqual(post(url, body, "").status_code, 403, url)
+        self.assertEqual(list(requests.iterdir()), [])
+        token = csrf_token(page)
+        self.assertEqual(post(start, "{", token).status_code, 400)
+        self.assertEqual(self.client.get(start, secure=True).status_code, 405)
+        response = post(start, body, token)
+        self.assertEqual((response.status_code, len(list(requests.iterdir()))), (202, 1))
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        name = response.json()["id"]
+        self.assertEqual(post(f"{start}/{name}/again", {}, token).status_code, 202)
+        self.assertEqual(post(f"{start}/{'a' * 32}/again", {}, token).status_code, 404)
+        self.assertEqual(post(f"{start}/{name}/cancel", {}, token).status_code, 200)
         self.assertEqual(list(requests.iterdir()), [])
 
     def test_notices_are_shown_and_dismissed_only_when_signed_in(self):
@@ -388,7 +420,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
-                                               "metadata": {"codec": "Opus"}, "audio": None, "edit": None})
+                                               "metadata": {"codec": "Opus", "source": None}, "audio": None, "edit": None})
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
 
@@ -502,6 +534,28 @@ class DashboardAuthTests(TestCase):
             self.assertEqual((requests / f"song-cover-{response.json()['cover']}").read_bytes(), cover)
             response = self.client.post("/api/songs/metadata", "[", "application/json", secure=True, headers=headers)
             self.assertEqual(response.status_code, 400)
+
+    def test_a_song_search_requires_sign_in_and_a_token(self):
+        requests = Path(self.enterContext(TemporaryDirectory()))
+        search = json.dumps({"text": "Some song"})
+        with patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}):
+            headers = {"X-CSRFToken": csrf_token(self.client.get("/login/", secure=True))}
+            self.assertEqual(self.client.post("/api/songs/search", search, "application/json", secure=True, headers=headers).status_code, 401)
+            self.assertEqual(self.client.get("/api/songs/search", {"id": "0" * 32}, secure=True).status_code, 401)
+            self.post_login(self.password)
+            self.assertEqual(self.client.post("/api/songs/search", search, "application/json", secure=True).status_code, 403)
+            self.assertEqual(list(requests.iterdir()), [])
+            headers = {"X-CSRFToken": csrf_token(self.client.get("/", secure=True))}
+            response = self.client.post("/api/songs/search", search, "application/json", secure=True, headers=headers)
+            self.assertEqual(response.status_code, 202)
+            waiting = self.client.get("/api/songs/search", {"id": response.json()["id"]}, secure=True)
+            self.assertEqual((waiting.status_code, waiting.json()["done"]), (200, False))
+            self.assertEqual(self.client.get("/api/songs/search", secure=True).status_code, 404)
+            with patch("dashboard_auth.urls.wanted_songs.known_results", return_value=(200, {"done": True})) as known:
+                self.assertEqual(self.client.get("/api/songs/search", {"id": "a" * 32, "known": "1"}, secure=True).json(), {"done": True})
+            self.assertEqual(known.call_args.args[1], "a" * 32)
+            self.assertEqual(self.client.post("/api/songs/search", "[", "application/json", secure=True, headers=headers).status_code, 400)
+            self.assertEqual(len(list(requests.iterdir())), 1)
 
     def test_long_audio_is_sent_in_parts(self):
         with self.library_songs("song.flac") as library, patch("dashboard_auth.ranged_files.PART_SIZE", 10):
@@ -1026,6 +1080,8 @@ class DashboardAuthTests(TestCase):
         return folder
 
     def test_review_queue_describes_audio_checks_without_exposing_paths(self):
+        from audio_check_worker import review_key
+
         state, candidates, _ = self.staged_reviews_fixture()
         measured = {
             "codec": "FLAC", "bit_depth": 16, "sample_rate_hz": 44100, "bitrate_bps": 821000, "size_bytes": 17248456,
@@ -1061,6 +1117,14 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(queue["fallback"]["comparison"]["warnings"], [])
         self.save_check(state, queue["replacement"]["id"], candidates["replacement"], error=True)
         self.assertEqual(self.review_queue()["replacement"]["comparison"]["state"], "unavailable")
+
+        # An incorrect track should sound different, but the other warnings still count.
+        vinyl = {"code": "vinyl", "text": "Possible vinyl: the file's tags say “Vinyl”."}
+        rmtree(state / "audio-checks" / review_key(queue["replacement"]["id"]))
+        self.save_check(state, queue["replacement"]["id"], candidates["replacement"], candidate=measured, current=measured,
+                        similarity=0.52, warnings=[vinyl, warning])
+        comparison = self.review_queue()["replacement"]["comparison"]
+        self.assertEqual((comparison["warnings"], comparison["similarity"]), ([vinyl], 0.52))
 
         for url, body, content_type in (
             (f"{base}/candidate/spectrum", b"\x89PNG candidate.png", "image/png"),

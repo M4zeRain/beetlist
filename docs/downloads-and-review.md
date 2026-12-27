@@ -139,7 +139,7 @@ When it is Soulseek’s turn for a track, the track joins a queue. By default th
 
 **Missing tracks.** By default, Soulseek comes before the search on Bandcamp, SoundCloud and YouTube, so you can get a FLAC with one review. The row under **Tracks → Missing** shows **Waiting for Soulseek**, **Searching Soulseek** or **Downloading from Soulseek**. If there is no usable file, BeetList asks the sources after Soulseek in the next audio pass. That also happens 2 hours after the track joined the queue, for example when slskd is offline, but a download that is still moving may finish. BeetList stops looking when the track turns up in the library, leaves every synced playlist, or gets a fallback URL from you. A track without a saved duration skips Soulseek. Files from Soulseek wait for your review by default. If you reject one, BeetList doesn’t offer the same audio again, and the sources after Soulseek come next.
 
-**Incorrect tracks.** Soulseek comes after the lossless providers by default, and the same 2-hour limit applies. The report and **View queued track actions** show the search. BeetList refuses a file with the same recording and length as the copy that you reported, even in another encoding. If your copy is cut off or a longer edit, a file with the right length still waits for your review. Any other file waits in the usual replacement review, where you can switch between both copies. If you reject it, BeetList asks the sources after Soulseek. A new report skips an earlier wait. To use a link instead, open the report and select **Add source URL**.
+**Incorrect tracks.** Soulseek comes after the lossless providers by default, and the same 2-hour limit applies. The report and **View queued track actions** show the search. BeetList refuses a file with the same recording and length as the copy that you reported, even in another encoding. If your copy is cut off or a longer edit, a file with the right length still waits for your review. A file that is up to about 5 seconds, or 1%, shorter or longer than the track is offered with a length warning, but files with the right length come first. Any other file waits in the usual replacement review, where you can switch between both copies. If you reject it, BeetList asks the sources after Soulseek. A new report skips an earlier wait. To use a link instead, open the report and select **Add source URL**.
 
 **How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words, except the name of its album folder in front of the title, as in “Artist - Album - 03 - Title”. The album can be another one than Spotify’s. Names without extra words come first, then files from the right album. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
 
@@ -239,7 +239,7 @@ After approving a review, open **View queued track actions** to follow it while 
 The bell beside **Help** opens the [notifications](#notifications). Under **To review**, select **Review** to open one track.
 
 - **Player.** The **Current/New** switch moves between the library copy and the new file at the same position.
-- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. **File** shows the library path of your current copy. For a new file from Soulseek, it shows the last folder and file name as the other user named them, which often tells you the edition.
+- **Comparison.** Shows the format, length, source and audio checks of both copies. **Show spectrums** adds their spectrograms. The source of your current copy can be **Unknown** if the file is from before [BeetList saved it](playlists-and-library.md#exports-covers-and-lyrics). **File** shows the library path of your current copy. For a new file from Soulseek, it shows the last folder and file name as the other user named them, which often tells you the edition.
 - **Previous and Next** move between tracks. After you approve or reject a file, the next review opens.
 
 ### Audio checks
@@ -250,7 +250,7 @@ The monitor checks staged files in the background with FFmpeg and saves the resu
 | --- | --- | --- |
 | **Possible transcode** | The level falls sharply at or below 20 kHz, as it does after lossy encoding. A smaller drop counts too if it is much steeper than the slope around it, because a loud lossy file adds noise above its cutoff. | Some genuine masters stop at 20 kHz. A high-bitrate or heavily distorted source may leave no clear cutoff. |
 | **Possible vinyl** | The file's tags say that it comes from vinyl. Label and copyright tags don't count. A release format such as `MEDIA=Vinyl` counts only for files from Soulseek, because downloaders copy it from a matching release. | Untagged vinyl recordings aren't detected. **Rumble** is shown as a measurement and never causes a warning by itself. |
-| **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. | A different master can score low. A vinyl recording of the same track can score high. |
+| **Audio differs** | The acoustic fingerprint is less than 85% similar to the current copy. This isn’t a warning for a track that you reported as incorrect, because a correct file should differ. | A different master can score low. A vinyl recording of the same track can score high. |
 
 A warning is a reason to listen closely. It doesn't prove where a file came from. If the new file of an upgrade has a transcode or vinyl warning, **Approve and keep looking** uses it and continues the search for a better one. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
 
@@ -292,7 +292,7 @@ BeetList still tries every source first. If no file is clearly better, it offers
 1. A file without a transcode or vinyl warning whose audio differs from your copy.
 2. A file with such a warning whose frequencies reach higher than those of your copy.
 
-The review says why the file was held back. Files with the same audio as yours, and files that measure no better, are never offered. The setting applies only to FLACs that you chose to replace.
+The review says why the file was held back. Files with the same audio as yours, and files that measure no better, are never offered. The setting applies only to FLACs that you chose to replace. A new file for a track that you reported as incorrect always waits for your review.
 
 BeetList remembers the files that it or you turned down for a track. While it is looking for that track, **More → Allow refused files again** on its row forgets them and searches again. The button appears when **Let me decide** is on.
 

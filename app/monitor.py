@@ -27,6 +27,7 @@ from orphan_status import publish_report
 from own_music_import import import_next
 from own_music_library import process_upgrade_requests
 from own_music_worker import start as start_own_music
+from song_search_worker import start as start_song_search
 from playlist_artwork import spotify_artwork_reference
 from playlist_cover_cache import process_cover_deletions, refresh_spotify_cover
 from playlist_config import (
@@ -46,10 +47,9 @@ import state_store
 from song_deletion import process_deletions
 from song_edit_worker import process_edits
 from state_store import (
-    ReconciliationBusy, load_playlist_checks, load_playlist_state, load_spotify_backoff, reconciliation_lock,
-    save_audio_interval_default, save_playlist_state,
-    load_spotify_check_outcomes, save_playlist_checks, save_playlist_poll_default, save_spotify_backoff,
-    save_spotify_check_outcomes,
+    ReconciliationBusy, extend_spotify_backoff, load_playlist_checks, load_playlist_state, load_spotify_backoff,
+    load_spotify_check_outcomes, reconciliation_lock, save_audio_interval_default, save_playlist_checks,
+    save_playlist_poll_default, save_playlist_state, save_spotify_check_outcomes,
 )
 
 
@@ -89,6 +89,7 @@ def poll_once(
     full_refresh_ids: set[str] | None = None,
     finished: Callable[[str], None] | None = None,
     deferred: Callable[[str], None] | None = None,
+    told_to_wait: Callable[[], bool] = lambda: False,
 ) -> bool:
     if playlists is None:
         try:
@@ -107,6 +108,9 @@ def poll_once(
 
     succeeded = True
     for playlist in playlists:
+        if (not library_only or snapshot_only) and told_to_wait():
+            LOG.info("Spotify asked for a wait. The other playlists are checked after it.")
+            return False
         name = playlist.get("name", "<unnamed>")
         attempted_metadata = False
         outcome = None
@@ -311,15 +315,20 @@ def metadata_request_lock(directory: Path):
         yield
 
 
-def startup_backoff() -> int:
+def saved_retry_window() -> str | None:
     try:
-        record = load_spotify_backoff()
-        if record:
-            seconds = (datetime.fromisoformat(record["retry_until"]) - now_utc()).total_seconds()
-            return max(0, math.ceil(seconds))
-    except (OSError, ValueError, TypeError, KeyError):
+        return (load_spotify_backoff() or {}).get("retry_until")
+    except (AttributeError, OSError, ValueError):
         LOG.warning("Could not read the saved Spotify retry window.")
-    return 0
+        return None
+
+
+def startup_backoff(retry_until: str | None) -> int:
+    try:
+        return max(0, math.ceil((datetime.fromisoformat(retry_until) - now_utc()).total_seconds())) if retry_until else 0
+    except (TypeError, ValueError):
+        LOG.warning("Could not read the saved Spotify retry window.")
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -347,6 +356,7 @@ def run(args: argparse.Namespace) -> int:
     if not args.once:
         start_audio_checks(args.config)
         start_own_music(args.config)
+        start_song_search()
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
@@ -354,7 +364,8 @@ def run(args: argparse.Namespace) -> int:
     try:
         interval = args.interval
         published_interval = None
-        remaining = startup_backoff()
+        retry_window = saved_retry_window()
+        remaining = startup_backoff(retry_window)
         if remaining:
             LOG.info("Spotify retry window is still active. Waiting %s seconds.", remaining)
             if args.once:
@@ -450,6 +461,11 @@ def run(args: argparse.Namespace) -> int:
                         LOG.warning("Could not publish the default Spotify polling interval.")
                     else:
                         published_interval = interval
+            # A song search can be told to wait too.
+            if not args.once and (saved_window := saved_retry_window()) != retry_window:
+                retry_window = saved_window
+                # The work before this can take a while.
+                spotify_resume = max(spotify_resume, time.monotonic() + startup_backoff(retry_window))
             if args.once:
                 due, deadline = None, now
             elif now < spotify_resume:
@@ -574,6 +590,10 @@ def run(args: argparse.Namespace) -> int:
                     except OSError:
                         LOG.exception("Could not update the metadata request for %s", playlist_id)
 
+            def told_to_wait() -> bool:
+                saved = saved_retry_window()
+                return saved != retry_window and startup_backoff(saved) > 0
+
             def record_outcome(playlist_id: str, outcome: str) -> None:
                 outcomes[playlist_id] = {"at": checked_at[playlist_id][1], "outcome": outcome}
 
@@ -585,7 +605,7 @@ def run(args: argparse.Namespace) -> int:
                             args.config, library_only=args.library_only, playlists=due, checked=checked,
                             snapshot_only=not (args.once and args.library_only),
                             check_outcome=record_outcome, finished=finished, deferred=deferred,
-                            full_refresh_ids=set(full_refreshes),
+                            full_refresh_ids=set(full_refreshes), told_to_wait=told_to_wait,
                         )
                     except HTTPError:
                         if current_id is not None:
@@ -607,11 +627,12 @@ def run(args: argparse.Namespace) -> int:
                     reason,
                     delay,
                 )
+                until = now_utc() + timedelta(seconds=delay)
                 try:
-                    save_spotify_backoff(now_utc() + timedelta(seconds=delay), reason)
+                    until = extend_spotify_backoff(until, reason)
                 except OSError:
                     LOG.exception("Could not save the Spotify retry window.")
-                spotify_resume = time.monotonic() + delay
+                spotify_resume = time.monotonic() + (until - now_utc()).total_seconds()
                 succeeded = False
             except (ReconciliationBusy, OSError) as error:
                 LOG.warning("Could not start metadata checks: %s", error)

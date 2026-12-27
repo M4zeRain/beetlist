@@ -2,6 +2,7 @@ import fcntl
 import json
 import re
 import stat
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from runtime_paths import DOWNLOAD_DIR
 from runtime_paths import PLAYLIST_STATE_DIR as STATE_DIR
 
 
+# The playlist checks and the song searches run in different threads.
+SPOTIFY_BACKOFF_LOCK = threading.Lock()
 TRANSFER_FIELDS = ("bytes_downloaded", "total_bytes", "bytes_per_second", "sampled_at")
 
 
@@ -307,6 +310,19 @@ def save_spotify_backoff(retry_until: datetime, reason: str) -> None:
         "retry_until": retry_until.isoformat(),
         "reason": reason,
     })
+
+
+def extend_spotify_backoff(retry_until: datetime, reason: str) -> datetime:
+    """Save how long to leave Spotify alone, unless a longer wait is already saved. Return the wait that counts."""
+    with SPOTIFY_BACKOFF_LOCK:
+        try:
+            saved = datetime.fromisoformat(load_spotify_backoff()["retry_until"])
+            if saved >= retry_until:
+                return saved
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+        save_spotify_backoff(retry_until, reason)
+        return retry_until
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:

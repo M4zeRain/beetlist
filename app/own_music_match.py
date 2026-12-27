@@ -7,8 +7,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from audio_quality import LOSSY_FORMATS
-from playlist_config import configured_playlist_id, load_playlists
+import download_sources
+from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from runtime_paths import MEDIA_DIR
+from song_source import source_of
 import soulseek_match
 from soulseek_match import core_title
 from state_store import load_library_songs, load_playlist_state, load_track_file_report
@@ -107,10 +109,12 @@ class Catalog:
             if not isinstance(state, dict):
                 continue
             name = text(state.get("name")).strip() or playlist["name"]
+            downloads = playlist.get("enabled", True) and not playlist_library_only(playlist) and not download_sources.library_only()
             for track in self.valid(state.get("tracks")):
                 known = self.tracks.setdefault(track["spotify_track_id"], {
                     "track_id": track["spotify_track_id"], "title": track["title"], "artists": track["artists"], "album": text(track.get("album")),
-                    "isrc": text(track.get("isrc")), "length": (seconds(track.get("duration_ms")) or 0) / 1000 or None, "playlists": [], "paths": []})
+                    "isrc": text(track.get("isrc")), "length": (seconds(track.get("duration_ms")) or 0) / 1000 or None, "playlists": [], "paths": [], "downloads": False})
+                known["downloads"] |= downloads
                 if name not in known["playlists"]:
                     known["playlists"].append(name)
             for track in self.valid(state.get("resolved")):
@@ -156,7 +160,7 @@ class Catalog:
             "path": path, "library_path": os.path.relpath(path, MEDIA_DIR), "title": text(names.get("title")), "artist": text(names.get("artist")),
             "album": text(names.get("album")), "format": kind, "lossless": lossless, "length": seconds(metadata.get("duration_seconds")),
             "bit_depth": metadata.get("bit_depth"), "sample_rate": metadata.get("sample_rate_hz"), "bitrate": metadata.get("bitrate_bps"),
-            "size": details.get("size_bytes"), "isrc": text(tags.get("isrc")),
+            "size": details.get("size_bytes"), "source": source_of(details), "isrc": text(tags.get("isrc")),
             "tags": {name: tags[name] for name in METADATA if tags.get(name)},
             "playlists": [], "track_ids": [], "reported": False}
         return self.files[path]

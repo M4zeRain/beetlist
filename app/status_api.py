@@ -32,6 +32,7 @@ from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from replacement_apply import users_of_files
 from runtime_paths import MEDIA_DIR
+from song_source import read_source, source_of
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
@@ -337,6 +338,16 @@ def add_release_details(row: dict, release: dict) -> None:
         row["other_album"] = release["album"]
 
 
+def file_sources() -> dict[str, dict]:
+    """Return where the library's files came from, as far as it is known."""
+    try:
+        report = load_track_file_report()
+    except (OSError, ValueError):
+        return {}
+    return {row["library_path"]: source for row in report.values()
+            if (source := source_of(row)) and isinstance(row.get("library_path"), str)}
+
+
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
@@ -345,9 +356,16 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
         durations = {track_id: round(track["duration_ms"] / 1000, 1) for track_id, track in known.items()
                      if positive_int(track.get("duration_ms"))}
 
+        sources = file_sources()
+
         def add(candidate: Path | None, row: dict, release: dict | None = None) -> None:
-            tracks.append({**row, "comparison": audio_comparison(
+            tracks.append({**row, "current_source": sources.get(row.get("file")),
+                           "new_source": read_source(candidate) if candidate else None, "comparison": audio_comparison(
                 row["id"], candidate, row["download_url"] + "?preview=1", durations.get(row["track_id"]))})
+            if row["kind"] == "replacement":
+                # The copy was reported as incorrect, so other audio is what the operator expects.
+                comparison = tracks[-1]["comparison"]
+                comparison["warnings"] = [warning for warning in comparison["warnings"] if warning["code"] != "different"]
             add_release_details(tracks[-1], (load_release_details(candidate) if candidate else {}) if release is None else release)
 
         for review in list_reviews(config_file):
@@ -928,7 +946,7 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
                 "library_path": library_path,
                 "format": details.get("format"),
                 "size_bytes": size if type(size) is int and size >= 0 else None,
-                "metadata": metadata if isinstance(metadata, dict) else None,
+                "metadata": {**metadata, "source": source_of(details)} if isinstance(metadata, dict) else None,
                 "audio": can_play(library_path),
             }
     return 404, {"error": "This library copy is no longer in the saved file report."}

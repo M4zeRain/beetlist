@@ -30,11 +30,12 @@ from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, end_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
-from soulseek_match import choose, has_plain_name, original_name, quality, search_text
-from spotiflac_download import DurationMismatch, validate_audio
+from soulseek_match import REVIEWED_TOLERANCE, choose, has_plain_name, original_name, quality, search_text
+from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
 from track_names import load_names, search_names
 from upgrade_review import file_signature
+import wanted_rounds
 from track_replacements import (
     add_replacement_attempt, refuse_same_recording, replacement_in_turn, stage_soulseek_replacement,
 )
@@ -119,7 +120,7 @@ def end_unwanted(config_file: Path, state: dict) -> None:
 
     def wanted(entry: dict) -> bool:
         if not queue.is_upgrade(entry):
-            return "soulseek" in settings.enabled("missing" if queue.is_missing(entry) else "incorrect")
+            return "soulseek" in settings.enabled("incorrect" if queue.is_incorrect(entry) else "missing")
         # A search from an earlier version doesn't say whether it was requested, so it may finish.
         requested = entry.get("on_request", entry is state["job"]) or entry.get("requested")
         return "soulseek" in settings.enabled("upgrade") and (not only_requests or requested or entry["track_id"] in marks)
@@ -162,7 +163,7 @@ def end_turns(config_file: Path, state: dict) -> None:
         state["queue"] = [entry for entry in state["queue"] if entry not in late]
         for entry in late:
             LOG.info("Soulseek had no time for %s", entry["track_id"])
-            queue.finish_attempt(entry["track_id"], audio_settings_for_history(config_file).retry_limit, entry["queued_at"])
+            finish_attempt(config_file, entry, entry["queued_at"])
             queue.end_turn(state, entry)
         queue.save(state)
     job = state["job"]
@@ -184,8 +185,16 @@ def end_offline_turn(config_file: Path, state: dict) -> None:
         report(config_file, state, "timed_out")
 
 
+def finish_attempt(config_file: Path, entry: dict, started_at: str) -> None:
+    # The list of wanted songs has waiting times of its own.
+    if not queue.is_wanted(entry):
+        queue.finish_attempt(entry["track_id"], audio_settings_for_history(config_file).retry_limit, started_at)
+
+
 def match_for(config_file: Path, target: dict) -> dict | None:
     """Return the saved track while it still needs this file."""
+    if queue.is_wanted(target):
+        return wanted_rounds.track_for_soulseek(target["track_id"])
     if queue.is_missing(target):
         return needs_soulseek(config_file, target["track_id"])
     if queue.is_incorrect(target):
@@ -308,7 +317,8 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
     tried = job.setdefault("tried", [])
-    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried))
+    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried),
+                            other_lengths=queue.is_incorrect(job))
     picks = picks[:PEERS_PER_ATTEMPT - len(tried)]
     if picks:
         LOG.info("Soulseek has %d suitable %s for %s", len(picks), "file" if len(picks) == 1 else "files", job["track_id"])
@@ -405,14 +415,23 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
     try:
         audio = arrived_file(job)
         if audio is not None:
-            copy = None if queue.is_missing(job) else file_signature(Path(track["path"]))
+            copy = None if queue.is_missing(job) or queue.is_wanted(job) else file_signature(Path(track["path"]))
             if job.get("compared_with", copy) != copy:
                 # Another file took the place of the copy while the staging had to wait.
                 job["checked"] = False
                 job.pop("review", None)
             job["compared_with"] = copy
             if not job["checked"]:
-                check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                job.pop("duration_warning", None)
+                try:
+                    check_file(audio, job["pick"]["quality"], track["duration_ms"])
+                except DurationMismatch as error:
+                    # The operator hears every replacement. Peers list whole seconds, so the file can be up to one more off.
+                    if not queue.is_incorrect(job) or not duration_matches(
+                            error.expected, error.received, minimum_seconds=REVIEWED_TOLERANCE + 1):
+                        raise
+                    check_file(audio, job["pick"]["quality"], None)
+                    job["duration_warning"] = {"expected_seconds": round(error.expected, 1), "received_seconds": round(error.received, 1)}
                 if replaces_flac(job, track):
                     # Only a file that can be offered may take the place of another one.
                     check_candidate(track, audio)
@@ -434,10 +453,14 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                 "results": [*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], "started_at": job["started_at"]}
             if queue.is_missing(job):
                 staged = stage_soulseek_review(config_file, job["track_id"], audio, key=job["pick"]["key"], **details)
+            elif queue.is_wanted(job):
+                staged = wanted_rounds.take_soulseek_file(config_file, job["track_id"], audio, key=job["pick"]["key"],
+                                                          results=details["results"], started_at=job["started_at"])
             elif queue.is_incorrect(job):
                 # Its review has no place for other details, because every such file waits for the operator.
                 del details["review"]
-                staged = stage_soulseek_replacement(config_file, job["track_id"], job["replace_id"], audio, key=job["pick"]["key"], **details)
+                staged = stage_soulseek_replacement(config_file, job["track_id"], job["replace_id"], audio, key=job["pick"]["key"],
+                                                    duration_warning=job.get("duration_warning"), **details)
             else:
                 staged = stage_arrived_upgrade(config_file, (job["track_id"], job["copy_id"]), audio, source=job["pick"]["key"], **details)
     except ReconciliationBusy:
@@ -475,7 +498,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
     LOG.info("Staged a Soulseek file for %s", job["track_id"])
     if not queue.is_upgrade(job):
         # After a rejection, the other sources have their turn before another search here.
-        queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit, job["started_at"])
+        finish_attempt(config_file, job, job["started_at"])
     state["job"] = None
     queue.save(state)
     if job["review"].get("without_review"):
@@ -490,7 +513,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
 def review_details(config_file: Path, job: dict, track: dict, audio: Path) -> dict:
     """Decide whether the operator has to review this file. With their review on, no doubt has to be named."""
     settings, missing = download_sources.load_settings(config_file), queue.is_missing(job)
-    if queue.is_incorrect(job):
+    if queue.is_incorrect(job) or queue.is_wanted(job):
         return {}
     if settings.review_soulseek if missing else settings.review_soulseek_upgrades:
         return {}
@@ -543,7 +566,7 @@ def arrived_file(job: dict) -> Path | None:
     return entries[0]
 
 
-def check_file(audio: Path, advertised: str, duration_ms: int) -> None:
+def check_file(audio: Path, advertised: str, duration_ms: int | None) -> None:
     """Confirm that a stranger's file is the FLAC they offered and is undamaged."""
     # A file that can't be opened says nothing about the peer's copy, so this error isn't caught below.
     audio.open("rb").close()
@@ -579,16 +602,21 @@ def report(config_file: Path, state: dict, outcome: str | None = None, **details
     job["phase"] = "reporting"
     queue.save(state)
     track = {"spotify_track_id": job["track_id"], "title": job["title"], "artists": job["artists"]}
-    kind = "missing" if queue.is_missing(job) else "replacement" if queue.is_incorrect(job) else "upgrade"
+    if queue.is_wanted(job):
+        # Its ID is only known here.
+        del track["spotify_track_id"]
+    kind = "wanted" if queue.is_wanted(job) else "missing" if queue.is_missing(job) else "replacement" if queue.is_incorrect(job) else "upgrade"
     try:
         with reconciliation_lock():
             with download_attempt(kind, track, config_file=config_file) as history:
                 history.update(started_at=job["started_at"], providers=job["results"])
             if queue.is_incorrect(job):
                 add_replacement_attempt(config_file, job["track_id"], job["replace_id"], history)
+            elif queue.is_wanted(job):
+                wanted_rounds.note_soulseek(job["track_id"], job["results"])
     except ReconciliationBusy:
         return
-    queue.finish_attempt(job["track_id"], audio_settings_for_history(config_file).retry_limit, job["started_at"])
+    finish_attempt(config_file, job, job["started_at"])
     drop_job(state)
     LOG.info("Soulseek has no usable file for %s", job["track_id"])
 

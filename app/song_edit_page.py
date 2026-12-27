@@ -94,7 +94,7 @@ def edit_response(config_file: Path, ids: list[str]) -> tuple[int, dict]:
             preview = metadata.get("artwork_preview")
             found.append({
                 **songs.state(beets_id), "name": library_path(path), "song": song["title"], **{name: tags.get(name) for name in FIELDS},
-                "cover_url": f"/api/track-artwork/{preview}" if preview else None,
+                "cover_url": f"/api/track-artwork/{preview}" if preview else None, "length": metadata.get("duration_seconds") or None,
                 "spotify": from_spotify(next(iter(tracks.values()))) if tracks else None})
         return 200, {"songs": found}
     except UNREADABLE:

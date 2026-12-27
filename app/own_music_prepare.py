@@ -13,6 +13,7 @@ from pathlib import Path
 from time import monotonic
 
 from mediafile import MediaFile
+from mutagen import MutagenError
 
 import own_music
 import own_music_archive
@@ -27,6 +28,7 @@ from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
 from song_details import edit_tags, embed_cover, valid_tags
 from state_store import ReconciliationBusy, _read_json, reconciliation_lock
+from song_source import OWN_FILE, read_source, write_source
 from track_ids import read_ids, write_track_ids
 
 
@@ -337,6 +339,7 @@ def prepare(record: dict, config_file: Path) -> None:
     if own_music_archive.free_bytes(own_music.root()) - sum(song["size"] for song in chosen) < own_music_archive.KEEP_FREE:
         raise Outdated("no_space")
     songs, sizes, covers = [], {}, []
+    downloaded = own_music.is_download(record)
     for song in chosen:
         sizes[song["group"]] = sizes.get(song["group"], 0) + 1
     for song, plan in zip(record["songs"], plans):
@@ -347,6 +350,8 @@ def prepare(record: dict, config_file: Path) -> None:
             target = ready / folder / f"{song['id']}{source.suffix.lower()}"
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+            # Tags from anywhere else describe how somebody got the file, not how it came to this library.
+            origin = read_source(target) if downloaded else None
             if song.get("edited"):
                 edit_tags(target, song["edited"])
             if record["decision"]["convert"] and song["format"] in ("WAVE", "AIFF") and own_music.has_ffmpeg():
@@ -354,6 +359,8 @@ def prepare(record: dict, config_file: Path) -> None:
                 song["converted"], target = flac is not None, flac or target
             if plan["track_ids"] or read_ids(target)[0]:
                 write_track_ids(target, plan["track_ids"])
+            origin = origin or {"name": OWN_FILE}
+            write_source(target, origin["name"], origin.get("url", ""), origin.get("date"))
             song["ready"] = str(target.relative_to(ready))
             if song.get("cover"):
                 embed_cover(target, (work_folder(record["key"]) / "covers" / song["cover"]).read_bytes())
@@ -384,7 +391,7 @@ def prepare_next(config_file: Path) -> bool:
     except Outdated as problem:
         LOG.info("The import of %s waits for you again: %s", record["source"], problem.code)
         back_to_waiting(record, problem.code)
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, MutagenError, subprocess.SubprocessError):
         LOG.exception("Could not prepare %s for the library", record["source"])
         back_to_waiting(record, "failed")
     return True
@@ -425,8 +432,8 @@ def put_away(record: dict) -> None:
     in_library = {song["file"] for song in record["songs"]} | set(record.get("covers", ()))
     # A ZIP file can't be deleted in part, so one that holds more stays.
     whole = record["kind"] != "zip" or not record["ignored"] and all(image["file"] in in_library for image in record["images"])
-    # A download from a link is no original of the user, and the library keeps its page.
-    downloaded = "link" in (record.get("goal") or {})
+    # A download is no original of the user, and the library knows where it came from.
+    downloaded = own_music.is_download(record)
     delete = (downloaded or record["decision"]["delete_originals"]) and complete and whole
     if "originals_to" not in record:
         # Save the place first, so that a restart goes on with the same one.
