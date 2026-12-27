@@ -12,6 +12,7 @@ from uuid import uuid4
 from failure_backoff import now_utc, record_search, saved_time, search_due
 from own_music_link import check_goal
 from own_music_match import Catalog
+from playlist_additions import UNREADABLE
 from rejected_audio import record_path
 from snapshot_requests import snapshot_request_file
 from song_details import valid_tags
@@ -134,7 +135,8 @@ def describe(request: dict) -> dict:
     song = state.get("song") or chosen_song(request) or dict.fromkeys(DETAILS)
     return {**song, "id": request["id"], "song": song["id"], "playlist": request["playlist"], "started_at": request["started_at"],
             "step": state["step"], "source": state.get("source"), "site": state.get("site"), "problem": state.get("problem"),
-            "outcomes": state.get("outcomes") or [], "next_try": state.get("next_search_after")}
+            "outcomes": state.get("outcomes") or [], "next_try": state.get("next_search_after"),
+            "asked_again": state["step"] in ("waiting", "removed") and asked_again(request, state) is not None}
 
 
 def load_songs() -> list[dict]:
@@ -170,7 +172,10 @@ def known_results(config_file: Path, identifier: str) -> tuple[int, dict]:
     status, answer = search_result(identifier)
     if status != 200 or not answer["parts"]:
         return status, answer
-    catalog, wanted = Catalog(config_file), load_songs()
+    try:
+        catalog, wanted = Catalog(config_file), load_songs()
+    except UNREADABLE:
+        return 503, {"error": "The saved tracks can't be read."}
     return 200, {**answer, "parts": [{**part, "songs": [{**song, "known": known_song(song, catalog, wanted)} for song in part["songs"]]}
                                      for part in answer["parts"]]}
 

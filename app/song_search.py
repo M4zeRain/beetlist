@@ -5,6 +5,7 @@ import re
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import musicbrainz_search
@@ -24,6 +25,10 @@ MAX_TEXT, MAX_WAITING = 300, 10
 FITTING_WORDS = 0.6
 SAME_LENGTH = 2
 LONGEST = 7 * 24 * 60 * 60
+
+
+class OtherSite(ValueError):
+    """A link that none of the services knows. It may still be one to download from."""
 
 
 def answers() -> Path:
@@ -51,7 +56,12 @@ def linked_song(text: str) -> tuple[str, str] | None:
         if identifier := service.link_id(text):
             return key, identifier
     if re.match(r"https?://\S+$|spotify:\S+:", text, re.IGNORECASE):
-        raise ValueError(f"Use the link of one song on {' or '.join(service.NAME for service in SERVICES.values())}, or its title and artist.")
+        try:
+            host = urlsplit(text).hostname
+        except ValueError:
+            host = None
+        other = host and not any(host in service.HOSTS for service in SERVICES.values())
+        raise (OtherSite if other else ValueError)(f"Use the link of one song on {' or '.join(service.NAME for service in SERVICES.values())}, or its title and artist.")
     return None
 
 
@@ -86,7 +96,7 @@ def start_search(body: object) -> tuple[int, dict]:
     try:
         request = valid_request(body)
     except ValueError as error:
-        return 400, {"error": str(error)}
+        return 400, {"error": str(error), **({"code": "other_site"} if isinstance(error, OtherSite) else {})}
     marker = snapshot_request_file()
     if marker is None:
         return 503, {"error": "The monitor can't be asked to search."}

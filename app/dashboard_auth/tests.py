@@ -186,6 +186,37 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(post(f"{start}/{response.json()['id']}/cancel", {}, token).status_code, 200)
         self.assertEqual(list(requests.iterdir()), [])
 
+    def test_songs_are_only_looked_for_when_signed_in_with_a_token(self):
+        folder, requests = (Path(self.enterContext(TemporaryDirectory())) for _ in range(2))
+        (folder / "work").mkdir()
+        self.enterContext(patch.dict("os.environ", {"BEETLIST_OWN_MUSIC_DIR": str(folder), "BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        start, marker = "/api/own-music/songs", '<span id="music-songs-enabled" hidden></span>'
+        body = {"names": {"title": "Song", "artist": "Artist", "album": "", "length": None}}
+
+        def post(url, body, token):
+            return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token, changes = csrf_token(self.client.get("/login/", secure=True)), [f"{start}/{'a' * 32}/{action}" for action in ("cancel", "again")]
+        for url in (start, *changes):
+            self.assertEqual(post(url, body, token).status_code, 401, url)
+        self.post_login(self.password)
+        page = self.client.get("/", secure=True)
+        self.assertContains(page, marker)
+        for url in (start, *changes):
+            self.assertEqual(post(url, body, "").status_code, 403, url)
+        self.assertEqual(list(requests.iterdir()), [])
+        token = csrf_token(page)
+        self.assertEqual(post(start, "{", token).status_code, 400)
+        self.assertEqual(self.client.get(start, secure=True).status_code, 405)
+        response = post(start, body, token)
+        self.assertEqual((response.status_code, len(list(requests.iterdir()))), (202, 1))
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        name = response.json()["id"]
+        self.assertEqual(post(f"{start}/{name}/again", {}, token).status_code, 202)
+        self.assertEqual(post(f"{start}/{'a' * 32}/again", {}, token).status_code, 404)
+        self.assertEqual(post(f"{start}/{name}/cancel", {}, token).status_code, 200)
+        self.assertEqual(list(requests.iterdir()), [])
+
     def test_notices_are_shown_and_dismissed_only_when_signed_in(self):
         import service_problems
 
@@ -520,6 +551,9 @@ class DashboardAuthTests(TestCase):
             waiting = self.client.get("/api/songs/search", {"id": response.json()["id"]}, secure=True)
             self.assertEqual((waiting.status_code, waiting.json()["done"]), (200, False))
             self.assertEqual(self.client.get("/api/songs/search", secure=True).status_code, 404)
+            with patch("dashboard_auth.urls.wanted_songs.known_results", return_value=(200, {"done": True})) as known:
+                self.assertEqual(self.client.get("/api/songs/search", {"id": "a" * 32, "known": "1"}, secure=True).json(), {"done": True})
+            self.assertEqual(known.call_args.args[1], "a" * 32)
             self.assertEqual(self.client.post("/api/songs/search", "[", "application/json", secure=True, headers=headers).status_code, 400)
             self.assertEqual(len(list(requests.iterdir())), 1)
 

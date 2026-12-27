@@ -11,6 +11,7 @@ from search_service import Unavailable, found_song, name, rows
 
 
 KEY, NAME = "musicbrainz", "MusicBrainz"
+HOSTS = ("musicbrainz.org", "beta.musicbrainz.org", "www.musicbrainz.org")
 # MusicBrainz asks every program for a name and a contact address.
 AGENT = "BeetList/1.0 (https://github.com/M4zeRain/beetlist)"
 ADDRESS = "https://musicbrainz.org/ws/2/recording"
@@ -28,7 +29,7 @@ def link_id(text: str) -> str | None:
         return text.casefold()
     try:
         url = urlsplit(text)
-        if url.scheme not in ("http", "https") or url.hostname not in ("musicbrainz.org", "beta.musicbrainz.org", "www.musicbrainz.org"):
+        if url.scheme not in ("http", "https") or url.hostname not in HOSTS:
             return None
     except ValueError:
         return None

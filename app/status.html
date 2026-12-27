@@ -759,11 +759,29 @@
     #music-link button { flex: none; }
     #music-link-goal { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .875rem; }
     #music-link-help { font-size: .875rem; }
-    #music-links li { overflow-wrap: anywhere; }
+    #music-links li, #music-songs li { overflow-wrap: anywhere; }
+    #music-songs details { grid-column: 1 / -1; font-size: .875rem; }
+    #music-songs summary, #music-own-names summary { inline-size: fit-content; cursor: pointer; color: var(--muted); }
+    #music-songs details ul { margin: .3rem 0 0; padding-inline-start: 1.2rem; color: var(--muted); }
+    .music-found-heading { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+    .music-found-heading h2 { margin: 0; }
+    #music-found-status { margin: .3rem 0 0; min-block-size: 1.4em; }
+    #music-found-results h3 { font-size: 1rem; }
+    #music-found-results li { padding-block: .5rem; border-block-start: 1px solid var(--line); }
+    #music-found-results li strong { overflow-wrap: anywhere; }
+    #music-found-results h3 { margin-block-end: .5rem; }
+    #music-found-results .music-row { grid-template-columns: minmax(0, 1fr) max-content; }
+    #music-found-results a { display: grid; place-items: center; box-sizing: border-box; text-decoration: none; }
+    #music-found-results a:hover { border-color: var(--muted); }
+    #music-found-results .found-known { font-size: .875rem; }
+    #music-own-names { margin-block-start: .8rem; }
+    #music-own-names form { display: grid; justify-items: start; gap: .6rem; margin-block-start: .6rem; }
+    #music-own-names .tags-grid { inline-size: 100%; }
+    #music-own-names p { margin: 0; font-size: .875rem; }
     .music-by-touch { display: none; }
     .music-row > progress { grid-column: 1 / -1; }
     .music-row .muted { font-variant-numeric: tabular-nums; }
-    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #find-dialog :is(input, button), #music-link input {
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #find-dialog :is(input, button), #music-link input, #music-own-names input, #music-found a {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
     }
     #music-view button, #match-list button, #tags-form button, #find-dialog button { cursor: pointer; }
@@ -827,13 +845,13 @@
     #find-form input { min-inline-size: 0; inline-size: 100%; }
     #find-status { margin: .6rem 0 0; min-block-size: 1.4em; }
     #find-results { margin-block-start: .4rem; padding: .25rem .5rem .5rem .25rem; }
-    #find-results h3 { margin: .6rem 0 .3rem; font-size: 1rem; }
-    #find-results section:first-child h3 { margin-block-start: 0; }
-    #find-results ul { margin: 0; padding: 0; list-style: none; }
+    .found-songs h3 { margin: .6rem 0 .3rem; font-size: 1rem; }
+    .found-songs section:first-child h3 { margin-block-start: 0; }
+    .found-songs ul { margin: 0; padding: 0; list-style: none; }
     #find-results li { padding: .2rem 0; }
     #find-results li button { inline-size: 100%; text-align: start; overflow-wrap: anywhere; }
-    #find-results li p { margin: .15rem 0 0; }
-    #find-results summary { padding: .5rem 0; cursor: pointer; color: var(--muted); }
+    .found-songs li p { margin: .15rem 0 0; }
+    .found-songs summary { padding: .5rem 0; cursor: pointer; color: var(--muted); }
     #find-results .same-length { color: var(--success); }
     .find-more { margin-block-start: .6rem; }
     @media (hover: none) {
@@ -1276,14 +1294,35 @@
         <input type="file" id="music-folder-files" aria-label="Album folder" webkitdirectory hidden>
       </div>
       <form id="music-link" hidden>
-        <p><label for="music-link-url"><strong>Add a song from a link</strong></label></p>
+        <p><label for="music-link-url"><strong>Find a song</strong></label></p>
         <div>
-          <input type="url" id="music-link-url" placeholder="https://" autocomplete="off" maxlength="2000" required aria-describedby="music-link-help">
-          <button type="submit">Download</button>
+          <input type="search" id="music-link-url" placeholder="Title and artist, or a link" autocomplete="off" maxlength="2000" required aria-describedby="music-link-help">
+          <button type="submit">Find</button>
         </div>
         <p class="muted" id="music-link-help"></p>
         <p id="music-link-goal" hidden><span></span> <button type="button">Not for this playlist</button></p>
       </form>
+      <section id="music-found" aria-labelledby="music-found-heading" hidden>
+        <div class="music-found-heading">
+          <h2 id="music-found-heading" tabindex="-1">Results</h2>
+          <button type="button" id="music-found-close">Close results</button>
+        </div>
+        <p class="muted" id="music-found-status" role="status"></p>
+        <div class="found-songs" id="music-found-results"></div>
+        <details id="music-own-names">
+          <summary>Not in the list? Look for it with your own names</summary>
+          <form>
+            <div class="tags-grid">
+              <label><span class="muted">Title</span><input name="title" maxlength="500" autocomplete="off" required></label>
+              <label><span class="muted">Artist</span><input name="artist" maxlength="500" autocomplete="off" required></label>
+              <label><span class="muted">Album (optional)</span><input name="album" maxlength="500" autocomplete="off"></label>
+              <label><span class="muted">Length, such as 3:05 (optional)</span><input name="time" maxlength="8" autocomplete="off" inputmode="text"></label>
+            </div>
+            <p class="muted" id="music-own-names-help" role="status">With a length, BeetList can refuse other versions of the song.</p>
+            <button type="submit">Download</button>
+          </form>
+        </details>
+      </section>
       <div id="music-folder" hidden>
         <p><span id="music-copy">Copy songs, album folders or ZIP files into</span> <code id="music-path"></code></p>
         <p class="muted" id="music-checked"></p>
@@ -1295,6 +1334,10 @@
       </section>
       <section id="music-links" aria-labelledby="music-links-heading" hidden>
         <h2 id="music-links-heading" tabindex="-1">From links</h2>
+        <ul class="missing-tracks"></ul>
+      </section>
+      <section id="music-songs" aria-labelledby="music-songs-heading" hidden>
+        <h2 id="music-songs-heading" tabindex="-1">Looking for songs</h2>
         <ul class="missing-tracks"></ul>
       </section>
       <section id="music-waiting" aria-labelledby="music-waiting-heading" hidden>
@@ -1691,13 +1734,14 @@
           <h3 id="help-add-music" tabindex="-1">Add music you bought or ripped</h3>
           <p><strong>Add music</strong> on Tracks shows the import folder. Copy songs, album folders or ZIP files into it. They show up under <strong>Waiting for you</strong> about a minute after the last file is copied. Nothing goes into your library before you select <strong>Add songs to library</strong>.</p>
           <p data-uploads>If uploads are set up, you can also drop files on the page or choose them there. Keep the page open until an upload has finished. After a lost connection it goes on by itself. After a reload, choose the same files again to continue. If BeetList can’t take over an upload, its row says why.</p>
-          <p data-links><strong>Add a song from a link</strong> downloads one song from YouTube, SoundCloud or Bandcamp through YTPTube. You can close the page meanwhile. The song then waits for you like a copied file. BeetList fills in the names that the page has. If the page doesn’t name an artist, correct the names under <strong>Edit metadata</strong> before you add the song.</p>
+          <p data-songs><strong>Find a song</strong> looks for a song that isn’t in your playlists. Enter its title and artist, or paste its link, and select <strong>Download</strong> beside the right result. BeetList then asks the sources that you chose for missing tracks, and tries again later if none has it. <strong>Looking for songs</strong> shows how far it is, and you can close the page meanwhile. The file waits for you like a copied one, with the names from the result. If no result is right, look for the song with your own names below the results. If you remove a file that BeetList found, it only looks for another one when you ask it to.</p>
+          <p data-links>A link to one song on YouTube, SoundCloud or Bandcamp goes into the same field. BeetList downloads it right away through YTPTube, and fills in the names that the page has. If the page doesn’t name an artist, correct the names under <strong>Edit metadata</strong> before you add the song.</p>
           <ul>
             <li><strong>Use for the missing track</strong>: your file fills a track that a playlist is missing. BeetList ticks it only when title, artist and length agree. Tick a less certain match yourself, or find another one under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>You have this song already</strong>: select <strong>Compare</strong> to hear both files and see their quality. <strong>Use my file</strong> replaces the old file and moves it to the trash. <strong>Keep both</strong> adds yours beside it, and playlists stay with the old one. <strong>Skip this song</strong> leaves yours out. If your old copy has another name, tick <strong>Same song as</strong>, or find it under <strong>More</strong>, <strong>Match to another song</strong>.</li>
             <li><strong>Add to playlist</strong>: choose a place before the import. The song joins the playlist once it is in the library.</li>
             <li><strong>Edit metadata</strong>: correct titles, artists and albums<span data-uploads>, and change the cover</span>. <strong>Find metadata</strong> in that window looks them up. BeetList saves this in the library copy, and your own files stay as they are. <strong>Use my file</strong> also takes the metadata of your new file, and the page shows what would change. <strong>Keep the library’s metadata</strong> fills in what the old file has.</li>
-            <li data-links><strong>Download from a link</strong>, under <strong>Add songs</strong> in a playlist’s comparison, takes the link of a song for that playlist. <strong>File details</strong> shows the link under <strong>Source</strong>.</li>
+            <li data-songs><strong>Find a song</strong>, under <strong>Add songs</strong> in a playlist’s comparison, looks for a song for that playlist. <strong>File details</strong> shows under <strong>Source</strong> where the file came from.</li>
             <li data-uploads><strong>Use my own file</strong>: <strong>More</strong> beside a missing, incorrect or lossy track on Tracks takes your file for that track. <strong>Add songs</strong>, <strong>Upload a song file</strong> in a playlist’s comparison takes songs for that playlist.</li>
           </ul>
           <p>You choose for every import what happens to WAV and AIFF files, to the originals, and whether BeetList looks for lossless versions of lossy files. A choice that wouldn’t change anything isn’t shown: lossless versions can only be found for songs from a Spotify playlist<span data-links>, and a download from a link has no original to keep</span>. The defaults are in Settings under <strong>Your own music</strong>. Originals that you keep move to the folder “imported”, and <strong>Delete originals</strong> removes them all.</p>
@@ -1843,6 +1887,7 @@
             <option value="upgrade">Upgrades</option>
             <option value="replacement">Replacements</option>
             <option value="own_music">Your own music</option>
+            <option value="wanted">Songs you looked for</option>
           </select>
         </label>
       </div>
@@ -2146,7 +2191,7 @@
         <div><input type="search" id="find-query" maxlength="300" autocomplete="off" required><button type="submit">Search</button></div>
       </form>
       <p class="muted" id="find-status" role="status"></p>
-      <div class="scrolling-tracks" id="find-results"></div>
+      <div class="scrolling-tracks found-songs" id="find-results"></div>
     </dialog>
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
       <header class="dialog-heading">
@@ -2266,6 +2311,7 @@
     const actionsEnabled = Boolean(document.querySelector("#playlist-actions-enabled"));
     const uploadsEnabled = Boolean(document.querySelector("#music-uploads-enabled"));
     const linksEnabled = Boolean(document.querySelector("#music-links-enabled"));
+    const songsEnabled = Boolean(document.querySelector("#music-songs-enabled"));
     const settingsDialog = document.querySelector("#playlist-settings");
     const settingsActions = document.querySelector("#playlist-actions");
     settingsActions.hidden = !actionsEnabled;
@@ -5241,7 +5287,7 @@
     const downloadHistoryMessage = document.querySelector("#download-history-message");
     const downloadKinds = new Map([
       ["missing", "Missing track"], ["replacement", "Incorrect track"], ["upgrade", "Lossless upgrade"],
-      ["own_music", "Your own music"],
+      ["own_music", "Your own music"], ["wanted", "Song you looked for"],
     ]);
     const downloadStatuses = new Map([
       ["downloaded", "Downloaded for import"], ["staged", "Ready for review"], ["failed", "Failed"],
@@ -6920,11 +6966,11 @@
       return result;
     }
 
-    // With uploads or links there are more ways to add a song.
+    // With an import folder there are more ways to add a song.
     const comparePick = document.querySelector("#compare-add");
-    const compareAdd = uploadsEnabled || linksEnabled ? moreMenu("", [["Pick from Tracks", () => comparePick.click()],
+    const compareAdd = uploadsEnabled || songsEnabled ? moreMenu("", [["Pick from Tracks", () => comparePick.click()],
       uploadsEnabled && ["Upload a song file", () => pickMusic({ playlist: comparison.playlistId })],
-      linksEnabled && ["Download from a link", () => askForLink(comparison.playlistId)]].filter(Boolean).map(([label, act]) => {
+      songsEnabled && ["Find a song", () => askForSong(comparison.playlistId)]].filter(Boolean).map(([label, act]) => {
       const button = element("button", label);
       button.type = "button";
       button.addEventListener("click", () => {
@@ -7710,7 +7756,8 @@
         showMusic();
         if (importedReview?.comparison.state === "checking") importedReview.refresh();
         busy = !report.set_up ? false : report.copying?.length || report.reading || report.kept.deleting || report.uploads.list.some(upload => upload.finished && !upload.problem || upload.active)
-          || report.links.list.some(link => !link.problem) || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
+          || report.links.list.some(link => !link.problem)
+          || report.songs.list.some(song => song.asked_again || ["searching", "arrived"].includes(song.step) || song.step === "waiting" && !song.next_try) || report.imports.some(row => row.requested || ["approved", "ready", "importing", "imported"].includes(row.status) && row.error !== "not_moved");
       } catch {
         if (request === musicRequest) musicMessage.textContent = musicReport ? "Could not refresh the list. Retrying…" : "Could not read the import folder. Retrying…";
       }
@@ -7746,8 +7793,9 @@
       }
       showUploads();
       showLinks();
+      showSongs();
       const message = !report.set_up ? "" : !report.can_change ? "The dashboard can’t ask the monitor for changes, so you can only look at the imports."
-        : uploadList.children.length || linkList.children.length || rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
+        : uploadList.children.length || linkList.children.length || wantedList.children.length || rows.waiting.length || rows.help.length || rows.working.length || rows.removing.length ? "" : "Nothing waits for you.";
       if (musicMessage.textContent !== message) musicMessage.textContent = message;
       musicMessage.hidden = !message;
       showMusicCards(rows.waiting);
@@ -8102,6 +8150,7 @@
         }
         showMusic();
         runUploads();
+        return true;
       } catch (error) {
         showMusicMessage(musicError(error, "Could not start the upload. Try again."), { error: true });
       }
@@ -8205,7 +8254,7 @@
       bar.value = uploadedSize(upload);
     }
 
-    // Songs from links. The monitor downloads them, so this window can be closed.
+    // One field for names and links. The monitor looks for the songs and downloads them, so this page can be closed.
     const linkForm = document.querySelector("#music-link");
     const linkField = document.querySelector("#music-link-url");
     const linkHelp = document.querySelector("#music-link-help");
@@ -8220,8 +8269,8 @@
       if (playlistId) linkGoal.firstElementChild.textContent = `This song is for “${playlistTitle(playlistById(playlistId))}”.`;
     }
 
-    // Ask for the link of a song for a playlist under Add music.
-    function askForLink(playlistId) {
+    // Ask for a song for a playlist under Add music.
+    function askForSong(playlistId) {
       compareDialog.close();
       settingsDialog.close();
       window.location.hash = "add-music";
@@ -8232,7 +8281,9 @@
     }
 
     function showLinkHelp(error) {
-      const text = error || musicReport?.links?.help || "";
+      const { links, songs } = musicReport ?? {};
+      const text = error || (songs?.problem ? [songs.problem, links.enabled && links.help].filter(Boolean).join(" ")
+        : songs ? "BeetList asks your download sources for the song you choose. " + (links.enabled ? "A link to a song on SoundCloud, Bandcamp or YouTube is downloaded right away." : "") : "").trim();
       if (linkHelp.textContent !== text) linkHelp.textContent = text;
       linkHelp.className = error ? "review-warning" : "muted";
       if (error) linkField.setAttribute("aria-invalid", "true");
@@ -8258,8 +8309,50 @@
       }
     }
 
-    linkForm.addEventListener("submit", async event => {
+    const songSearch = makeSongSearch({
+      status: document.querySelector("#music-found-status"), results: document.querySelector("#music-found-results"), known: true, row: foundSongRow,
+      // A link that no search service knows can still be one to download from.
+      refused: error => {
+        if (error.code === "other_site" && musicReport?.links.enabled) addLink();
+        else {
+          showLinkHelp(error.message);
+          linkField.focus();
+        }
+        closeResults();
+        return true;
+      },
+    });
+    const foundSection = document.querySelector("#music-found");
+    const ownNames = document.querySelector("#music-own-names");
+    const ownNamesHelp = document.querySelector("#music-own-names-help");
+    const ownNamesHint = ownNamesHelp.textContent;
+
+    function closeResults() {
+      songSearch.end();
+      foundSection.hidden = true;
+      ownNames.open = false;
+    }
+
+    linkForm.addEventListener("submit", event => {
       event.preventDefault();
+      const text = linkField.value.trim();
+      if (!text || !musicReport) return;
+      if (musicReport.songs.problem) {
+        if (musicReport.links.enabled && /^https?:\/\//i.test(text)) addLink();
+        else {
+          showLinkHelp(musicReport.songs.problem);
+          linkField.focus();
+        }
+        return;
+      }
+      showLinkHelp();
+      foundSection.hidden = false;
+      ownNames.open = false;
+      songSearch.begin();
+      songSearch.search(text);
+    });
+
+    async function addLink() {
       try {
         if (!await startLink(linkField.value.trim(), linkPlaylist ? { playlist: linkPlaylist } : null)) return;
         linkField.value = "";
@@ -8270,7 +8363,161 @@
         showLinkHelp(musicError(error, "Could not add the link. Try again."));
         linkField.focus();
       }
+    }
+    document.querySelector("#music-found-close").addEventListener("click", () => {
+      closeResults();
+      linkField.focus();
     });
+
+    function foundSongRow(song, { search, part, number }) {
+      const item = element("li", undefined, "music-row");
+      const facts = element("div");
+      const name = [song.title, song.artist].join(" · ");
+      facts.append(element("strong", song.title), element("p", [song.artist, song.album, song.year, song.length && trackLength(song.length), song.note].filter(Boolean).join(" · "), "muted"));
+      const actions = element("div", undefined, "playlist-actions");
+      const { known } = song;
+      if (known) {
+        const lists = known.playlists?.map(name => `“${name}”`).join(", ");
+        facts.append(element("p", { library: "In your library", missing: `Missing in ${lists}`, wanted: "BeetList is looking for it already" }[known.state], "found-known"));
+      }
+      if (known?.title) {
+        const open = element("a", "Open");
+        open.href = tracksAddress({ q: [known.title, known.artist].join(" "), show: known.state === "missing" ? "missing" : "" });
+        open.setAttribute("aria-label", `Open in Tracks: ${name}`);
+        actions.append(open);
+      } else if (!known && musicReport.can_change) {
+        actions.append(musicButton("Download", `Download: ${name}`, event => wantSong({ search, part, number }, event.currentTarget)
+          .catch(error => { document.querySelector("#music-found-status").textContent = musicError(error, "Could not add the song. Try again."); })));
+      }
+      item.append(facts, actions);
+      return item;
+    }
+
+    // Put a song on the list, and show it there.
+    async function wantSong(wish, button) {
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const song = await fetchMusic("/songs", { ...wish, playlist: linkPlaylist ?? null });
+        if (!song) return;
+        const list = musicReport.songs.list;
+        const known = list.findIndex(other => other.id === song.id);
+        if (known < 0) list.push(song);
+        else list[known] = song;
+        linkField.value = "";
+        setLinkGoal();
+        closeResults();
+        showMusic();
+        document.querySelector("#music-songs-heading").focus();
+        loadMusic();
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    ownNames.addEventListener("toggle", () => {
+      if (!ownNames.open) return;
+      const { title, artist, album, time } = ownNames.querySelector("form").elements;
+      const text = linkField.value.trim();
+      const parts = /^https?:/i.test(text) ? [] : text.split(/\s+[-–—]\s+/);
+      [artist.value, title.value] = parts.length === 2 ? parts : ["", parts.join(" - ")];
+      album.value = time.value = "";
+      showNamesHelp();
+      (title.value ? artist : title).focus();
+    });
+
+    function showNamesHelp(error) {
+      ownNamesHelp.textContent = error || ownNamesHint;
+      ownNamesHelp.className = error ? "review-warning" : "muted";
+    }
+
+    ownNames.querySelector("form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const { title, artist, album, time } = event.currentTarget.elements;
+      const parts = time.value.trim().match(/^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$/);
+      if (time.value.trim() && !parts) {
+        showNamesHelp("Enter the length in minutes and seconds, such as 3:05.");
+        time.focus();
+        return;
+      }
+      const seconds = parts ? Number(parts[1] ?? 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) : null;
+      try {
+        await wantSong({ names: { title: title.value, artist: artist.value, album: album.value, length: seconds || null } }, event.submitter ?? event.currentTarget.querySelector("button"));
+      } catch (error) {
+        showNamesHelp(musicError(error, "Could not add the song. Try again."));
+      }
+    });
+
+    // The songs that BeetList looks for
+
+    const wantedList = document.querySelector("#music-songs ul");
+    const songSources = { lossless: "Asking the lossless providers…", soulseek: "Searching Soulseek…", web: "Searching with YTPTube…" };
+
+    function wantedText(song) {
+      if (song.asked_again) return "Searching again in a moment…";
+      if (song.step === "searching") return songSources[song.source] ?? "Searching…";
+      if (song.step === "arrived") return `Arrived from ${song.site}. BeetList reads it in a moment…`;
+      if (song.step === "removed") return "You removed the file that BeetList found.";
+      if (song.step === "failed") return "The search was deleted before BeetList could read your choice. Find the song again.";
+      if (song.problem === "no_source") return "None of the sources you turned on can look for this song. The lossless providers only find songs that you chose from Spotify’s results. Check Settings → Automation → Downloads.";
+      if (!song.outcomes.length && !song.next_try) return "Waits for its turn…";
+      const next = song.next_try && Date.parse(song.next_try) > Date.now() ? `Next try ${returnTime(song.next_try)}.` : "Next try in a moment.";
+      const paused = song.outcomes.length && song.outcomes.every(row => ["provider_cooldown", "verification_paused"].includes(row.outcome));
+      return `${paused ? "The providers are paused." : "No source had a file that fits."} ${next}`;
+    }
+
+    function showSongs() {
+      const songs = musicReport.songs?.list ?? [];
+      const known = new Map([...wantedList.children].map(item => [item.dataset.song, item]));
+      const focused = wantedList.contains(document.activeElement) ? document.activeElement : undefined;
+      const items = songs.map(song => {
+        const item = known.get(song.id) ?? element("li", undefined, "music-row");
+        const text = [wantedText(song), song.playlist && `For “${playlistTitle(playlistById(song.playlist))}”.`].filter(Boolean).join(" ");
+        const state = JSON.stringify([song.step, song.asked_again, song.problem, text, song.outcomes, musicReport.can_change]);
+        if (item.dataset.state === state) return item;
+        const label = document.activeElement?.closest("li") === item ? document.activeElement.textContent : undefined;
+        const open = item.querySelector("details")?.open;
+        Object.assign(item.dataset, { song: song.id, state });
+        const name = song.title ? [song.title, song.artist].join(" · ") : "Unknown song";
+        const facts = element("div");
+        facts.append(element("strong", name), element("p", text, song.step === "failed" || song.problem ? "review-warning" : "muted"));
+        const buttons = element("div", undefined, "playlist-actions");
+        const idle = song.step === "waiting" && !song.asked_again && Boolean(song.next_try);
+        if (musicReport.can_change && song.step !== "arrived") buttons.append(...[
+          idle && musicButton("Try now", `Try now: ${name}`, () => changeSong(song, "again")),
+          song.step === "removed" && !song.asked_again && musicButton("Look for another", `Look for another file: ${name}`, () => changeSong(song, "again")),
+          uploadsEnabled && (idle || song.problem === "no_source") && musicButton("Use my own file", `Use my own file: ${name}`,
+            () => pickMusic(song.playlist ? { playlist: song.playlist } : null, { one: true, then: () => changeSong(song, "cancel") })),
+          musicButton(["failed", "removed"].includes(song.step) ? "Discard" : "Cancel", `Stop looking for ${name}`, () => changeSong(song, "cancel"))].filter(Boolean));
+        item.replaceChildren(facts, buttons);
+        if (song.outcomes.length && song.step === "waiting") {
+          const answers = element("details");
+          answers.open = Boolean(open);
+          answers.append(element("summary", "What the sources answered"), downloadProviderResults(song.outcomes));
+          item.append(answers);
+        }
+        if (label) ([...item.querySelectorAll("button, summary")].find(control => control.textContent === label) ?? item.querySelector("button"))?.focus({ preventScroll: true });
+        return item;
+      });
+      document.querySelector("#music-songs").hidden = !items.length;
+      if (items.length !== wantedList.children.length || items.some((item, index) => wantedList.children[index] !== item)) wantedList.replaceChildren(...items);
+      if (focused && !wantedList.contains(document.activeElement)) {
+        (focused.isConnected ? focused : document.querySelector(items.length ? "#music-songs-heading" : "#dashboard-heading")).focus({ preventScroll: true });
+      }
+    }
+
+    async function changeSong(song, action) {
+      const list = musicReport.songs.list;
+      if (action === "cancel") musicReport.songs.list = list.filter(other => other.id !== song.id);
+      else musicReport.songs.list = list.map(other => other.id === song.id ? { ...other, asked_again: true } : other);
+      showMusic();
+      try {
+        await fetchMusic(`/songs/${song.id}/${action}`, {});
+      } catch (error) {
+        showMusicMessage(musicError(error, "Could not save your choice. Try again."), { error: true });
+      }
+      loadMusic();
+    }
     linkField.addEventListener("input", () => showLinkHelp());
     linkGoal.querySelector("button").addEventListener("click", () => {
       setLinkGoal();
@@ -8309,7 +8556,8 @@
 
     function showLinks() {
       const report = musicReport;
-      linkForm.hidden = !report.links?.enabled;
+      linkForm.hidden = !report.set_up || !report.can_change;
+      if (linkForm.hidden) foundSection.hidden = true;
       if (!linkField.hasAttribute("aria-invalid")) showLinkHelp();
       const links = report.links?.list ?? [];
       const known = new Map([...linkList.children].map(item => [item.dataset.link, item]));
@@ -8382,10 +8630,10 @@
     }
 
     // Ask for one file for a track, or for songs for a playlist, and go on under Add music.
-    function pickMusic(goal) {
-      musicPick.multiple = !goal.track;
-      musicPick.accept = goal.track ? "audio/*,.flac,.opus,.ogg,.m4a,.aif,.aiff" : "";
-      musicPick.onchange = () => {
+    function pickMusic(goal, { one = Boolean(goal?.track), then } = {}) {
+      musicPick.multiple = !one;
+      musicPick.accept = one ? "audio/*,.flac,.opus,.ogg,.m4a,.aif,.aiff" : "";
+      musicPick.onchange = async () => {
         const found = chosenFiles(musicPick);
         if (!found.length) return;
         if (comparison) {
@@ -8393,7 +8641,7 @@
           settingsDialog.close();
         }
         window.location.hash = "add-music";
-        addUpload(found, goal);
+        if (await addUpload(found, goal)) then?.();
       };
       musicPick.click();
     }
@@ -8531,7 +8779,9 @@
       const line = element("p", undefined, "missing-policy");
       const doubt = { uploader: "The page doesn’t name an artist, so this is the name of the uploader. Check the names.",
         title: "Title and artist come from the title of the page. Check the names.", null: "The page doesn’t name an artist. Enter the names first." }[link.artist_from];
-      line.append("Downloaded from ", sourceLink(link.url, link.site), ". ", ...(doubt ? [element("span", doubt, "review-warning")] : []));
+      const unchecked = link.length_known === false && "Its length wasn’t known, so BeetList couldn’t check it. Listen to the song first.";
+      line.append("Downloaded from ", link.url ? sourceLink(link.url, link.site) : link.site, ". ",
+        ...[doubt, unchecked].filter(Boolean).map(text => element("span", text, "review-warning")));
       return line;
     }
 
@@ -8977,6 +9227,7 @@
     const tagsSave = document.querySelector("#tags-save");
     for (const part of document.querySelectorAll("[data-uploads]")) part.hidden = !uploadsEnabled;
     for (const part of document.querySelectorAll("[data-links]")) part.hidden = !linksEnabled;
+    for (const part of document.querySelectorAll("[data-songs]")) part.hidden = !songsEnabled;
 
     function showTagsCover(address) {
       if (tagsPicture.src.startsWith("blob:")) URL.revokeObjectURL(tagsPicture.src);
@@ -9128,7 +9379,7 @@
         headers: { ...options.headers, ...(options.method === "POST" ? { "X-CSRFToken": csrfInput.value } : {}) } });
       if (response.status === 401) signInAgain();
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw Object.assign(new Error(data.error || "Could not reach BeetList. Try again."), { told: true });
+      if (!response.ok) throw Object.assign(new Error(data.error || "Could not reach BeetList. Try again."), { told: true, code: data.code });
       return data;
     }
     const postSongs = body => askSongs("metadata", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -9177,7 +9428,7 @@
     const findQuery = document.querySelector("#find-query");
     const findStatus = document.querySelector("#find-status");
     const findResults = document.querySelector("#find-results");
-    let finding;
+    const metadataSearch = makeSongSearch({ status: findStatus, results: findResults, row: findRow });
     const findProblems = {
       waiting: (name, until) => `${name} asked BeetList to wait until ${shortTime.format(new Date(until))}.`,
       sign_in: name => `BeetList has to be signed in to ${name} again.`,
@@ -9188,7 +9439,7 @@
       unreachable: name => `Could not reach ${name}.`,
     };
 
-    function findRow(song, service) {
+    function findRow(song, { service }) {
       const item = element("li");
       const button = element("button");
       button.type = "button";
@@ -9202,120 +9453,141 @@
       return item;
     }
 
-    function findSection({ service, name, songs, problem }) {
-      const section = element("section");
-      const heading = element("h3", name);
-      heading.tabIndex = -1;
-      section.append(heading);
-      const list = rows => {
-        const items = element("ul");
-        items.append(...rows.map(song => findRow(song, name)));
-        return items;
-      };
-      const fitting = songs.filter(song => song.fits);
-      const others = songs.filter(song => !song.fits);
-      if (problem) {
-        section.append(element("p", (findProblems[problem.code] ?? (() => `The search on ${name} failed. The log has the details.`))(name, problem.until), "muted"));
-        if (["busy", "unreachable", "error"].includes(problem.code)) {
-          const again = element("button", "Try again");
-          again.type = "button";
-          again.addEventListener("click", () => searchSong(service, section, name));
-          section.append(again);
-        }
-      } else if (fitting.length) {
-        section.append(list(fitting));
-      } else {
-        section.append(element("p", songs.length ? "No result fits your words." : "Nothing found.", "muted"));
-      }
-      if (others.length) {
-        const more = element("details");
-        more.append(element("summary", `Other results (${number.format(others.length)})`), list(others));
-        section.append(more);
-      }
-      return section;
-    }
+    // Search for songs in a window or on a page. `row` shows one result.
+    function makeSongSearch({ status, results, row, known = false, refused }) {
+      let finding;
 
-    // Ask the usual service first. A chosen one adds its results below, or in the place of an earlier attempt.
-    async function searchSong(service, replaced, serviceName) {
-      const current = finding;
-      const text = service ? current.text : findQuery.value.trim();
-      if (!text) return;
-      const request = current.request = {};
-      const active = () => finding === current && current.request === request;
-      const kept = service ? [...findResults.querySelectorAll("section")] : [];
-      const shown = (parts, more, done) => {
-        const sections = parts.map(findSection);
-        const all = kept.includes(replaced) ? kept.flatMap(section => section === replaced ? sections.length ? sections : [section] : [section]) : [...kept, ...sections];
-        findResults.replaceChildren(...all);
-        // Another attempt would end the search that is still running.
-        for (const button of findResults.querySelectorAll("section > button")) button.disabled = !done;
-        for (const { service: key, name } of done ? more : []) {
-          const button = element("button", `Search ${name} too`);
-          button.type = "button";
-          button.className = "find-more";
-          button.addEventListener("click", () => searchSong(key, undefined, name));
-          findResults.append(button);
+      function findSection({ service, name, songs, problem }, search, part) {
+        const section = element("section");
+        const heading = element("h3", name);
+        heading.tabIndex = -1;
+        section.append(heading);
+        const list = rows => {
+          const items = element("ul");
+          items.append(...rows.map(song => row(song, { service: name, search, part, number: songs.indexOf(song) })));
+          return items;
+        };
+        const fitting = songs.filter(song => song.fits);
+        const others = songs.filter(song => !song.fits);
+        if (problem) {
+          section.append(element("p", (findProblems[problem.code] ?? (() => `The search on ${name} failed. The log has the details.`))(name, problem.until), "muted"));
+          if (["busy", "unreachable", "error"].includes(problem.code)) {
+            const again = element("button", "Try again");
+            again.type = "button";
+            again.addEventListener("click", () => searchSong(service, section, name));
+            section.append(again);
+          }
+        } else if (fitting.length) {
+          section.append(list(fitting));
+        } else {
+          section.append(element("p", songs.length ? "No result fits your words." : "Nothing found.", "muted"));
         }
-        return sections;
-      };
-      findStatus.textContent = serviceName ? `Searching ${serviceName}…` : "Searching…";
-      for (const button of findResults.querySelectorAll("section > button, .find-more")) button.disabled = true;
-      let problem = "Could not search. Try again.";
-      try {
-        const { id } = await askSongs("search", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, length: current.length, service }) });
-        const begun = Date.now();
-        let answered = 0;
-        while (active()) {
-          await new Promise(resolve => window.setTimeout(resolve, 600));
-          if (!active()) return;
-          const { done, parts, more } = await askSongs("search?" + new URLSearchParams({ id }));
-          if (!active()) return;
-          if (parts.length > answered || done) {
-            // The words belong to the results on the page, also if a later search fails.
-            if (!service) current.text = text;
-            const focused = document.activeElement;
-            const sections = shown(parts, more, done);
-            // Someone may have gone on typing or choosing in the meantime.
-            if (focused !== findDialog && findDialog.contains(focused) && !focused.disabled) focused.focus({ preventScroll: true });
-            else if (service && done) sections[0].querySelector("h3").focus();
-            answered = parts.length;
-          }
-          if (done) {
-            findStatus.textContent = "";
-            return;
-          }
-          if (more.length) findStatus.textContent = `Searching ${more[0].name}…`;
-          if (Date.now() - begun > 90000) {
-            problem = "BeetList’s monitor doesn’t answer. Try again later.";
-            break;
-          }
+        if (others.length) {
+          const more = element("details");
+          more.append(element("summary", `Other results (${number.format(others.length)})`), list(others));
+          section.append(more);
         }
-      } catch (error) {
-        if (error.told) problem = error.message;
+        return section;
       }
-      if (!active()) return;
-      findStatus.textContent = problem;
-      for (const button of findResults.querySelectorAll("section > button, .find-more")) button.disabled = false;
+
+      // Ask the usual service first. A chosen one adds its results below, or in the place of an earlier attempt.
+      async function searchSong(service, replaced, serviceName, words) {
+        const current = finding;
+        const text = service ? current.text : words;
+        if (!current || !text) return;
+        const request = current.request = {};
+        const active = () => finding === current && current.request === request;
+        const kept = service ? [...results.querySelectorAll("section")] : [];
+        const shown = (id, parts, more, done) => {
+          const sections = parts.map((part, index) => findSection(part, id, index));
+          const all = kept.includes(replaced) ? kept.flatMap(section => section === replaced ? sections.length ? sections : [section] : [section]) : [...kept, ...sections];
+          results.replaceChildren(...all);
+          // Another attempt would end the search that is still running.
+          for (const button of results.querySelectorAll("section > button")) button.disabled = !done;
+          for (const { service: key, name } of done ? more : []) {
+            const button = element("button", `Search ${name} too`);
+            button.type = "button";
+            button.className = "find-more";
+            button.addEventListener("click", () => searchSong(key, undefined, name));
+            results.append(button);
+          }
+          return sections;
+        };
+        status.textContent = serviceName ? `Searching ${serviceName}…` : "Searching…";
+        for (const button of results.querySelectorAll("section > button, .find-more")) button.disabled = true;
+        let problem = "Could not search. Try again.";
+        try {
+          const { id } = await askSongs("search", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, length: current.length, service }) });
+          const begun = Date.now();
+          let answered = 0;
+          while (active()) {
+            await new Promise(resolve => window.setTimeout(resolve, 600));
+            if (!active()) return;
+            const { done, parts, more } = await askSongs("search?" + new URLSearchParams({ id, ...(known && { known: 1 }) }));
+            if (!active()) return;
+            if (parts.length > answered || done) {
+              // The words belong to the results on the page, also if a later search fails.
+              if (!service) current.text = text;
+              const focused = document.activeElement;
+              const sections = shown(id, parts, more, done);
+              // Someone may have gone on typing or choosing in the meantime.
+              if (focused?.isConnected && focused !== document.body && !focused.disabled && !focused.matches("dialog")) focused.focus({ preventScroll: true });
+              else if (service && done) sections[0].querySelector("h3").focus();
+              answered = parts.length;
+            }
+            if (done) {
+              status.textContent = "";
+              return;
+            }
+            if (more.length) status.textContent = `Searching ${more[0].name}…`;
+            if (Date.now() - begun > 90000) {
+              problem = "BeetList’s monitor doesn’t answer. Try again later.";
+              break;
+            }
+          }
+        } catch (error) {
+          if (active() && error.told && !service && refused?.(error)) return;
+          if (error.told) problem = error.message;
+        }
+        if (!active()) return;
+        status.textContent = problem;
+        for (const button of results.querySelectorAll("section > button, .find-more")) button.disabled = false;
+      }
+
+      function clear() {
+        status.textContent = "";
+        results.replaceChildren();
+      }
+
+      return {
+        begin(length = null) {
+          finding = { length };
+          clear();
+        },
+        search: text => searchSong(undefined, undefined, undefined, text),
+        end() {
+          finding = undefined;
+          clear();
+        },
+      };
     }
 
     tagsFind.addEventListener("click", () => {
       const [song] = tagging.songs;
       const value = name => tagsFields.querySelector(`[name=${name}]`).value.trim();
-      finding = { length: song.length || null };
+      metadataSearch.begin(song.length || null);
       document.querySelector("#find-song").textContent = [song.name.split("/").at(-1), song.length && trackLength(song.length)].filter(Boolean).join(" · ");
       findQuery.value = [value("title"), value("artist")].filter(Boolean).join(" ").slice(0, 300) || namesFromFile(song).title;
-      findStatus.textContent = "";
-      findResults.replaceChildren();
       findDialog.showModal();
       findQuery.select();
-      searchSong();
+      metadataSearch.search(findQuery.value.trim());
     });
     document.querySelector("#find-form").addEventListener("submit", event => {
       event.preventDefault();
-      searchSong();
+      metadataSearch.search(findQuery.value.trim());
     });
-    findDialog.addEventListener("close", () => { finding = undefined; });
+    findDialog.addEventListener("close", () => metadataSearch.end());
 
     tagsRestore.addEventListener("click", async () => {
       const current = tagging;
@@ -9687,6 +9959,7 @@
       ["applying", "Applying replacement"],
       ["applying_upgrade", "Applying lossless upgrade"],
       ["applying_import", "Applying approved download"],
+      ["wanted", "Downloading a song you looked for"],
     ]);
 
     const transferPhases = new Map([
@@ -9705,7 +9978,7 @@
 
     let lastActiveAudio;
     const activeWorkLabels = new Map([
-      ["missing", "Missing track"], ["upgrade", "Lossless upgrade"], ["replacement", "Replacement"],
+      ["missing", "Missing track"], ["upgrade", "Lossless upgrade"], ["replacement", "Replacement"], ["wanted", "Song you looked for"],
     ]);
 
     function stageHeading(active) {

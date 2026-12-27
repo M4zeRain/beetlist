@@ -30,12 +30,14 @@ from library_audio import open_song, reported_paths
 from library_checks import save_enabled, spectrum_file
 from better_copies import save_review_refused
 from notices import dismiss, notices_response
+from own_music import root as import_folder
 import own_music_link
 import own_music_page
 import own_music_settings
 import own_music_upload as own_music_upload_files
 import song_edit_page
 import song_search
+import wanted_songs
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -96,6 +98,8 @@ def dashboard(request):
         controls += '<span id="music-uploads-enabled" hidden></span>'
     if own_music_link.is_enabled():
         controls += '<span id="music-links-enabled" hidden></span>'
+    if import_folder() is not None and snapshot_request_file():
+        controls += '<span id="music-songs-enabled" hidden></span>'
     return HttpResponse(DASHBOARD.replace("<!-- account controls -->", controls + logout))
 
 
@@ -217,6 +221,8 @@ def song_metadata(request):
 def song_searches(request):
     """Ask the monitor to look for a song, or show what it found."""
     if request.method != "POST":
+        if "known" in request.GET:
+            return authenticated_json(request, wanted_songs.known_results, CONFIG_FILE, request.GET.get("id", ""))
         return authenticated_json(request, song_search.search_result, request.GET.get("id", ""))
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -781,6 +787,24 @@ def own_music_link_cancel(request, link_id):
 
 @never_cache
 @require_POST
+def own_music_songs(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, own_music_page.start_song, CONFIG_FILE, body)
+
+
+@never_cache
+@require_POST
+def own_music_song_change(request, name, action):
+    return authenticated_json(request, wanted_songs.cancel_song if action == "cancel" else wanted_songs.try_again, name)
+
+
+@never_cache
+@require_POST
 def own_music_uploads(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
@@ -1094,6 +1118,8 @@ urlpatterns = [
     path("api/own-music/<str:key>/songs/<int:number>/cover", own_music_cover),
     path("api/own-music/links", own_music_links),
     re_path(r"^api/own-music/links/(?P<link_id>[a-f0-9]{32})/cancel$", own_music_link_cancel),
+    path("api/own-music/songs", own_music_songs),
+    re_path(r"^api/own-music/songs/(?P<name>[a-f0-9]{32})/(?P<action>cancel|again)$", own_music_song_change),
     path("api/own-music/uploads", own_music_uploads),
     re_path(r"^api/own-music/uploads/(?P<upload_id>[a-f0-9]{32})$", own_music_upload),
     re_path(r"^api/own-music/uploads/(?P<upload_id>[a-f0-9]{32})/(?P<action>finish|cancel)$", own_music_upload_end),

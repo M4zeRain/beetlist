@@ -16,6 +16,7 @@ from state_store import extend_spotify_backoff, load_spotify_backoff
 
 LOG = logging.getLogger(__name__)
 KEY, NAME = "spotify", "Spotify"
+HOSTS = ("open.spotify.com",)
 RESULTS = 10
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 SHORTEST_WAIT, LONGEST_WAIT = timedelta(minutes=1), timedelta(days=7)
@@ -27,7 +28,7 @@ def link_id(text: str) -> str | None:
         return match[1]
     try:
         url = urlsplit(text)
-        if url.scheme not in ("http", "https") or url.hostname != "open.spotify.com":
+        if url.scheme not in ("http", "https") or url.hostname not in HOSTS:
             return None
     except ValueError:
         return None

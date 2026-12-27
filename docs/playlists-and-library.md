@@ -164,15 +164,33 @@ With an [import folder](deployment.md#add-an-import-folder), you can add music t
 
 BeetList imports FLAC, ALAC, MP3, AAC, Ogg Vorbis, Opus, WAV and AIFF. It refuses files with copy protection, damaged files, and whole CDs in one file with a cue sheet. An import can have up to 500 files and 10 GB, with 2 GB for one file. You can [change the sizes](deployment.md#add-an-import-folder). BeetList always leaves 5 GB of the disk free.
 
+### Find a song
+
+**Find a song** on **Tracks → Add music** gets a song that none of your playlists has. It needs the import folder and at least one [download source](downloads-and-review.md#choose-your-sources) that is turned on for missing tracks.
+
+1. Enter the title and artist, or paste a link to the song on Spotify or MusicBrainz, and select **Find**. Songs that you have, that a playlist is missing, or that BeetList looks for already are marked.
+2. Select **Download** beside the right result. **Search MusicBrainz too** adds results from there. If no result is right, open **Look for it with your own names** and enter a title and an artist.
+3. **Looking for songs** shows which source is being asked. The first file that fits waits under **Waiting for you**. Listen to it, choose a place in a playlist if you want one, and add it to the library.
+
+BeetList asks the sources that you chose for missing tracks, in the same order. If none has the song, it tries again after the same waiting times, until you select **Cancel**. **Try now** skips the wait, and **What the sources answered** says why each one had nothing.
+
+- **Lossless providers** find a song by its Spotify ID, so they are only asked for results from Spotify. Soulseek and YTPTube are asked for all songs.
+- **Names.** Title, artist, album, year and track number come from the result, not from the file. A file without a cover gets the album picture from Spotify.
+- **Length.** Files with another length are refused. If the result or your own names have none, BeetList takes the length that most of the matching files share, and the import says that it couldn’t be checked.
+- **Remove.** If you remove a file that BeetList found, the same one doesn’t come back. **Look for another** starts a new search.
+- **For a playlist.** **Add songs → Find a song** in **Compare** looks for a song for that playlist. **Choose the place** on the import then opens the playlist.
+
+A song outside your streaming playlists doesn’t get lossless upgrades later.
+
 ### Add a song from a link
 
-If BeetList is [connected to YTPTube](deployment.md#connect-ytptube), **Tracks → Add music** has the field **Add a song from a link**. Paste the link of one song on YouTube, SoundCloud or Bandcamp and select **Download**. If your installation allows [other web links](downloads-and-review.md#optional-yt-dlp-fallback), those work too. Playlists, albums and live streams don’t.
+If BeetList is [connected to YTPTube](deployment.md#connect-ytptube), the field **Find a song** also takes the link of one song on YouTube, SoundCloud or Bandcamp, and downloads it right away. If your installation allows [other web links](downloads-and-review.md#optional-yt-dlp-fallback), those work too. Playlists, albums and live streams don’t.
 
 The monitor downloads the song, so you can close the page. **From links** shows how far it is. **Cancel** stops a download, and a failed one says why and offers **Try again**. A finished song waits under **Waiting for you**, like a file that you copied into the import folder.
 
 - **Format.** BeetList keeps the format that the site gives, for example FLAC from Bandcamp or AAC from SoundCloud. Only WAV and AIFF become FLAC.
 - **Names.** Title, artist, album, year and cover come from the page, as far as it has them. If it doesn’t name an artist, BeetList takes the artist from the title or the uploader and says so. Correct the names before you add the song.
-- **For a playlist.** **Add songs → Download from a link** in **Compare** takes a song for that playlist. **Choose the place** on the import then opens the playlist.
+- **For a playlist.** **Add songs → Find a song** in **Compare** takes a link for that playlist too.
 - **The link.** It is saved in the file, and **File details** shows it under **Source**.
 
 BeetList removes the download from YTPTube afterwards. YTPTube deletes the file only if `YTP_REMOVE_FILES` is `true` there. If YTPTube has an older finished entry for the same link, it drops that entry from its history, but its file stays.

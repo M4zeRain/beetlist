@@ -394,6 +394,14 @@ class RequestTests(SearchCase):
             self.assertEqual((code, "link" in data["error"]), (400, True))
         self.assertEqual(list(self.requests.iterdir()), [])
 
+    def test_a_link_to_another_site_is_told_apart_from_an_album(self):
+        for text, code in (("https://soundcloud.com/a/b", "other_site"), ("HTTPS://artist.bandcamp.com/track/x", "other_site"),
+                           ("https://open.spotify.com/album/" + "a" * 22, None), ("spotify:album:" + "a" * 22, None),
+                           ("https://musicbrainz.org/release/x", None), ("https://[bad", None), ("", None)):
+            with self.subTest(text=text):
+                status, answer = song_search.start_search({"text": text})
+                self.assertEqual((status, answer.get("code")), (400, code))
+
     def test_titles_with_colons_and_addresses_in_words_are_searched(self):
         for text in ("Operation: Mindcrime", "2:54", "www", "AC/DC T.N.T."):
             self.assertEqual(song_search.start_search({"text": text})[0], 202, text)

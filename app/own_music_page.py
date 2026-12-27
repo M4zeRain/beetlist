@@ -13,6 +13,8 @@ import own_music
 import own_music_archive
 import own_music_link
 import own_music_upload
+import wanted_songs
+from download_sources import refusal
 from library_audio import open_file, open_song, reported_paths
 from own_music_match import TRACK_ID, Catalog, wanted_track
 from own_music_prepare import ACTIONS, cover_image, originals_failed, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
@@ -95,11 +97,17 @@ def requested(key: str) -> str | None:
     return action if action in ACTIONS else None
 
 
+def downloaded_from(record: dict) -> dict | None:
+    """Return the link or the wanted song that brought a file here, or None for the user's own files."""
+    goal = record.get("goal") or {}
+    return goal.get("link") or goal.get("song")
+
+
 def summary(record: dict) -> dict:
     songs = record["songs"]
     return {**{name: record.get(name) for name in RECORD_FIELDS}, "requested": requested(record["key"]), "songs": len(songs),
             "imported": sum(bool(song.get("item_id")) for song in songs) if record.get("begun") else 0,
-            "site": ((record.get("goal") or {}).get("link") or {}).get("site"),
+            "site": (downloaded_from(record) or {}).get("site"),
             "names": [[song["title"] or song["name"], song["artist"], song["album"]] for song in songs[:1]]}
 
 
@@ -115,13 +123,13 @@ def page_response(config_file: Path) -> tuple[int, dict]:
     if folder is None or not (folder / "work").is_dir():
         return 200, {"set_up": False}
     try:
-        status = own_music.load_status()
+        status, records = own_music.load_status(), own_music.load_imports()
         return 200, {
             "set_up": True, "folder": f"{os.environ.get('BEETLIST_OWN_MUSIC_LABEL') or folder}/inbox",
             **{name: status.get(name) for name in ("checked_at", "copying", "reading")}, "can_change": snapshot_request_file() is not None,
-            "kept": kept_originals(), "uploads": upload_overview(), "links": link_overview(),
+            "kept": kept_originals(), "uploads": upload_overview(), "links": link_overview(), "songs": song_overview(config_file, records),
             "settings": {**load_settings(config_file), "editable": is_settings_database(config_file)},
-            "imports": [summary(record) for record in own_music.load_imports() if record["status"] != own_music.OUTDATED]}
+            "imports": [summary(record) for record in records if record["status"] != own_music.OUTDATED]}
     except UNREADABLE:
         return UNAVAILABLE
 
@@ -167,7 +175,9 @@ def shown_goal(config_file: Path, record: dict) -> dict | None:
 
 
 def shown_link(record: dict) -> dict | None:
-    """Return the page that a song was downloaded from. Names that the user corrected need no warning."""
+    """Return where a song was downloaded. Names that the user corrected need no warning."""
+    if song := (record.get("goal") or {}).get("song"):
+        return {"site": song["site"], "url": song.get("url"), "artist_from": "page", "length_known": song["length_known"]}
     link = (record.get("goal") or {}).get("link")
     edited = any({"title", "artist"} & (song.get("edited") or {}).keys() for song in record["songs"])
     return link and {**link, "artist_from": "page" if edited else link["artist_from"]}
@@ -425,6 +435,23 @@ def cancel_link(link_id: str) -> tuple[int, dict]:
     except (LookupError, OSError):
         return UNAVAILABLE
     return 200, {"cancelled": True}
+
+
+# Songs to look for
+
+
+def song_overview(config_file: Path, records: list[dict]) -> dict:
+    """Return the wanted songs. One whose file is among the imports is shown only there."""
+    imported = {(downloaded_from(record) or {}).get("id") for record in records}
+    return {"problem": refusal(config_file, "missing"), "list": [song for song in wanted_songs.load_songs() if song["step"] != "arrived" or song["id"] not in imported]}
+
+
+def start_song(config_file: Path, body: object) -> tuple[int, dict]:
+    if own_music.root() is None:
+        return 503, {"error": "BeetList needs an import folder to look for songs."}
+    if problem := refusal(config_file, "missing"):
+        return 409, {"error": problem}
+    return wanted_songs.start_song(body)
 
 
 # Uploads
