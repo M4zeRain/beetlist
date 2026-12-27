@@ -129,6 +129,15 @@ def forget_library_entry(path: Path) -> None:
                 db.execute("DELETE FROM albums WHERE id = ?", (album_id,))
 
 
+def library_entry(path: Path) -> dict:
+    """Return what beets knows about a song beyond the metadata in its file, for the case that it returns from the trash."""
+    names = (os.fsencode(path), os.fsencode(path.relative_to(MEDIA_DIR)))
+    with open_library() as db:
+        row = db.execute("SELECT id, added FROM items WHERE CAST(path AS BLOB) IN (?, ?) ORDER BY id", names).fetchone()
+        return {} if row is None else {"added": row[1], "attributes": {
+            name: value for name, value in db.execute("SELECT key, value FROM item_attributes WHERE entity_id = ?", (row[0],)) if isinstance(value, str)}}
+
+
 def is_library_song(beets_id: int, path: Path) -> bool:
     with open_library() as db:
         row = db.execute("SELECT path FROM items WHERE id = ?", (beets_id,)).fetchone()
@@ -167,7 +176,7 @@ def delete_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
     else:
         prepare_orphan_trash(TRASH_DIR)
         # Earlier versions of BeetList expect the time that every orphan has.
-        archive_song(path, request["requested_at"], {"reason": "deleted_by_user", "orphaned_at": request["requested_at"], **{
+        archive_song(path, request["requested_at"], {"reason": "deleted_by_user", "orphaned_at": request["requested_at"], "library_entry": library_entry(path), **{
             name: request.get(name) for name in ("title", "artist", "album")}}, trash_dir=TRASH_DIR)
     forget_library_entry(path)
     LOG.info("Deleted %s %s", title, "permanently" if request["permanent"] else "to the trash")

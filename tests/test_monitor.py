@@ -601,7 +601,8 @@ class MonitorTests(unittest.TestCase):
             nonlocal elapsed
             if elapsed == 0:
                 marker.touch()
-            elapsed += seconds
+            # Most of the day passes in larger steps, so that the test doesn't take long.
+            elapsed += 600 if 600 <= elapsed < 85200 else seconds
 
         def lookup(playlist_id):
             calls.append((elapsed, playlist_id))

@@ -25,6 +25,7 @@ import better_copies
 import library_checks
 import state_store
 from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
+from kept_songs import follow_kept_song
 from library_artwork import read_separate_cover
 from local_playlist_tracks import exportable_file, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
@@ -534,6 +535,7 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
     rename_in_report(old, new)
     follow_replacement(old, new)
     follow_leaving_song(old, new)
+    follow_kept_song(old, new)
     if "to" not in request:
         remember_name(beets_id, old)
     for member in files_of_song(old) if old.exists() else ():

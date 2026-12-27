@@ -3,20 +3,22 @@
 import argparse
 import fcntl
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from stat import S_ISREG
 
+import own_music
 from audio_formats import AUDIO_EXTS
-from orphan_maintenance import candidate_audio, now_utc, orphan_candidates
-from orphan_settings import load_orphan_grace_days, load_trash_retention
+from orphan_maintenance import candidate_audio, leaving_rule, leaving_songs, now_utc, orphan_candidates, playlist_states
+from orphan_settings import load_trash_retention
 from playlist_config import CONFIG_FILE
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
 from state_store import _read_json, _write_json, load_orphan_report, save_orphan_report
 from track_replacements import replacement_queue, saved_requests
 from trash_retention import (
-    CHOSEN_BY_USER, configured_expiry, managed_orphan, move_due_orphans, orphan_archive_root, purge_expired_archives, safe_path,
+    CHOSEN_BY_USER, RETENTION_BY_REASON, configured_expiry, managed_orphan, move_due_orphans, orphan_archive_root, purge_expired_archives, safe_path,
 )
 
 
@@ -107,7 +109,7 @@ def follow_leaving_song(old: Path, new: Path | None = None) -> None:
     rows = report.get("tracks") if isinstance(report, dict) else None
     if not isinstance(rows, list) or not old.is_relative_to(MEDIA_DIR):
         return
-    found = [row for row in rows if isinstance(row, dict) and row.get("status") in ("waiting", "eligible") and row.get("file") == old.relative_to(MEDIA_DIR).as_posix()]
+    found = [row for row in rows if isinstance(row, dict) and row.get("status") in ("waiting", "eligible", "kept") and row.get("file") == old.relative_to(MEDIA_DIR).as_posix()]
     if not found:
         return
     if new is None:
@@ -115,6 +117,32 @@ def follow_leaving_song(old: Path, new: Path | None = None) -> None:
     for row in found if new is not None else ():
         row["file"] = new.relative_to(MEDIA_DIR).as_posix()
     save_orphan_report(report)
+
+
+def forget_trash(files: set[tuple[str, str]]) -> None:
+    """Take files that left the trash out of the saved report, because the next report can take a while."""
+    try:
+        report = load_orphan_report()
+    except ValueError:
+        return
+    rows = report.get("tracks") if isinstance(report, dict) else None
+    if isinstance(rows, list):
+        save_orphan_report({**report, "tracks": [row for row in rows if not isinstance(row, dict) or (row.get("storage_location"), row.get("file")) not in files]})
+
+
+def is_writable(folder: Path) -> bool:
+    return os.access(folder, os.W_OK | os.X_OK)
+
+
+def describe_choices(row: dict, archive: Path, original: Path | None = None) -> dict:
+    """Say what the user can do with a file in the trash. A copy that another file replaced goes through the import folder."""
+    if not is_writable(archive.parent) or row["archive_reason"] not in RETENTION_BY_REASON:
+        return {}
+    if original is not None:
+        back = "taken" if original.exists() or original.is_symlink() else "library"
+    else:
+        back = "import" if own_music.root() is not None and archive.suffix.lower() in own_music.AUDIO else None
+    return {"erasable": True, **({"restore": back} if back else {})}
 
 
 def replacement_receipts() -> dict:
@@ -149,6 +177,7 @@ def follow_replacement(old: Path, new: Path) -> None:
 def replacement_archives(history: dict) -> list[dict]:
     root = PLAYLIST_STATE_DIR.parent / "replacement-originals"
     receipts = replacement_receipts()
+    unfinished = {(path.stem.removeprefix("replacement-"), job.get("approval_id")) for path, job in saved_requests() if job.get("status") == "approved"}
     rows = []
     for path in sorted(root.glob("*/*/*")):
         copy_id, approval_id, filename = path.relative_to(root).parts
@@ -190,6 +219,8 @@ def replacement_archives(history: dict) -> list[dict]:
             "size_bytes": stat.st_size,
             "replacement_file": replacement.relative_to(MEDIA_DIR).as_posix() if complete else None,
         })
+        if (copy_id, approval_id) not in unfinished:
+            rows[-1] |= describe_choices(rows[-1], path)
     return rows
 
 
@@ -198,26 +229,23 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
         raise ValueError(f"Media directory is unavailable: {MEDIA_DIR}")
     reported_at = now_utc()
     config = config_file or CONFIG_FILE
-    if grace_days is None:
-        grace_days = load_orphan_grace_days(config)
+    rule = leaving_rule(config, grace_days)
     retention = load_trash_retention(config)
-    grace = timedelta(days=grace_days)
     history = playlist_history()
     tracks = []
     candidates = orphan_candidates(config_file)
-    for path, orphaned_at in candidates.items():
+    for path, (orphaned_at, eligible_at) in leaving_songs(rule, candidates).items():
         audio = candidate_audio(path)
         if audio is None:
             continue
-        eligible_at = orphaned_at + grace
         row = {
             **describe(audio.relative_to(MEDIA_DIR), history),
-            "status": "eligible" if reported_at >= eligible_at else "waiting",
+            "status": "kept" if eligible_at is None else "eligible" if reported_at >= eligible_at else "waiting",
             "orphaned_at": orphaned_at.isoformat(),
-            "eligible_at": eligible_at.isoformat(),
+            "eligible_at": eligible_at and eligible_at.isoformat(),
         }
         days_in_trash = retention["orphan_trash_days"]
-        if days_in_trash is not None:
+        if days_in_trash is not None and eligible_at is not None:
             row["delete_earliest_at"] = (max(eligible_at, reported_at) + timedelta(days=days_in_trash)).isoformat()
         tracks.append(row)
 
@@ -255,6 +283,8 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
             "orphaned_at": (None if info["archive_reason"] in CHOSEN_BY_USER else record["orphaned_at"]) if record else orphaned_at.isoformat() if orphaned_at else None,
             "eligible_at": None,
         })
+        if record or audio in upgrades:
+            tracks[-1] |= describe_choices(tracks[-1], audio, MEDIA_DIR / original if record and not record.get("replacement_file") else None)
     tracks.extend(replacement_archives(history))
     for row in tracks:
         if expiry := configured_expiry(row, retention):
@@ -270,7 +300,9 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
                 replacement = MEDIA_DIR / row["replacement_file"]
                 if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
                     row["deletion_blocked"] = "replacement_unavailable"
-    return {"generated_at": reported_at.isoformat(), "grace_days": grace_days, "tracks": tracks,
+    return {"generated_at": reported_at.isoformat(), "grace_days": rule.grace_days, "tracks": tracks,
+            # Songs that leave are unknown until every playlist was checked once.
+            "leaving_known": playlist_states(config_file) is not None,
             "retention": retention, "maintenance_enabled": maintain}
 
 
@@ -279,9 +311,7 @@ def publish_report(grace_days: int | None = None, *, config_file: Path | None = 
         raise ValueError(f"Trash directory is unavailable: {TRASH_DIR}")
     config = config_file or CONFIG_FILE
     if maintain:
-        if grace_days is None:
-            grace_days = load_orphan_grace_days(config)
-        move_due_orphans(config, grace_days, trash_dir=TRASH_DIR)
+        move_due_orphans(config, leaving_rule(config, grace_days), trash_dir=TRASH_DIR)
     report = build_report(grace_days, config_file=config_file, maintain=maintain)
     if maintain and purge_expired_archives(report, load_trash_retention(config), config_file=config,
                                            trash_dir=TRASH_DIR, state_root=PLAYLIST_STATE_DIR.parent):

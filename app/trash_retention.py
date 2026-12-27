@@ -12,14 +12,18 @@ from stat import S_IMODE
 
 from yaml import YAMLError
 
+import trash_requests
 from audio_formats import lyrics_sidecar_paths
 from failure_backoff import now_utc
 from local_playlist_tracks import configured_local_entries, local_library_paths
-from orphan_maintenance import candidate_audio, orphan_candidates, sidecar_paths
+from orphan_maintenance import candidate_audio, leaving_songs, orphan_candidates, sidecar_paths
+from orphan_settings import LeavingRule
+from own_music_library import library_has_entries
 from replacement_apply import COPY_PREFIX, audio_digest, copy_audio
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _read_json, _write_json
 from track_replacements import has_pending_replacement
+from track_trash import iso
 
 
 LOG = logging.getLogger(__name__)
@@ -151,10 +155,14 @@ def prepare_orphan_trash(trash_dir: Path) -> None:
             raise ValueError("The orphan trash directory needs an empty Navidrome ignore marker.")
 
 
-def move_due_orphans(config_file: Path, grace_days: int, *, trash_dir: Path = TRASH_DIR) -> int:
-    cutoff = now_utc() - timedelta(days=grace_days)
-    due = [(Path(path), removed) for path, removed in orphan_candidates(config_file).items() if removed <= cutoff]
+def move_due_orphans(config_file: Path, rule: LeavingRule, *, trash_dir: Path = TRASH_DIR) -> int:
+    now = now_utc()
+    due = [(Path(path), removed) for path, (removed, moves_at) in leaving_songs(rule, orphan_candidates(config_file)).items()
+           if moves_at is not None and moves_at <= now]
     if not due:
+        return 0
+    if not library_has_entries():
+        LOG.warning("No song moves to the trash, because the beets library is missing or empty.")
         return 0
     prepare_orphan_trash(trash_dir)
 
@@ -260,6 +268,37 @@ def resume_archive_deletions(trash_dir: Path, state_root: Path, config_file: Pat
                 LOG.exception("Could not clear the receipt for an expired archive.")
 
 
+def delete_archive(
+    archive: Path, reason: str, managed_root: Path, *, record: dict | None = None, confirmed: dict[str, datetime] | None = None,
+) -> None:
+    """Delete a file from the trash with everything that was moved with it. An interrupted deletion can be repeated.
+
+    With `confirmed`, the entry of an orphan that is still outside every playlist leaves beets too.
+    """
+    # Keep the audio until all of its sidecars have been removed.
+    members = sorted((archive.parent / name for name in (record or {}).get("files", {archive.name: None})), key=lambda member: member == archive)
+    if any(member.parent != archive.parent or not safe_path(member, archive.parent) for member in members):
+        raise ValueError("An archive lists a file outside its folder.")
+    marker = None
+    if reason != "superseded_by_upgrade":
+        marker = archive.parent / DELETION_RECEIPT
+        if not safe_path(marker, managed_root):
+            raise ValueError("The deletion marker is not a regular path within trash.")
+        expected = ORPHAN_DELETION_STARTED if confirmed is not None else DELETION_STARTED
+        saved = _read_json(marker) if marker.exists() else None
+        if saved is None or reason == "orphan_trash" and saved == ORPHAN_DELETION_STARTED:
+            _write_json(marker, expected)
+        elif saved not in (DELETION_STARTED, expected):
+            raise ValueError("Unexpected archive deletion marker.")
+    for member in members:
+        member.unlink(missing_ok=True)
+    if marker is not None:
+        if _read_json(marker) == ORPHAN_DELETION_STARTED:
+            finish_archive_deletion(marker, trash_dir=managed_root.parent, confirmed=confirmed)
+        else:
+            finish_archive_deletion(marker)
+
+
 def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, trash_dir: Path, state_root: Path) -> int:
     resume_archive_deletions(trash_dir, state_root, config_file)
     confirmed = orphan_candidates(config_file) if retention.get("orphan_trash_days") is not None else {}
@@ -292,40 +331,27 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                 removed_at = confirmed.get(str(original))
                 if reason == "orphan_trash" and (original.exists() or removed_at is None or removed_at.isoformat() != record["orphaned_at"]):
                     continue
-                files = []
                 for name, digest in record["files"].items():
                     member = archive.parent / name
                     if Path(name).name != name or not safe_path(member, archive.parent) or (
                         member.exists() and (not member.is_file() or audio_digest(member) != digest)
                     ):
                         raise ValueError("An expired orphan archive differs from its recorded files.")
-                    files.append(member)
-                # Keep the audio until all of its sidecars have been removed.
-                files.sort(key=lambda member: member == archive)
             else:
+                record = None
                 replacement = MEDIA_DIR / row["replacement_file"]
                 if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
                     continue
-                files = [archive]
 
-            marker = None
-            if reason in {"orphan_trash", "superseded_by_replacement", *CHOSEN_BY_USER}:
-                marker = archive.parent / DELETION_RECEIPT
-                if not safe_path(marker, managed_root):
-                    continue
-                expected = ORPHAN_DELETION_STARTED if reason == "orphan_trash" else DELETION_STARTED
-                if not marker.exists():
-                    _write_json(marker, expected)
-                elif _read_json(marker) not in (DELETION_STARTED, expected):
-                    raise ValueError("Unexpected archive deletion marker.")
-            for member in files:
-                member.unlink(missing_ok=True)
-            deleted += 1
-            if marker is not None:
-                if reason == "orphan_trash" and _read_json(marker) == ORPHAN_DELETION_STARTED:
-                    finish_archive_deletion(marker, trash_dir=trash_dir, confirmed=confirmed)
-                else:
-                    finish_archive_deletion(marker)
+            # The user can ask for a file until the moment it goes.
+            request = trash_requests.saved_requests().get(trash_requests.trash_key(row.get("storage_location"), row["file"]), {})
+            if request.get("action") == "restore" and not request.get("failed") and request.get("moved_at") == iso(row.get("archived_at")):
+                continue
+            try:
+                delete_archive(archive, reason, managed_root, record=record, confirmed=confirmed if reason == "orphan_trash" else None)
+            finally:
+                # The next check finishes what is left after the audio.
+                deleted += not archive.exists()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             LOG.exception("Could not finish expiring an archive.")
     return deleted

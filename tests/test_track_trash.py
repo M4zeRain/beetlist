@@ -67,7 +67,8 @@ class TrashFilterTests(TrackManagerCase):
         rows = {row["title"]: row for row in report["tracks"]}
         self.assertEqual(rows["orphan"]["trash"], {
             "reason": "orphan_trash", "moved_at": "2026-12-01T00:00:00+00:00", "delete_at": "2027-02-03T00:00:00+00:00", "blocked": "orphan_restored_or_unconfirmed",
-            "automatic": True, "size_bytes": 1000, "format": "FLAC", "file": "orphaned/x/orphan.flac", "location": "library_trash", "replacement_file": None, "playlists": ["Road"]})
+            "automatic": True, "size_bytes": 1000, "format": "FLAC", "file": "orphaned/x/orphan.flac", "location": "library_trash", "replacement_file": None, "playlists": ["Road"],
+            "restores": None, "pending": None, "failed": None})
         self.assertEqual((rows["better"]["trash"]["format"], rows["better"]["trash"]["replacement_file"]), ("MP3", "Band/better.flac"))
         self.assertEqual((rows["loose"]["trash"]["reason"], rows["loose"]["trash"]["delete_at"]), (None, None))
         self.assertEqual([(row["status"], row["actions"], row["files"], row["playlists"], row["flags"]) for row in rows.values()], [("trash", [], [], [], ["trash"])] * 7)

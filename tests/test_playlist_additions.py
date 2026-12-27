@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import test_own_songs as own
+from orphan_settings import LeavingRule
 
 
 class PlaylistAdditionsTests(unittest.TestCase):
@@ -396,7 +397,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
             return move(path, removed, **options)
 
         with patch.object(trash, "move_orphan", add_during_the_first):
-            self.assertEqual(trash.move_due_orphans(self.config, 30, trash_dir=folder), 2)
+            self.assertEqual(trash.move_due_orphans(self.config, LeavingRule("days", 30), trash_dir=folder), 2)
         self.assertEqual(moved, ["Own 1.flac", "Own 2.flac"])
         self.local.process_export_requests(self.config)
         self.assertEqual(self.exported(), "abcde3")

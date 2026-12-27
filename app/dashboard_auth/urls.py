@@ -39,7 +39,7 @@ import song_edit_page
 import song_search
 import wanted_songs
 from orphan_settings import (
-    MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
+    MAX_GRACE_DAYS, RETENTION_FIELDS, load_leaving_rule, load_trash_retention, next_rule, save_leaving_rule, songs_due_at_once, trash_is_managed,
 )
 from state_store import load_audio_interval_default
 from playlist_config import (
@@ -978,24 +978,38 @@ def orphan_policy(request):
     try:
         if request.method == "POST":
             if not editable:
-                return JsonResponse({"error": "Editing the orphan grace period requires SQLite settings."}, status=503)
+                return JsonResponse({"error": "Editing the trash settings requires SQLite settings."}, status=503)
             values = json.loads(request.body)
-            if not isinstance(values, dict) or values.keys() not in ({"grace_days"}, {"grace_days", *RETENTION_FIELDS}):
+            if not isinstance(values, dict) or values.keys() - {"earlier"} not in (
+                    {"grace_days"}, {"grace_days", *RETENTION_FIELDS}, {"choice", "days", *RETENTION_FIELDS}):
                 raise ValueError("Enter a grace period and valid retention settings.")
-            days = values["grace_days"]
-            retention = {key: values[key] for key in RETENTION_FIELDS} if len(values) > 1 else None
-            save_orphan_grace_days(CONFIG_FILE, days, retention)
-        else:
-            days = load_orphan_grace_days(CONFIG_FILE)
-        retention = load_trash_retention(CONFIG_FILE)
+            retention = {key: values[key] for key in RETENTION_FIELDS} if RETENTION_FIELDS[0] in values else None
+            saved, earlier = load_leaving_rule(CONFIG_FILE), values.get("earlier")
+            if earlier not in (None, "move", "keep"):
+                raise ValueError("Choose what happens to the songs that would move now.")
+            if "choice" in values:
+                choice, days = values["choice"], values["days"]
+            else:
+                # A page from before the choices sends one number, and 0 means right away.
+                at_once = type(values["grace_days"]) is int and values["grace_days"] == 0
+                choice, days = ("now", saved.days) if at_once else ("days", values["grace_days"])
+            due = songs_due_at_once(CONFIG_FILE, next_rule(saved, choice, days)) if earlier is None else 0
+            if due != 0:
+                return JsonResponse({"error": "Songs can move to the trash at the next check. Reload the page to choose what happens to them.", "due": due}, status=409)
+            save_leaving_rule(CONFIG_FILE, choice, days, retention, keep_due=earlier == "keep")
+        rule, retention = load_leaving_rule(CONFIG_FILE), load_trash_retention(CONFIG_FILE)
+        try:
+            automatic = trash_is_managed()
+        except OSError:
+            automatic = None
     except ValueError as error:
         return JsonResponse({"error": "Enter valid retention settings." if isinstance(error, json.JSONDecodeError)
                              else str(error)}, status=400)
     except RecursionError:
         return JsonResponse({"error": "Enter valid retention settings."}, status=400)
     except OSError:
-        return JsonResponse({"error": "The orphan grace period is unavailable."}, status=503)
-    return JsonResponse({"grace_days": days, **retention, "editable": editable, "max_grace_days": MAX_GRACE_DAYS})
+        return JsonResponse({"error": "The trash settings are unavailable."}, status=503)
+    return JsonResponse({"automatic": automatic, "choice": rule.choice, "days": rule.days, "grace_days": rule.grace_days, **retention, "editable": editable, "max_grace_days": MAX_GRACE_DAYS})
 
 
 @never_cache

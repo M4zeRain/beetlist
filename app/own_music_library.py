@@ -25,6 +25,15 @@ def library_database() -> Path:
     return Path(os.environ.get("BEETLIST_BEETS_DB") or Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db")
 
 
+def library_has_entries() -> bool:
+    """Return whether beets knows any song. Without its entries, nobody knows which songs the user added or keeps."""
+    if not library_database().is_file():
+        return False
+    with closing(sqlite3.connect(library_database().resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        return (db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'").fetchone() is not None
+                and db.execute("SELECT 1 FROM items").fetchone() is not None)
+
+
 def owned_songs() -> dict[int, tuple[Path, bool]]:
     """Return the file of each imported song by its beets ID, and whether BeetList may look for a better one."""
     if not library_database().is_file():

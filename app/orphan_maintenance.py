@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import argparse
 import json
 import re
 import shutil
 
 from audio_formats import AUDIO_EXTS, LYRIC_EXTS, lyrics_sidecar_paths
+from kept_songs import kept_songs, requested as songs_to_keep
 from local_playlist_tracks import local_library_paths
-from orphan_settings import load_orphan_grace_days
+from orphan_settings import LeavingRule, load_leaving_rule
 from own_music import IMPORT_PREFIX
 from own_music_library import owned_files
 from playlist_config import configured_playlist_id, load_playlists
@@ -119,6 +120,19 @@ def orphan_candidates(config_file: Path | None = None) -> dict[str, datetime]:
     return {path: date for path, date in unused.items() if path not in own}
 
 
+def leaving_rule(config_file: Path, grace_days: int | None = None) -> LeavingRule:
+    """Return the saved rule, or the one of a command that names the days itself."""
+    return load_leaving_rule(config_file) if grace_days is None else LeavingRule("days", grace_days) if grace_days else LeavingRule("now")
+
+
+def leaving_songs(rule: LeavingRule, candidates: dict[str, datetime]) -> dict[str, tuple[datetime, datetime | None]]:
+    """Return when each unused song was removed and when it can move to the trash. Songs that the user kept one by one aren't listed."""
+    marks, wanted = (kept_songs(), set(songs_to_keep().values())) if candidates else ({}, set())
+    return {path: (removed_at, rule.moves_at(removed_at)) for path, removed_at in candidates.items()
+            if path not in wanted and not (path in marks and removed_at <= marks[path])
+            and not (rule.stays_before and removed_at <= rule.stays_before)}
+
+
 def library_audio_files() -> list[Path]:
     results: list[Path] = []
     for path in MEDIA_DIR.rglob("*"):
@@ -155,12 +169,12 @@ def candidate_audio(path: str) -> Path | None:
 
 
 def audit_orphans(grace_days: int | None = None) -> dict:
-    if grace_days is None:
-        grace_days = load_orphan_grace_days(CONFIG_FILE)
+    rule = leaving_rule(CONFIG_FILE, grace_days)
+    leaving = leaving_songs(rule, orphan_candidates())
     previous = load_orphan_state()
     orphan_state = {
         path: {"orphaned_at": iso(removed_at)}
-        for path, removed_at in orphan_candidates().items()
+        for path, (removed_at, _) in leaving.items()
         if candidate_audio(path) is not None
     }
     save_json(ORPHAN_STATE_FILE, orphan_state)
@@ -172,15 +186,15 @@ def audit_orphans(grace_days: int | None = None) -> dict:
         if track.get("path")
     }
     library_files = set(map(str, library_audio_files()))
-    cutoff = now_utc() - timedelta(days=grace_days)
+    now = now_utc()
     return {
         "referenced": len(referenced),
         "library_audio_files": len(library_files),
         "protected": len(referenced.intersection(library_files)),
         "currently_orphaned": len(orphan_state),
         "newly_orphaned": len(orphan_state.keys() - previous.keys()),
-        "expired": sum(parse_iso(meta["orphaned_at"]) <= cutoff for meta in orphan_state.values()),
-        "grace_days": grace_days,
+        "expired": sum((moves_at := leaving[path][1]) is not None and moves_at <= now for path in orphan_state),
+        "grace_days": rule.grace_days,
     }
 
 
@@ -198,13 +212,11 @@ def move_with_sidecars_to_trash(audio_path: Path) -> list[Path]:
 
 
 def trash_expired_orphans(grace_days: int | None = None, dry_run: bool = False) -> dict:
-    if grace_days is None:
-        grace_days = load_orphan_grace_days(CONFIG_FILE)
+    rule = leaving_rule(CONFIG_FILE, grace_days)
     orphan_state = load_orphan_state()
-    confirmed = orphan_candidates()
+    leaving, now = leaving_songs(rule, orphan_candidates()), now_utc()
     if dry_run:
-        orphan_state = {path: {"orphaned_at": iso(date)} for path, date in confirmed.items()}
-    cutoff = now_utc() - timedelta(days=grace_days)
+        orphan_state = {path: {"orphaned_at": iso(date)} for path, (date, _) in leaving.items()}
 
     moved_files = 0
     moved_sidecars = 0
@@ -212,8 +224,8 @@ def trash_expired_orphans(grace_days: int | None = None, dry_run: bool = False) 
     to_remove_from_state: list[str] = []
 
     for path_str, meta in orphan_state.items():
-        observed_removal = confirmed.get(path_str)
-        if observed_removal is None or observed_removal > cutoff:
+        observed_removal, moves_at = leaving.get(path_str, (None, None))
+        if moves_at is None or moves_at > now:
             continue
         if meta.get("orphaned_at") != iso(observed_removal):
             continue
@@ -248,7 +260,7 @@ def trash_expired_orphans(grace_days: int | None = None, dry_run: bool = False) 
         "moved_audio_files": moved_files,
         "moved_sidecars": moved_sidecars,
         "removed_from_orphan_state": removed_from_state,
-        "grace_days": grace_days,
+        "grace_days": rule.grace_days,
         "dry_run": dry_run,
     }
 
@@ -276,11 +288,10 @@ def main() -> None:
 
     if args.command == "trash-expired":
         with reconciliation_lock():
-            grace_days = args.grace_days if args.grace_days is not None else load_orphan_grace_days(CONFIG_FILE)
             if not args.dry_run:
-                audit_orphans(grace_days=grace_days)
+                audit_orphans(grace_days=args.grace_days)
             stats = trash_expired_orphans(
-                grace_days=grace_days,
+                grace_days=args.grace_days,
                 dry_run=args.dry_run,
             )
         print(json.dumps(stats, indent=2))

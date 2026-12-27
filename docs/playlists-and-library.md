@@ -73,10 +73,11 @@ The dashboard only leaves a request. Within about 15 seconds, the monitor change
 - **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
 - **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
 - **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
-- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields, and nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre or the cover.
+- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields, and nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre.
   - Spotify is asked first. **Search MusicBrainz too** adds results from [MusicBrainz](https://musicbrainz.org), a free music database that is often busy. BeetList asks it by itself if Spotify can't answer.
   - BeetList sends only your words or the ID in your link. Each Spotify search counts as one request in the header, and a wait that Spotify asks for holds searches and playlist checks alike.
 - **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
+- **Missing covers.** If the file has no cover, both buttons also fill in the album picture from Spotify. Your browser loads it from Spotify’s image server, and the file gets it when you select **Save**. A cover that is there stays. MusicBrainz results have no picture.
 - **Restore earlier metadata** takes back the last change, with the cover and the file name. BeetList keeps one earlier version for each song. If another file has the earlier name by now, the song keeps its present one.
 - **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
 
@@ -86,21 +87,49 @@ A song has to wait while a new file for it needs your review, while it is report
 
 On **Tracks**, songs under **Not in a playlist** have **Delete file** in their **More** menu. For several songs, select them and use the bar at the bottom. BeetList removes the audio file, its own `.lrc` and `.txt` files, and the beets entry. The album entry goes with its last song.
 
-With [trash automation](deployment.md#enable-dashboard-actions), deleted songs go to the `orphaned/` directory of the trash and appear in **Activity → Orphans and trash** under **Deleted by you**. They follow the deletion period for orphans in trash. Without it, songs can only be deleted permanently. Either way, the monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
+With [trash automation](deployment.md#enable-dashboard-actions), deleted songs go to the `orphaned/` directory of the trash and appear under **Tracks → In the trash** as **Deleted by you**. They follow the deletion period for orphans in trash. Without it, songs can only be deleted permanently. Either way, the monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
 
-The dashboard only leaves a request. The monitor checks the playlists, also disabled ones, then replacements and reviews, and keeps a file that something still needs. A restart in the middle continues the deletion. To restore a song, move its file out of the trash and import it with beets.
+The dashboard only leaves a request. The monitor checks the playlists, also disabled ones, then replacements and reviews, and keeps a file that something still needs. A restart in the middle continues the deletion. To get a song back, [restore it](#restore-or-delete-files-in-the-trash).
 
 ## Orphans and retention
 
-When a confirmed orphan expires from BeetList-managed trash, BeetList can also remove its exact standalone item and track attributes from the beets index. It keeps entries that point to restored files, belong to a beets album, or share an ambiguous path. If the beets database is temporarily unavailable, BeetList retries index cleanup before removing the archive receipt.
+In **Settings → Automation → Orphans and trash**, choose what happens when a song is in no playlist any more:
 
-When reconciliation confirms that the last watched reference to a file was removed, the orphan grace period begins. Disabling a playlist, importing unrelated audio, or losing a match alone leaves a file in place. The default grace period is 14 days.
+| Choice | Result |
+| --- | --- |
+| **Keep it** | The song stays in the library and is listed under **Not in a playlist**. |
+| **Move it to the trash after … days** | The default, with 14 days. The time starts when BeetList confirms that the song left its last playlist. |
+| **Move it to the trash right away** | The song moves at the next check. |
 
-In **Settings → Automation → Orphans and trash**, set the grace period and optional permanent deletion periods for orphans in trash, archived incorrect originals, and superseded copies. Each group defaults to keeping its files. The deletion clock starts when the copy is archived. With [trash automation](deployment.md#enable-dashboard-actions) enabled, the monitor moves due orphans to recoverable trash and deletes tracked archives when eligible. A restored or referenced orphan, an archive with no history, and a superseded copy whose replacement is unavailable are retained.
+The monitor moves songs only with [trash automation](deployment.md#enable-dashboard-actions). Disabling a playlist, importing unrelated audio, or losing a match leaves a file in place, and songs that you added yourself always stay.
 
-On **Tracks**, **Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Add one to a playlist to keep it. **In the trash** lists the files that left your library, with the reason, the size, and the day they are deleted. You can narrow it down to one reason, and search and sort both lists. The playlist filter doesn't apply to the trash, and **All** doesn't count its files. Both appear once the monitor has saved a trash report.
+A new choice doesn't move older songs without warning. Songs that were kept until now get the full number of days from the moment you save. If songs would move at the next check, the page asks first, and you can leave them in the library.
 
-**Activity → Orphans and trash** shows waiting orphans, time until eligibility, saved playlist names, and recoverable trash. The same view includes archived incorrect copies, superseded copies, and recovery backups. Each archive section shows individual and total audio sizes when the saved report includes them. Tracks still in the library and lyrics sidecars are outside those totals. The retention summary shows the earliest date an archived file can be deleted and how many files are held for recovery. Orphans still in the library keep their estimated dates on their own rows. For missing and incorrect tracks, use the filters on the **Tracks** page. **Recent changes** in playlist settings shows the last ten downloads, upgrades, replacements, or orphan events for that playlist. When more events from the past 30 days are available, **View earlier changes** shows up to 40 more from the retained history.
+If you go back to an older version of BeetList, it doesn't know your choice or the songs you kept. It then waits 36,500 days, so nothing moves by itself until you change its grace period.
+
+On **Tracks**, **Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Select **Keep in library** to keep a song without a playlist. If it later joins a playlist and is removed again, the setting applies again.
+
+**In the trash** lists the files that left your library, with the reason, the size, and the day they are deleted. You can narrow it down to one reason, and search and sort both lists. The playlist filter doesn't apply to the trash, and **All** doesn't count its files. Both lists appear once the monitor has saved a trash report. **Activity → View orphans and trash** opens the trash too.
+
+### Restore or delete files in the trash
+
+Select **Restore** or **Delete now** beside a file, or select several files and use the bar at the bottom.
+
+- **An orphan or a song you deleted** goes back to its old place with its lyrics and metadata. It stays in the library without a playlist. BeetList checks the restored file before it removes the copy in the trash, and never overwrites a file that has the old name by now. If the library already has other lyrics under that name, those stay and the ones in the trash are deleted.
+- **A copy that another file replaced** can't go straight back, because the newer file is in its place. BeetList puts a copy into [**Add music**](#import-your-own-music), where you compare both files and choose. The file you replace then goes to the trash. This needs the import folder.
+- **Delete now** deletes the file for good after you confirm it.
+
+A file has no buttons if BeetList has no record of it, or can't change that part of the trash. Songs that an older version of BeetList deleted come back without the mark for your own files.
+
+### Permanent deletion
+
+Under **Days before permanent deletion**, set a period for orphans and deleted songs, for replaced incorrect copies, and for superseded copies from upgrades. Each group keeps its files until you set one. The time starts when the file moves to the trash. BeetList keeps an orphan that is back in the library or in a playlist, an archive with no history, and a superseded copy whose replacement is unavailable.
+
+When an orphan expires, BeetList can also remove its exact standalone item and track attributes from the beets index. It keeps entries that point to restored files, belong to a beets album, or share an ambiguous path. If the beets database is temporarily unavailable, BeetList retries before it removes the archive's record.
+
+### History and report
+
+**Recent changes** in playlist settings shows the last ten downloads, upgrades, replacements, or orphan events for that playlist. When more events from the past 30 days are available, **View earlier changes** shows up to 40 more.
 
 To inspect the report from an environment with the monitor’s configuration and mounts:
 
@@ -131,7 +160,7 @@ A song you added follows the song before it:
 
 Numbers in the dashboard count songs without a file too, so they don’t change when BeetList finds the file. A player skips those songs, so its own numbers can be lower.
 
-If the file of a song you added disappears, the export leaves it out and the bell shows a notice. The song returns to its place when the file is back. The monitor looks for such changes about every five minutes when it isn’t downloading. While a song is in a playlist, it isn’t an orphan. Removing it from the playlist leaves its file in the library. If the song also lost a streaming playlist earlier, the orphan grace period can begin once you remove it from the last playlist.
+If the file of a song you added disappears, the export leaves it out and the bell shows a notice. The song returns to its place when the file is back. The monitor looks for such changes about every five minutes when it isn’t downloading. While a song is in a playlist, it isn’t an orphan. Removing it from the playlist leaves its file in the library. If the song also lost a streaming playlist earlier, your [setting for songs in no playlist](#orphans-and-retention) can apply once you remove it from the last playlist.
 
 ### Compare with Spotify
 

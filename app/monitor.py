@@ -43,9 +43,11 @@ from snapshot_requests import (
 )
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
+import kept_songs
 import state_store
 from song_deletion import process_deletions
 from song_edit_worker import process_edits
+from trash_actions import process_requests as process_trash_requests
 from state_store import (
     ReconciliationBusy, extend_spotify_backoff, load_playlist_checks, load_playlist_state, load_spotify_backoff,
     load_spotify_check_outcomes, reconciliation_lock, save_audio_interval_default, save_playlist_checks,
@@ -435,12 +437,26 @@ def run(args: argparse.Namespace) -> int:
                 except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not process requests to change metadata")
                 try:
+                    if kept_songs.process_requests():
+                        next_report = now
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, ValueError, sqlite3.Error):
+                    LOG.exception("Could not process requests to keep songs")
+                try:
                     if process_deletions(args.config):
                         next_report = now
                 except ReconciliationBusy:
                     pass
                 except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not process requests to delete songs")
+                try:
+                    if process_trash_requests(args.config):
+                        next_report = now
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
+                    LOG.exception("Could not process requests for the trash")
                 try:
                     if process_upgrade_requests() + import_next(args.config):
                         next_report = now
