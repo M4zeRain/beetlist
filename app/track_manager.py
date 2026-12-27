@@ -384,7 +384,7 @@ class Library:
         if path not in self.song_ids or path in self.owners:
             return
         row["deletes"] = self.song_ids[path]
-        if self.can_delete and path not in self.reviewed and path not in self.unfinished and not has_pending_replacement(path):
+        if self.can_delete and row.get("edit") != "editing" and path not in self.reviewed and path not in self.unfinished and not has_pending_replacement(path):
             actions.add("delete")
 
     def current_work(self, row: dict) -> dict | None:

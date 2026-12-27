@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from failure_backoff import now_utc
+from own_music import files_of_unfinished_imports
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
 from song_deletion import files_of_unfinished_changes
@@ -57,7 +58,7 @@ def reason_to_wait(path: Path, reviewed) -> str | None:
         return "reported"
     if path in reviewed:
         return "review"
-    if path in files_of_unfinished_changes():
+    if path in files_of_unfinished_changes() or path in files_of_unfinished_imports():
         return "unfinished"
     return None
 

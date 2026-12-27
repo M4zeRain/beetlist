@@ -18,6 +18,7 @@ from test_own_music_import import ImportCase
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import lossless_upgrades
+import orphan_status
 import own_music_match
 import possible_transcodes
 import song_edit_worker
@@ -46,9 +47,11 @@ CREATE TABLE album_attributes (id INTEGER PRIMARY KEY, entity_id INTEGER, key TE
 class EditCase(ImportCase):
     def setUp(self):
         super().setUp()
-        for module in (lossless_upgrades, own_music_match, possible_transcodes, song_edit_page, song_edit_worker, status_api, track_files, track_manager, upgrade_review):
+        for module in (lossless_upgrades, orphan_status, own_music_match, possible_transcodes, song_edit_page, song_edit_worker, status_api, track_files, track_manager, upgrade_review):
             if hasattr(module, "MEDIA_DIR"):
                 self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
+        self.enterContext(patch.object(orphan_status, "TRASH_DIR", self.trash))
+        self.enterContext(patch.object(orphan_status, "PLAYLIST_STATE_DIR", state_store.STATE_DIR))
         self.enterContext(patch.object(song_edit_worker, "due_again", 0.0))
         self.enterContext(patch.object(song_edit_worker, "run_beets", side_effect=self.beets_copy))
         song_edit_worker.edits_due.set()

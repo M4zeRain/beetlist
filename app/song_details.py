@@ -25,6 +25,8 @@ IDENTIFIERS = {
     "albumartist": ("mb_albumartistid", "mb_albumartistids"),
     "album": ("mb_albumid", "mb_releasegroupid", "mb_releasetrackid"),
 }
+# Without the first number, a file can lose the others too.
+GO_ALONG = {"year": ("month", "day"), "track": ("tracktotal",), "disc": ("disctotal",)}
 # How beets keeps several values in one column.
 SEPARATOR = "\\␀"
 
@@ -79,8 +81,7 @@ def earlier_tags(path: Path, changes: dict) -> dict:
     """Return what `write_tags` needs to take these changes back."""
     audio = MediaFile(path)
     names = list(tags_to_write(audio, changes))
-    # Without a year, the file loses the whole date.
-    return {name: getattr(audio, name) or None for name in names + (["month", "day"] if "year" in names else [])}
+    return {name: getattr(audio, name) or None for name in names + [other for name in names for other in GO_ALONG.get(name, ())]}
 
 
 def library_values(path: Path, names) -> dict:
@@ -90,20 +91,28 @@ def library_values(path: Path, names) -> dict:
         value = getattr(audio, name)
         if isinstance(value, list):
             value = SEPARATOR.join(value)
-        found[name] = value or (0 if name in (*NUMBER_FIELDS, "month", "day") else "")
+        found[name] = value or (0 if name in NUMBER_FIELDS or any(name in others for others in GO_ALONG.values()) else "")
     return found
 
 
+def front_image(images: list[Image]) -> Image | None:
+    images = [image for image in images if image.data and is_primary_artwork(image)]
+    return min(images, key=lambda image: image.type != ImageType.front, default=None)
+
+
 def front_cover(path: Path) -> bytes | None:
-    images = [image for image in MediaFile(path).images or () if image.data and is_primary_artwork(image)]
-    return min(images, key=lambda image: image.type != ImageType.front).data if images else None
+    front = front_image(MediaFile(path).images or [])
+    return front and front.data
 
 
 def embed_cover(path: Path, data: bytes | None, source: str | None = "user") -> None:
-    """Replace the front cover, or remove it, and keep other pictures such as the back."""
+    """Replace the front cover, or remove it, and keep the other pictures."""
     audio = MediaFile(path)
-    others = [image for image in audio.images or () if not is_primary_artwork(image)]
-    audio.images = [*([Image(data, type=ImageType.front)] if data else []), *others]
+    images = list(audio.images or [])
+    front, new = front_image(images), [Image(data, type=ImageType.front)] if data else []
+    place = next((number for number, image in enumerate(images) if image is front), 0)
+    images[place:place + (front is not None)] = new
+    audio.images = images
     if source:
         set_artwork_source(audio, source)
     elif ARTWORK_SOURCE in audio.mgfile:

@@ -52,7 +52,7 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. The **Tracks** page shows the file format and any sidecars found beside that copy.
 
-The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, or **Not in a playlist** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list.
+The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, or **Not in a playlist** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
 
 Tick several tracks to look for better copies, mark files as fine, stop looking, or search now in one step. BeetList checks every track again before it acts, and says how many it skipped and why.
 
@@ -69,12 +69,13 @@ To correct what a library song is called, select **Edit metadata** in **File det
 The dashboard only leaves a request. Within about 15 seconds, the monitor changes a copy of the file, checks that it sounds exactly the same, puts it in the place of the old one, and updates beets. It only writes the fields that you change. If the artist or album changes, it also removes hidden tags for the old one, such as the sort name and the MusicBrainz IDs, because players would keep showing the old name otherwise.
 
 - **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
-- **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too.
+- **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
+- **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
 - **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
 - **Restore earlier metadata** takes back the last change, with the cover. BeetList keeps one earlier version for each song.
-- **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings.
+- **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
 
-A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces it. If a change fails, the song’s row says why, and your file stays as it was. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
+A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces or imports it. If a change fails, the song’s row says why, and your file stays as it was. If only the new file name fails, the metadata is saved and the file keeps its old name. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
 
 ## Delete songs
 

@@ -94,6 +94,19 @@ class PageTests(EditCase):
             self.assertEqual(song_edit_page.receive_cover(BytesIO(data), length)[0], 400)
         self.assertEqual(list(self.requests.iterdir()), [])
 
+    def test_covers_that_the_monitor_would_refuse(self):
+        for data in (picture(size=(4001, 10)), picture() + bytes(5 * 1024 * 1024)):
+            code, answer = song_edit_page.receive_cover(BytesIO(data), len(data))
+            self.assertEqual((code, "4000" in answer["error"]), (400, True))
+
+    def test_a_song_cannot_be_deleted_during_a_change(self):
+        with patch.object(track_manager.song_deletion, "snapshot_request_file", song_edits.snapshot_request_file):
+            [row], *_ = track_manager.track_rows(self.config)
+            self.assertIn("delete", row["actions"])
+            self.ask(1, title="Better")
+            [row], *_ = track_manager.track_rows(self.config)
+        self.assertEqual((row["edit"], {"delete", "edit"} & row["actions"]), ("editing", set()))
+
     def test_a_dashboard_that_cannot_ask_the_monitor(self):
         with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}):
             self.assertEqual((song_edit_page.edit_response(self.config, ["1"])[0], self.save({"1": {"title": "a"}})[0],

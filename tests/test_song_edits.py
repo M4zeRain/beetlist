@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import sqlite3
@@ -5,17 +6,21 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
+from mediafile import Image, ImageType, MediaFile
+from PIL import Image as PillowImage
+
 from own_music_case import FIRST, SECOND, write_song
 from song_edit_case import EditCase
 
 import library_checks
+import own_music
 import replacement_apply
 import song_details
 import song_edit_worker
 import song_edits
 import state_store
 from test_own_music_intake import picture
-from track_ids import read_ids
+from track_ids import read_ids, write_track_ids
 
 
 class ChangeTests(EditCase):
@@ -76,13 +81,31 @@ class ChangeTests(EditCase):
                 self.assertEqual((self.remembered(1), self.tags(path, "title")), (saved, "Better"))
         self.assertEqual((self.edit(1, restore=True), self.tags(path, "title")), (1, "Song 1"))
 
-    def test_beets_catches_up_when_a_change_is_repeated(self):
+    def test_an_id_that_another_file_has_stays_there(self):
+        """With the ID in two files, neither would count as the track."""
+        one, two, third = self.library_song(1, "One.flac"), self.library_song(2, "Two.flac"), self.library_song(3, "Three.flac")
+        write_track_ids(two, [FIRST])
+        self.saved(tracks=[(FIRST, "Song 1"), (SECOND, "Song 3")], files={FIRST: one, SECOND: third})
+        self.edit(1, title="Something else")
+        self.edit(3, title="Something else")
+        self.assertEqual([read_ids(path)[0] for path in (one, two, third)], [[], [FIRST], [SECOND]])
+
+    def test_beets_catches_up_after_it_was_busy(self):
         path = self.library_song(1, "Song.flac")
-        with patch.object(song_edit_worker, "update_library", side_effect=sqlite3.OperationalError), self.assertLogs(song_edit_worker.LOG, "ERROR"):
-            self.edit(1, title="Better", genre="Rock")
-        self.assertEqual((self.tags(path, "title"), self.item(1, "title"), self.failure(1)), ("Better", "Song 1", "error"))
-        self.edit(1, title="Better", genre="Rock")
-        self.assertEqual(self.item(1, "title", "genres"), ("Better", "Rock"))
+        for change, title in (({"title": "Better", "genre": "Rock"}, "Better"), ({"restore": True}, "Song 1")):
+            with patch.object(song_edit_worker, "update_library", side_effect=sqlite3.OperationalError), self.assertLogs(song_edit_worker.LOG, "WARNING") as log:
+                self.edit(1, **change)
+                self.assertEqual(song_edit_worker.process_edits(self.config), 0)
+            self.assertEqual((self.tags(path, "title"), self.failure(1), len(log.records)), (title, None, 1))
+            self.assertEqual(song_edit_worker.process_edits(self.config), 1)
+            self.assertEqual((self.item(1, "title"), song_edits.saved_requests()), (title, {}))
+        self.assertEqual((self.item(1, "genres"), list(self.remembered(1))), ("", ["request"]))
+
+    def test_a_full_disk(self):
+        path = self.library_song(1, "Song.flac")
+        with patch.object(song_edit_worker, "change_file", side_effect=OSError(errno.ENOSPC, "full")), self.assertLogs(song_edit_worker.LOG, "ERROR"):
+            self.edit(1, title="Better")
+        self.assertEqual((self.tags(path, "title"), self.failure(1)), ("Song 1", "space"))
 
     def test_a_damaged_file_is_refused(self):
         path = self.library_song(1, "Song.flac")
@@ -119,6 +142,14 @@ class ChangeTests(EditCase):
                 self.assertEqual((self.failure(1), self.tags(path, "title")), (code, "Song 1"))
         self.assertEqual(self.edit(1, title="Better"), 1)
         self.assertEqual(self.tags(path, "title"), "Better")
+
+    def test_a_song_of_an_import_that_stopped_halfway(self):
+        new, old = self.library_song(1, "New.flac"), self.library_song(2, "Old.flac")
+        record = {"status": "failed", "songs": [{"library_path": str(new), "plan": {"replaces": [str(old)]}}, {"plan": None}]}
+        with patch.object(own_music, "load_imports", return_value=[record]):
+            self.assertEqual([song_edits.reason_to_wait(path, set()) for path in (new, old)], ["unfinished"] * 2)
+            record["in_library"] = True
+            self.assertEqual([song_edits.reason_to_wait(path, set()) for path in (new, old)], [None] * 2)
 
     def test_a_failed_request_waits_for_the_operator(self):
         self.library_song(1, "Song.flac")
@@ -204,6 +235,45 @@ class AlbumTests(EditCase):
         self.edit(1, artist="New")
         self.assertEqual((self.tags(path, "albumartist"), self.item(1, "albumartist"), [row[1:3] for row in self.albums()]), (None, "New", [("Album", "New")]))
 
+    def various(self):
+        """Three songs whose files don't name the album artist that beets chose."""
+        for number in (1, 2, 3):
+            self.library_song(number, f"{number}.flac", of=1, album="Album", artist=f"Artist {number}")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE items SET albumartist = 'Various Artists'")
+            db.execute("UPDATE albums SET albumartist = 'Various Artists'")
+
+    def test_one_artist_does_not_split_an_album(self):
+        self.various()
+        self.edit(1, artist="Artist One")
+        self.assertEqual((self.item(1, "albumartist"), len(self.albums()), self.members()), ("Various Artists", 1, {1: 1, 2: 1, 3: 1}))
+        self.edit(1, restore=True)
+        self.assertEqual((self.item(1, "artist", "albumartist"), len(self.albums())), (("Artist 1", "Various Artists"), 1))
+
+    def test_an_album_artist_that_only_beets_knows_can_be_restored(self):
+        self.various()
+        self.edit(1, albumartist="Someone")
+        self.assertEqual(len(self.albums()), 2)
+        self.edit(1, restore=True)
+        self.assertEqual((self.item(1, "albumartist"), self.members(), len(self.albums())), ("Various Artists", {1: 1, 2: 1, 3: 1}, 1))
+
+    def test_an_album_follows_when_all_its_songs_get_another_artist(self):
+        for number in (1, 2):
+            self.library_song(number, f"{number}.flac", of=1, album="Album")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE items SET albumartist = 'Artist'")
+            db.execute("UPDATE albums SET albumartist = 'Artist'")
+        self.edit(1, artist="New")
+        self.assertEqual((self.item(1, "albumartist"), self.members()), ("Artist", {1: 1, 2: 1}))
+        self.edit(2, artist="New")
+        self.assertEqual((self.rows("SELECT albumartist FROM items"), [row[:3] for row in self.albums()], self.members()),
+                         ([("New",)] * 2, [(1, "Album", "New")], {1: 1, 2: 1}))
+        for number in (1, 2):
+            self.edit(number, restore=True)
+        [(album, name, artist, _)] = self.albums()
+        self.assertEqual((name, artist, self.rows("SELECT artist, albumartist FROM items"), self.members()),
+                         ("Album", "Artist", [("Artist", "Artist")] * 2, {1: album, 2: album}))
+
     def test_a_year_changes_the_album_once_all_its_songs_have_it(self):
         self.album(1, 2)
         self.edit(1, year=2005)
@@ -226,6 +296,17 @@ class RestoreTests(EditCase):
         with self.assertLogs(song_edit_worker.LOG, "WARNING"):
             self.assertEqual(self.edit(1, restore=True), 0)
         self.assertEqual(self.failure(1), "nothing")
+
+    def test_the_number_of_tracks_comes_back(self):
+        path = self.library_song(1, "Song.flac", track=3, disc=1)
+        audio = MediaFile(path)
+        audio.tracktotal, audio.disctotal = 12, 2
+        audio.save()
+        self.edit(1, track=0, disc=0)
+        # An MP3 loses these numbers too.
+        self.assertEqual(self.remembered(1)["earlier"]["tags"], {"track": 3, "tracktotal": 12, "disc": 1, "disctotal": 2})
+        self.edit(1, restore=True)
+        self.assertEqual(self.tags(path, "track", "tracktotal", "disc", "disctotal"), (3, 12, 1, 2))
 
     def test_nothing_is_remembered_after_the_only_change_is_taken_back(self):
         self.library_song(1, "Song.flac")
@@ -253,6 +334,24 @@ class RestoreTests(EditCase):
         self.edit(1, restore=True)
         self.assertEqual((song_details.front_cover(path), song_details.cover_source(path)), (first, None))
         self.assertEqual(list(song_edit_worker.covers_folder().iterdir()), [])
+
+    def test_other_pictures_stay(self):
+        path = self.library_song(1, "Song.flac")
+        images = [Image(picture(size=(size, size)), type=kind) for size, kind in ((21, ImageType.back), (22, ImageType.other), (23, ImageType.other))]
+        audio = MediaFile(path)
+        audio.images = images
+        audio.save()
+        new = picture(size=(30, 30))
+        self.edit(1, cover=self.upload(new))
+        self.assertEqual([image.data for image in MediaFile(path).images], [images[0].data, new, images[2].data])
+        self.edit(1, restore=True)
+        self.assertEqual([image.data for image in MediaFile(path).images], [image.data for image in images])
+
+    def test_a_picture_that_would_fill_the_memory(self):
+        self.library_song(1, "Song.flac")
+        with patch.object(PillowImage, "MAX_IMAGE_PIXELS", 100), self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.edit(1, cover=self.upload(picture()))
+        self.assertEqual(self.failure(1), "cover")
 
     def test_a_song_without_a_cover_gets_rid_of_it_again(self):
         path = self.library_song(1, "Song.flac")
@@ -325,6 +424,12 @@ class NewFileTests(EditCase):
         with patch.object(song_edit_worker, "due_again", 0.0):
             self.assertEqual(song_edit_worker.process_edits(self.config), 1)
         self.assertEqual(self.tags(self.song, "title"), "My name")
+
+    def test_a_busy_library_does_not_forget_it(self):
+        self.replace()
+        with patch.object(song_edit_worker, "open_library", side_effect=sqlite3.OperationalError), self.assertRaises(sqlite3.OperationalError):
+            song_edit_worker.process_edits(self.config)
+        self.assertEqual((song_edit_worker.process_edits(self.config), self.tags(self.song, "title")), (1, "My name"))
 
     def test_another_song_is_not_touched(self):
         other = self.library_song(2, "Other.flac")

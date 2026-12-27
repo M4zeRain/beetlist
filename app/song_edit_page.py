@@ -4,9 +4,12 @@ from hashlib import sha256
 from pathlib import Path
 from typing import BinaryIO
 
+from PIL import Image
+
 import song_deletion
 from lossless_upgrades import files_in_review
-from own_music_page import LARGEST_PICTURE, usable_picture
+from library_artwork import usable_cover
+from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from replacement_apply import users_of_files, write_file
 from snapshot_requests import snapshot_request_file
 from song_details import FIELDS, valid_tags
@@ -137,9 +140,13 @@ def receive_cover(stream: BinaryIO, length: int) -> tuple[int, dict]:
     """Keep an image for the request that follows. The monitor removes what no request names."""
     if snapshot_request_file() is None:
         return 503, {"error": "The monitor can't be asked to change songs."}
-    data = stream.read(LARGEST_PICTURE + 1) if 0 < length <= LARGEST_PICTURE else b""
-    if len(data) != length or usable_picture(data) is None:
-        return 400, {"error": "Choose a JPEG or PNG image of up to 5 MB."}
+    data = stream.read(MAX_PROVIDER_COVER_BYTES + 1) if 0 < length <= MAX_PROVIDER_COVER_BYTES else b""
+    try:
+        usable = len(data) == length and usable_cover(data) is not None
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        usable = False
+    if not usable:
+        return 400, {"error": "Choose a JPEG or PNG image of up to 5 MB and 4000 × 4000 pixels."}
     name = sha256(data).hexdigest()
     try:
         # A repeated upload counts as new, so that it isn't removed before its request arrives.

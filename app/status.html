@@ -71,7 +71,7 @@
     .theme-picker[hidden] { display: none; }
     .header-actions { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
     .logout { margin: 0; }
-    .header-actions button, .track-toolbar button, .track-pagination button, #recently-applied button {
+    .header-actions button, .track-toolbar button, #recently-applied button {
       font: inherit;
       color: var(--text);
       background: var(--surface);
@@ -519,7 +519,7 @@
       cursor: pointer;
     }
     .playlist-browse-action { margin-top: .6rem; }
-    .track-toolbar, .track-pagination {
+    .track-toolbar {
       display: flex;
       align-items: end;
       flex-wrap: wrap;
@@ -653,7 +653,15 @@
     .replacement-row-actions a { white-space: nowrap; }
     .replacement-source-editor { margin-block: .4rem; }
     .replacement-source-editor input { width: 100%; }
+    .track-pagination { display: flex; align-items: center; justify-content: center; gap: .35rem; margin-block-start: 1rem; }
+    .track-list-heading .track-pagination { margin: 0; margin-inline-start: auto; }
+    .track-pagination :is(button, input) { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--muted); border-radius: .45rem; }
+    .track-pagination button { inline-size: 2.3rem; block-size: 2.1rem; padding: 0; line-height: 1; cursor: pointer; }
     .track-pagination button:disabled { opacity: .5; cursor: default; }
+    .track-pagination input { box-sizing: border-box; inline-size: 3.2rem; block-size: 2.1rem; padding: 0 .3rem; text-align: center; }
+    .track-pagination label { display: inline-flex; align-items: center; gap: .4rem; margin-inline: .25rem; white-space: nowrap; cursor: auto; }
+    @media (max-width: 40rem) { .track-list-heading .track-pagination { flex: 1 1 100%; margin-block: .2rem; } }
+    @media (max-width: 22rem) { .track-pagination label > span:first-child { display: none; } }
     #browse-tracks, #activity-view > .header-actions { margin-block-start: .75rem; }
     .help-content { margin-top: .75rem; padding-inline-end: .65rem; line-height: 1.55; }
     .help-content ul { padding-inline-start: 1.3rem; }
@@ -1200,14 +1208,16 @@
       <div class="track-list-heading">
         <label id="track-select-page-label" hidden><input type="checkbox" id="track-select-page"> Select all</label>
         <p class="muted" id="tracks-summary" role="status"></p>
+        <nav class="track-pagination" aria-label="Pages above the list" hidden>
+          <button type="button" data-page="first" aria-label="First page" title="First page">«</button>
+          <button type="button" data-page="previous" aria-label="Previous page" title="Previous page">‹</button>
+          <label class="muted"><span>Page</span> <input type="text" inputmode="numeric" enterkeyhint="go" maxlength="6" autocomplete="off" aria-label="Go to page"> <span data-pages></span></label>
+          <button type="button" data-page="next" aria-label="Next page" title="Next page">›</button>
+          <button type="button" data-page="last" aria-label="Last page" title="Last page">»</button>
+        </nav>
       </div>
       <div id="tracks-notice" hidden><p id="tracks-notice-text" role="status"></p><button type="button" id="tracks-recover" hidden></button></div>
       <ul class="missing-tracks" id="track-results" aria-label="Tracks" tabindex="-1"></ul>
-      <div class="track-pagination" id="track-pagination" hidden>
-        <button type="button" id="tracks-previous">Previous</button>
-        <button type="button" id="tracks-next">Next</button>
-        <span class="muted" id="tracks-page"></span>
-      </div>
       <div class="track-dock">
         <p class="toast" id="tracks-toast" role="status"></p>
         <div id="track-selection" role="group" aria-label="Selected tracks" hidden>
@@ -1628,7 +1638,7 @@
             <li><strong>Not in a playlist</strong>: library songs that no playlist uses.</li>
             <li><strong>Marked as fine</strong>: files that you accepted despite a warning. Select <strong>Undo marked as fine</strong> to change your mind.</li>
           </ul>
-          <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>.</p>
+          <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>. The page controls are above and below the list. To open a certain page, type its number and press Enter.</p>
           <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
@@ -3426,25 +3436,26 @@
       trackFileEdit.dataset.song = edit.id;
       trackFileEditButton.disabled = Boolean(edit.reason);
       trackFileEditNote.textContent = edit.reason ? editReasons[edit.reason][0] : edit.failed ? editProblem(edit.failed) : "";
-      if (edit.reason === "editing") trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(edit.id), 3000);
+      const option = trackFileCopy.selectedOptions[0];
+      if (edit.reason === "editing") trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(edit.id, option), 3000);
     }
 
     // Wait for the monitor. A renamed file has another path afterwards.
-    async function followTrackFileEdit(id) {
-      if (!trackFileDialog.open || trackFileEdit.dataset.song !== String(id)) return;
-      let song;
+    async function followTrackFileEdit(id, option) {
+      const current = () => trackFileDialog.open && trackFileCopy.selectedOptions[0] === option;
+      if (!current()) return;
+      let songs;
       try {
-        [song] = (await askSongs(`metadata?ids=${id}`)).songs;
+        ({ songs } = await askSongs(`metadata?ids=${id}`));
       } catch {
         // The next round tries again.
       }
-      if (!trackFileDialog.open || trackFileEdit.dataset.song !== String(id)) return;
-      if (!song || song.reason === "editing") {
-        trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(id), 3000);
+      if (!current()) return;
+      if (!songs || songs[0]?.reason === "editing") {
+        trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(id, option), 3000);
         return;
       }
-      const option = trackFileCopy.selectedOptions[0];
-      option.value = option.textContent = song.name;
+      if (songs.length) option.value = option.textContent = songs[0].name;
       loadTrackFileDetails();
       refreshTrackRows();
     }
@@ -5741,9 +5752,10 @@
     const tracksNoticeText = document.querySelector("#tracks-notice-text");
     const tracksRecover = document.querySelector("#tracks-recover");
     const trackResults = document.querySelector("#track-results");
-    const trackPagination = document.querySelector("#track-pagination");
-    const tracksPrevious = document.querySelector("#tracks-previous");
-    const tracksNext = document.querySelector("#tracks-next");
+    const pagesAbove = document.querySelector("#tracks-view .track-pagination");
+    const pagesBelow = pagesAbove.cloneNode(true);
+    pagesBelow.setAttribute("aria-label", "Pages below the list");
+    trackResults.after(pagesBelow);
     const trackSelectPage = document.querySelector("#track-select-page");
     const trackSelection = document.querySelector("#track-selection");
     const trackSelectMatching = document.querySelector("#track-select-matching");
@@ -5868,10 +5880,13 @@
       cover: ["The cover can’t be used. Choose another JPEG or PNG image."],
       playlist_file: ["A playlist file differs from what BeetList saved, so it can’t follow a new file name. Check the playlist for changes, or save without renaming."],
       library: ["The library folder is empty or not mounted."],
+      twice: ["beets lists this file twice, so it can’t be renamed. Save without renaming."],
+      space: ["There is too little free space to change this file safely."],
       permission: ["BeetList isn’t allowed to change this file. Check the permissions of your library folder."],
       error: ["Something went wrong. Logs says what."],
     };
-    const editProblem = code => code === "name" ? "The metadata is saved, but the file could not be renamed. Logs says why." : `The last change wasn’t saved. ${(editReasons[code] ?? editReasons.error)[0]}`;
+    const editProblem = code => code === "name" ? "The metadata is saved, but the file could not be renamed. Logs says why."
+      : code === "same_name" ? "The metadata is saved. The file keeps its name, because your library’s disk doesn’t tell upper and lower case apart." : `The last change wasn’t saved. ${(editReasons[code] ?? editReasons.error)[0]}`;
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
       search: "Search queued", again: "Refused files are allowed again", delete: "Deletion requested",
@@ -6083,6 +6098,41 @@
       tracksRecover.onclick = recover ?? null;
     }
 
+    // The same controls are above and below the list.
+    function showTrackPages(page, pages) {
+      const focused = document.activeElement;
+      for (const controls of [pagesAbove, pagesBelow]) {
+        const targets = { first: 1, previous: page - 1, next: page + 1, last: pages };
+        controls.hidden = pages === 1;
+        for (const button of controls.querySelectorAll("button")) {
+          button.value = targets[button.dataset.page];
+          button.disabled = page === (["first", "previous"].includes(button.dataset.page) ? 1 : pages);
+        }
+        const input = controls.querySelector("input");
+        input.value = input.defaultValue = page;
+        controls.querySelector("[data-pages]").textContent = `of ${number.format(pages)}`;
+        // A button that can’t be used anymore would lose the keyboard’s place.
+        if (controls.contains(focused) && (controls.hidden || focused.disabled)) trackResults.focus({ preventScroll: true });
+      }
+    }
+    for (const controls of [pagesAbove, pagesBelow]) {
+      // The controls above the list stay in view, so nothing has to scroll.
+      const goToPage = page => goToTracks({ page }, { focusList: controls === pagesBelow });
+      const input = controls.querySelector("input");
+      controls.addEventListener("click", event => {
+        const button = event.target.closest("button");
+        if (button) goToPage(Number(button.value));
+      });
+      input.addEventListener("focus", () => input.select());
+      // This comes with Enter too. Some phones have no Enter key for numbers.
+      input.addEventListener("change", () => {
+        const last = Number(controls.querySelector("[data-page=last]").value);
+        const page = Math.min(Math.max(Number(input.value.trim()) || 0, 1), last);
+        if (/^\d+$/.test(input.value.trim()) && page !== trackView.page) goToPage(page);
+        else input.value = input.defaultValue;
+      });
+    }
+
     async function loadTracks(focusList = false, quiet = false) {
       tracksRequest?.abort();
       trackRefreshRequest?.abort();
@@ -6117,10 +6167,7 @@
         const checking = ["transcode", "vinyl", "fine"].includes(view.show) && check.total && !check.complete
           ? ` · ${number.format(check.checked)} of ${number.format(check.total)} files checked` : "";
         tracksSummary.textContent = (report.total > size ? `${number.format(start + 1)}–${number.format(end)} of ${total}` : total) + checking;
-        tracksPrevious.disabled = view.page === 1;
-        tracksNext.disabled = end >= report.total;
-        trackPagination.hidden = report.total <= size;
-        document.querySelector("#tracks-page").textContent = `Page ${number.format(view.page)} of ${number.format(Math.max(1, Math.ceil(report.total / size)))}`;
+        showTrackPages(view.page, Math.max(1, Math.ceil(report.total / size)));
         showEmptyTracks(report);
         trackResults.classList.toggle("selectable", selectableTracks().length > 0);
         showTrackSelection();
@@ -7295,8 +7342,6 @@
       trackFilterFields.hidden = !trackFilterFields.hidden;
       trackFiltersToggle.setAttribute("aria-expanded", String(!trackFilterFields.hidden));
     });
-    tracksPrevious.addEventListener("click", () => goToTracks({ page: trackView.page - 1 }, { focusList: true }));
-    tracksNext.addEventListener("click", () => goToTracks({ page: trackView.page + 1 }, { focusList: true }));
     document.addEventListener("click", event => closeTrackMenus(event.target.closest(".track-more")));
     trackResults.addEventListener("focusout", event => {
       const menu = event.target.closest(".track-more[open]");

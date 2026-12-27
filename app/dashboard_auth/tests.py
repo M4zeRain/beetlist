@@ -5,12 +5,14 @@ import logging
 import os
 import re
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
+from PIL import Image
 
 import download_sources
 from service_logs import LogFile
@@ -477,7 +479,9 @@ class DashboardAuthTests(TestCase):
         from state_store import save_library_songs
 
         requests = Path(self.enterContext(TemporaryDirectory()))
-        cover = b"\xff\xd8\xff" + bytes(4 * 1024 * 1024)
+        image = BytesIO()
+        Image.new("RGB", (20, 20)).save(image, format="JPEG")
+        cover = image.getvalue() + bytes(4 * 1024 * 1024)
         change = json.dumps({"songs": {"1": {"title": "Better"}}})
         with (self.library_songs("song.flac") as library, patch("track_manager.MEDIA_DIR", library),
               patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)})):

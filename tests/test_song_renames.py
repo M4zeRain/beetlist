@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sqlite3
@@ -72,6 +73,93 @@ class RenameTests(EditCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE items SET path = ?", (os.fsencode(name),))
 
+    def test_a_name_that_only_differs_in_case_on_a_disk_that_ignores_it(self):
+        old = self.library_song(1, "artist/song 1.flac")
+        old.with_suffix(".lrc").write_text("lyrics")
+        before = old.read_bytes()
+
+        def beets(record, *args, purpose):
+            """The new name leads to the same file, so beets copies nothing."""
+            (self.media / "Artist").symlink_to("artist")
+            (self.media / "Artist/Song 1.flac").hardlink_to(old)
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("UPDATE items SET path = 'Artist/Song 1.flac'")
+
+        with patch.object(song_edit_worker, "run_beets", side_effect=beets), self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.edit(1, rename=True)
+        self.assertEqual((self.path(1), old.read_bytes(), old.with_suffix(".lrc").read_text(), self.failure(1)), (old, before, "lyrics", "same_name"))
+
+    def test_lyrics_of_another_song_in_the_way(self):
+        old = self.library_song(1, "Folder/Song.flac")
+        old.with_suffix(".lrc").write_text("my lyrics")
+        self.renamed().parent.mkdir()
+        other = self.renamed().with_suffix(".lrc")
+        other.write_text("other lyrics")
+        with self.assertLogs(song_edit_worker.LOG, "WARNING") as log:
+            self.edit(1, title="New 1", rename=True)
+        self.assertEqual((self.path(1), self.failure(1), self.tags(old, "title")), (old, "name", "New 1"))
+        self.assertEqual((old.with_suffix(".lrc").read_text(), other.read_text(), self.renamed().exists()), ("my lyrics", "other lyrics", False))
+        self.assertIn("New 1.lrc", "".join(log.output))
+
+    def test_a_file_that_beets_lists_twice(self):
+        old = self.library_song(1, "Song.flac")
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO items (id, path, title, artist, added) SELECT 2, path, title, artist, added FROM items")
+        with self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.edit(1, title="New 1", rename=True)
+        self.assertEqual((self.failure(1), self.tags(old, "title"), self.library_files()), ("twice", "Song 1", [old]))
+        self.assertEqual(self.edit(1, title="New 1"), 1)
+
+    def test_too_little_space(self):
+        old = self.library_song(1, "Song.flac")
+        with patch.object(song_edit_worker, "free_bytes", return_value=old.stat().st_size), self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.edit(1, title="New 1", rename=True)
+        self.assertEqual((self.failure(1), self.tags(old, "title"), self.library_files()), ("space", "Song 1", [old]))
+
+    def test_an_unfinished_copy_disappears(self):
+        old = self.library_song(1, "Song.flac")
+        other = write_song(self.media / "Artist/Mine.flac")
+        same = other.with_name("Same.flac")
+        same.write_bytes(old.read_bytes())
+        os.utime(same, (0, 0))
+
+        def cut_off(error):
+            def beets(record, *args, purpose):
+                self.renamed().write_bytes(old.read_bytes()[:50])
+                raise error
+            return beets
+
+        with patch.object(song_edit_worker, "run_beets", side_effect=cut_off(subprocess.CalledProcessError(1, "beet"))), \
+                self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.edit(1, title="New 1", rename=True)
+        self.assertEqual((self.library_files(), self.failure(1)), (sorted([old, other, same]), "name"))
+        self.ask(1, rename=True)
+        with patch.object(song_edit_worker, "run_beets", side_effect=cut_off(KeyboardInterrupt)), self.assertRaises(KeyboardInterrupt):
+            song_edit_worker.process_edits(self.config)
+        self.assertEqual(song_edit_worker.process_edits(self.config), 1)
+        self.assertEqual((self.path(1), self.library_files()), (self.renamed(), sorted([self.renamed(), other, same])))
+
+    def test_replaced_copies_in_the_trash_know_the_new_name(self):
+        old = self.library_song(1, "Song.flac")
+        root = state_store.STATE_DIR.parent
+        records = {
+            root / "lossless-upgrades" / FIRST / "applied-1.json": {"replacement_path": str(old), "status": "applied"},
+            root / "lossless-upgrades" / FIRST / "retry.json": {"replacement_path": str(old), "status": "applied"},
+            root / "lossless-upgrades" / SECOND / "retry.json": {"replacement_path": "/other.flac"},
+            root / "replacement-originals" / ("a" * 64) / ("b" * 32) / "archive.json": {"replacement_path": str(old), "file": "Song.opus"},
+            song_edits.request_file(1).with_name(f"replacement-{'a' * 64}.json"): {"replacement_path": str(old), "status": "applied"},
+            self.trash / "orphaned" / ("c" * 64) / "archive.json": {"replacement_file": "Song.flac", "reason": "superseded_by_own_music"},
+        }
+        for file, record in records.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps(record))
+        self.edit(1, title="New 1", rename=True)
+        new = str(self.renamed())
+        found = [json.loads(file.read_text()) for file in records]
+        self.assertEqual([record.get("replacement_path") or record["replacement_file"] for record in found],
+                         [new, new, "/other.flac", new, new, "Artist/New 1.flac"])
+        self.assertEqual([record.keys() for record in found], [record.keys() for record in records.values()])
+
     def test_beets_fails(self):
         old = self.library_song(1, "Song.flac")
         with patch.object(song_edit_worker, "run_beets", side_effect=subprocess.CalledProcessError(1, "beet")), self.assertLogs(song_edit_worker.LOG, "WARNING"):
@@ -133,7 +221,13 @@ class RenameTests(EditCase):
         better_copies.forget_files(self.config, {other})
         self.assertEqual(better_copies.accepted_copies(self.config), {})
 
-    def test_a_restart_between_any_two_steps_finishes_the_change(self):
+    def test_a_restart_before_any_step_finishes_the_change(self):
+        self.stop_at_each_step(1)
+
+    def test_a_restart_after_any_step_finishes_the_change(self):
+        self.stop_at_each_step(2)
+
+    def stop_at_each_step(self, first):
         class Stop(BaseException):
             pass
 
@@ -141,9 +235,9 @@ class RenameTests(EditCase):
                  (song_edit_worker, "save_edits"), (song_edit_worker, "change_file"), (song_edit_worker, "update_library"),
                  (song_edit_worker, "run_beets"), (song_edit_worker, "save_playlists"), (song_edit_worker, "tidy_folder"),
                  (song_edit_worker, "publish_library_songs")]
-        step = 0
+        step = first - 2
         while True:
-            step += 1
+            step += 2
             with self.subTest(step=step):
                 self.setUp()
                 old = self.library_song(1, "Folder/Song.flac", artist_sort="Sort", of=1, album="Album")

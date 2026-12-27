@@ -1,5 +1,6 @@
 """Change the metadata of library songs, as the dashboard asked for it."""
 
+import errno
 import json
 import logging
 import os
@@ -9,6 +10,7 @@ import sqlite3
 import subprocess
 import time
 from contextlib import closing, suppress
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from stat import S_IMODE
@@ -16,6 +18,7 @@ from tempfile import TemporaryDirectory
 
 from mediafile import MediaFile, UnreadableFileError
 from mutagen import MutagenError
+from PIL import Image
 from yaml import YAMLError
 
 import better_copies
@@ -25,8 +28,11 @@ from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
 from library_artwork import read_separate_cover
 from local_playlist_tracks import exportable_file, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
-from own_music import IMAGES
+from orphan_status import follow_replacement
+from own_music import IMAGES, files_of_unfinished_imports
+from own_music_archive import free_bytes
 from own_music_import import run_beets
+from own_music_library import rows_of
 from own_music_prepare import COVER_NAMES
 from rejected_audio import content_digest, packet_digest
 from replacement_apply import (
@@ -48,6 +54,8 @@ LOG = logging.getLogger(__name__)
 PASS_SECONDS = 30
 # When a new file that couldn't be changed gets another try.
 DUE_AGAIN = 600
+# What stays free on the disk while a file and its renamed copy are both there.
+SPARE = 50 * 1024 ** 2
 # How long a cover waits for the request that names it.
 COVER_WAITS = 3600
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
@@ -62,6 +70,10 @@ class NotEditable(ValueError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+class Unfinished(RuntimeError):
+    """The file has changed, but beets doesn't know it yet. The request stays until it does."""
 
 
 # What beets knows
@@ -91,15 +103,37 @@ def columns_of(db: sqlite3.Connection, table: str) -> list[str]:
     return [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
 
 
-def update_library(beets_id: int, path: Path, names: list[str], finish) -> None:
+def stand_in(db: sqlite3.Connection, beets_id: int, values: dict, path: Path, earlier: str | None) -> dict:
+    """Return the album artist for a song whose file has none. beets can know one anyway, such as for a compilation."""
+    if library_values(path, ["albumartist"])["albumartist"] or not {"artist", "albumartist"} & values.keys():
+        return {}
+    if earlier is not None:
+        return {"albumartist": earlier}
+    artist, album_artist, album_id = db.execute("SELECT artist, albumartist, album_id FROM items WHERE id = ?", (beets_id,)).fetchone()
+    new = values.get("artist", artist)
+    if "albumartist" in values:
+        return {"albumartist": new}
+    if new == artist or album_artist not in ("", None, artist):
+        return {}
+    others = db.execute("SELECT id, artist, albumartist FROM items WHERE album_id = ? AND id != ?", (album_id, beets_id)).fetchall()
+    if any(row[1:] != (new, album_artist) for row in others):
+        return {}
+    # The whole album has the new artist now.
+    for other, _, _ in others:
+        db.execute("UPDATE items SET albumartist = ? WHERE id = ?", (new, other))
+    if others:
+        db.execute("UPDATE albums SET albumartist = ? WHERE id = ?", (new, album_id))
+    return {"albumartist": new}
+
+
+def update_library(beets_id: int, path: Path, names: list[str], finish, album_artist: str | None = None) -> None:
     """Give beets the new tags of a file, and save with `finish` what else belongs to this step."""
     with closing(open_library()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         known = columns_of(db, "items")
         values = library_values(path, [name for name in names if name in known])
-        # Without an album artist in the file, beets uses the artist.
-        if "artist" in values and "albumartist" in known and not library_values(path, ["albumartist"])["albumartist"]:
-            values["albumartist"] = values["artist"]
+        if "albumartist" in known:
+            values |= stand_in(db, beets_id, values, path, album_artist)
         if "mtime" in known:
             values["mtime"] = path.stat().st_mtime
         if values:
@@ -176,7 +210,7 @@ def new_cover(name: str) -> str:
         return name
     try:
         image = read_separate_cover(requested_cover(name))
-    except (OSError, ValueError, SyntaxError):
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         image = None
     if image is None:
         raise NotEditable("cover")
@@ -224,18 +258,33 @@ def change_file(path: Path, change) -> None:
         copy.replace(path)
 
 
+@cache
+def files_with_ids() -> dict[str, set[Path]]:
+    """Return which library files carry a Spotify track ID. This reads every file, so one pass does it once at most."""
+    found = {}
+    with closing(open_library()) as db:
+        paths = [playable_path(path) for path, in db.execute("SELECT path FROM items")]
+    for path in filter(None, paths):
+        for track_id in read_ids(path)[0]:
+            found.setdefault(track_id, set()).add(path)
+    return found
+
+
 def needed_ids(path: Path) -> list[str]:
     """Return every Spotify track that uses this file. After a change, its names may no longer lead to it."""
     known = read_ids(path)[0]
-    return known + sorted(track_id for track_id in file_users(path)[0] if track_id not in known and TRACK_ID.fullmatch(track_id))
+    missing = sorted(track_id for track_id in file_users(path)[0] if track_id not in known and TRACK_ID.fullmatch(track_id))
+    # A track with its ID in two files has no file that is clearly its own.
+    return known + [track_id for track_id in missing if not files_with_ids().get(track_id, set()) - {path}]
 
 
 # One song
 
 
-def plan(path: Path, saved: dict, request: dict) -> dict:
+def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> dict:
     """Return what beets has to remember for this change, before anything changes."""
-    saved = {name: value for name, value in saved.items() if name != "previous"}
+    # A change that failed can have left its plan behind.
+    saved = saved.get("previous", saved)
     if request["restore"]:
         earlier = saved.get("earlier")
         if not earlier:
@@ -245,6 +294,8 @@ def plan(path: Path, saved: dict, request: dict) -> dict:
     changed = {"request": request["id"], "previous": saved, "tags": {**saved.get("tags", {}), **request["tags"]}}
     if "cover" in saved:
         changed["cover"] = saved["cover"]
+    if {"artist", "albumartist"} & request["tags"].keys() and not MediaFile(path).albumartist:
+        earlier["library"] = album_artist
     if request["cover"]:
         data = front_cover(path)
         earlier["cover"] = {"file": data and keep_cover(data), "source": cover_source(path)}
@@ -255,9 +306,10 @@ def plan(path: Path, saved: dict, request: dict) -> dict:
 def change_details(beets_id: int, path: Path, request: dict) -> None:
     with closing(open_library()) as db:
         saved = load_edits(db, beets_id)
+        [album_artist] = db.execute("SELECT albumartist FROM items WHERE id = ?", (beets_id,)).fetchone()
     if saved.get("request") != request["id"]:
         try:
-            saved = plan(path, saved, request)
+            saved = plan(path, saved, request, album_artist)
         except (MutagenError, UnreadableFileError):
             raise NotEditable("format") from None
         with closing(open_library()) as db, db:
@@ -280,6 +332,8 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
                 embed_cover(copy, kept_cover(saved["cover"]))
         if track_ids != read_ids(copy)[0]:
             write_track_ids(copy, track_ids)
+            for track_id in track_ids:
+                files_with_ids().setdefault(track_id, set()).add(path)
 
     try:
         change_file(path, change)
@@ -290,15 +344,23 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
     kept = {name: value for name, value in saved.items() if value and name not in ("restoring", "previous")}
     # A tag that the file had already may be new to beets, if it missed an earlier change.
     names = dict.fromkeys([*before["tags"], *("genres" if name == "genre" else name for name in request["tags"])])
-    update_library(beets_id, path, list(names), lambda db: save_edits(db, beets_id, kept))
+    try:
+        update_library(beets_id, path, list(names), lambda db: save_edits(db, beets_id, kept), before.get("library") if "restoring" in saved else None)
+    except (OSError, sqlite3.Error) as error:
+        raise Unfinished("The library is busy.") from error
 
 
-def can_move(path: Path) -> bool:
+def check_rename(beets_id: int, path: Path) -> None:
+    """Find out what would stop a new file name, before anything changes."""
+    with closing(open_library()) as db:
+        if [row[0] for row in rows_of(db, path)] != [beets_id]:
+            raise NotEditable("twice")
+    if free_bytes(MEDIA_DIR) < path.stat().st_size * 2 + SPARE:
+        raise NotEditable("space")
     try:
         playlist_updates(path, path.with_name(".new" + path.suffix), "", shared=True, required=False)
-        return True
     except (OSError, KeyError, ValueError):
-        return False
+        raise NotEditable("playlist_file") from None
 
 
 def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> bool:
@@ -307,22 +369,24 @@ def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
         raise NotEditable("library")
     with closing(open_library()) as db:
         path = library_path(db, beets_id)
-    if "from" not in request:
+    again = "from" in request
+    if not again:
         if path != Path(request["path"]) or not exportable_file(path, {}):
             LOG.info("Did not change %s, because the library entry has another file now or the file is gone", request["title"])
             file.unlink(missing_ok=True)
             return False
-        if reason := reason_to_wait(path, files_in_review(config_file)):
+        if not request.get("unfinished") and (reason := reason_to_wait(path, files_in_review(config_file))):
             raise NotEditable(reason)
-        if request["rename"] and not can_move(path):
-            raise NotEditable("playlist_file")
+        if request["rename"]:
+            check_rename(beets_id, path)
         if request["tags"] or request["cover"] or request["restore"]:
             change_details(beets_id, path, request)
         if request["rename"]:
-            request = {**request, "from": str(path)}
+            # The clock of a disk can be a little behind.
+            request = {**request, "from": str(path), "renamed_at": time.time() - 2}
             _write_json(file, request)
     if "from" in request:
-        rename_file(config_file, beets_id, Path(request["from"]), request["title"])
+        rename_file(config_file, beets_id, request, again=again)
     LOG.info("Changed the metadata of %s", request["title"])
     return True
 
@@ -330,8 +394,28 @@ def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
 # File names
 
 
-def rename_file(config_file: Path, beets_id: int, old: Path, title: str) -> None:
+def remove_unfinished_copies(old: Path, since: float) -> None:
+    """Remove what a stopped or failed attempt left: new files that beets doesn't know and that hold nothing but the start of the old one."""
+    with closing(open_library()) as db:
+        known = {MEDIA_DIR / os.fsdecode(path) for path, in db.execute("SELECT path FROM items")}
+    size = old.stat().st_size
+    for copy in MEDIA_DIR.rglob("*"):
+        if copy.suffix != old.suffix or copy in known or copy.is_symlink() or not copy.is_file():
+            continue
+        stat = copy.stat()
+        if stat.st_mtime < since or stat.st_size > size or copy.samefile(old):
+            continue
+        with copy.open("rb") as left, old.open("rb") as whole:
+            same = all(chunk == whole.read(len(chunk)) for chunk in iter(lambda: left.read(1024 * 1024), b""))
+        if same:
+            LOG.info("Removed the unfinished copy %s", copy.name)
+            copy.unlink()
+
+
+def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool) -> None:
     """Give a file the name from the beets settings. Until everything else knows it, both files are there."""
+    old, title = Path(request["from"]), request["title"]
+
     def saved_path() -> str | bytes | None:
         with closing(open_library()) as db:
             row = db.execute("SELECT path FROM items WHERE id = ?", (beets_id,)).fetchone()
@@ -341,23 +425,39 @@ def rename_file(config_file: Path, beets_id: int, old: Path, title: str) -> None
     if before is None:
         LOG.info("Did not rename %s, because it left the library", title)
         return
+
+    def keep_name() -> None:
+        with closing(open_library()) as db, db:
+            db.execute("UPDATE items SET path = ? WHERE id = ?", (before if playable_path(before) == old else os.fsencode(old.relative_to(MEDIA_DIR)), beets_id))
+
     if playable_path(before) == old:
+        if again:
+            remove_unfinished_copies(old, request["renamed_at"])
         try:
             run_beets({"source": title}, "move", "-c", f"id:{beets_id}", purpose="rename")
         except subprocess.SubprocessError:
+            remove_unfinished_copies(old, request["renamed_at"])
             raise NotEditable("name") from None
     after = saved_path()
-    new = playable_path(after)
-    if new == old:
+    new, copy = playable_path(after), Path(os.path.normpath(MEDIA_DIR / os.fsdecode(after)))
+    if copy == old:
         return
+    if old.exists() and copy.exists() and copy.samefile(old):
+        # The disk ignores upper and lower case, so there is only one file.
+        keep_name()
+        raise NotEditable("same_name")
     if new is None or not exportable_file(new, {}) or old.exists() and audio_digest(new) != audio_digest(old):
-        copy = Path(os.path.normpath(MEDIA_DIR / os.fsdecode(after)))
-        with closing(open_library()) as db, db:
-            db.execute("UPDATE items SET path = ? WHERE id = ?", (before if playable_path(before) == old else os.fsencode(old.relative_to(MEDIA_DIR)), beets_id))
-        if copy.is_relative_to(MEDIA_DIR) and copy != old and old.exists():
+        keep_name()
+        if copy.is_relative_to(MEDIA_DIR) and old.exists():
             copy.unlink(missing_ok=True)
         raise NotEditable("name")
     if old.exists():
+        for source, target in zip(lyrics_sidecar_paths(old), lyrics_sidecar_paths(new)):
+            if source.is_file() and target.exists() and audio_digest(source) != audio_digest(target):
+                LOG.warning("Did not rename %s, because %s has the lyrics of another file", old.name, target.name)
+                keep_name()
+                new.unlink()
+                raise NotEditable("name")
         new.chmod(S_IMODE(old.stat().st_mode))
         for source, target in zip(lyrics_sidecar_paths(old), lyrics_sidecar_paths(new)):
             if source.is_file() and not source.is_symlink() and not target.exists():
@@ -365,6 +465,7 @@ def rename_file(config_file: Path, beets_id: int, old: Path, title: str) -> None
         better_copies.follow_file(config_file, old, new)
     save_playlists(*playlist_updates(old, new, "", shared=True, required=False))
     rename_in_histories(old, new)
+    follow_replacement(old, new)
     for member in files_of_song(old) if old.exists() else ():
         member.unlink(missing_ok=True)
     tidy_folder(old.parent, new.parent)
@@ -413,7 +514,7 @@ def write_again(beets_id: int) -> bool:
     """Write what the operator changed into a new file, for example after an upgrade. Return False if it has to wait."""
     with closing(open_library()) as db:
         path, saved = library_path(db, beets_id), load_edits(db, beets_id)
-    if path is not None and path in files_of_unfinished_changes():
+    if path is not None and (path in files_of_unfinished_changes() or path in files_of_unfinished_imports()):
         return False
     names = []
     if path is not None and exportable_file(path, {}) and (saved.get("tags") or saved.get("cover")):
@@ -436,12 +537,12 @@ def write_due() -> int:
     global due_again
     if not edits_due.is_set() or time.monotonic() < due_again:
         return 0
-    edits_due.clear()
     done, left = 0, False
     with closing(open_library()) as db:
-        if "key" not in columns_of(db, "item_attributes"):
-            return 0
-        waiting = [row[0] for row in db.execute("SELECT entity_id FROM item_attributes WHERE key = ? ORDER BY entity_id", (EDITS_DUE,))]
+        known = "key" in columns_of(db, "item_attributes")
+        waiting = [row[0] for row in db.execute("SELECT entity_id FROM item_attributes WHERE key = ? ORDER BY entity_id", (EDITS_DUE,))] if known else []
+    # New files arrive under the same lock, so none can be missed here.
+    edits_due.clear()
     for beets_id in waiting:
         try:
             finished = write_again(beets_id)
@@ -454,11 +555,25 @@ def write_due() -> int:
     return done
 
 
+def has_moved(beets_id: int, request: dict) -> bool:
+    if "from" not in request:
+        return False
+    with closing(open_library()) as db:
+        return library_path(db, beets_id) != Path(request["from"])
+
+
+def failure_code(error: Exception) -> str:
+    if isinstance(error, PermissionError):
+        return "permission"
+    return "space" if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT) else "error"
+
+
 def process_edits(config_file: Path) -> int:
     """Change the requested songs. The names of the library's songs are updated before the requests disappear."""
     waiting = {beets_id: request for beets_id, request in saved_requests().items() if not request.get("failed")}
     if not waiting and not (edits_due.is_set() and time.monotonic() >= due_again):
         return 0
+    files_with_ids.cache_clear()
     finished, ends = [], time.monotonic() + PASS_SECONDS
     with reconciliation_lock():
         for beets_id, request in waiting.items():
@@ -472,15 +587,13 @@ def process_edits(config_file: Path) -> int:
                 LOG.warning("Could not change the metadata of %s (%s)", request["title"], error.code)
                 _write_json(file, {**request, "failed": error.code})
             except FAILED as error:
-                # Once the library uses a new name, only the rest can be done.
                 current = saved_request(file) or request
-                with closing(open_library()) as db:
-                    moved = "from" in current and library_path(db, beets_id) != Path(current["from"])
-                if not moved:
+                # Once the file has changed or the library uses a new name, only the rest can be done.
+                if not isinstance(error, Unfinished) and not has_moved(beets_id, current):
                     LOG.exception("Could not change the metadata of %s", request["title"])
-                    _write_json(file, {**current, "failed": "permission" if isinstance(error, PermissionError) else "error"})
+                    _write_json(file, {**current, "failed": failure_code(error)})
                 elif not current.get("unfinished"):
-                    LOG.warning("%s has its new name. The rest follows when it can be changed", request["title"], exc_info=True)
+                    LOG.warning("Changed %s. The rest follows when the library or the playlists can be changed", request["title"], exc_info=True)
                     _write_json(file, {**current, "unfinished": True})
         done = len(finished) + write_due()
         if done:
