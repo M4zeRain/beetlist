@@ -8,12 +8,11 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import unicodedata
 from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
-from mediafile import Image, ImageType, MediaFile
+from mediafile import MediaFile
 
 import own_music
 import own_music_archive
@@ -26,16 +25,13 @@ from own_music_library import undo_library
 from own_music_match import CHOICES, TRACK_ID, Catalog
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
+from song_details import edit_tags, embed_cover, valid_tags
 from state_store import ReconciliationBusy, _read_json, reconciliation_lock
 from track_ids import read_ids, write_track_ids
 
 
 LOG = logging.getLogger(__name__)
 ACTIONS = ("approve", "tags", "remove", "cancel", "retry")
-TEXT_FIELDS = ("title", "artist", "album", "albumartist")
-NUMBER_FIELDS = ("track", "disc", "year")
-# Control characters, line and paragraph separators, and halves of characters.
-NO_NAME = {"Cc", "Zl", "Zp", "Cs"}
 OPTIONS = ("convert", "delete_originals", "upgrade")
 KEPT_IMPORTS = 50
 CONVERT_TIMEOUT = 900
@@ -95,23 +91,6 @@ def request_originals_deletion() -> bool:
     return True
 
 
-def valid_tags(tags: object) -> dict:
-    if not isinstance(tags, dict):
-        raise ValueError("Invalid tags.")
-    found = {}
-    for name in TEXT_FIELDS:
-        if name in tags:
-            if not isinstance(tags[name], str) or len(tags[name]) > 500 or any(unicodedata.category(letter) in NO_NAME for letter in tags[name]):
-                raise ValueError("A name has characters that can't be saved.")
-            found[name] = tags[name].strip()
-    for name in NUMBER_FIELDS:
-        if tags.get(name) is not None:
-            if type(tags[name]) is not int or not 0 <= tags[name] <= 9999:
-                raise ValueError("A number is too large.")
-            found[name] = tags[name] or None
-    return found
-
-
 def valid_decision(record: dict, request: dict) -> dict:
     """Check an approval. Every song that can be imported needs an answer."""
     songs = request.get("songs")
@@ -125,9 +104,9 @@ def valid_decision(record: dict, request: dict) -> dict:
         if (not isinstance(choice, dict) or choice.get("choice") not in (None, *CHOICES)
                 or not isinstance(choice.get("tracks"), list) or not isinstance(choice.get("replaces"), list)
                 or not all(isinstance(track, str) and TRACK_ID.fullmatch(track) for track in choice["tracks"])
-                or not all(isinstance(path, str) for path in choice["replaces"])):
+                or not isinstance(choice.get("files", []), list) or not all(isinstance(path, str) for path in [*choice["replaces"], *choice.get("files", [])])):
             raise ValueError("Invalid approval.")
-        decisions[number] = {name: choice[name] for name in ("tracks", "choice", "replaces")}
+        decisions[number] = {name: choice[name] for name in ("tracks", "files", "choice", "replaces") if name in choice}
     if all(choice["choice"] == "skip" for choice in decisions.values()):
         raise ValueError("Every song is skipped, so there is nothing to import.")
     return {"songs": decisions, **{name: request[name] for name in OPTIONS}}
@@ -316,21 +295,6 @@ def convert_to_flac(path: Path) -> Path | None:
     return target
 
 
-def edit_tags(path: Path, tags: dict) -> None:
-    audio = MediaFile(path)
-    for name, value in tags.items():
-        setattr(audio, name, value)
-    audio.save()
-
-
-def embed_cover(path: Path, cover: Path) -> None:
-    """Replace the front cover, and keep other pictures such as the back."""
-    audio = MediaFile(path)
-    others = [image for image in audio.images or () if image.type not in (None, ImageType.front, ImageType.other)]
-    audio.images = [Image(cover.read_bytes(), type=ImageType.front), *others]
-    audio.save()
-
-
 def cover_image(record: dict, folder: str) -> dict | None:
     """Return the image that belongs to an album: a known name first, or the only one."""
     images = [image for image in record["images"] if Path(image["name"]).suffix.lower() in IMAGES]
@@ -392,7 +356,7 @@ def prepare(record: dict, config_file: Path) -> None:
                 write_track_ids(target, plan["track_ids"])
             song["ready"] = str(target.relative_to(ready))
             if song.get("cover"):
-                embed_cover(target, work_folder(record["key"]) / "covers" / song["cover"])
+                embed_cover(target, (work_folder(record["key"]) / "covers" / song["cover"]).read_bytes())
             if folder != "songs" and next(target.parent.glob("cover.*"), None) is None:
                 album, cover = [other for other in chosen if other["group"] == song["group"]], cover_image(record, disc_parent(song["name"]))
                 mine = next((other["cover"] for other in album if other.get("cover")), None)
@@ -461,7 +425,9 @@ def put_away(record: dict) -> None:
     in_library = {song["file"] for song in record["songs"]} | set(record.get("covers", ()))
     # A ZIP file can't be deleted in part, so one that holds more stays.
     whole = record["kind"] != "zip" or not record["ignored"] and all(image["file"] in in_library for image in record["images"])
-    delete = record["decision"]["delete_originals"] and complete and whole
+    # A download from a link is no original of the user, and the library keeps its page.
+    downloaded = "link" in (record.get("goal") or {})
+    delete = (downloaded or record["decision"]["delete_originals"]) and complete and whole
     if "originals_to" not in record:
         # Save the place first, so that a restart goes on with the same one.
         name, number = Path(record["source"]), 2

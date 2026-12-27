@@ -8,6 +8,7 @@ from pathlib import Path
 from yaml import YAMLError
 
 from own_music import waiting_songs
+from own_music_match import CLEAR_SECONDS, plain_title, same_artist, seconds
 from local_playlist_tracks import NotEditable, change_entries, entry_place, is_reconciled, next_change, source_files, with_songs
 from own_songs import current_places, is_exported, playlist_version, save_order
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
@@ -43,11 +44,30 @@ def library_songs() -> dict[int, dict]:
         return {}
 
 
-def file_tags(path: str, report: dict) -> dict:
+def file_facts(path: str, report: dict) -> tuple[dict, float | None]:
+    """Return the saved tags and the length of a file."""
     details = report.get(path)
     metadata = details.get("metadata") if isinstance(details, dict) else None
-    tags = metadata.get("tags") if isinstance(metadata, dict) else None
-    return tags if isinstance(tags, dict) else {}
+    if not isinstance(metadata, dict):
+        return {}, None
+    tags = metadata.get("tags")
+    return tags if isinstance(tags, dict) else {}, seconds(metadata.get("duration_seconds"))
+
+
+def other_version(track: dict, tags: dict, length: float | None) -> dict | None:
+    """Describe a file that holds another recording. A new release of the same recording often has its own code."""
+    code, wanted = saved_text(tags.get("isrc")), saved_text(track.get("isrc"))
+    if not code or not wanted or code.casefold() == wanted.casefold():
+        return None
+    title, artist = saved_text(tags.get("title")), saved_text(tags.get("artist"))
+    artists, expected = track.get("artists") or [], seconds(track.get("duration_ms"))
+    differs = [name for name, other in (
+        ("title", title and plain_title(title) != plain_title(track["title"])),
+        ("artist", artist and artists and not same_artist(artist, artists[0]) and not same_artist(artists[0], artist)),
+        ("length", length and expected and abs(length - expected / 1000) > CLEAR_SECONDS)) if other]
+    if not differs:
+        return None
+    return {"title": title, "artist": artist, "album": saved_text(tags.get("album")), "length": length, "differs": differs}
 
 
 def compared_song(track: dict, file: dict | None, uses: Counter, report: dict) -> dict:
@@ -55,11 +75,11 @@ def compared_song(track: dict, file: dict | None, uses: Counter, report: dict) -
            "album": track.get("album") or "", "marks": []}
     if file is None:
         return {**row, "marks": ["missing"]}
-    tags = file_tags(file["path"], report)
-    code, wanted = saved_text(tags.get("isrc")), saved_text(track.get("isrc"))
-    if code and wanted and code.casefold() != wanted.casefold():
+    if other := other_version(track, *file_facts(file["path"], report)):
         row["marks"].append("other_version")
-        row["file"] = {name: saved_text(tags.get(name)) for name in ("title", "artist", "album")}
+        row["file"] = other
+        if "length" in other["differs"]:
+            row["length"] = track["duration_ms"] / 1000
     if uses[file["path"]] > 1:
         row["marks"].append("same_file")
     return row

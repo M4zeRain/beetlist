@@ -277,6 +277,17 @@ class OriginalTests(PrepareCase):
         self.assertEqual(self.finish(record, delete=True)["originals"], "deleted")
         self.assertEqual((self.files(self.inbox), self.files(self.own / "imported")), ([], ["Some Album/booklet.pdf"]))
 
+    def test_a_download_from_a_link_is_not_kept_twice(self):
+        """The library has the song and its page, so the download has no use after the import."""
+        for name in ("Wanted", "Left out"):
+            write_song(self.inbox / f"{name}.flac", title=name, artist="Artist")
+        link = {"url": "https://soundcloud.com/x/y", "site": "SoundCloud", "artist_from": "page"}
+        left_out, wanted = sorted(self.scan(), key=lambda record: record["source"])
+        self.assertEqual(self.finish(wanted, goal={"link": link})["originals"], "deleted")
+        songs = [{**left_out["songs"][0], "plan": None}]
+        self.assertEqual(self.finish(left_out, goal={"link": link}, songs=songs)["originals"], "kept")
+        self.assertEqual((self.files(self.inbox), self.files(self.own / "imported")), ([], ["Left out.flac"]))
+
     def test_images_that_are_not_in_the_library_stay(self):
         folder = self.album()
         (folder / "cover.jpg").write_bytes(b"cover")

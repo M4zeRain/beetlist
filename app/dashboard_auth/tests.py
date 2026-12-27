@@ -5,12 +5,14 @@ import logging
 import os
 import re
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
+from PIL import Image
 
 import download_sources
 from service_logs import LogFile
@@ -386,7 +388,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
-                                               "metadata": {"codec": "Opus"}, "audio": None})
+                                               "metadata": {"codec": "Opus"}, "audio": None, "edit": None})
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
 
@@ -458,6 +460,48 @@ class DashboardAuthTests(TestCase):
             with patch("library_audio.MEDIA_DIR", library.parent / "not mounted"):
                 self.assertEqual(self.client.get(endpoint, {"path": "gone.flac"}, secure=True).status_code, 404)
                 self.assertIsNone(self.client.get("/api/track-file", {"path": "gone.flac"}, secure=True).json()["audio"])
+
+    def test_the_cover_in_a_library_song_is_served_as_a_picture_only(self):
+        endpoint = "/api/track-cover"
+        with self.library_songs("song.flac") as library, patch("own_music_page.embedded_picture", return_value=b"\xff\xd8\xffjpeg") as picture:
+            (library / "private.flac").write_bytes(b"not in the report")
+            self.assertEqual(self.client.get(endpoint, {"path": "song.flac"}, secure=True).status_code, 401)
+            self.post_login(self.password)
+            response = self.client.get(endpoint, {"path": "song.flac"}, secure=True)
+            self.assertEqual((response.status_code, response["Content-Type"], response.content), (200, "image/jpeg", b"\xff\xd8\xffjpeg"))
+            for path, code in (("private.flac", 404), ("../state/.track-files.json", 400), ("", 400)):
+                self.assertEqual(self.client.get(endpoint, {"path": path}, secure=True).status_code, code)
+            for data in (b"<svg onload=alert(1)>", b""):
+                picture.return_value = data
+                self.assertEqual(self.client.get(endpoint, {"path": "song.flac"}, secure=True).status_code, 404)
+
+    def test_metadata_requires_sign_in_and_a_token_and_takes_large_covers(self):
+        from state_store import save_library_songs
+
+        requests = Path(self.enterContext(TemporaryDirectory()))
+        image = BytesIO()
+        Image.new("RGB", (20, 20)).save(image, format="JPEG")
+        cover = image.getvalue() + bytes(4 * 1024 * 1024)
+        change = json.dumps({"songs": {"1": {"title": "Better"}}})
+        with (self.library_songs("song.flac") as library, patch("track_manager.MEDIA_DIR", library),
+              patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)})):
+            save_library_songs({1: {"path": str(library / "song.flac"), "title": "Song", "artist": "", "album": ""}})
+            token = csrf_token(self.client.get("/login/", secure=True))
+            self.assertEqual(self.client.get("/api/songs/metadata", {"ids": "1"}, secure=True).status_code, 401)
+            for endpoint, body, kind in (("cover", cover, "application/octet-stream"), ("metadata", change, "application/json")):
+                self.assertEqual(self.client.post(f"/api/songs/{endpoint}", body, kind, secure=True, headers={"X-CSRFToken": token}).status_code, 401)
+            self.post_login(self.password)
+            token = csrf_token(self.client.get("/", secure=True))
+            self.assertEqual(self.client.post("/api/songs/cover", cover, "application/octet-stream", secure=True).status_code, 403)
+            self.assertEqual(self.client.post("/api/songs/metadata", change, "application/json", secure=True).status_code, 403)
+            self.assertEqual(list(requests.iterdir()), [])
+            self.assertEqual(self.client.get("/api/songs/metadata", {"ids": "1"}, secure=True).json()["songs"][0]["name"], "song.flac")
+            headers = {"X-CSRFToken": token}
+            response = self.client.post("/api/songs/cover", cover, "application/octet-stream", secure=True, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual((requests / f"song-cover-{response.json()['cover']}").read_bytes(), cover)
+            response = self.client.post("/api/songs/metadata", "[", "application/json", secure=True, headers=headers)
+            self.assertEqual(response.status_code, 400)
 
     def test_long_audio_is_sent_in_parts(self):
         with self.library_songs("song.flac") as library, patch("dashboard_auth.ranged_files.PART_SIZE", 10):

@@ -18,6 +18,7 @@ import library_checks
 import own_music_library
 import own_music_upload
 import song_deletion
+import song_edits
 import soulseek_queue
 from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
@@ -41,11 +42,11 @@ from upgrade_review import staged_lossless_reviews
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused")
 SORTS = ("title", "artist", "added", "quality", "playlist")
 ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove",
-           "allow_upgrades", "keep_file", "delete")
+           "allow_upgrades", "keep_file", "edit", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
-BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "allow_upgrades", "keep_file", "delete")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "add", "edit", "allow_upgrades", "keep_file", "delete")
 # A file of the user can be better than what the library has for these tracks.
 NEEDS_FILE = {"missing", "incorrect", "lossy", "transcode", "vinyl"}
 # Whether BeetList may look for lossless versions of the user's own lossy files.
@@ -219,6 +220,7 @@ class Library:
         self.can_upload = own_music_upload.is_enabled()
         self.can_delete = self.known and snapshot_request_file() is not None
         self.deletions = self.read(song_deletion.saved_requests, {})
+        self.edits = self.read(song_edits.saved_requests, {}) if snapshot_request_file() is not None else None
         self.upgrade_choices = self.read(own_music_library.requested_changes, {})
         self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
         self.can_delete = self.can_delete and self.unfinished is not None
@@ -337,8 +339,8 @@ class Library:
             actions.add("report")
         if self.can_upload and TRACK_ID.fullmatch(track_id or "") and row["flags"] & NEEDS_FILE:
             actions.add("own_file")
+        row["song_id"] = next((self.song_ids[path] for path in row["paths"] if path in self.song_ids), None)
         if self.can_add:
-            row["song_id"] = next((self.song_ids[path] for path in row["paths"] if path in self.song_ids), None)
             if row["song_id"] is not None:
                 actions.add("add")
             if "entry_id" in row:
@@ -347,10 +349,13 @@ class Library:
             beets_id = self.song_ids.get(path)
             own = self.songs[beets_id].get("own") if beets_id is not None else None
             if own is not None and self.is_lossy(path):
-                allowed = self.upgrade_choices.get(beets_id, own["upgrades"])
+                # Upgrades are found by the Spotify track, so other songs have no choice.
+                possible = TRACK_ID.fullmatch(track_id or "") is not None
+                allowed = self.upgrade_choices.get(beets_id, own["upgrades"]) if possible else None
                 row["own"], row["own_song"] = {"upgrades": allowed}, beets_id
-                if snapshot_request_file() is not None:
+                if possible and snapshot_request_file() is not None:
                     actions.add("keep_file" if allowed else "allow_upgrades")
+        self.judge_edit(row, actions)
         self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
         deletion = self.deletions.get(row.get("deletes"))
@@ -360,6 +365,17 @@ class Library:
             if not deletion.get("failed"):
                 row["actions"] = set()
 
+    def judge_edit(self, row: dict, actions: set[str]) -> None:
+        """Say how the last change of the metadata went. With several files, each one is edited in its details."""
+        if self.edits is None or row["song_id"] is None:
+            return
+        for path in row["paths"]:
+            request = self.edits.get(self.song_ids.get(path))
+            if request is not None and ("from" in request or media_path(request["path"]) == path):
+                row["edit"] = request.get("failed") or "editing"
+        if len(row["paths"]) == 1 and row.get("edit") != "editing":
+            actions.add("edit")
+
     def judge_deletion(self, row: dict, actions: set[str]) -> None:
         """Only a song that no playlist uses can leave the library, and nothing may wait for its file."""
         if row["playlists"] or len(row["paths"]) != 1:
@@ -368,7 +384,7 @@ class Library:
         if path not in self.song_ids or path in self.owners:
             return
         row["deletes"] = self.song_ids[path]
-        if self.can_delete and path not in self.reviewed and path not in self.unfinished and not has_pending_replacement(path):
+        if self.can_delete and row.get("edit") != "editing" and path not in self.reviewed and path not in self.unfinished and not has_pending_replacement(path):
             actions.add("delete")
 
     def current_work(self, row: dict) -> dict | None:
@@ -473,8 +489,8 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "files": [library.describe_file(path) for path in row["paths"]],
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
-        **({"song_id": row["song_id"]} if "add" in row["actions"] else {}),
-        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own") if name in row},
+        **({"song_id": row["song_id"]} if {"add", "edit"} & row["actions"] else {}),
+        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "edit") if name in row},
     } for row in rows]
 
 
@@ -502,7 +518,7 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         if params.get("ids_only") == "1":
             offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
             return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows),
-                         "songs": {row["id"]: row["song_id"] for row in rows if "add" in row["actions"]}}
+                         "songs": {row["id"]: row["song_id"] for row in rows if {"add", "edit"} & row["actions"]}}
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]

@@ -10,6 +10,7 @@ from mediafile import UnreadableFileError
 from mutagen import MutagenError
 
 import rejected_audio
+import state_store
 from audio_checks import fingerprint, measure, similarity, warnings
 from failure_backoff import now_utc
 from playlist_config import is_settings_database, open_settings
@@ -27,21 +28,58 @@ def saved_rows(config_file: Path, table: str, columns: str) -> list[tuple]:
         return db.execute(f"SELECT {columns} FROM {table}").fetchall()
 
 
+# The monitor renames files but may only read the settings, so it notes their new names in its own folder.
+def renamed_files() -> dict[str, dict]:
+    try:
+        saved = state_store._read_json(state_store.STATE_DIR / ".renamed-files.json")
+    except (OSError, ValueError):
+        saved = None
+    return saved if isinstance(saved, dict) else {}
+
+
+def present_name(path: str, digest: str, renamed: dict[str, dict]) -> str:
+    """Return the present name of a file with this audio. Another file can have its old name by now."""
+    seen = set()
+    while path not in seen and renamed.get(path, {}).get("digest") == digest:
+        seen.add(path)
+        path = renamed[path]["path"]
+    return path
+
+
+def follow_file(config_file: Path, old: Path, new: Path) -> None:
+    """Keep what was decided about a file that gets another name."""
+    if old not in {path for path, _ in saved_marks(config_file).values()} and str(old) not in accepted_copies(config_file):
+        return
+    renamed = renamed_files()
+    renamed.pop(str(new), None)
+    state_store._write_json(state_store.STATE_DIR / ".renamed-files.json",
+                            {**renamed, str(old): {"path": str(new), "digest": rejected_audio.content_digest(old)}})
+
+
 def saved_marks(config_file: Path) -> dict[str, tuple[Path, str]]:
     """Return each marked track's file and the checksum of its audio."""
-    return {track_id: (Path(path), digest)
+    renamed = renamed_files()
+    return {track_id: (Path(present_name(path, digest, renamed)), digest)
             for track_id, path, digest in saved_rows(config_file, "better_copy_marks", "track_id, path, digest")}
 
 
 def mark_times(config_file: Path) -> dict[tuple[str, Path], datetime]:
     """Return when each mark was made, by track and file."""
-    return {(track_id, Path(path)): datetime.fromisoformat(marked_at)
-            for track_id, path, marked_at in saved_rows(config_file, "better_copy_marks", "track_id, path, marked_at")}
+    renamed = renamed_files()
+    return {(track_id, Path(present_name(path, digest, renamed))): datetime.fromisoformat(marked_at)
+            for track_id, path, digest, marked_at in saved_rows(config_file, "better_copy_marks", "track_id, path, digest, marked_at")}
 
 
 def accepted_copies(config_file: Path) -> dict[str, str]:
     """Return the files that are fine as they are, with the checksum of their audio."""
-    return dict(saved_rows(config_file, "accepted_copies", "path, digest"))
+    renamed = renamed_files()
+    return {present_name(path, digest, renamed): digest for path, digest in saved_rows(config_file, "accepted_copies", "path, digest")}
+
+
+def accepted_rows(config_file: Path, paths: set[str]) -> list[tuple[str]]:
+    """Return the names under which these files were accepted."""
+    renamed = renamed_files()
+    return [(path,) for path, digest in saved_rows(config_file, "accepted_copies", "path, digest") if {path, present_name(path, digest, renamed)} & paths]
 
 
 def review_refused(config_file: Path) -> bool:
@@ -98,21 +136,21 @@ def reset(config_file: Path, path: Path, *, track_id: str | None = None) -> None
     """Forget what was decided about a file."""
     if track_id:
         unmark(config_file, track_id, path)
-    if str(path) in accepted_copies(config_file):
+    if accepted := accepted_rows(config_file, {str(path)}):
         with open_settings(config_file, mode="rw") as db, db:
-            db.execute("DELETE FROM accepted_copies WHERE path = ?", (str(path),))
+            db.executemany("DELETE FROM accepted_copies WHERE path = ?", accepted)
 
 
 def forget_files(config_file: Path, paths: set[Path]) -> None:
     """Forget what was decided about files that leave the library."""
     marks = [track_id for track_id, (path, _) in saved_marks(config_file).items() if path in paths]
-    accepted = [str(path) for path in map(Path, accepted_copies(config_file)) if path in paths]
+    accepted = accepted_rows(config_file, set(map(str, paths)))
     if marks or accepted:
         with open_settings(config_file, mode="rw") as db, db:
             if marks:
                 db.executemany("DELETE FROM better_copy_marks WHERE track_id = ?", [(name,) for name in marks])
             if accepted:
-                db.executemany("DELETE FROM accepted_copies WHERE path = ?", [(name,) for name in accepted])
+                db.executemany("DELETE FROM accepted_copies WHERE path = ?", accepted)
 
 
 def is_marked(path: Path, saved: tuple[Path, str] | None) -> bool:

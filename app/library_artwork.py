@@ -167,7 +167,10 @@ def read_separate_cover(path: Path) -> Image | None:
     if path.is_symlink() or not path.is_file():
         return None
     with path.open("rb") as source:
-        data = source.read(MAX_PROVIDER_COVER_BYTES + 1)
+        return usable_cover(source.read(MAX_PROVIDER_COVER_BYTES + 1))
+
+
+def usable_cover(data: bytes) -> Image | None:
     if not data or len(data) > MAX_PROVIDER_COVER_BYTES:
         return None
     with PillowImage.open(BytesIO(data)) as image:

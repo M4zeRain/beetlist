@@ -52,15 +52,30 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. The **Tracks** page shows the file format and any sidecars found beside that copy.
 
-The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, or **Not in a playlist** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list.
+The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, or **Not in a playlist** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
 
 Tick several tracks to look for better copies, mark files as fine, stop looking, or search now in one step. BeetList checks every track again before it acts, and says how many it skipped and why.
 
 A track can use a different file in each playlist. With a playlist chosen, an action only changes the file that this playlist uses. BeetList looks for a better copy of one file of a track at a time.
 
-Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them.
+Select **File details** on a row, or under **More**, to inspect a saved copy. BeetList shows its library-relative path, technical audio details, common embedded tags, artwork status, and a preview of supported embedded artwork. With more than one saved copy, choose **Library copy** in the dialog. To listen to the copy there, [give the dashboard read-only access to your library](deployment.md#enable-dashboard-actions). The monitor refreshes the details when the file changes. It shares small previews across copies with the same artwork and removes previews when no saved track refers to them. [**Edit metadata**](#edit-metadata) changes what the file says.
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
+
+## Edit metadata
+
+To correct what a library song is called, select **Edit metadata** in **File details**, or under **More** on **Tracks**. You can change the title, artist, album, album artist, track number, disc, year, genre and cover. For several songs, tick them and select **Edit metadata** in the bar at the bottom. A field that differs between the songs stays as it is unless you fill it in. You can edit up to 100 songs at once.
+
+The dashboard only leaves a request. Within about 15 seconds, the monitor changes a copy of the file, checks that it sounds exactly the same, puts it in the place of the old one, and updates beets. It only writes the fields that you change. If the artist or album changes, it also removes hidden tags for the old one, such as the sort name and the MusicBrainz IDs, because players would keep showing the old name otherwise.
+
+- **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
+- **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
+- **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
+- **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
+- **Restore earlier metadata** takes back the last change, with the cover. BeetList keeps one earlier version for each song.
+- **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
+
+A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces or imports it. If a change fails, the song’s row says why, and your file stays as it was. If only the new file name fails, the metadata is saved and the file keeps its old name. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
 
 ## Delete songs
 
@@ -113,14 +128,14 @@ If the file of a song you added disappears, the export leaves it out and the bel
 
 ### Compare with Spotify
 
-**Compare with Spotify** in a playlist’s pencil menu shows both versions beside each other. It uses the list from the last check, and **Check now** asks for a new one. The playlist card links to the same window when you have added songs. The window marks these differences:
+**Compare with Spotify** in a playlist’s pencil menu shows both versions beside each other. It uses the list from the last check, and **Check now** asks for a new one. The playlist card links to the same window when you have added songs. The window marks these differences. **Explain signs** explains them there too:
 
-| Mark | Meaning |
-| --- | --- |
-| **Added by you** | Only in BeetList’s version. Move or remove the song here. |
-| **No file yet** | On Spotify, but missing in your library or waiting for review. |
-| **Other version** | The recording code (ISRC) in the file differs from the one on Spotify. It is often the same song from another release. |
-| **Same file twice** | More than one song of the playlist uses this file. |
+| Sign | Mark | Meaning |
+| --- | --- | --- |
+| + | **Added by you** | Only in BeetList’s version. Move or remove the song here. |
+| – | **No file yet** | On Spotify, but missing in your library or waiting for review. |
+| ≠ | **Other version** | Your file holds another recording, for example a live version. Its recording code (ISRC) differs from the one on Spotify, and so does the title, the artist, or the length by more than three seconds. What differs is underlined. The same recording from another release isn’t marked. |
+| = | **Same file twice** | More than one song of the playlist uses this file. |
 
 ### Use the command line
 
@@ -168,14 +183,16 @@ You can also start from the place that needs a song:
 - **More → Use my own file** beside a missing, incorrect or lossy track on **Tracks** uploads a file for that track. Its box is ticked when you decide about the import, also if the names differ.
 - **Add songs → Upload a song file** in **Compare** uploads songs for that playlist. **Choose the place** on the import then opens the playlist.
 
-**Names and cover** on an import also changes the cover, with a JPEG or PNG image of up to 5 MB. BeetList saves it in the library copies.
+**Edit metadata** on an import also changes the cover, with a JPEG or PNG image of up to 5 MB. BeetList saves it in the library copies.
 
 ### Decide about each song
 
 | The page says | What you can do |
 | --- | --- |
-| **Use for the missing track** | Your file fills a track that a playlist is missing. BeetList ticks it when title, artist and length agree, or when the recording code (ISRC) is the same. Tick a less certain match yourself. **More → Match to another track** finds any other track of your playlists. |
+| **Use for the missing track** | Your file fills a track that a playlist is missing. BeetList ticks it when title, artist and length agree, or when the recording code (ISRC) is the same. Tick a less certain match yourself. **More → Match to another song** finds any other track of your playlists. |
 | **You have this song already** | **Compare** plays both files and shows their quality. **Use my file** replaces the old file in every playlist and moves it to the trash, which needs [trash automation](deployment.md#enable-dashboard-actions). **Keep both** adds your file beside it, and playlists stay with the old one. **Skip this song** leaves yours out. |
+| **Same song as … in your library** | The names are similar, but BeetList isn’t sure. Tick it if it’s the same song, and then choose as above. If the names differ more, **More → Match to another song** also finds library songs that no playlist uses. |
+| **Your new file’s metadata is used** | With **Use my file**, the title, artist, album and cover come from your new file, and the page shows what would change. **Keep the library’s metadata** fills in the details of the old file, with its cover if uploads are allowed. Check them and select **Save**. |
 | **This file has no title or artist yet** | **Enter names** suggests names from the file name. |
 
 **Add to playlist** gives a song [its place in a playlist](#add-your-own-songs-to-a-playlist) before the import. The song joins the playlist as soon as its file is in the library.
@@ -197,7 +214,7 @@ Set the defaults in **Settings → Automation → Your own music**. Each import 
 | Setting | Options |
 | --- | --- |
 | **WAV and AIFF files** | Keep them, or convert them to FLAC. The FLAC sounds the same and takes less space. |
-| **Originals after the import** | Keep them in the `imported/` directory, or delete them. **Delete originals** on the page removes everything that was kept. Originals stay if you left out a song, or if a ZIP file holds something besides music and pictures. |
-| **Your lossy files** | Keep them, or let BeetList look for [lossless upgrades](downloads-and-review.md). |
+| **Originals after the import** | Keep them in the `imported/` directory, or delete them. **Delete originals** on the page removes everything that was kept. Originals stay if you left out a song, or if a ZIP file holds something besides music and pictures. A song [from a link](#add-a-song-from-a-link) has no original of yours, so BeetList deletes the download once the song is in the library. |
+| **Lossy files** | Keep them, or let BeetList look for [lossless upgrades](downloads-and-review.md). It finds them by the Spotify track, so this only works for songs that stand for a track in a Spotify playlist. |
 
 Imported files never become orphans, also when no playlist uses them. BeetList replaces one only if you ask for a better copy or allow lossless upgrades. **More** beside a song on **Tracks** changes that later. To remove a song, use [**Delete file**](#delete-songs).

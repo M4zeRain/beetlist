@@ -68,6 +68,10 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self.found(title="Song"), ("Song", "", None))
         self.assertEqual(self.found(), ("", "", None))
 
+    def test_a_file_ending_stays_in_the_title(self):
+        """Some songs are really called that, and the user can edit the title."""
+        self.assertEqual(self.found(title="Artist - Song (HD).mp3")[0], "Song (HD).mp3")
+
     def test_notes_about_the_video_are_left_out(self):
         for title, expected in {
             "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)": "Never Gonna Give You Up",

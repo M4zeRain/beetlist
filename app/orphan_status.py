@@ -1,6 +1,7 @@
 """Report orphan eligibility and recoverable trash without moving audio."""
 
 import argparse
+import fcntl
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -12,9 +13,11 @@ from orphan_maintenance import candidate_audio, now_utc, orphan_candidates
 from orphan_settings import load_orphan_grace_days, load_trash_retention
 from playlist_config import CONFIG_FILE
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
-from state_store import _read_json, save_orphan_report
-from track_replacements import saved_requests
-from trash_retention import CHOSEN_BY_USER, configured_expiry, managed_orphan, move_due_orphans, purge_expired_archives, safe_path
+from state_store import _read_json, _write_json, save_orphan_report
+from track_replacements import replacement_queue, saved_requests
+from trash_retention import (
+    CHOSEN_BY_USER, configured_expiry, managed_orphan, move_due_orphans, orphan_archive_root, purge_expired_archives, safe_path,
+)
 
 
 def playlist_history() -> dict:
@@ -98,6 +101,30 @@ def upgrade_archives(history: dict) -> dict[Path, dict]:
 def replacement_receipts() -> dict:
     return {(path.stem.removeprefix("replacement-"), job["approval_id"]): job for path, job in saved_requests()
             if job.get("status") == "applied" and isinstance(job.get("approval_id"), str)}
+
+
+def follow_replacement(old: Path, new: Path) -> None:
+    """Tell the records of replaced copies the new name of the file in their place. They stay in the trash until it is found."""
+    root, names = PLAYLIST_STATE_DIR.parent, (str(old), str(new))
+    relative = tuple(path.relative_to(MEDIA_DIR).as_posix() for path in (old, new))
+    for folder, pattern, field, (before, after) in (
+        (root / "lossless-upgrades", "*/applied-*.json", "replacement_path", names), (root / "lossless-upgrades", "*/retry.json", "replacement_path", names),
+        (root / "replacement-originals", "*/*/archive.json", "replacement_path", names),
+        (orphan_archive_root(TRASH_DIR), "*/archive.json", "replacement_file", relative),
+    ):
+        for file in folder.glob(pattern):
+            try:
+                record = _read_json(file)
+            except ValueError:
+                continue
+            if isinstance(record, dict) and record.get(field) == before:
+                _write_json(file, {**record, field: after})
+    if (queue := replacement_queue()) is not None and any(job.get("replacement_path") == str(old) for _, job in saved_requests()):
+        with (queue / ".replacement-queue.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for file, job in saved_requests():
+                if job.get("replacement_path") == str(old):
+                    _write_json(file, {**job, "replacement_path": str(new)})
 
 
 def replacement_archives(history: dict) -> list[dict]:

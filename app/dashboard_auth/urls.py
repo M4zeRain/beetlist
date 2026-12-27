@@ -34,6 +34,7 @@ import own_music_link
 import own_music_page
 import own_music_settings
 import own_music_upload as own_music_upload_files
+import song_edit_page
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_orphan_grace_days, load_trash_retention, save_orphan_grace_days,
 )
@@ -189,7 +190,31 @@ def tracks(request, playlist_id=None):
 @never_cache
 @require_safe
 def track_file_details(request):
-    return authenticated_json(request, track_file_details_response, request.GET.get("path", ""))
+    def details(path):
+        code, data = track_file_details_response(path)
+        return code, {**data, "edit": song_edit_page.file_state(CONFIG_FILE, path)} if code == 200 else data
+    return authenticated_json(request, details, request.GET.get("path", ""))
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def song_metadata(request):
+    """Show the metadata of library songs, or ask the monitor to change it."""
+    if request.method != "POST":
+        return authenticated_json(request, song_edit_page.edit_response, CONFIG_FILE, request.GET.get("ids", "").split(","))
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, song_edit_page.save_edits, CONFIG_FILE, body)
+
+
+@never_cache
+@require_POST
+def song_cover(request):
+    return authenticated_json(request, song_edit_page.receive_cover, request, int(request.META.get("CONTENT_LENGTH") or 0))
 
 
 @never_cache
@@ -658,7 +683,7 @@ def own_music_import(request, key):
 @require_safe
 def own_music_match(request, key, number):
     tracks = [name for name in request.GET.get("tracks", "").split(",") if name]
-    return authenticated_json(request, own_music_page.match_response, CONFIG_FILE, key, number, tracks)
+    return authenticated_json(request, own_music_page.match_response, CONFIG_FILE, key, number, tracks, request.GET.getlist("file"))
 
 
 @never_cache
@@ -687,6 +712,23 @@ def own_music_audio(request, key, number):
     file, name = song
     return ranged_file(request, file, content_type=CHECK_FILE_TYPES.get(Path(name).suffix.casefold(), "application/octet-stream"),
                        filename=name, attachment=request.GET.get("preview") != "1")
+
+
+@never_cache
+@require_safe
+def track_cover(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    path = request.GET.get("path", "")
+    if not is_library_path(path):
+        return JsonResponse({"error": "Choose a saved library copy."}, status=400)
+    try:
+        cover = own_music_page.library_cover(path)
+    except (OSError, ValueError):
+        return JsonResponse({"error": "This library copy is unavailable."}, status=503)
+    if cover is None:
+        return JsonResponse({"error": "This song has no cover."}, status=404)
+    return HttpResponse(cover[0], content_type=cover[1])
 
 
 @never_cache
@@ -1058,8 +1100,11 @@ urlpatterns = [
     path("api/audio-queue", audio_queue, name="audio-queue"),
     path("api/orphans", orphans, name="orphans"),
     path("api/tracks", tracks, name="track-search"),
+    path("api/songs/metadata", song_metadata, name="song-metadata"),
+    path("api/songs/cover", song_cover, name="song-cover"),
     path("api/track-file", track_file_details, name="track-file-details"),
     path("api/track-audio", track_audio, name="track-audio"),
+    path("api/track-cover", track_cover, name="track-cover"),
     re_path(r"^api/track-artwork/(?P<name>[a-f0-9]{64}\.jpg)$", track_artwork, name="track-artwork"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
     re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",

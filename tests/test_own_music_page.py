@@ -150,6 +150,28 @@ class PageTests(PageCase):
         for number, tracks, expected in ((9, [FIRST], 404), (1, ["no"], 400), (1, [SECOND], 409)):
             self.assertEqual(own_music_page.match_response(self.config, record["key"], number, tracks)[0], expected)
 
+    def test_a_library_song_without_a_playlist_can_be_chosen(self):
+        self.enterContext(patch.object(own_music_page, "trash_is_managed", return_value=True))
+        old = self.owned("Artist/Old.mp3", 7, title="Radio rip")
+        used = self.owned("Artist/Used.mp3", 8, title="Radio hit")
+        self.saved(tracks=[(FIRST, "Radio hit")], files={FIRST: used})
+        self.album(songs=1)
+        [record] = self.scan()
+        code, found = own_music_page.track_search(self.config, "radio")
+        self.assertEqual((code, found["total"], [track["track_id"] for track in found["tracks"]], [file["path"] for file in found["files"]]),
+                         (200, 2, [FIRST], [str(old)]))
+        code, match = own_music_page.match_response(self.config, record["key"], 1, [], [str(old)])
+        self.assertEqual((code, match["choice"], match["current"][0]["path"]), (200, "use", str(old)))
+        for files, expected in (([str(self.media / "gone.mp3")], 409), ([str(old)] * 21, 400)):
+            self.assertEqual(own_music_page.match_response(self.config, record["key"], 1, [], files)[0], expected)
+        view = self.view(record)
+        choice = {"tracks": [], "files": [str(old)], "choice": "use", "replaces": [str(old)]}
+        self.act(record, "approve", code=400, **self.approval(view, songs={"1": {**choice, "files": "x"}}))
+        self.act(record, "approve", code=409, **self.approval(view, songs={"1": {**choice, "files": []}}))
+        self.act(record, "approve", **self.approval(view, songs={"1": choice}))
+        own_music_prepare.process_requests(self.config)
+        self.assertEqual(own_music.load_import(record["key"])["decision"]["songs"]["1"], choice)
+
     def test_an_approval_reaches_the_library(self):
         self.saved(tracks=[(FIRST, "Song 1")])
         self.album(songs=2)
@@ -297,27 +319,48 @@ class PlaceTests(PageCase):
 
 
 class UpgradeChoiceTests(PageCase):
-    def test_upgrades_of_an_own_file_can_be_allowed_on_the_tracks_page(self):
-        path = self.owned("Artist/Song.mp3", 7)
+    def setUp(self):
+        super().setUp()
+        self.path = self.owned("Artist/Song.mp3", 7)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (7, 'own_music', 'x')")
         local_playlist_tracks.publish_library_songs()
-        state_store._write_json(state_store.STATE_DIR / ".track-files.json", {str(path): {"library_path": "Artist/Song.mp3", "format": "mp3"}})
+        state_store._write_json(state_store.STATE_DIR / ".track-files.json", {str(self.path): {"library_path": "Artist/Song.mp3", "format": "mp3"}})
 
-        def row():
-            code, report = track_manager.manager_response(self.config, {"limit": "50"})
-            self.assertEqual(code, 200, report)
-            return report["tracks"][0]
+    def row(self):
+        code, report = track_manager.manager_response(self.config, {"limit": "50"})
+        self.assertEqual(code, 200, report)
+        [row] = [row for row in report["tracks"] if row.get("own")]
+        return row
 
-        self.assertEqual((row()["own"], "allow_upgrades" in row()["actions"]), ({"upgrades": False}, True))
-        code, result = track_manager.manager_action(self.config, "allow_upgrades", [row()["id"]])
+    def test_upgrades_of_an_own_file_can_be_allowed_on_the_tracks_page(self):
+        track = {"spotify_track_id": "a" * 22, "title": "Song", "artists": ["Artist"], "album": "Album", "duration_ms": 1000}
+        state_store.save_playlist_state("road", {"name": "Road trip", "tracks": [track], "resolved": [{**track, "path": str(self.path)}],
+                                                 "missing": [], "m3u_path": "x"})
+        row = self.row()
+        self.assertEqual((row["own"], "allow_upgrades" in row["actions"]), ({"upgrades": False}, True))
+        code, result = track_manager.manager_action(self.config, "allow_upgrades", [row["id"]])
         self.assertEqual((code, result.get("done")), (200, 1), result)
-        self.assertEqual((row()["own"], "keep_file" in row()["actions"]), ({"upgrades": True}, True))
-        track_manager.manager_action(self.config, "keep_file", [row()["id"]])
-        self.assertEqual(row()["own"], {"upgrades": False})
+        row = self.row()
+        self.assertEqual((row["own"], "keep_file" in row["actions"]), ({"upgrades": True}, True))
+        track_manager.manager_action(self.config, "keep_file", [row["id"]])
+        self.assertEqual(self.row()["own"], {"upgrades": False})
+
+    def test_a_song_without_a_spotify_track_offers_no_upgrades(self):
+        """BeetList looks for upgrades by the Spotify track, so the choice would do nothing."""
+        row = self.row()
+        self.assertEqual((row["own"], {"allow_upgrades", "keep_file"} & set(row["actions"])), ({"upgrades": None}, set()))
 
 
 class LinkPageTests(PageCase):
+    def test_an_import_says_which_site_it_was_downloaded_from(self):
+        for name in ("a", "b"):
+            write_song(self.inbox / f"{name}.flac", title=name, artist="Artist")
+        first, _ = self.scan()
+        own_music.save_import({**first, "goal": {"link": {"url": "https://soundcloud.com/x/y", "site": "SoundCloud", "artist_from": "page"}}})
+        self.assertEqual(sorted((row["source"], row["site"]) for row in self.page()["imports"]),
+                         sorted([(first["source"], "SoundCloud"), ("b.flac" if first["source"] == "a.flac" else "a.flac", None)]))
+
     def start(self, url="https://soundcloud.com/artist/song", goal=None):
         return own_music_page.start_link({"url": url, "goal": goal})
 

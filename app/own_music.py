@@ -155,6 +155,12 @@ def files_in_doubt() -> set[Path]:
     return {Path(path) for path in found}
 
 
+def files_of_unfinished_imports() -> set[Path]:
+    """Return the library files that an import still needs under their present names."""
+    return {Path(path) for record in load_imports() if record["status"] in ("importing", "failed") and not record.get("in_library")
+            for song in record["songs"] for path in (song.get("library_path"), *(song.get("plan") or {}).get("replaces", ())) if path}
+
+
 def forget_import(key: str) -> None:
     """Delete BeetList's own copies and notes. The user's files are elsewhere."""
     shutil.rmtree(work_folder(key))
