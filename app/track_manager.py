@@ -22,6 +22,7 @@ import song_deletion
 import song_edits
 import soulseek_queue
 import track_trash
+import trash_requests
 from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
@@ -43,12 +44,14 @@ from upgrade_review import staged_lossless_reviews
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused", "leaving", "trash")
 SORTS = ("title", "artist", "added", "quality", "playlist", "leaving")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove", "keep",
+ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove", "keep", "restore", "erase",
            "allow_upgrades", "keep_file", "edit", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
-BULK_ACTIONS = ("look", "fine", "stop", "search", "keep", "add", "edit", "allow_upgrades", "keep_file", "delete")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "keep", "restore", "erase", "add", "edit", "allow_upgrades", "keep_file", "delete")
+# What can be done with the files in the trash.
+TRASH_ACTIONS = ("restore", "erase")
 # A file of the user can be better than what the library has for these tracks.
 NEEDS_FILE = {"missing", "incorrect", "lossy", "transcode", "vinyl"}
 # Whether BeetList may look for lossless versions of the user's own lossy files.
@@ -230,6 +233,7 @@ class Library:
         # The folder of the accounts holds the dismissed notices.
         self.unseen = self.read(lambda: unseen_tracks(config_file, accounts), set()) if accounts else set()
         self.trash_report = self.read(load_orphan_report, None, "leaving", "trash")
+        self.trash_requests = self.read(trash_requests.saved_requests, {}) if snapshot_request_file() is not None else None
         # The monitor marks a song that the user keeps a little later.
         keeping = self.read(lambda: {media_path(path) for path in kept_songs.requested().values()}, set())
         self.leaving = {path: row for file, row in track_trash.leaving_songs(self.trash_report).items() if (path := media_path(file)) not in keeping}
@@ -527,7 +531,7 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         if playlist and all(configured_playlist_id(entry) != playlist for entry in load_playlists(config_file)):
             return 404, {"error": "Playlist not found"}
         rows, library, available = track_rows(config_file, playlist, accounts)
-        trash = track_trash.trash_rows(library.trash_report)
+        trash = track_trash.trash_rows(library.trash_report, library.trash_requests)
         known = {row["id"]: row for row in (*rows, *trash)}
         terms, artist, album = (search_text(text).split() for text in texts)
         rows = [row for row in rows if (row["new"] or params.get("new") != "1") and matches(row, terms, artist, album, file_format, library)]
@@ -574,6 +578,40 @@ def about_deletion(config_file: Path, rows: list[dict], library: Library) -> dic
     }
 
 
+def question(action: str, rows: list[dict], *, shared: object, delete: object) -> dict | None:
+    """Return what the page tells the operator before files leave the trash, or None once they said yes."""
+    if action == "erase" and delete != "permanent":
+        sizes = [row["trash"]["size_bytes"] for row in rows]
+        return {"error": "Confirm that these files are deleted for good.", "erasing": {
+            "count": len(rows), "songs": [{name: row[name] for name in ("title", "artists")} for row in rows[:SHOWN_DELETIONS]],
+            "size_bytes": None if None in sizes else sum(sizes)}}
+    imports = [row for row in rows if row["trash"]["restores"] == "import"] if action == "restore" else []
+    if imports and shared is not True:
+        return {"error": "Another file replaced these copies.", "restoring": {
+            "count": len(rows), "imports": [{"title": row["title"], "artists": row["artists"], "replacement_file": row["trash"]["replacement_file"]} for row in imports]}}
+    return None
+
+
+def trash_action(config_file: Path, action: str, ids: list[str], accounts: Path | None, **choice) -> tuple[int, dict]:
+    """Ask the monitor to restore files from the trash, or to delete them for good."""
+    if snapshot_request_file() is None:
+        return 503, {"error": f"The monitor can't be asked to {action} files."}
+
+    def rows() -> tuple[dict[str, dict], Library]:
+        _, library, _ = track_rows(config_file, "", accounts)
+        return {row["id"]: row for row in track_trash.trash_rows(library.trash_report, library.trash_requests)}, library
+
+    known, _ = rows()
+    fitting = [known[key] for key in ids if key in known and action in known[key]["actions"]]
+    if fitting and (asks := question(action, fitting, **choice)):
+        return 409, asks
+    for row in fitting:
+        trash_requests.request(row["id"].removeprefix("trash:"), action, row["trash"])
+    asked, (known, library) = {row["id"] for row in fitting}, rows()
+    return 200, {"done": len(fitting), "skipped": {key: "changed" for key in ids if key not in asked},
+                 "tracks": public_rows([known[key] for key in ids if key in known], library)}
+
+
 def trash_is_managed() -> bool:
     report = load_orphan_report()
     return isinstance(report, dict) and report.get("maintenance_enabled") is True
@@ -587,7 +625,7 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
     starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
     once the page says how with delete.
     """
-    if (not isinstance(action, str) or action not in ("search", "delete", "keep", *UPGRADE_CHOICES) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete", "keep", *TRASH_ACTIONS, *UPGRADE_CHOICES) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
             or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
             or delete not in (None, "trash", "permanent")):
@@ -598,6 +636,8 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
         if action in SEARCHES and (reason := download_sources.refusal(config_file, "upgrade")):
             return 409, {"error": reason}
         ids = list(dict.fromkeys(ids))
+        if action in TRASH_ACTIONS:
+            return trash_action(config_file, action, ids, accounts, shared=shared, delete=delete)
         rows, library, _ = track_rows(config_file, playlist)
         known = {row["id"]: row for row in rows}
         fitting, skipped = [], {}

@@ -5,6 +5,7 @@ import os
 import sqlite3
 import unittest
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -25,6 +26,7 @@ import track_files
 import track_manager
 import trash_retention
 import upgrade_review
+from failure_backoff import now_utc
 
 
 def track_id(letter):
@@ -103,3 +105,15 @@ class DeletionCase(unittest.TestCase):
 
     def trashed(self):
         return sorted(path.name for path in (self.trash / "orphaned").glob("*/*") if path.suffix != ".json")
+
+    def leave(self, *paths, days_ago=0):
+        """Let playlist One get these songs, and drop them again."""
+        tracks = [{"spotify_track_id": track_id(path.stem[0]), "title": path.stem, "artists": ["Artist"], "path": str(path)} for path in paths]
+        with patch.object(state_store, "_timestamp", return_value=(now_utc() - timedelta(days=days_ago)).isoformat()):
+            for listed in (tracks, []):
+                state_store.save_playlist_state("one", {"tracks": listed, "resolved": listed, "missing": []},
+                                                previous=state_store.load_playlist_state("one"), remember_paths=True)
+
+    def report(self):
+        """Do what the monitor does regularly, and return what it saves by file name."""
+        return {row["file"].rsplit("/", 1)[-1]: row for row in orphan_status.publish_report(config_file=self.config, maintain=True)["tracks"]}

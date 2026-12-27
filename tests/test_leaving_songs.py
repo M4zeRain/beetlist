@@ -7,29 +7,13 @@ from unittest.mock import patch
 
 import kept_songs
 import orphan_maintenance
-import orphan_status
-import state_store
 import track_manager
 from failure_backoff import now_utc
 from orphan_settings import LeavingRule, load_leaving_rule, load_orphan_grace_days, save_leaving_rule, save_orphan_grace_days
-from song_deletion_case import DeletionCase, track_id
+from song_deletion_case import DeletionCase
 
 
-class LeavingCase(DeletionCase):
-    def leave(self, *paths, days_ago=0):
-        """Let playlist One get these songs, and drop them again."""
-        tracks = [{"spotify_track_id": track_id(path.stem[0]), "title": path.stem, "artists": ["Artist"], "path": str(path)} for path in paths]
-        with patch.object(state_store, "_timestamp", return_value=(now_utc() - timedelta(days=days_ago)).isoformat()):
-            for listed in (tracks, []):
-                state_store.save_playlist_state("one", {"tracks": listed, "resolved": listed, "missing": []},
-                                                previous=state_store.load_playlist_state("one"), remember_paths=True)
-
-    def report(self):
-        """Do what the monitor does regularly, and return what it saves by file name."""
-        return {row["file"].rsplit("/", 1)[-1]: row for row in orphan_status.publish_report(config_file=self.config, maintain=True)["tracks"]}
-
-
-class RuleTests(LeavingCase):
+class RuleTests(DeletionCase):
     def test_the_choice_decides_whether_and_when_a_song_leaves(self):
         old, new = self.song(1, "Old.flac"), self.song(2, "New.flac")
         self.leave(old, new, days_ago=10)
@@ -98,7 +82,7 @@ class RuleTests(LeavingCase):
             self.assertEqual(orphan_maintenance.audit_orphans(grace_days=5)["expired"], 1)
 
 
-class KeepTests(LeavingCase):
+class KeepTests(DeletionCase):
     def keep(self, *titles):
         rows = self.rows()
         return track_manager.manager_action(self.config, "keep", [rows[title]["id"] for title in titles])

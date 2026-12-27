@@ -1,0 +1,241 @@
+"""Bring files back from the trash, or delete them for good, when the user asks for it."""
+
+import errno
+import logging
+import os
+import shutil
+import sqlite3
+import subprocess
+import time
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+from stat import S_IMODE
+
+from yaml import YAMLError
+
+import library_checks
+import orphan_status
+import own_music
+import own_music_archive
+import song_deletion
+import trash_requests
+from audio_formats import lyrics_sidecar_paths
+from kept_songs import KEPT, mark_kept
+from local_playlist_tracks import publish_library_songs
+from orphan_maintenance import orphan_candidates
+from orphan_status import forget_trash
+from own_music_import import run_beets
+from own_music_intake import building_folder, incoming_folder
+from own_music_library import rows_of
+from replacement_apply import audio_digest, copy_audio, open_library
+from runtime_paths import MEDIA_DIR, TRASH_DIR
+from state_store import _write_json, reconciliation_lock
+from track_ids import read_ids
+from track_trash import iso
+from trash_retention import delete_archive, managed_orphan
+
+
+LOG = logging.getLogger(__name__)
+# A long list takes a while, so other work gets its turn in between.
+PASS_SECONDS = 30
+FULL = (errno.ENOSPC, errno.EDQUOT)
+FAILED = (OSError, sqlite3.Error, subprocess.SubprocessError, KeyError, TypeError, ValueError, RuntimeError, YAMLError)
+
+
+class NotYet(Exception):
+    """Something else has to be finished first."""
+
+
+class Refused(ValueError):
+    """The file can't be restored as it is. The page knows the code."""
+
+    def __init__(self, code: str, message: str):
+        self.code = code
+        super().__init__(message)
+
+
+def is_same_file(path: Path, digest: str) -> bool:
+    return path.is_file() and not path.is_symlink() and audio_digest(path) == digest
+
+
+def update(key: str, request: dict, **notes) -> dict:
+    request = {**request, **notes}
+    _write_json(trash_requests.request_file(key), request)
+    return request
+
+
+def discard(archive: Path, reason: str, **details) -> None:
+    """Delete a file from the trash. Once the audio is gone, the regular check of the trash finishes the rest."""
+    try:
+        delete_archive(archive, reason, archive.parent.parent, **details)
+    except FAILED:
+        if archive.exists():
+            raise
+        LOG.warning("%s is gone, but its record in the trash couldn't be cleaned up yet", archive.name, exc_info=True)
+
+
+# Back into the library
+
+
+def ensure_library_entry(song: Path, entry: dict) -> None:
+    """Give a song its entry in beets again, with what BeetList had saved there, and mark it as kept."""
+    with closing(open_library()) as db:
+        known = rows_of(db, song)
+    if not known:
+        run_beets({"source": song.name}, "import", "-A", "-C", "-q", "-s", str(song), purpose="restore")
+    with closing(open_library()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = rows_of(db, song)
+        if not rows:
+            raise ValueError("Beets didn't add the restored song.")
+        for item_id, _ in rows:
+            if not known:
+                for name, value in (entry.get("attributes") or {}).items():
+                    if name != KEPT:
+                        db.execute("DELETE FROM item_attributes WHERE entity_id = ? AND key = ?", (item_id, name))
+                        db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (?, ?, ?)", (item_id, name, value))
+                if entry.get("added"):
+                    db.execute("UPDATE items SET added = ? WHERE id = ?", (entry["added"], item_id))
+            mark_kept(db, item_id)
+
+
+def put_back(key: str, request: dict, archive: Path, record: dict) -> dict:
+    """Copy a song and its lyrics to their old place. If one step fails, the library is as it was before."""
+    song, digests = MEDIA_DIR / record["original_file"], record["files"]
+    if not song_deletion.library_is_there():
+        raise Refused("failed", "The library is empty or isn't there")
+    if not is_same_file(archive, digests[archive.name]):
+        raise Refused("changed", "The file in the trash changed")
+    if (song.exists() or song.is_symlink()) and not is_same_file(song, digests[song.name]):
+        raise Refused("taken", "Another file has its name")
+    lyrics = {path.name for path in lyrics_sidecar_paths(song)}
+    # Lyrics that are there now can belong to another song with the same name.
+    names = [name for name in sorted(digests, key=lambda name: name == song.name) if (name in lyrics or name == song.name)
+             and (archive.parent / name).is_file() and not (song.parent / name).exists() and not (song.parent / name).is_symlink()]
+    request = update(key, request, copied=[*request.get("copied", ()), *names])
+    try:
+        song.parent.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            source = archive.parent / name
+            copy_audio(source, song.parent / name, mode=S_IMODE(source.stat().st_mode))
+            if not is_same_file(song.parent / name, digests[name]):
+                raise Refused("changed", "A restored file differs from its saved checksum")
+        ensure_library_entry(song, record.get("library_entry") or {})
+    except FAILED:
+        for name in request["copied"]:
+            if name in digests and is_same_file(song.parent / name, digests[name]):
+                (song.parent / name).unlink()
+        raise
+    # From here on, only the copy in the trash has to go.
+    return update(key, request, restored=True)
+
+
+def restore_song(key: str, request: dict, row: dict | None, archive: Path) -> bool:
+    record = managed_orphan(archive, TRASH_DIR)
+    if record is None:
+        return bool(request.get("restored"))
+    original = str(MEDIA_DIR / record["original_file"])
+    if not request.get("restored"):
+        if any(job["path"] == original and not job.get("failed") for job in song_deletion.saved_requests().values()):
+            raise NotYet("The deletion of this song isn't finished")
+        put_back(key, request, archive, record)
+    discard(archive, "deleted_by_user" if row is None else row["archive_reason"], record=record)
+    return True
+
+
+# Back to the user, who compares it with the file in its place
+
+
+def hand_over(key: str, request: dict, row: dict, archive: Path) -> bool:
+    """Put a copy into the import folder. The user compares it there with the file that replaced it."""
+    name = sha256(f"{key}:{request['requested_at']}".encode()).hexdigest()[:32]
+    building, incoming = building_folder(name), incoming_folder(name)
+    if not request.get("handed_over"):
+        if own_music_archive.free_bytes(own_music.root()) - archive.stat().st_size < own_music_archive.KEEP_FREE:
+            raise OSError(errno.ENOSPC, "Not enough free space for the import folder")
+        shutil.rmtree(building, ignore_errors=True)
+        try:
+            (building / "files").mkdir(parents=True)
+            copy_audio(archive, building / "files" / archive.name, mode=0o644)
+            track_ids = read_ids(MEDIA_DIR / row["replacement_file"])[0]
+            _write_json(building / "goal.json", {"goal": {"track": track_ids[0]} if track_ids else None})
+        except OSError:
+            shutil.rmtree(building, ignore_errors=True)
+            raise
+        # The import folder can take it as soon as it has its name, so a restart must not bring it twice.
+        request = update(key, request, handed_over=True)
+    if building.is_dir():
+        building.rename(incoming)
+    return True
+
+
+# Requests
+
+
+def erase(row: dict, archive: Path, config_file: Path) -> bool:
+    reason = row["archive_reason"]
+    record = managed_orphan(archive, TRASH_DIR) if archive.is_relative_to(TRASH_DIR) else None
+    discard(archive, reason, record=record, confirmed=orphan_candidates(config_file) if reason == "orphan_trash" else None)
+    return True
+
+
+def carry_out(key: str, request: dict, row: dict | None, config_file: Path) -> bool:
+    """Do what one request asks for, and return whether anything was done. The report says what each file allows."""
+    root = TRASH_DIR if request["location"] == "library_trash" else orphan_status.PLAYLIST_STATE_DIR.parent
+    archive = root / request["file"]
+    if row is None:
+        # An interrupted request can have moved the file already.
+        return request["action"] == "restore" and bool(request.get("restored")) and restore_song(key, request, None, archive)
+    if iso(row.get("archived_at")) != request.get("moved_at"):
+        return False
+    if request["action"] == "erase":
+        return bool(row.get("erasable")) and erase(row, archive, config_file)
+    if row.get("restore") == "import" or request.get("handed_over"):
+        return hand_over(key, request, row, archive)
+    return row.get("restore") in ("library", "taken") and restore_song(key, request, row, archive)
+
+
+def process_requests(config_file: Path) -> int:
+    saved = trash_requests.saved_requests()
+    waiting = {key: request for key, request in saved.items() if not request.get("failed")}
+    if not waiting:
+        return 0
+    finished, gone, done, back, ends = [], [], 0, False, time.monotonic() + PASS_SECONDS
+    with reconciliation_lock():
+        rows = {trash_requests.trash_key(row.get("storage_location"), row["file"]): row for row in orphan_status.build_report(config_file=config_file)["tracks"]}
+        # Nobody can try again with a file that left the trash another way.
+        finished += [key for key in saved.keys() - waiting.keys() if key not in rows]
+        for key, request in waiting.items():
+            if time.monotonic() >= ends:
+                break
+            name, row = Path(request["file"]).name, rows.get(key)
+            try:
+                did = carry_out(key, request, row, config_file)
+            except NotYet as error:
+                LOG.debug("%s waits in the trash: %s", name, error)
+                continue
+            except FAILED as error:
+                code = error.code if isinstance(error, Refused) else "no_space" if isinstance(error, OSError) and error.errno in FULL else "failed"
+                LOG.warning("Could not %s %s from the trash: %s", request["action"], name, error if isinstance(error, Refused) else type(error).__name__,
+                            exc_info=not isinstance(error, Refused))
+                # Keep what the work already noted.
+                update(key, trash_requests.saved_requests().get(key, request), failed=code)
+                continue
+            finished.append(key)
+            copied = request["action"] == "restore" and row is not None and row.get("restore") == "import"
+            if row is None or did and not copied:
+                gone.append(request)
+            if did:
+                done += 1
+                back |= request["action"] == "restore" and not copied
+                LOG.info("Deleted %s from the trash" if request["action"] == "erase" else "Put a copy of %s from the trash into the import folder" if copied
+                         else "Restored %s from the trash", name)
+        if back:
+            library_checks.rescan.set()
+            publish_library_songs()
+        if gone:
+            forget_trash({(request["location"], request["file"]) for request in gone})
+        for key in finished:
+            trash_requests.request_file(key).unlink(missing_ok=True)
+    return done

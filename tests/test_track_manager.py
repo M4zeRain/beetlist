@@ -588,7 +588,7 @@ class TrackManagerTests(TrackManagerCase):
     def test_wrong_actions_are_refused(self):
         self.save("one", self.track("A", "a.mp3"))
         self.lossy("a.mp3")
-        for action, ids in (("erase", ["x"]), ("report", ["x"]), ("look", []), ("look", "x"), ("look", [1]), ("look", ["x"] * 5001),
+        for action, ids in (("explode", ["x"]), ("report", ["x"]), ("look", []), ("look", "x"), ("look", [1]), ("look", ["x"] * 5001),
                             ("search", [f"track:{number}" for number in range(11)])):
             with self.subTest(action, ids=len(ids)):
                 self.assertEqual(track_manager.manager_action(self.config, action, ids)[0], 400)

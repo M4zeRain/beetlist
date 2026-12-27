@@ -481,6 +481,7 @@ class OrphanStatusTests(unittest.TestCase):
             "replacement_file": "Fixture.flac",
             "storage_location": "library_trash",
             "size_bytes": 0,
+            "erasable": True,
         })
         self.assertEqual(legacy["status"], "in_trash")
         self.assertNotIn("archive_reason", legacy)
