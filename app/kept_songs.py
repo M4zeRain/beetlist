@@ -72,6 +72,13 @@ def request_keep(beets_id: int, path: str) -> None:
     write_file(file, lambda output: output.write(json.dumps({"path": path}).encode()), mode=0o600, overwrite=True)
 
 
+def follow_kept_song(old: Path, new: Path) -> None:
+    """Let a request that still waits follow its renamed file."""
+    for beets_id, path in requested().items():
+        if path == str(old):
+            request_keep(beets_id, str(new))
+
+
 def process_requests() -> list[Path]:
     """Mark the songs that the user keeps, and return their files."""
     waiting, marked = requested(), []

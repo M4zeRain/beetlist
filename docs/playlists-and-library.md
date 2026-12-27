@@ -103,7 +103,9 @@ In **Settings → Automation → Orphans and trash**, choose what happens when a
 
 The monitor moves songs only with [trash automation](deployment.md#enable-dashboard-actions). Disabling a playlist, importing unrelated audio, or losing a match leaves a file in place, and songs that you added yourself always stay.
 
-A new choice doesn't move older songs without warning. Songs that were kept until now get the full number of days from the moment you save. If songs would move at the next check, the page says how many, and you can leave them in the library.
+A new choice doesn't move older songs without warning. Songs that were kept until now get the full number of days from the moment you save. If songs would move at the next check, the page asks first, and you can leave them in the library.
+
+If you go back to an older version of BeetList, it doesn't know your choice or the songs you kept. It then waits 36,500 days, so nothing moves by itself until you change its grace period.
 
 On **Tracks**, **Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Select **Keep in library** to keep a song without a playlist. If it later joins a playlist and is removed again, the setting applies again.
 
@@ -113,7 +115,7 @@ On **Tracks**, **Leaving the library** lists the songs that were removed from th
 
 Select **Restore** or **Delete now** beside a file, or select several files and use the bar at the bottom.
 
-- **An orphan or a song you deleted** goes back to its old place with its lyrics and metadata. It stays in the library without a playlist. BeetList checks the restored file before it removes the copy in the trash, and never overwrites a file that has the old name by now.
+- **An orphan or a song you deleted** goes back to its old place with its lyrics and metadata. It stays in the library without a playlist. BeetList checks the restored file before it removes the copy in the trash, and never overwrites a file that has the old name by now. If the library already has other lyrics under that name, those stay and the ones in the trash are deleted.
 - **A copy that another file replaced** can't go straight back, because the newer file is in its place. BeetList puts a copy into [**Add music**](#import-your-own-music), where you compare both files and choose. The file you replace then goes to the trash. This needs the import folder.
 - **Delete now** deletes the file for good after you confirm it.
 

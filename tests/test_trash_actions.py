@@ -21,7 +21,7 @@ import track_manager
 import trash_actions
 import trash_requests
 import trash_retention
-from orphan_settings import save_leaving_rule
+from orphan_settings import load_leaving_rule, load_orphan_grace_days, save_leaving_rule
 from song_deletion_case import DeletionCase
 
 
@@ -118,6 +118,17 @@ class TrashCase(DeletionCase):
         with closing(sqlite3.connect(self.database)) as db:
             return dict(db.execute("SELECT key, value FROM item_attributes WHERE entity_id = ?", (item,)))
 
+    def expire_at_once(self):
+        """Let every file in the trash be older than its last day."""
+        save_leaving_rule(self.config, "days", 14, {"orphan_trash_days": 1, "incorrect_copy_days": 1, "superseded_copy_days": 1})
+        real = trash_retention.configured_expiry
+
+        def expired(row, retention):
+            found = real(row, retention)
+            return found and found.replace(year=2000)
+
+        self.enterContext(patch.object(trash_retention, "configured_expiry", expired))
+
     def interrupt(self, step, work, names):
         """Stop before or after the given step, and return whether the work got that far."""
         calls = 0
@@ -174,6 +185,39 @@ class RestoreTests(TrashCase):
         self.assertTrue(saved.pop(kept_songs.KEPT))
         self.assertEqual((saved, self.items(column="added")), ({"spotify_track_id": "x", "own_music": "key"}, [5]))
         self.assertEqual((song.read_bytes(), list(state_store.load_library_songs()), self.trashed()), (b"audio 1", [item], []))
+
+    def test_a_file_that_the_user_wants_back_does_not_expire(self):
+        for kind, choice in (("orphan", {}), ("deleted", {}), ("upgraded", {"shared": True}), ("replaced", {"shared": True})):
+            with self.subTest(kind):
+                self.setUp()
+                getattr(self, kind)()
+                self.act("restore", **choice)
+                self.expire_at_once()
+                self.report()
+                self.assertIsNotNone(self.trash_row())
+                self.assertEqual(self.work(), 1)
+                self.doCleanups()
+        self.setUp()
+        self.orphan()
+        self.expire_at_once()
+        self.report()
+        self.assertIsNone(self.trash_row())
+
+    def test_the_page_learns_that_a_file_was_gone_before_it_could_return(self):
+        self.orphan()
+        key = self.trash_row()["id"]
+        self.act("restore")
+        shutil.rmtree(next((self.trash / "orphaned").glob("*/")))
+        with self.assertLogs("trash_actions", "WARNING"):
+            self.assertEqual(self.work(), 0)
+        self.report()
+        code, answer = track_manager.manager_response(self.config, {"show": "trash", "ids": key})
+        self.assertEqual((code, answer["tracks"], answer["lost"]), (200, [], [key]))
+
+    def test_an_older_version_leaves_a_restored_song_alone(self):
+        self.orphan()
+        self.act("restore")
+        self.assertEqual((load_orphan_grace_days(self.config), load_leaving_rule(self.config).days), (36500, 14))
 
     def test_a_song_that_an_older_version_deleted_can_return_too(self):
         song = self.deleted()
@@ -240,6 +284,32 @@ class RestoreTests(TrashCase):
                 self.assertEqual((row["trash"]["failed"], row["actions"]), ({"action": "restore", "reason": reason}, ["restore", "erase"]))
                 self.doCleanups()
 
+    def test_a_failure_after_the_import_loses_nothing(self):
+        song = self.deleted()
+        self.act("restore")
+        with patch.object(trash_actions, "mark_kept", side_effect=sqlite3.OperationalError("database is locked")), self.assertLogs("trash_actions", "WARNING"):
+            self.assertEqual(self.work(), 0)
+        self.assertEqual((song.exists(), self.items()), (False, []))
+        self.act("restore")
+        self.assertEqual(self.work(), 1)
+        [item] = self.items()
+        self.assertEqual((self.attributes(item)["own_music"], self.items(column="added")), ("key", [5]))
+
+    def test_a_full_state_disk_does_not_hold_up_other_requests(self):
+        songs = [self.orphan(number, name) for number, name in ((1, "A.flac"), (2, "B.flac"))]
+        self.act("restore", "A", "B")
+        first, write = self.waiting()[0], trash_actions._write_json
+
+        def full(path, data):
+            if path.name == first:
+                raise OSError(errno.ENOSPC, "full")
+            write(path, data)
+
+        with patch.object(trash_actions, "_write_json", side_effect=full), self.assertLogs("trash_actions", "WARNING"):
+            self.assertEqual(self.work(), 1)
+        self.assertEqual((sum(song.exists() for song in songs), self.waiting()), (1, [first]))
+        self.assertEqual((self.work(), [song.exists() for song in songs]), (1, [True, True]))
+
     def test_nothing_goes_back_while_the_library_is_not_there(self):
         song = self.orphan()
         self.act("restore")
@@ -274,13 +344,18 @@ class RestoreTests(TrashCase):
                     other = self.song(9, "Other.flac")
                     song = getattr(self, kind)()
                     self.act("restore")
+                    self.expire_at_once()
                     stopped = self.interrupt(step, self.work, names)
-                    # The report of the monitor can come first after the restart, and it deletes nothing.
+                    # The report of the monitor can come first after the restart, and it deletes nothing that the user wants back.
                     if step % 2:
                         self.report()
                     self.work()
                     self.assertEqual((song.read_bytes(), other.exists(), self.waiting(), self.trashed()), (b"audio 1", True, [], []))
                     self.assertEqual(len(self.items()), 2)
+                    if kind == "deleted":
+                        saved = self.attributes(next(item for item in self.items() if item != 9))
+                        self.assertTrue(saved.pop(kept_songs.KEPT))
+                        self.assertEqual((saved, sorted(self.items(column="added"))), ({"spotify_track_id": "x", "own_music": "key"}, [0, 5]))
                     self.assertEqual(self.report(), {})
                     self.assertTrue(song.exists())
                     self.doCleanups()

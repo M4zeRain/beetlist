@@ -665,7 +665,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.get("/api/service-logs", secure=True).json()["entries"], [])
 
     def test_orphan_grace_period_uses_sqlite_and_requires_csrf(self):
-        from orphan_settings import load_orphan_grace_days
+        from orphan_settings import load_leaving_rule
         from playlist_config import import_playlist_settings
 
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -679,7 +679,8 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(self.post_login(self.password).status_code, 302)
         token = csrf_token(self.client.get("/", secure=True))
 
-        with patch("dashboard_auth.urls.CONFIG_FILE", config):
+        report = {"maintenance_enabled": True, "tracks": []}
+        with patch("dashboard_auth.urls.CONFIG_FILE", config), patch("orphan_settings.load_orphan_report", return_value=report):
             self.assertEqual(self.client.get(endpoint, secure=True).json()["grace_days"], 14)
             self.assertEqual(self.client.post(endpoint, {"grace_days": 21}, secure=True).status_code, 403)
             for value in (True, -1, "7", 1.5, 36501):
@@ -691,7 +692,7 @@ class DashboardAuthTests(TestCase):
                                             secure=True, HTTP_X_CSRFTOKEN=token)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["grace_days"], days)
-                self.assertEqual(load_orphan_grace_days(config), days)
+                self.assertEqual(load_leaving_rule(config).grace_days, days)
 
             policy = {"grace_days": 14, "orphan_trash_days": 30, "incorrect_copy_days": None,
                       "superseded_copy_days": 60}
@@ -754,6 +755,9 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(save(409, choice="days", days=5)["due"], 2)
         self.assertEqual(load_leaving_rule(config).choice, "days")
         self.assertEqual(save(choice="days", days=20)["days"], 20)
+        # A page from before the choices has to ask too.
+        response = self.client.post("/api/settings/orphan-policy", {"grace_days": 5}, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual((response.status_code, response.json()["due"]), (409, 2))
         saved = save(choice="now", days=14, earlier="keep")
         self.assertEqual((saved["choice"], saved["days"], saved["grace_days"]), ("now", 14, 0))
         self.assertIsNotNone(load_leaving_rule(config).stays_before)
@@ -765,6 +769,8 @@ class DashboardAuthTests(TestCase):
         (state_store.STATE_DIR / ".orphan-report.json").write_text("{")
         save(503, choice="now", days=14)
         self.assertEqual(self.client.get("/api/settings/orphan-policy", secure=True).json()["choice"], "keep")
+        state_store.save_orphan_report({"maintenance_enabled": True, "leaving_known": False, "tracks": []})
+        self.assertIsNone(save(409, choice="now", days=14)["due"])
         publish(False, 20)
         self.assertEqual(save(choice="now", days=14)["choice"], "now")
 

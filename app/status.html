@@ -1812,11 +1812,11 @@
         <section>
           <h3 id="help-trash" tabindex="-1">Orphans and trash</h3>
           <p>In <strong>Settings → Automation → Orphans and trash</strong>, choose what happens when a song is in no playlist any more: <strong>Keep it</strong>, <strong>Move it to the trash after</strong> a number of days, or <strong>Move it to the trash right away</strong>. New installations wait 14 days. The time starts when BeetList sees that the song left its last playlist. Disabling a playlist doesn’t remove its songs. Songs that you added yourself always stay.</p>
-          <p>A new choice doesn’t take you by surprise. Songs that were kept until now get the full number of days from the moment you save. If songs would move at the next check, BeetList says how many and lets you leave them in the library.</p>
+          <p>A new choice doesn’t take you by surprise. Songs that were kept until now get the full number of days from the moment you save. If songs would move at the next check, BeetList asks first and lets you leave them in the library.</p>
           <p>These songs are on <strong>Tracks</strong> under <strong>Leaving the library</strong>, with the day they move to the trash. Select <strong>Keep in library</strong> to keep one without a playlist. If you add it to a playlist and it’s removed again, the setting applies again.</p>
           <p><strong>Tracks → In the trash</strong> lists the files that left your library, and why. <strong>Activity → View orphans and trash</strong> opens the same list. You can do the following for one file, or select several:</p>
           <ul>
-            <li><strong>Restore</strong> puts a song back into the library with its lyrics and metadata, and keeps it there without a playlist. Nothing is overwritten. If another file has its name by now, the row says so.</li>
+            <li><strong>Restore</strong> puts a song back into the library with its lyrics and metadata, and keeps it there without a playlist. Nothing is overwritten. If another file has its name by now, the row says so. Lyrics that the library has under its name stay instead of the ones in the trash.</li>
             <li><strong>Restore</strong> for a copy that another file replaced puts a copy of it into <strong>Add music</strong>. There you compare both files and choose. This needs the import folder.</li>
             <li><strong>Delete now</strong> deletes a file for good after you confirm it.</li>
           </ul>
@@ -2794,8 +2794,8 @@
     async function askAboutEarlierSongs(due) {
       const single = due === 1;
       const answer = await askFirst({
-        heading: single ? "Move a song to the trash now?" : `Move ${number.format(due)} songs to the trash now?`,
-        content: [element("p", `${single ? "This song" : "These songs"} left your playlists earlier. With the new setting, ${single ? "it moves" : "they move"} to the trash at the next check.`),
+        heading: due === null ? "Move earlier songs to the trash now?" : single ? "Move a song to the trash now?" : `Move ${number.format(due)} songs to the trash now?`,
+        content: [element("p", due === null ? "BeetList can’t tell yet how many songs this moves, because it hasn’t checked every playlist. Songs that left your playlists earlier can move to the trash at the next check." : `${single ? "This song" : "These songs"} left your playlists earlier. With the new setting, ${single ? "it moves" : "they move"} to the trash at the next check.`),
           element("p", "Songs that leave a playlist later follow the new setting either way.", "muted")],
         yes: "Save",
         tick: single ? "Leave this song in my library" : "Leave these songs in my library",
@@ -2826,8 +2826,8 @@
       orphanSettingsResult.textContent = "Saving…";
       try {
         let response = await saveOrphanSettings(draft);
-        const due = response.status === 409 && (await response.json()).due;
-        if (due) {
+        if (response.status === 409) {
+          const { due } = await response.json();
           const earlier = await askAboutEarlierSongs(due);
           if (!earlier) {
             orphanSettingsResult.textContent = "Nothing was saved.";
@@ -5780,6 +5780,7 @@
       deleting: "This file is being deleted.",
       deleted: "This file has left your library.",
       erased: "This file was deleted for good.",
+      lost: "This file was gone from the trash before BeetList could restore it.",
       restored: "This file is back in your library.",
       delete_failed: "BeetList couldn't delete this file. Logs says why.",
     };
@@ -6524,9 +6525,9 @@
       updateTrackRow({ ...row.track, status: "deleted", reason: "deleted", files: [], actions: [], flags: [], work: null, review_ids: [] }, true);
     }
 
-    function showTrashRowGone(row) {
-      const restored = row.track.trash.pending === "restore";
-      updateTrackRow({ ...row.track, status: restored ? "restored" : "deleted", reason: restored ? "restored" : "erased", trash: undefined, actions: [], flags: [] }, true);
+    function showTrashRowGone(row, lost) {
+      const restored = row.track.trash.pending === "restore" && !lost;
+      updateTrackRow({ ...row.track, status: restored ? "restored" : "deleted", reason: lost ? "lost" : restored ? "restored" : "erased", trash: undefined, actions: [], flags: [] }, true);
     }
 
     function scheduleTrackRefresh() {
@@ -6553,7 +6554,7 @@
         for (const track of report.tracks) updateTrackRow(track);
         const left = new Set(report.tracks.map(track => track.id));
         for (const row of trackRows.values()) if (row.track.reason === "deleting" && !left.has(row.track.id)) showDeletedRow(row);
-        for (const row of trackRows.values()) if (row.track.trash?.pending && !left.has(row.track.id)) showTrashRowGone(row);
+        for (const row of trackRows.values()) if (row.track.trash?.pending && !left.has(row.track.id)) showTrashRowGone(row, report.lost.includes(row.track.id));
         // A song outside the playlists is listed by its file, so it comes back as another row after it was renamed.
         if ([...trackRows.values()].some(row => row.track.edit === "editing" && !left.has(row.track.id))) return loadTracks(false, true);
         trackReport.unreadable = report.unreadable;

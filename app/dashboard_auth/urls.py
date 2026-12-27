@@ -39,7 +39,7 @@ import song_edit_page
 import song_search
 import wanted_songs
 from orphan_settings import (
-    MAX_GRACE_DAYS, RETENTION_FIELDS, load_leaving_rule, load_trash_retention, next_rule, save_leaving_rule, save_orphan_grace_days, songs_due_at_once, trash_is_managed,
+    MAX_GRACE_DAYS, RETENTION_FIELDS, load_leaving_rule, load_trash_retention, next_rule, save_leaving_rule, songs_due_at_once, trash_is_managed,
 )
 from state_store import load_audio_interval_default
 from playlist_config import (
@@ -984,15 +984,19 @@ def orphan_policy(request):
                     {"grace_days"}, {"grace_days", *RETENTION_FIELDS}, {"choice", "days", *RETENTION_FIELDS}):
                 raise ValueError("Enter a grace period and valid retention settings.")
             retention = {key: values[key] for key in RETENTION_FIELDS} if RETENTION_FIELDS[0] in values else None
+            saved, earlier = load_leaving_rule(CONFIG_FILE), values.get("earlier")
+            if earlier not in (None, "move", "keep"):
+                raise ValueError("Choose what happens to the songs that would move now.")
             if "choice" in values:
-                earlier = values.get("earlier")
-                if earlier not in (None, "move", "keep"):
-                    raise ValueError("Choose what happens to the songs that would move now.")
-                if earlier is None and (due := songs_due_at_once(CONFIG_FILE, next_rule(load_leaving_rule(CONFIG_FILE), values["choice"], values["days"]))):
-                    return JsonResponse({"error": "Songs would move to the trash at the next check.", "due": due}, status=409)
-                save_leaving_rule(CONFIG_FILE, values["choice"], values["days"], retention, keep_due=earlier == "keep")
+                choice, days = values["choice"], values["days"]
             else:
-                save_orphan_grace_days(CONFIG_FILE, values["grace_days"], retention)
+                # A page from before the choices sends one number, and 0 means right away.
+                at_once = type(values["grace_days"]) is int and values["grace_days"] == 0
+                choice, days = ("now", saved.days) if at_once else ("days", values["grace_days"])
+            due = songs_due_at_once(CONFIG_FILE, next_rule(saved, choice, days)) if earlier is None else 0
+            if due != 0:
+                return JsonResponse({"error": "Songs can move to the trash at the next check. Reload the page to choose what happens to them.", "due": due}, status=409)
+            save_leaving_rule(CONFIG_FILE, choice, days, retention, keep_due=earlier == "keep")
         rule, retention = load_leaving_rule(CONFIG_FILE), load_trash_retention(CONFIG_FILE)
         try:
             automatic = trash_is_managed()

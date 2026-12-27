@@ -10,6 +10,8 @@ from state_store import _read_json, _write_json
 
 
 ACTIONS = ("restore", "erase")
+# The file left the trash another way before it could be restored.
+LOST = "lost"
 REQUEST_NAME = re.compile(r"trash-([a-f0-9]{24})\.json")
 
 

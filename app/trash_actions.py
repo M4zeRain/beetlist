@@ -27,7 +27,7 @@ from orphan_maintenance import orphan_candidates
 from orphan_status import forget_trash
 from own_music_import import run_beets
 from own_music_intake import building_folder, incoming_folder
-from own_music_library import rows_of
+from own_music_library import delete_rows, rows_of
 from replacement_apply import audio_digest, copy_audio, open_library
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _write_json, reconciliation_lock
@@ -89,14 +89,14 @@ def ensure_library_entry(song: Path, entry: dict) -> None:
         rows = rows_of(db, song)
         if not rows:
             raise ValueError("Beets didn't add the restored song.")
+        # An interrupted attempt can have added the entry already, so this doesn't depend on who did it.
         for item_id, _ in rows:
-            if not known:
-                for name, value in (entry.get("attributes") or {}).items():
-                    if name != KEPT:
-                        db.execute("DELETE FROM item_attributes WHERE entity_id = ? AND key = ?", (item_id, name))
-                        db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (?, ?, ?)", (item_id, name, value))
-                if entry.get("added"):
-                    db.execute("UPDATE items SET added = ? WHERE id = ?", (entry["added"], item_id))
+            for name, value in (entry.get("attributes") or {}).items():
+                if name != KEPT:
+                    db.execute("DELETE FROM item_attributes WHERE entity_id = ? AND key = ?", (item_id, name))
+                    db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (?, ?, ?)", (item_id, name, value))
+            if entry.get("added"):
+                db.execute("UPDATE items SET added = ? WHERE id = ?", (entry["added"], item_id))
             mark_kept(db, item_id)
 
 
@@ -110,10 +110,15 @@ def put_back(key: str, request: dict, archive: Path, record: dict) -> dict:
     if (song.exists() or song.is_symlink()) and not is_same_file(song, digests[song.name]):
         raise Refused("taken", "Another file has its name")
     lyrics = {path.name for path in lyrics_sidecar_paths(song)}
+    for name in sorted(lyrics & digests.keys()):
+        if (song.parent / name).is_file() and not is_same_file(song.parent / name, digests[name]):
+            LOG.warning("%s is in the library already, so the lyrics from the trash don't replace it", name)
     # Lyrics that are there now can belong to another song with the same name.
     names = [name for name in sorted(digests, key=lambda name: name == song.name) if (name in lyrics or name == song.name)
              and (archive.parent / name).is_file() and not (song.parent / name).exists() and not (song.parent / name).is_symlink()]
-    request = update(key, request, copied=[*request.get("copied", ()), *names])
+    with closing(open_library()) as db:
+        adds_entry = request.get("adds_entry") or not rows_of(db, song)
+    request = update(key, request, copied=[*request.get("copied", ()), *names], adds_entry=adds_entry)
     try:
         song.parent.mkdir(parents=True, exist_ok=True)
         for name in names:
@@ -126,6 +131,13 @@ def put_back(key: str, request: dict, archive: Path, record: dict) -> dict:
         for name in request["copied"]:
             if name in digests and is_same_file(song.parent / name, digests[name]):
                 (song.parent / name).unlink()
+        if request["adds_entry"] and not song.exists():
+            try:
+                with closing(open_library()) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    delete_rows(db, rows_of(db, song))
+            except (OSError, sqlite3.Error):
+                LOG.warning("Could not take back the library entry of %s", song.name, exc_info=True)
         raise
     # From here on, only the copy in the trash has to go.
     return update(key, request, restored=True)
@@ -219,8 +231,16 @@ def process_requests(config_file: Path) -> int:
                 code = error.code if isinstance(error, Refused) else "no_space" if isinstance(error, OSError) and error.errno in FULL else "failed"
                 LOG.warning("Could not %s %s from the trash: %s", request["action"], name, error if isinstance(error, Refused) else type(error).__name__,
                             exc_info=not isinstance(error, Refused))
-                # Keep what the work already noted.
-                update(key, trash_requests.saved_requests().get(key, request), failed=code)
+                try:
+                    # Keep what the work already noted.
+                    update(key, trash_requests.saved_requests().get(key, request), failed=code)
+                except OSError:
+                    LOG.exception("Could not save why a request for the trash failed")
+                continue
+            if row is None and request["action"] == "restore" and not did:
+                LOG.warning("%s was gone from the trash before it could be restored", name)
+                update(key, request, failed=trash_requests.LOST)
+                gone.append(request)
                 continue
             finished.append(key)
             copied = request["action"] == "restore" and row is not None and row.get("restore") == "import"

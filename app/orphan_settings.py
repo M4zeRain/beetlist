@@ -38,7 +38,7 @@ class LeavingRule:
 
     @property
     def grace_days(self) -> int:
-        """Return the nearest setting that older versions know. They have no way to keep songs, only a very long wait."""
+        """Return the rule as the one number that BeetList had before it could keep songs."""
         return {"keep": MAX_GRACE_DAYS, "days": self.days, "now": 0}[self.choice]
 
 
@@ -64,8 +64,8 @@ def load_leaving_rule(path: Path) -> LeavingRule:
     if saved is None:
         return earlier
     rule = LeavingRule(*saved[:2], *(value and datetime.fromisoformat(value) for value in saved[2:]))
-    # An older version changes only the days.
-    return rule if rule.grace_days == days else LeavingRule(earlier.choice, earlier.days, rule.since, rule.stays_before)
+    # An older version changes only its own number.
+    return rule if days == MAX_GRACE_DAYS else LeavingRule(earlier.choice, earlier.days, rule.since, rule.stays_before)
 
 
 def next_rule(saved: LeavingRule, choice: str, days: int, *, keep_due: bool = False) -> LeavingRule:
@@ -90,12 +90,17 @@ def trash_is_managed() -> bool:
     return isinstance(report, dict) and report.get("maintenance_enabled") is True
 
 
-def songs_due_at_once(path: Path, rule: LeavingRule) -> int:
-    """Count the songs that the new rule moves to the trash at the next check, but the saved one wouldn't."""
-    if not trash_is_managed():
-        return 0
-    report = load_orphan_report()
+def songs_due_at_once(path: Path, rule: LeavingRule) -> int | None:
+    """Count the songs that the new rule moves to the trash at the next check, but the saved one wouldn't.
+
+    Without a complete report, nobody knows. A rule that moves nothing sooner needs no report.
+    """
+    managed, report = trash_is_managed(), load_orphan_report()
     now, saved = now_utc(), load_leaving_rule(path)
+    if report is not None and not managed or rule.choice == "keep" or (rule.wait > timedelta(0) if saved.choice == "keep" else rule.wait >= saved.wait):
+        return 0
+    if report is None or report.get("leaving_known") is False:
+        return None
 
     def moves(which: LeavingRule, removed_at: datetime) -> bool:
         return (moves_at := which.moves_at(removed_at)) is not None and moves_at <= now
@@ -105,7 +110,16 @@ def songs_due_at_once(path: Path, rule: LeavingRule) -> int:
 
 
 def save_leaving_rule(path: Path, choice: str, days: int, retention: dict | None = None, *, keep_due: bool = False) -> None:
-    rule = next_rule(load_leaving_rule(path), choice, days, keep_due=keep_due)
+    write_rule(path, next_rule(load_leaving_rule(path), choice, days, keep_due=keep_due), retention)
+
+
+def protect_kept_songs(path: Path) -> None:
+    """Let an older version wait as long as it can from now on, because it would move the songs that the user keeps one by one."""
+    if is_settings_database(path) and load_orphan_grace_days(path) != MAX_GRACE_DAYS:
+        write_rule(path, load_leaving_rule(path))
+
+
+def write_rule(path: Path, rule: LeavingRule, retention: dict | None = None) -> None:
     check_retention(retention)
     with open_settings(path, mode="rw") as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -114,7 +128,8 @@ def save_leaving_rule(path: Path, choice: str, days: int, retention: dict | None
         )""")
         db.execute("INSERT OR REPLACE INTO leaving_songs VALUES (1, ?, ?, ?, ?)",
                    (rule.choice, rule.days, rule.since and iso(rule.since), rule.stays_before and iso(rule.stays_before)))
-        write_days(db, rule.grace_days, retention)
+        # After a rollback, an older version knows neither the choice nor the kept songs.
+        write_days(db, MAX_GRACE_DAYS, retention)
 
 
 def load_trash_retention(path: Path) -> dict[str, int | None]:

@@ -11,7 +11,7 @@ from stat import S_ISREG
 
 import own_music
 from audio_formats import AUDIO_EXTS
-from orphan_maintenance import candidate_audio, leaving_rule, leaving_songs, now_utc, orphan_candidates
+from orphan_maintenance import candidate_audio, leaving_rule, leaving_songs, now_utc, orphan_candidates, playlist_states
 from orphan_settings import load_trash_retention
 from playlist_config import CONFIG_FILE
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
@@ -301,6 +301,8 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
                 if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
                     row["deletion_blocked"] = "replacement_unavailable"
     return {"generated_at": reported_at.isoformat(), "grace_days": rule.grace_days, "tracks": tracks,
+            # Songs that leave are unknown until every playlist was checked once.
+            "leaving_known": playlist_states(config_file) is not None,
             "retention": retention, "maintenance_enabled": maintain}
 
 

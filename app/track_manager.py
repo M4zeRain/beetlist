@@ -27,7 +27,7 @@ from audio_quality import LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
 from notices import unseen_tracks
-from orphan_settings import load_trash_retention, trash_is_managed
+from orphan_settings import load_trash_retention, protect_kept_songs, trash_is_managed
 from own_songs import playlist_version
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
@@ -366,9 +366,9 @@ class Library:
                 row["own"], row["own_song"] = {"upgrades": allowed}, beets_id
                 if possible and snapshot_request_file() is not None:
                     actions.add("keep_file" if allowed else "allow_upgrades")
-        if "leaving" in row["flags"] and row["song_id"] is not None and snapshot_request_file() is not None:
-            actions.add("keep")
         self.judge_edit(row, actions)
+        if "leaving" in row["flags"] and row["song_id"] is not None and snapshot_request_file() is not None and row.get("edit") != "editing":
+            actions.add("keep")
         self.judge_deletion(row, actions)
         row["reason"], row["actions"] = reason, actions
         deletion = self.deletions.get(row.get("deletes"))
@@ -558,8 +558,10 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
+        # Files that were gone before the monitor could restore them, which the page would take for restored.
+        lost = {f"trash:{key}" for key, request in trash_requests.saved_requests().items() if request.get("failed") == trash_requests.LOST} if ids else set()
         return 200, {
-            "available": available, "unreadable": library.unreadable, "total": len(rows), "page_size": int(limit), "counts": counts,
+            "available": available, "lost": sorted(lost.intersection(ids)), "unreadable": library.unreadable, "total": len(rows), "page_size": int(limit), "counts": counts,
             "tracks": public_rows(listed, library), **about,
             "library_check": {"enabled": library_checks.is_enabled(config_file), "readable": library_checks.results_readable(), **{
                 name: library.report.get(name) for name in ("checked", "total", "complete")}},
@@ -605,6 +607,8 @@ def trash_action(config_file: Path, action: str, ids: list[str], accounts: Path 
     fitting = [known[key] for key in ids if key in known and action in known[key]["actions"]]
     if fitting and (asks := question(action, fitting, **choice)):
         return 409, asks
+    if action == "restore" and any(row["trash"]["restores"] == "library" for row in fitting):
+        protect_kept_songs(config_file)
     for row in fitting:
         trash_requests.request(row["id"].removeprefix("trash:"), action, row["trash"])
     asked, (known, library) = {row["id"] for row in fitting}, rows()
@@ -669,6 +673,7 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
                 for request in row["searches"]:
                     request_snapshot(request)
         elif action == "keep":
+            protect_kept_songs(config_file)
             for row in fitting:
                 kept_songs.request_keep(row["song_id"], library.songs[row["song_id"]]["path"])
         elif action in UPGRADE_CHOICES:

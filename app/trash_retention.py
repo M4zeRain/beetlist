@@ -12,15 +12,18 @@ from stat import S_IMODE
 
 from yaml import YAMLError
 
+import trash_requests
 from audio_formats import lyrics_sidecar_paths
 from failure_backoff import now_utc
 from local_playlist_tracks import configured_local_entries, local_library_paths
 from orphan_maintenance import candidate_audio, leaving_songs, orphan_candidates, sidecar_paths
 from orphan_settings import LeavingRule
+from own_music_library import library_has_entries
 from replacement_apply import COPY_PREFIX, audio_digest, copy_audio
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _read_json, _write_json
 from track_replacements import has_pending_replacement
+from track_trash import iso
 
 
 LOG = logging.getLogger(__name__)
@@ -157,6 +160,9 @@ def move_due_orphans(config_file: Path, rule: LeavingRule, *, trash_dir: Path = 
     due = [(Path(path), removed) for path, (removed, moves_at) in leaving_songs(rule, orphan_candidates(config_file)).items()
            if moves_at is not None and moves_at <= now]
     if not due:
+        return 0
+    if not library_has_entries():
+        LOG.warning("No song moves to the trash, because the beets library is missing or empty.")
         return 0
     prepare_orphan_trash(trash_dir)
 
@@ -337,6 +343,10 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                 if not safe_path(replacement, MEDIA_DIR) or not replacement.is_file():
                     continue
 
+            # The user can ask for a file until the moment it goes.
+            request = trash_requests.saved_requests().get(trash_requests.trash_key(row.get("storage_location"), row["file"]), {})
+            if request.get("action") == "restore" and not request.get("failed") and request.get("moved_at") == iso(row.get("archived_at")):
+                continue
             try:
                 delete_archive(archive, reason, managed_root, record=record, confirmed=confirmed if reason == "orphan_trash" else None)
             finally:
