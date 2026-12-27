@@ -244,12 +244,15 @@ def kept(directory: Path) -> Iterator[None]:
     # The monitor tries some work every 15 seconds, so a lasting problem would push out everything else.
     handlers = [show_on_console(), LogFile(directory, quiet_repeats=QUIET_REPEATS)]
     own = [logging.getLogger(name) for name in ("__main__", *sorted(path.stem for path in Path(__file__).parent.glob("*.py")))]
-    levels = [(logger, logger.level) for logger in (root, *own)]
+    addresses = logging.getLogger("urllib3.connection")
+    levels = [(logger, logger.level) for logger in (root, addresses, *own)]
     for handler in handlers:
         root.addHandler(handler)
     root.setLevel(logging.INFO)
     for logger in own:
         logger.setLevel(logging.DEBUG)
+    # Its warnings have the whole address, with the words of a search.
+    addresses.setLevel(logging.ERROR)
     try:
         yield
     finally:

@@ -375,9 +375,10 @@ class RequestTests(SearchCase):
         self.assertEqual([part["problem"]["code"] for part in self.result(identifier)["parts"]], ["gone"])
 
     def test_what_cant_be_searched_is_refused(self):
-        for body in ({"text": ""}, {"text": "  "}, {"text": "a" * 301}, {"text": 5}, {"text": "a\nb"}, {"text": "a\ud800"}, {}, [], None,
+        for body in ({"text": ""}, {"text": "  "}, {"text": "a" * 301}, {"text": 5}, {"text": "\u200b\u3000"}, {}, [], None,
                      {"text": "song", "service": "napster"}, {"text": "song", "service": []}, {"text": "song", "length": "3:20"},
-                     {"text": "song", "length": True}, {"text": "song", "length": -1}, {"text": "song", "length": float("nan")}):
+                     {"text": "song", "length": True}, {"text": "song", "length": -1}, {"text": "song", "length": float("nan")},
+                     {"text": "song", "length": 10 ** 400}):
             with self.subTest(body=body):
                 self.assertEqual(song_search.start_search(body)[0], 400)
         for link in (f"https://open.spotify.com/album/{SPOTIFY_ID}", "https://soundcloud.com/a/b", "spotify:playlist:x"):
@@ -389,10 +390,49 @@ class RequestTests(SearchCase):
         for text in ("Operation: Mindcrime", "2:54", "www", "AC/DC T.N.T."):
             self.assertEqual(song_search.start_search({"text": text})[0], 202, text)
 
+    def test_spaces_and_invisible_signs_of_a_file_are_tidied_up(self):
+        self.ask(text="\u3000夜に\u00a0駆ける\u200b\u3000YOASOBI\n\ud800")
+        self.work()
+        self.spotify.assert_called_once_with("夜に 駆ける YOASOBI")
+
     def test_only_a_few_searches_wait(self):
         for _ in range(song_search.MAX_WAITING):
             self.ask()
         self.assertEqual(song_search.start_search({"text": "one more"})[0], 429)
+
+    def test_foreign_files_and_folders_dont_hold_up_a_search(self):
+        for number in range(song_search.MAX_WAITING):
+            (self.requests / f"search-songs-{number}.json").write_text("{}")
+            (self.requests / f"search-songs-{number:032x}.json").mkdir()
+        (self.requests / f"search-songs-{'0' * 31}a.json").write_text(
+            '{"text": "song", "length": 1' + "0" * 400 + f', "requested_at": "{NOW.isoformat()}"}}')
+        identifier = self.ask()
+        self.work()
+        self.assertTrue(self.result(identifier)["done"])
+
+    def test_a_request_that_cant_be_removed_is_answered_once(self):
+        identifier = self.ask()
+        with patch.object(Path, "unlink", side_effect=PermissionError("read-only")), self.assertLogs(song_search_worker.LOG, "WARNING"):
+            self.work()
+            self.work()
+            self.clock[0] = NOW + timedelta(minutes=3)
+            self.work()
+        self.assertTrue(self.result(identifier)["done"])
+        self.spotify.assert_called_once()
+
+    def test_a_search_whose_last_part_cant_be_saved_has_failed(self):
+        self.spotify.side_effect = Unavailable("sign_in")
+        save, saved = song_search_worker._write_json, []
+
+        def full(file, data):
+            if saved:
+                raise OSError("full")
+            saved.append(data)
+            save(file, data)
+        identifier = self.ask()
+        with patch.object(song_search_worker, "_write_json", side_effect=full), self.assertLogs(song_search_worker.LOG, "ERROR"):
+            self.work()
+        self.assertEqual(song_search.search_result(identifier), (503, {"error": "The search failed. Try again."}))
 
     def test_without_the_monitors_folder_nothing_is_searched(self):
         with patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": ""}):

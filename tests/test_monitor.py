@@ -652,6 +652,74 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
         self.assertEqual(checks[:4], [0, 0, 4800, 4800])
 
+    def test_slow_work_before_a_check_doesnt_shorten_a_wait(self):
+        elapsed, checks = 0, []
+
+        def later(seconds):
+            nonlocal elapsed
+            if elapsed >= 7200:
+                raise KeyboardInterrupt
+            elapsed += seconds
+            self.clock.return_value = self.now + timedelta(seconds=elapsed)
+
+        def slow_import(_config):
+            if len(checks) == 2 and elapsed >= 1800 and self.state.load_spotify_backoff() is None:
+                later(1200)
+                self.state.save_spotify_backoff(self.clock.return_value + timedelta(seconds=1800), "unspecified")
+            return 0
+
+        self.lookup_snapshot.side_effect = lambda _: checks.append(elapsed) or {"snapshot_id": "current"}
+        requests = Path(self.enterContext(TemporaryDirectory()))
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.monitor, "import_next", side_effect=slow_import),
+            patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(self.monitor.time, "sleep", side_effect=later),
+        ):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+        self.assertEqual(checks[:3], [0, 0, 4800])
+
+    def test_a_wait_during_a_check_holds_the_other_playlists(self):
+        elapsed, checks = 0, []
+
+        def later(seconds):
+            nonlocal elapsed
+            if elapsed >= 9000:
+                raise KeyboardInterrupt
+            elapsed += seconds
+            self.clock.return_value = self.now + timedelta(seconds=elapsed)
+
+        def look(playlist_id):
+            checks.append((elapsed, playlist_id))
+            if len(checks) == 1:
+                self.state.save_spotify_backoff(self.now + timedelta(seconds=5000), "unspecified")
+            return {"snapshot_id": "current"}
+
+        self.lookup_snapshot.side_effect = look
+        with (
+            patch.object(self.monitor.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(self.monitor.time, "sleep", side_effect=later),
+        ):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+        self.assertEqual(sorted(checks[:3]), [(0, "first"), (5000, "first"), (5000, "last")])
+
+    def test_a_rate_limit_never_shortens_a_longer_wait(self):
+        def limited(_playlist_id):
+            # A search was told to wait longer while this check was on its way.
+            self.state.save_spotify_backoff(self.now + timedelta(seconds=9000), "QUOTA_EXCEEDED")
+            raise rate_limit("30")
+
+        self.lookup_snapshot.side_effect = limited
+        with (
+            patch.object(self.monitor.time, "monotonic", return_value=0),
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt) as sleep,
+            self.assertLogs(self.monitor.LOG, "WARNING"),
+        ):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+        self.assertEqual(self.state.load_spotify_backoff(), {
+            "retry_until": (self.now + timedelta(seconds=9000)).isoformat(), "reason": "QUOTA_EXCEEDED"})
+        sleep.assert_called_once_with(9000)
+
     def test_song_searches_start_with_the_monitor(self):
         with patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt):
             self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)

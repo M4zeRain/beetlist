@@ -10,7 +10,7 @@ import requests
 
 from failure_backoff import now_utc
 from search_service import Unavailable, found_song, name, rows
-from state_store import load_spotify_backoff, save_spotify_backoff
+from state_store import extend_spotify_backoff, load_spotify_backoff
 
 
 LOG = logging.getLogger(__name__)
@@ -48,12 +48,12 @@ def remember_wait(response: requests.Response) -> datetime:
         wait = timedelta(seconds=int(response.headers.get("Retry-After", "")))
     except (OverflowError, ValueError):
         wait = SHORTEST_WAIT
-    until = max(now_utc() + min(max(wait, SHORTEST_WAIT), LONGEST_WAIT), saved_wait() or now_utc())
-    LOG.warning("Spotify limited a song search. Spotify isn't asked again until %s.", until.isoformat())
+    until = now_utc() + min(max(wait, SHORTEST_WAIT), LONGEST_WAIT)
     try:
-        save_spotify_backoff(until, "unspecified")
+        until = extend_spotify_backoff(until, "unspecified")
     except OSError:
         LOG.exception("Could not save the Spotify retry window.")
+    LOG.warning("Spotify limited a song search. Spotify isn't asked again until %s.", until.isoformat())
     return until
 
 

@@ -1,8 +1,8 @@
 """Look for a song by its names or a link. The dashboard leaves a request, and the monitor answers it."""
 
 import json
-import math
 import re
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -23,6 +23,7 @@ MAX_TEXT, MAX_WAITING = 300, 10
 # Of ten real searches, this kept every right answer and left out the unrelated ones.
 FITTING_WORDS = 0.6
 SAME_LENGTH = 2
+LONGEST = 7 * 24 * 60 * 60
 
 
 def answers() -> Path:
@@ -36,6 +37,12 @@ def answer_file(identifier: str) -> Path:
 def request_file(identifier: str) -> Path | None:
     marker = snapshot_request_file()
     return marker and marker.with_name(f"search-songs-{identifier}.json")
+
+
+def waiting_requests(folder: Path) -> Iterator[tuple[str, Path]]:
+    for file in sorted(folder.glob("search-songs-*.json")):
+        if (match := REQUEST_NAME.fullmatch(file.name)) and file.is_file():
+            yield match[1], file
 
 
 def linked_song(text: str) -> tuple[str, str] | None:
@@ -52,15 +59,17 @@ def valid_request(body: object) -> dict:
     if not isinstance(body, dict):
         raise ValueError("Invalid request.")
     text, length, service = body.get("text"), body.get("length"), body.get("service")
-    if not isinstance(text, str) or not text.strip():
+    # The tags of a file can have other kinds of spaces and invisible signs, which nobody sees in the field.
+    text = " ".join("".join(sign for sign in text if sign.isprintable() or sign.isspace()).split()) if isinstance(text, str) else ""
+    if not text:
         raise ValueError("Enter a title and an artist, or a link.")
-    if len(text) > MAX_TEXT or not text.isprintable():
-        raise ValueError(f"Enter up to {MAX_TEXT} letters, without line breaks.")
+    if len(text) > MAX_TEXT:
+        raise ValueError(f"Enter up to {MAX_TEXT} letters.")
     if (service is not None and (not isinstance(service, str) or service not in SERVICES)
-            or length is not None and (type(length) not in (int, float) or not math.isfinite(length) or length <= 0)):
+            or length is not None and (type(length) not in (int, float) or not 0 < length < LONGEST)):
         raise ValueError("Invalid request.")
-    linked_song(text.strip())
-    return {"text": text.strip(), "length": length, "service": service}
+    linked_song(text)
+    return {"text": text, "length": length, "service": service}
 
 
 def saved_request(file: Path) -> dict | None:
@@ -82,7 +91,7 @@ def start_search(body: object) -> tuple[int, dict]:
     if marker is None:
         return 503, {"error": "The monitor can't be asked to search."}
     try:
-        if sum(1 for _ in marker.parent.glob("search-songs-*.json")) >= MAX_WAITING:
+        if sum(1 for _ in waiting_requests(marker.parent)) >= MAX_WAITING:
             return 429, {"error": "Other searches are still running. Try again in a moment."}
         identifier = uuid4().hex
         data = json.dumps({**request, "requested_at": now_utc().isoformat()}).encode()
@@ -102,7 +111,8 @@ def search_result(identifier: str) -> tuple[int, dict]:
     except (OSError, ValueError):
         return 503, {"error": "Could not read the results. Try again."}
     if isinstance(answer, dict):
-        return 200, answer
+        # Without a request, nobody adds the missing part.
+        return (200, answer) if answer.get("done") or waiting else (503, {"error": "The search failed. Try again."})
     return (200, {"done": False, "parts": [], "more": []}) if waiting else (404, {"error": "Search again."})
 
 

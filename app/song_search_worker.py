@@ -9,7 +9,7 @@ from time import monotonic
 from failure_backoff import now_utc
 from search_service import Unavailable
 from snapshot_requests import snapshot_request_file
-from song_search import REQUEST_NAME, SERVICES, answer_file, answers, judge, linked_song, request_file, saved_request
+from song_search import SERVICES, answer_file, answers, judge, linked_song, request_file, saved_request, waiting_requests
 from state_store import _write_json
 
 
@@ -19,6 +19,8 @@ MAX_RUNNING = 4
 REQUEST_AGE, ANSWER_AGE = timedelta(minutes=2), timedelta(hours=1)
 LOOK_INTERVAL, TIDY_INTERVAL, REST = 1, 60, 60
 running: dict[str, threading.Thread] = {}
+# Requests that are done, but couldn't be removed.
+answered: set[str] = set()
 tidy_due = 0.0
 
 
@@ -60,24 +62,28 @@ def answer(name: str, request: dict) -> None:
             request_file(name).unlink(missing_ok=True)
         except (AttributeError, OSError):
             LOG.warning("Could not remove a song search")
+            answered.add(name)
         running.pop(name, None)
 
 
 def look_for_requests() -> None:
     """Start the searches that wait. One that a restart interrupted still has its request."""
     marker = snapshot_request_file()
-    for file in sorted(marker.parent.glob("search-songs-*.json")) if marker else ():
-        match = REQUEST_NAME.fullmatch(file.name)
-        if match is None or match[1] in running:
+    for name, file in waiting_requests(marker.parent) if marker else ():
+        if name in running or name in answered:
             continue
         request = saved_request(file)
         if request is None or now_utc() - request["requested_at"] > REQUEST_AGE:
-            file.unlink(missing_ok=True)
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:
+                LOG.warning("Could not remove a song search")
+                answered.add(name)
             continue
         if len(running) >= MAX_RUNNING:
             break
-        thread = threading.Thread(target=answer, args=(match[1], request), name="song-search", daemon=True)
-        running[match[1]] = thread
+        thread = threading.Thread(target=answer, args=(name, request), name="song-search", daemon=True)
+        running[name] = thread
         thread.start()
 
 

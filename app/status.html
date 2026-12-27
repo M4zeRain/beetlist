@@ -9017,7 +9017,7 @@
       document.querySelector("#tags-note").textContent = library ? "Only the fields that you change are written into the file. The sound stays the same, and a better copy that replaces the file later gets your changes too."
         : "BeetList saves this in the library copy. Your own files stay as they are.";
       tagsResult.textContent = "";
-      tagsSave.disabled = false;
+      tagsSave.disabled = tagsFind.disabled = false;
       tagsDialog.showModal();
       tagsForm.scrollTop = 0;
       tagsFields.querySelector("input").focus();
@@ -9139,9 +9139,9 @@
 
     // Ask the usual service first. A chosen one adds its results below, or in the place of an earlier attempt.
     async function searchSong(service, replaced, serviceName) {
-      const text = findQuery.value.trim();
-      if (!text) return;
       const current = finding;
+      const text = service ? current.text : findQuery.value.trim();
+      if (!text) return;
       const request = current.request = {};
       const active = () => finding === current && current.request === request;
       const kept = service ? [...findResults.querySelectorAll("section")] : [];
@@ -9149,6 +9149,8 @@
         const sections = parts.map(findSection);
         const all = kept.includes(replaced) ? kept.flatMap(section => section === replaced ? sections.length ? sections : [section] : [section]) : [...kept, ...sections];
         findResults.replaceChildren(...all);
+        // Another attempt would end the search that is still running.
+        for (const button of findResults.querySelectorAll("section > button")) button.disabled = !done;
         for (const { service: key, name } of done ? more : []) {
           const button = element("button", `Search ${name} too`);
           button.type = "button";
@@ -9158,13 +9160,12 @@
         }
         return sections;
       };
-      if (!service) current.text = text;
       findStatus.textContent = serviceName ? `Searching ${serviceName}…` : "Searching…";
       for (const button of findResults.querySelectorAll("section > button, .find-more")) button.disabled = true;
       let problem = "Could not search. Try again.";
       try {
         const { id } = await askSongs("search", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: service ? current.text : text, length: current.length, service }) });
+          body: JSON.stringify({ text, length: current.length, service }) });
         const begun = Date.now();
         let answered = 0;
         while (active()) {
@@ -9173,8 +9174,13 @@
           const { done, parts, more } = await askSongs("search?" + new URLSearchParams({ id }));
           if (!active()) return;
           if (parts.length > answered || done) {
+            // The words belong to the results on the page, also if a later search fails.
+            if (!service) current.text = text;
+            const focused = document.activeElement;
             const sections = shown(parts, more, done);
-            if (service && done) sections[0].querySelector("h3").focus();
+            // Someone may have gone on typing or choosing in the meantime.
+            if (focused !== findDialog && findDialog.contains(focused) && !focused.disabled) focused.focus({ preventScroll: true });
+            else if (service && done) sections[0].querySelector("h3").focus();
             answered = parts.length;
           }
           if (done) {
@@ -9227,7 +9233,7 @@
     });
 
     async function saveSongTags(current, change) {
-      tagsSave.disabled = tagsRestore.disabled = true;
+      tagsSave.disabled = tagsRestore.disabled = tagsFind.disabled = true;
       tagsResult.textContent = "Saving…";
       let problem = "";
       try {
@@ -9248,7 +9254,7 @@
       } catch (error) {
         problem = error.told ? error.message : "Could not save the metadata. Try again.";
       }
-      tagsSave.disabled = tagsRestore.disabled = false;
+      tagsSave.disabled = tagsRestore.disabled = tagsFind.disabled = false;
       if (tagging === current) {
         tagsResult.textContent = problem;
         if (!problem) tagsDialog.close();
@@ -9282,7 +9288,7 @@
         return saveSongTags(current, { songs: changes, rename });
       }
       const save = tagsSave;
-      save.disabled = true;
+      save.disabled = tagsFind.disabled = true;
       tagsResult.textContent = "Saving…";
       let problem = "";
       try {
@@ -9297,7 +9303,7 @@
       } catch (error) {
         problem = musicError(error, "Could not save the cover. Try again.");
       }
-      save.disabled = false;
+      save.disabled = tagsFind.disabled = false;
       if (tagging === current) {
         tagsResult.textContent = problem;
         if (!problem) tagsDialog.close();
