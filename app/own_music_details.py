@@ -89,7 +89,8 @@ def file_name(details: dict, suffix: str) -> str:
 def replace_tags(path: Path, details: dict) -> None:
     """Keep only the front cover of a file, and give it these details."""
     audio = MediaFile(path)
-    pictures = sorted((image for image in audio.images or () if image.data), key=lambda image: image.type != ImageType.front)
+    # A picture of an unknown kind, such as a link to one, can't be saved.
+    pictures = sorted((image for image in audio.images or () if (image.mime_type or "").startswith("image/")), key=lambda image: image.type != ImageType.front)
     audio.delete()
     audio = MediaFile(path)
     audio.update({name: details[name] for name in ("title", "artist", "album", "albumartist", "track", "disc", "year", "genre") if details.get(name)})

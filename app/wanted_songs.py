@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from failure_backoff import now_utc, record_search, saved_time, search_due
+from failure_backoff import iso, now_utc, record_search, saved_time, search_due
 from own_music_link import check_goal
 from own_music_match import Catalog
 from playlist_additions import UNREADABLE
@@ -136,7 +136,7 @@ def describe(request: dict) -> dict:
     return {**song, "id": request["id"], "song": song["id"], "playlist": request["playlist"], "started_at": request["started_at"],
             "step": state["step"], "source": state.get("source"), "site": state.get("site"), "problem": state.get("problem"),
             "outcomes": state.get("outcomes") or [], "next_try": state.get("next_search_after"),
-            "asked_again": state["step"] in ("waiting", "removed") and asked_again(request, state) is not None}
+            "asked_again": state["step"] in ("waiting", "removed") and not state.get("problem") and asked_again(request, state) is not None}
 
 
 def load_songs() -> list[dict]:
@@ -156,13 +156,14 @@ def known_song(song: dict, catalog: Catalog, wanted: list[dict]) -> dict | None:
     service, _, identifier = song["id"].partition(":")
     if service == "spotify" and identifier in catalog.tracks:
         tracks.insert(0, catalog.tracks[identifier])
-    track, files = next(iter(tracks), None), catalog.current_files(recording, [track["track_id"] for track in tracks])
-    if files:
+    if files := catalog.current_files(recording, [track["track_id"] for track in tracks]):
         file = files[0]
         return {"state": "library", "title": file["title"], "artist": file["artist"], "path": file["library_path"],
                 "track_id": next(iter(file["track_ids"]), None), "playlists": file["playlists"]}
     if request := next((other for other in wanted if same_song({**song, "song": song["id"]}, other)), None):
         return {"state": "wanted", "id": request["id"]}
+    # BeetList doesn't download for every playlist.
+    track = next((track for track in tracks if track["downloads"]), None)
     return track and {"state": "missing", "title": track["title"], "artist": track["artists"][0], "path": None,
                       "track_id": track["track_id"], "playlists": track["playlists"]}
 
@@ -285,10 +286,21 @@ def track_of(name: str, song: dict) -> dict:
             "duration_ms": round(song["length"] * 1000) if song["length"] else None}
 
 
-def finish_round(name: str, outcomes: list[dict], limit: timedelta) -> None:
-    """Note that no source had the song, and wait longer each time. A song that was cancelled meanwhile stays forgotten."""
-    state, request = load_state(name), request_file(name)
-    if state is None or request is None or not request.exists():
+def still_wanted(name: str) -> bool:
+    path = request_file(name)
+    return path is not None and path.exists()
+
+
+def finish_round(name: str, outcomes: list[dict], limit: timedelta, *, problem: str | None = None, paused_until: str | None = None) -> None:
+    """Note that no source had the song, and wait longer each time. A song that was cancelled meanwhile stays forgotten.
+
+    If the only source was paused, nobody was asked, so the song just waits for the end of the pause.
+    """
+    state = load_state(name)
+    if state is None or not still_wanted(name):
         return
-    record_search(state, limit)
-    save_state(name, {**state, "step": "waiting", "source": None, "round": None, "problem": None, "outcomes": outcomes})
+    if paused_until:
+        state.update(last_search_at=iso(now_utc()), next_search_after=paused_until)
+    else:
+        record_search(state, limit)
+    save_state(name, {**state, "step": "waiting", "source": None, "round": None, "problem": problem, "outcomes": outcomes})

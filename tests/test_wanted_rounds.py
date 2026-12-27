@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from unittest.mock import patch
 
-from mediafile import MediaFile
+from mediafile import FileTypeError, MediaFile
+from mutagen.flac import FLAC, Picture
 from PIL import Image
 
 from fake_slskd import FakeSlskd
@@ -16,6 +17,7 @@ from stub_downloader import SILENCE_FLAC, SILENCE_OPUS
 import download_sources
 import failure_backoff
 import own_music
+import own_music_archive
 import own_music_match
 import own_music_prepare
 import playlist_config
@@ -74,6 +76,18 @@ class RoundCase(OwnMusicCase):
         folder = self.downloads / "attempt-ready"
         folder.mkdir(parents=True)
         return [write_song(folder / "x.flac", title="Other name", genre="Noise", isrc="CODE")]
+
+    def paused(self, *_args, provider_outcomes, **_options):
+        provider_outcomes.append({"provider": "ext:qobuz-web", "outcome": "provider_cooldown", "cooldown_seconds": 300})
+        raise provider_cooldowns.ProvidersPaused(self.now + timedelta(minutes=5))
+
+    def with_odd_cover(self, *args, **options):
+        [audio] = self.on_qobuz(*args, **options)
+        flac, picture = FLAC(audio), Picture()
+        picture.type, picture.mime, picture.data = 3, "-->", b"http://example.com/cover.jpg"
+        flac.add_picture(picture)
+        flac.save()
+        return [audio]
 
     def nothing_on_the_web(self, _track, outcomes, **_options):
         outcomes.append({"provider": "ytptube", "outcome": "no_search_match"})
@@ -213,14 +227,124 @@ class RoundTests(RoundCase):
         self.assertEqual((self.song()["problem"], self.web.call_count), (None, 1))
 
     def test_paused_providers_do_not_stop_the_other_sources(self):
-        def paused(*_args, provider_outcomes, **_options):
-            provider_outcomes.append({"provider": "ext:qobuz-web", "outcome": "provider_cooldown", "cooldown_seconds": 3600})
-            raise provider_cooldowns.ProvidersPaused(self.now + timedelta(hours=1))
-        self.lossless.side_effect = paused
+        self.lossless.side_effect = self.paused
         self.choose("lossless web -soulseek")
         self.want()
         self.go_on()
         self.assertEqual(self.outcomes(), [("ext:qobuz-web", "provider_cooldown"), ("ytptube", "no_search_match")])
+        self.assertEqual(self.song()["next_try"], (self.now + timedelta(minutes=30)).isoformat())
+
+    def test_a_round_with_only_paused_providers_ends_with_the_pause(self):
+        self.lossless.side_effect = self.paused
+        self.choose("lossless -web -soulseek")
+        name = self.want()
+        wanted_songs.try_again(name)
+        for _ in range(3):
+            self.go_on()
+            self.assertEqual(self.song()["next_try"], (self.now + timedelta(minutes=5)).isoformat())
+            self.go_on()
+            self.now += timedelta(minutes=5)
+        self.assertEqual(self.lossless.call_count, 3)
+        self.lossless.side_effect = self.not_found
+        self.go_on()
+        # The pauses were no answers, so this is the first wait.
+        self.assertEqual(self.song()["next_try"], (self.now + timedelta(minutes=30)).isoformat())
+
+    def test_a_cover_that_is_no_picture_does_not_cost_the_song(self):
+        self.lossless.side_effect = self.with_odd_cover
+        self.want()
+        self.go_on()
+        [record] = self.imports()
+        self.assertFalse(MediaFile(self.inbox / record["source"]).images)
+
+    def test_a_file_whose_tags_can_not_be_saved_is_no_result(self):
+        for source, other, answer in (("lossless", "web", self.on_qobuz), ("web", "lossless", self.on_bandcamp)):
+            with self.subTest(source=source), patch.object(wanted_arrivals, "replace_tags", side_effect=FileTypeError("x")):
+                self.lossless.side_effect = self.web.side_effect = answer
+                self.choose(f"{source} -soulseek -{other}")
+                name = self.want()
+                self.go_on()
+                self.assertEqual(self.song()["step"], "waiting")
+                wanted_songs.cancel_song(name)
+
+    def test_a_soulseek_file_whose_tags_can_not_be_saved_makes_room_for_the_next_one(self):
+        self.choose("soulseek -lossless -web")
+        self.offer("one", "two")
+        self.want()
+        self.go_on()
+        with patch.object(wanted_arrivals, "replace_tags", side_effect=FileTypeError("x")):
+            self.soulseek_file()
+        self.soulseek()
+        self.assertEqual(soulseek_queue.load()["job"]["pick"]["username"], "peer-two")
+
+    def test_an_unexpected_error_counts_as_an_answer(self):
+        self.lossless.side_effect = KeyError("x")
+        self.choose("lossless web -soulseek")
+        self.want()
+        with self.assertLogs(wanted_rounds.LOG, "ERROR"):
+            self.go_on()
+        self.assertEqual((self.web.call_count, self.song()["step"]), (1, "waiting"))
+        self.go_on()
+        self.assertEqual(self.lossless.call_count, 1)
+
+    def test_a_downloader_that_names_no_provider_can_bring_a_refused_file(self):
+        def unnamed(*args, **options):
+            return self.on_qobuz(*args, **{**options, "provider_outcomes": []})
+        self.lossless.side_effect = unnamed
+        self.choose("lossless web -soulseek")
+        self.want()
+        with patch.object(wanted_rounds, "is_rejected", return_value=True):
+            self.go_on()
+        self.assertEqual(self.outcomes(), [("lossless", "rejected_result"), ("ytptube", "no_search_match")])
+
+    def test_a_song_waits_while_the_library_is_in_use(self):
+        self.lossless.side_effect = self.on_qobuz
+        self.choose("lossless web -soulseek")
+        self.want()
+        with state_store.reconciliation_lock(), self.assertRaises(state_store.ReconciliationBusy):
+            self.go_on()
+        self.assertEqual((self.song()["step"], self.song()["source"], self.web.call_count), ("searching", "lossless", 0))
+        self.go_on()
+        self.assertEqual(self.song()["step"], "arrived")
+
+    def test_a_full_disk_is_named(self):
+        self.lossless.side_effect = self.on_qobuz
+        self.choose("lossless -web -soulseek")
+        name = self.want()
+        with patch.object(own_music_archive, "free_bytes", return_value=own_music_archive.KEEP_FREE - 1):
+            self.go_on()
+            wanted_songs.try_again(name)
+            self.go_on()
+            self.assertEqual((self.song()["step"], self.song()["problem"], self.song()["asked_again"]), ("waiting", "no_space", False))
+        self.lossless.assert_not_called()
+        # Here only the file itself doesn't fit, so it isn't downloaded again right away.
+        with patch.object(own_music_archive, "free_bytes", return_value=own_music_archive.KEEP_FREE):
+            self.go_on()
+            self.go_on()
+        self.assertEqual((self.lossless.call_count, self.song()["problem"]), (1, "no_space"))
+        self.now += timedelta(minutes=30)
+        self.go_on()
+        self.assertEqual((self.song()["step"], self.song()["problem"]), ("arrived", None))
+
+    def test_a_song_cancelled_during_a_download_asks_no_other_source(self):
+        def cancelled(*args, **options):
+            wanted_songs.cancel_song(name)
+            return self.not_found(*args, **options)
+        self.lossless.side_effect = cancelled
+        name = self.want()
+        self.go_on()
+        self.assertEqual((soulseek_queue.load()["queue"], wanted_songs.load_songs()), ([], []))
+
+    def test_soulseek_lets_go_of_a_song_when_the_import_folder_is_gone(self):
+        self.choose("soulseek -lossless -web")
+        self.offer("one")
+        self.want()
+        self.go_on()
+        self.soulseek(2)
+        self.fake.deliver(SILENCE_FLAC)
+        with patch.object(own_music, "root", return_value=None):
+            self.soulseek(3)
+        self.assertEqual((soulseek_queue.load()["job"], list(self.fake.downloads.iterdir())), (None, []))
 
     def test_soulseek_can_be_turned_off_during_its_turn(self):
         self.want()
@@ -367,6 +491,14 @@ class ArrivalTests(RoundCase):
         folder.rename(wanted_arrivals.building_folder(self.name))
         self.go_on()
         self.assertEqual((self.song()["step"], len(self.imports())), ("arrived", 1))
+
+    def test_a_restart_before_the_song_counts_as_arrived_downloads_it_again(self):
+        self.want(title="Other", id="spotify:" + "9" * 22)
+        with patch.object(wanted_arrivals, "_write_json", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go_on()
+        self.go_on()
+        self.assertEqual([song["step"] for song in wanted_songs.load_songs()], ["arrived", "arrived"])
+        self.assertEqual(len(self.imports()), 2)
 
     def test_a_song_cancelled_during_its_download_does_not_arrive(self):
         name = self.want(title="Other", id="spotify:" + "9" * 22)

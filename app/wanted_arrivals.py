@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 import requests
+from mediafile import UnreadableFileError
 
 import own_music
 import own_music_archive
@@ -39,7 +40,7 @@ def use_cover(path: Path, song: dict, *, replace: bool) -> None:
         return
     try:
         embed_cover(path, download_cover(song["cover"]), "verified")
-    except (OSError, ValueError, requests.RequestException) as error:
+    except (OSError, ValueError, UnreadableFileError, requests.RequestException) as error:
         LOG.info("No album picture for %s (%s)", song["title"], type(error).__name__)
 
 
@@ -62,14 +63,18 @@ def deliver(name: str, audio: Path, *, site: str, refuse: dict, link: str = "", 
     (folder / "files").mkdir(parents=True)
     download = folder / f"download{audio.suffix.lower()}"
     shutil.copyfile(audio, download)
-    replace_tags(download, song)
-    use_cover(download, song, replace=thumbnail)
-    write_source(download, site, link)
+    try:
+        replace_tags(download, song)
+        use_cover(download, song, replace=thumbnail)
+        write_source(download, site, link)
+    except UnreadableFileError as error:
+        # The caller knows what to do about a file that is no use.
+        raise ValueError("The names can't be saved in this file") from error
     download.rename(folder / "files" / file_name(song, download.suffix))
     goal = {"song": {"id": name, "site": site, **({"url": link} if link else {}), "length_known": song["length"] is not None}}
-    # From the next line on, a restart only has to move the folder.
-    save_state(name, {**state, "step": "arrived", "site": site, "refuse": {"digests": [content_digest(audio)], **refuse}, "round": None, "source": None})
     _write_json(folder / "goal.json", {"goal": {**({"playlist": request["playlist"]} if request["playlist"] else {}), **goal}})
+    # From here on, a restart only has to move the folder. Before, it starts over.
+    save_state(name, {**state, "step": "arrived", "site": site, "refuse": {"digests": [content_digest(audio)], **refuse}, "round": None, "source": None})
     finish_delivery(name)
     LOG.info("%s arrived from %s", song["title"], site)
     return True

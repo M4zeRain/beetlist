@@ -394,6 +394,12 @@ class RequestTests(SearchCase):
             self.assertEqual((code, "link" in data["error"]), (400, True))
         self.assertEqual(list(self.requests.iterdir()), [])
 
+    def test_links_can_be_longer_than_words(self):
+        tail = "utm_source=" + "a" * 300
+        status, answer = song_search.start_search({"text": f"https://soundcloud.com/a/b?{tail}"})
+        self.assertEqual((status, answer.get("code")), (400, "other_site"))
+        self.assertEqual(song_search.start_search({"text": f"https://open.spotify.com/track/{'1' * 22}?{tail}"})[0], 202)
+
     def test_a_link_to_another_site_is_told_apart_from_an_album(self):
         for text, code in (("https://soundcloud.com/a/b", "other_site"), ("HTTPS://artist.bandcamp.com/track/x", "other_site"),
                            ("https://open.spotify.com/album/" + "a" * 22, None), ("spotify:album:" + "a" * 22, None),

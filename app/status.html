@@ -8459,6 +8459,7 @@
       if (song.step === "arrived") return `Arrived from ${song.site}. BeetList reads it in a moment…`;
       if (song.step === "removed") return "You removed the file that BeetList found.";
       if (song.step === "failed") return "The search was deleted before BeetList could read your choice. Find the song again.";
+      if (song.problem === "no_space") return "There is too little space. BeetList keeps 5 GB free, and goes on when there is more.";
       if (song.problem === "no_source") return "None of the sources you turned on can look for this song. The lossless providers only find songs that you chose from Spotify’s results. Check Settings → Automation → Downloads.";
       if (!song.outcomes.length && !song.next_try) return "Waits for its turn…";
       const next = song.next_try && Date.parse(song.next_try) > Date.now() ? `Next try ${returnTime(song.next_try)}.` : "Next try in a moment.";

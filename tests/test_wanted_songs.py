@@ -213,6 +213,18 @@ class KnownSongTests(WantedCase):
         self.playlist("1" * 22)
         self.assertEqual(self.known()[0], {"state": "missing", "title": "Song", "artist": "Artist", "path": None, "track_id": "1" * 22, "playlists": ["Road"]})
 
+    def test_a_track_that_no_playlist_downloads_can_be_looked_for(self):
+        self.playlist("1" * 22)
+        self.assertEqual(self.known()[0]["state"], "missing")
+        with patch.dict(os.environ, {"BEETLIST_LIBRARY_ONLY": "1"}):
+            self.assertIsNone(self.known()[0])
+        for change in ("library_only: true", "enabled: false"):
+            with self.subTest(change=change):
+                yaml = self.requests.parent / "other.yaml"
+                yaml.write_text(f"playlists: [{{name: Road trip, playlist_id: road, m3u_name: road.m3u8, {change}}}]")
+                self.config = yaml
+                self.assertIsNone(self.known()[0])
+
     def test_the_same_track_is_known_whatever_it_is_called_now(self):
         path = self.library("Renamed", "Someone")
         self.playlist(SONG["id"].partition(":")[2], "Renamed", path, 300)

@@ -73,12 +73,12 @@ def valid_request(body: object) -> dict:
     text = " ".join("".join(sign for sign in text if sign.isprintable() or sign.isspace()).split()) if isinstance(text, str) else ""
     if not text:
         raise ValueError("Enter a title and an artist, or a link.")
-    if len(text) > MAX_TEXT:
+    # Links can carry long notes about where they were copied.
+    if linked_song(text) is None and len(text) > MAX_TEXT:
         raise ValueError(f"Enter up to {MAX_TEXT} letters.")
     if (service is not None and (not isinstance(service, str) or service not in SERVICES)
             or length is not None and (type(length) not in (int, float) or not 0 < length < LONGEST)):
         raise ValueError("Invalid request.")
-    linked_song(text)
     return {"text": text, "length": length, "service": service}
 
 
