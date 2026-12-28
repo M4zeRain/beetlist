@@ -104,6 +104,7 @@ Set these variables in a private deployment environment file such as `deploy.env
 | `BEETLIST_CONFIG_HOST_DIR` | Directory with `playlists.yaml`, `spotify.env`, any credential files, and `excluded-paths.txt`. Use an empty exclusion file if you have no exclusions. |
 | `BEETLIST_STATE_HOST_DIR` | Writable BeetList state directory containing the Spotify token. |
 | `BEETLIST_BEETS_HOST_DIR` | Writable beets data and configuration directory. BeetList moves finished downloads into the library `directory` set there, also if its `import` settings index files in place, as the starter configuration does. |
+| `BEETLIST_BEETS_DB` | Optional path of the beets database inside the container, if it isn’t `/opt/appdata/beets/library.db`. |
 | `BEETLIST_MEDIA_HOST_DIR` | Music directory managed by beets. |
 | `BEETLIST_PLAYLIST_HOST_DIR` | Writable M3U8 output directory. |
 | `BEETLIST_MORNYE_BUNDLE_DIR` | Verified bundles for your [selected download providers](downloads-and-review.md#mornye-worker). |

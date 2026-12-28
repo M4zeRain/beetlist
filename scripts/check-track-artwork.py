@@ -125,7 +125,7 @@ def coverage_report(database: Path, media_dir: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     default = Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db"
-    parser.add_argument("--library", type=Path, default=Path(os.environ.get("BEETLIST_BEETS_DB", str(default))))
+    parser.add_argument("--library", type=Path, default=Path(os.environ.get("BEETLIST_BEETS_DB") or default))
     parser.add_argument("--media-dir", type=Path, default=MEDIA_DIR)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--track", nargs=2, metavar=("TITLE", "ARTIST"), action="append")

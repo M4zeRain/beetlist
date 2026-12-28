@@ -29,7 +29,7 @@ from lyrics_settings import load_settings as load_lyrics_settings
 from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
 from kept_songs import follow_kept_song
 from library_artwork import read_separate_cover
-from local_playlist_tracks import exportable_file, playable_path, publish_library_songs
+from local_playlist_tracks import exportable_file, library_database, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
 from orphan_status import follow_leaving_song, follow_replacement
 from own_music import IMAGES, files_of_unfinished_imports
@@ -654,7 +654,7 @@ def write_again(config_file: Path, beets_id: int) -> bool:
 
 def write_due(config_file: Path) -> int:
     global due_again
-    if not edits_due.is_set() or time.monotonic() < due_again:
+    if not edits_due.is_set() or time.monotonic() < due_again or not library_database().is_file():
         return 0
     done, left = 0, False
     with closing(open_library()) as db:

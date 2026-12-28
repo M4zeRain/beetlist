@@ -15,6 +15,7 @@ from test_own_music_intake import IntakeCase, picture
 
 import download_sources
 import local_playlist_tracks
+import orphan_settings
 import own_music
 import own_music_link
 import own_music_archive
@@ -74,6 +75,14 @@ class PageCase(ImportCase):
 
 
 class PageTests(PageCase):
+    def test_an_older_version_keeps_imported_songs_too(self):
+        orphan_settings.save_orphan_grace_days(self.config, 5)
+        self.album(songs=1)
+        [record] = self.scan()
+        self.act(record, "approve", **self.approval(self.view(record)))
+        # It knows only this number, and would move the song some days after its playlist dropped it.
+        self.assertEqual((orphan_settings.load_orphan_grace_days(self.config), orphan_settings.load_leaving_rule(self.config).days), (orphan_settings.MAX_GRACE_DAYS, 5))
+
     def test_the_page_explains_a_missing_folder(self):
         with patch.dict(os.environ):
             del os.environ["BEETLIST_OWN_MUSIC_DIR"]

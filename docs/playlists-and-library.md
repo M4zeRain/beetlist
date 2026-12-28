@@ -132,7 +132,7 @@ The monitor moves songs only with [trash automation](deployment.md#enable-dashbo
 
 A new choice doesn't move older songs without warning. Songs that were kept until now get the full number of days from the moment you save. If songs would move at the next check, the page asks first, and you can leave them in the library.
 
-If you go back to an older version of BeetList, it doesn't know your choice or the songs you kept. It then waits 36,500 days, so nothing moves by itself until you change its grace period.
+If you go back to an older version of BeetList, it doesn't know your choice or the songs you kept. As soon as you save a choice, keep, restore or import a song, BeetList also saves a grace period of 36,500 days for the older version, so that nothing moves there by itself until you change it. A song that you added to a playlist before its import had finished can be missing from the playlist file there. Its audio file stays in the library.
 
 On **Tracks**, **Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Select **Keep in library** to keep a song without a playlist. If it later joins a playlist and is removed again, the setting applies again.
 
