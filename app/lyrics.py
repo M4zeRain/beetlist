@@ -41,8 +41,20 @@ def clean(text: object) -> str:
     """Return lyrics that can be saved, and nothing for what is none."""
     if not isinstance(text, str) or len(text) > LONGEST:
         return ""
-    text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    return "".join(sign for sign in text if sign in "\n\t" or unicodedata.category(sign) not in ("Cc", "Cs")).strip()
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = "".join(sign for sign in text if sign in "\n\t" or unicodedata.category(sign) not in ("Cc", "Cs"))
+    # A mark for the encoding can hide behind spaces, and the other way around.
+    while (shorter := text.strip().strip("\ufeff")) != text:
+        text = shorter
+    return text
+
+
+def decode(data: bytes, *, guess: bool = False) -> str:
+    """Return the text of a lyrics file. Nothing for another encoding, unless a guess with replaced letters is good enough."""
+    try:
+        return clean(data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"))
+    except UnicodeDecodeError:
+        return clean(data.decode("utf-8", "replace")) if guess else ""
 
 
 # Beside the file
@@ -57,7 +69,7 @@ def read_beside(song: Path) -> str | None:
     """Return the lyrics that players would use. The ones with times come first."""
     for file in lyrics_sidecar_paths(song):
         try:
-            if file.is_file() and not file.is_symlink() and (text := clean(file.read_bytes().decode("utf-8", "replace"))):
+            if file.is_file() and not file.is_symlink() and (text := decode(file.read_bytes())):
                 return text
         except OSError:
             continue
@@ -117,10 +129,10 @@ def kind(text: str | None) -> str | None:
 
 
 def kind_inside(tags) -> str | None:
-    """Say which lyrics a file has. A SYLT frame has times by itself."""
+    """Say which lyrics a file has, also if BeetList can't show them. A tag without any text is none."""
     if isinstance(tags, ID3) and any(key.startswith("SYLT") for key in tags):
         return "synced"
-    return kind(inside(tags))
+    return kind(inside(tags)) or ("plain" if any(value.strip() for values in names_in(tags).values() for value in values) else None)
 
 
 def inside(tags) -> str | None:
@@ -142,9 +154,16 @@ def read_inside(song: Path) -> str | None:
 
 
 def has_any_inside(song: Path) -> bool:
-    """Whether a file has a tag for lyrics, also if nothing can be read from it."""
     audio = MutagenFile(song)
-    return audio is not None and bool(names_in(audio.tags))
+    return audio is not None and kind_inside(audio.tags) is not None
+
+
+def read_length(song: Path) -> float | None:
+    """Return how long a song is, for formats that the file report can't describe."""
+    try:
+        return MutagenFile(song).info.length
+    except Exception:
+        return None
 
 
 def write_inside(song: Path, text: str) -> None:

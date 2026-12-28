@@ -297,18 +297,25 @@ def put_lyrics_in(path: Path, text: str) -> None:
 def change_lyrics(config_file: Path, beets_id: int, path: Path, text: str) -> None:
     """Save the lyrics that the user chose, or remove the present ones. Old lyrics don't stay in another place."""
     settings, inside = load_lyrics_settings(config_file), lyrics.has_any_inside(path)
-    if not text and lyrics.shares_name(path) and lyrics.own_files(path):
+    try:
+        present = lyrics.own_files(path)
+    except ValueError:
+        raise NotEditable("lyrics_link") from None
+    if present and lyrics.shares_name(path):
         raise NotEditable("shared_lyrics")
     if inside or text and settings.inside:
         put_lyrics_in(path, text)
     if not text:
         lyrics.remove_beside(path)
-    elif not settings.inside or settings.beside or lyrics.own_files(path):
+    elif not settings.inside or settings.beside or present:
         lyrics.write_beside(path, text)
 
     def remember(db: sqlite3.Connection) -> None:
         save_edits(db, beets_id, {**load_edits(db, beets_id), "lyrics": {"text": text}})
-    update_library(beets_id, path, ["lyrics"] if inside or settings.inside or not text else [], remember)
+    try:
+        update_library(beets_id, path, ["lyrics"] if inside or settings.inside or not text else [], remember)
+    except (OSError, sqlite3.Error) as error:
+        raise Unfinished("The library is busy.") from error
 
 
 def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> dict:
@@ -630,9 +637,14 @@ def write_again(config_file: Path, beets_id: int) -> bool:
                 embed_cover(copy, kept_cover(saved["cover"]))
             if chosen and (lyrics.has_any_inside(copy) or settings.inside):
                 lyrics.write_inside(copy, chosen["text"])
+        if chosen and chosen["text"] and settings.beside:
+            # This goes first, because a problem here must not change the audio file again with every try.
+            try:
+                if not lyrics.own_files(path):
+                    lyrics.write_beside(path, chosen["text"])
+            except ValueError as error:
+                LOG.warning("%s", error)
         change_file(path, change)
-        if chosen and chosen["text"] and settings.beside and not lyrics.own_files(path):
-            lyrics.write_beside(path, chosen["text"])
         LOG.info("Kept your metadata in the new file of %s", MediaFile(path).title or path.stem)
     if path is None:
         return True

@@ -92,7 +92,7 @@ BeetList looks for missing lyrics on [LRCLIB](https://lrclib.net), a free collec
 | Keep lyrics | Beside the file | In the file |
 | --- | --- | --- |
 | **Beside the file, and in it if a download has them** (default) | Yes | What a download brings stays |
-| **Only beside the file** | Yes | New downloads lose theirs. If LRCLIB has none, BeetList saves those beside the file |
+| **Only beside the file** | Yes | New downloads lose theirs. BeetList saves those beside the file if they are synced, or if LRCLIB has nothing better |
 | **Only in the file** | No | Yes |
 | **Beside the file and in it** | Yes | Yes |
 | **No lyrics** | No | New downloads lose theirs |
@@ -106,7 +106,7 @@ BeetList looks for missing lyrics on [LRCLIB](https://lrclib.net), a free collec
 
 BeetList sends LRCLIB these names and the length, and its own name and public GitHub page. It waits between requests, and pauses when LRCLIB asks for it. The search runs beside syncs and downloads. The monitor saves the lyrics between its other work, so they can arrive a few minutes after a song.
 
-**Lyrics of one song.** Select **File details → Lyrics** to read them. **Search** finds others with your own words, and **Use these lyrics** replaces the present ones. **Remove lyrics** deletes them beside the file and in it, and BeetList doesn't look for new ones by itself. Your choice stays when a better copy replaces the file. If another song in the folder has the same file name, both use the same lyrics file, so BeetList doesn't remove it. To read lyrics on the page, the dashboard needs [read-only access to your library](deployment.md#enable-dashboard-actions).
+**Lyrics of one song.** Select **File details → Lyrics** to read them. **Search** finds others with your own words, and **Use these lyrics** replaces the present ones. **Remove lyrics** deletes them beside the file and in it, and BeetList doesn't look for new ones by itself. Your choice stays when a better copy replaces the file. If another song in the folder has the same file name, both use the same lyrics file, so BeetList doesn't replace or remove it. To read lyrics on the page, the dashboard needs [read-only access to your library](deployment.md#enable-dashboard-actions).
 
 The lyrics plugin of beets isn't needed. During BeetList's imports, it saves lyrics only in the beets database and not in your files.
 

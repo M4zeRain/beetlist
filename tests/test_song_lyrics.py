@@ -1,5 +1,7 @@
 import json
 import os
+import sqlite3
+import struct
 import unittest
 from unittest.mock import patch
 
@@ -73,6 +75,41 @@ class ChosenLyricsTests(LyricsCase):
         song.with_suffix(".lrc").write_text(SYNCED)
         self.edit(1, lyrics="")
         self.assertEqual((self.failure(1), self.found(song), self.remembered(1)), ("shared_lyrics", (SYNCED, PLAIN), {}))
+
+    def test_chosen_lyrics_do_not_replace_those_of_another_song(self):
+        song = self.library_song(1, "Artist/Song.flac")
+        write_song(self.media / "Artist/Song.mp3")
+        self.edit(1, lyrics=PLAIN)
+        self.assertEqual(self.found(song), (PLAIN, None))
+        self.edit(1, lyrics=SYNCED)
+        self.assertEqual((self.failure(1), self.found(song)), ("shared_lyrics", (PLAIN, None)))
+
+    def test_a_linked_lyrics_file_is_named_as_the_problem(self):
+        song, other = self.library_song(1, "Artist/Song.flac"), self.root / "other.lrc"
+        other.write_text("other")
+        song.with_suffix(".lrc").symlink_to(other)
+        self.edit(1, lyrics=PLAIN)
+        self.assertEqual((self.failure(1), other.read_text(), self.remembered(1)), ("lyrics_link", "other", {}))
+
+    def test_a_busy_library_is_told_later(self):
+        song = self.library_song(1, "Artist/Song.flac")
+        song.with_suffix(".lrc").write_text(SYNCED)
+        with patch.object(song_edit_worker, "update_library", side_effect=sqlite3.OperationalError("database is locked")), self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.assertEqual(self.edit(1, lyrics=""), 0)
+        self.assertEqual((song_edits.saved_requests()[1].get("failed"), self.found(song)), (None, (None, None)))
+        song_edit_worker.process_edits(self.config)
+        self.assertEqual((song_edits.saved_requests(), self.remembered(1)), ({}, {"lyrics": {"text": ""}}))
+
+    def test_a_link_does_not_make_a_new_file_change_again_and_again(self):
+        song = self.library_song(1, "Artist/Song.flac")
+        self.edit(1, lyrics=SYNCED)
+        song.with_suffix(".lrc").unlink()
+        song.with_suffix(".lrc").symlink_to(self.root / "nowhere.lrc")
+        with replacement_apply.open_library() as db:
+            replacement_apply.ask_for_edits(db, 1)
+        with self.assertLogs(song_edit_worker.LOG, "WARNING"):
+            self.assertEqual(song_edit_worker.process_edits(self.config), 1)
+        self.assertEqual(self.rows("SELECT count(*) FROM item_attributes WHERE key = 'beetlist_edits_due'"), [(0,)])
 
     def test_metadata_and_lyrics_do_not_undo_each_other(self):
         song = self.library_song(1, "Artist/Song.flac")
@@ -148,6 +185,12 @@ class PageTests(LyricsCase):
             self.assertEqual(song_edit_page.lyrics_response(self.config, identifier)[0], 404, identifier)
         with patch.object(song_edit_page, "MEDIA_DIR", self.root / "nowhere"):
             self.assertEqual(song_edit_page.lyrics_response(self.config, "1")[0], 409)
+
+    def test_a_damaged_song_and_an_odd_encoding(self):
+        self.song.with_suffix(".lrc").write_bytes("[00:01.00] Žemė".encode("cp1257"))
+        with patch.object(song_edit_page, "MutagenFile", side_effect=struct.error("damaged")):
+            code, found = song_edit_page.lyrics_response(self.config, "1")
+        self.assertEqual((code, found["inside"], found["beside"]["synced"]), (200, None, True))
 
     def test_a_link_out_of_the_library_is_not_followed(self):
         outside = self.root / "secret.lrc"

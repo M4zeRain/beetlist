@@ -135,6 +135,15 @@ class LyricsFileTests(FileCase):
             lyrics.remove_beside(song)
         self.assertTrue(song.with_suffix(".lrc").is_file())
 
+    def test_other_encodings(self):
+        song = self.flac()
+        file = song.with_suffix(".lrc")
+        for data, expected in ((SYNCED.encode("utf-16"), SYNCED), (b"\xef\xbb\xbf" + SYNCED.encode(), SYNCED), ("[00:01.00] Žemė".encode("cp1257"), None), (b"", None)):
+            file.write_bytes(data)
+            self.assertEqual(lyrics.read_beside(song), expected)
+        # Something readable is better than nothing on the page.
+        self.assertIn("[00:01.00]", lyrics.decode("[00:01.00] Žemė".encode("cp1257"), guess=True))
+
     def test_what_counts_as_synced(self):
         for text in (SYNCED, "[ar: Artist]\n[ti: Song]\n[0:01]Line", "\n[01:02:33] Line", "[100:00.1]Line"):
             self.assertTrue(lyrics.is_synced(text), text)
@@ -144,6 +153,8 @@ class LyricsFileTests(FileCase):
     def test_text_is_cleaned(self):
         self.assertEqual(lyrics.clean("\ufeff\r\n One\r\nTwo\x00\rThree\x07 \n\n"), "One\nTwo\nThree")
         self.assertEqual(lyrics.clean("\tOne\n\n\nTwo\u200b"), "One\n\n\nTwo\u200b")
+        for odd in ("\ufeff\ufeffOne", " \ufeff One \ufeff ", "\x00\ufeff\x00 One\ufeff\n"):
+            self.assertEqual((lyrics.clean(odd), lyrics.clean(lyrics.clean(odd))), ("One", "One"))
         for nothing in (None, 5, "", " \n ", "\x00", "x" * (lyrics.LONGEST + 1)):
             self.assertEqual(lyrics.clean(nothing), "", repr(nothing)[:20])
 
@@ -184,6 +195,11 @@ class TagTests(FileCase):
                 lyrics.write_inside(song, "")
                 self.assertIsNone(lyrics.read_inside(song))
                 self.assertGreater(MutagenFile(song).info.length, 0.2)
+
+    def test_a_tag_without_text_is_no_lyrics(self):
+        for text, kind in (("", None), (" \n", None), ("x" * (lyrics.LONGEST + 1), "plain")):
+            song = self.flac(LYRICS=text)
+            self.assertEqual((lyrics.read_inside(song), lyrics.kind_inside(FLAC(song).tags), lyrics.has_any_inside(song)), (None, kind, kind is not None))
 
     def test_a_file_that_cannot_be_read_has_none(self):
         song = self.root / "Song.flac"
@@ -296,7 +312,7 @@ class LrclibTests(unittest.TestCase):
             self.assertTrue(timedelta(minutes=1) <= datetime.fromisoformat(error.exception.until) - NOW <= timedelta(days=1))
 
     def test_an_answer_that_is_none_is_no_missing_song(self):
-        for reply in (answer(500, {}), answer(503, b"<html>"), answer(200, b"<html>"), answer(302, {}), requests.ConnectionError("secret words")):
+        for reply in (answer(500, {}), answer(503, b"<html>"), answer(200, b"<html>"), answer(302, {}), requests.ConnectionError("secret words"), answer(200, b"[" * 200_000)):
             with self.subTest(reply=reply), self.assertRaises(Unavailable) as error:
                 self.get.side_effect = [reply]
                 lrclib.find("Song", "Artist", "", 200)

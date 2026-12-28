@@ -241,7 +241,7 @@ def main() -> None:
         import lyrics_worker
 
         logging.getLogger("lyrics_worker").addHandler(show_on_console(logging.INFO, "%(message)s", sys.stdout))
-        lyrics_worker.run_once(CONFIG_FILE, dry_run=lyrics_dry_run)
+        lyrics_worker.run_once(CONFIG_FILE, dry_run=lyrics_dry_run, playlist=configured_playlist_id(playlist_cfg))
 
 
 def sync_playlist(

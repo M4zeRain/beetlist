@@ -5892,7 +5892,8 @@
       twice: ["beets lists this file twice, so it can’t be renamed. Save without renaming."],
       space: ["There is too little free space to change this file safely."],
       permission: ["BeetList isn’t allowed to change this file. Check the permissions of your library folder."],
-      shared_lyrics: ["Another song with the same file name uses these lyrics, so BeetList left them."],
+      shared_lyrics: ["Another song with the same file name uses this lyrics file, so BeetList left it as it is."],
+      lyrics_link: ["The lyrics file beside this song is a link, so BeetList left it as it is."],
       error: ["Something went wrong. Logs says what."],
     };
     const editProblem = code => code === "name" ? "The metadata is saved, but the file could not be renamed. Logs says why."
@@ -9821,7 +9822,7 @@
     const changesLibrary = " BeetList also adds missing lyrics to files that are in your library now, a few at a time. Their sound stays the same.";
     const lyricsKeepHelp = {
       beside: "BeetList saves synced lyrics as .lrc files and others as .txt files. Lyrics that a download has inside stay there.",
-      beside_only: "New downloads lose the lyrics inside them. If LRCLIB has none, BeetList saves those beside the file.",
+      beside_only: "New downloads lose the lyrics inside them. BeetList saves those beside the file if they are synced, or if LRCLIB has nothing better.",
       inside_only: "New songs get no .lrc or .txt files." + changesLibrary,
       both: "Every song gets its lyrics in both places." + changesLibrary,
       none: "BeetList doesn’t look for lyrics, and new downloads lose theirs.",

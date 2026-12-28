@@ -49,7 +49,7 @@ def ask(path: str, params: dict) -> object:
                         return None
                     if response.status_code == 200:
                         return response.json()
-        except (requests.RequestException, ValueError):
+        except (requests.RequestException, RecursionError, ValueError):
             # The text of these errors can hold the address with the names.
             pass
         finally:

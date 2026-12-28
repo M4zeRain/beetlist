@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import BinaryIO
 
-from mutagen import File as MutagenFile, MutagenError
+from mutagen import File as MutagenFile
 from PIL import Image
 
 import song_deletion
@@ -151,13 +151,14 @@ def read_lyrics(song: Path) -> dict[str, dict | None]:
     for file in lyrics_sidecar_paths(song):
         if found["beside"] is None and (opened := open_file(MEDIA_DIR, library_path(file))) is not None:
             with opened:
-                found["beside"] = describe(lyrics.clean(opened.read(lyrics.LONGEST * 4).decode("utf-8", "replace")) or None)
+                found["beside"] = describe(lyrics.decode(opened.read(lyrics.LONGEST * 4), guess=True) or None)
     if (opened := open_file(MEDIA_DIR, library_path(song))) is not None:
         with opened:
             try:
                 audio = MutagenFile(opened)
                 found["inside"] = describe(lyrics.inside(audio.tags) if audio is not None else None)
-            except (MutagenError, OSError, ValueError):
+            except Exception:
+                # Damaged files can fail in many ways. What is beside them is still shown.
                 pass
     return found
 
