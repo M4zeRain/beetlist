@@ -65,7 +65,7 @@ class MissingTrackTests(unittest.TestCase):
         # The library starts empty, and an import adds the file to it.
         self.library = {"items": [], "by_spotify_track_id": {}, "by_isrc": {}, "by_artist_title": {}}
         self.imported = []
-        for name, stand_in in (("build_library_index", {"return_value": self.library}), ("process_lyrics_for_tracks", {}),
+        for name, stand_in in (("build_library_index", {"return_value": self.library}),
                                ("clear_download_dir", {}), ("import_downloads", {"side_effect": self.import_files})):
             self.enterContext(patch.object(self.sync, name, **stand_in))
         self.enterContext(patch.object(importlib.import_module("beets_query"), "beet_list", return_value=[]))

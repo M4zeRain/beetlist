@@ -14,6 +14,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
+import lrclib
 import musicbrainz_search
 import song_search
 import song_search_worker
@@ -532,6 +533,39 @@ class RequestTests(SearchCase):
         self.work()
         self.assertEqual(list(self.requests.iterdir()), [])
 
+
+class LyricsSearchTests(SearchCase):
+    def request(self, **body):
+        code, answered = song_search.start_search({"text": "Song Artist", "length": 200, "lyrics": True, **body})
+        self.assertEqual(code, 202, answered)
+        name = answered["id"]
+        song_search_worker.answer(name, song_search.saved_request(song_search.request_file(name)))
+        return song_search.search_result(name)[1]
+
+    def found(self, title="Song", length=200.0):
+        return {"id": "lrclib:5", "title": title, "artist": "Artist", "artists": ["Artist"], "album": "", "length": length, "lyrics": "Line", "synced": False}
+
+    def test_only_lrclib_is_asked_for_lyrics(self):
+        with patch.object(lrclib, "search", return_value=[self.found(length=180.0), self.found()]) as search:
+            answered = self.request()
+        search.assert_called_once_with("Song Artist")
+        self.get.assert_not_called()
+        self.assertEqual((answered["done"], answered["more"]), (True, []))
+        [part] = answered["parts"]
+        self.assertEqual((part["service"], part["name"], part["problem"]), ("lrclib", "LRCLIB", None))
+        self.assertEqual([(song["length"], song["same_length"], song["lyrics"]) for song in part["songs"]], [(200.0, True, "Line"), (180.0, False, "Line")])
+
+    def test_a_problem_is_shown_without_asking_others(self):
+        with patch.object(lrclib, "search", side_effect=Unavailable("unreachable")):
+            answered = self.request()
+        self.assertEqual((answered["done"], answered["parts"][0]["problem"]["code"], answered["more"]), (True, "unreachable", []))
+
+    def test_a_link_is_no_search_for_lyrics(self):
+        code, answered = song_search.start_search({"text": "https://open.spotify.com/track/" + SPOTIFY_ID, "lyrics": True})
+        self.assertEqual((code, "title and artist" in answered["error"]), (400, True))
+        for wrong in ({"lyrics": 1}, {"lyrics": True, "service": "spotify"}):
+            self.assertEqual(song_search.start_search({"text": "Song", **wrong})[0], 400, wrong)
+        self.assertEqual(song_search.start_search({"text": "Song", "lyrics": True, "service": "lrclib"})[0], 202)
 
 if __name__ == "__main__":
     unittest.main()

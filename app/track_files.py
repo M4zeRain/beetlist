@@ -14,6 +14,7 @@ from mediafile import ImageType, MediaFile, UnreadableFileError
 from PIL import Image
 from mutagen import MutagenError
 
+import lyrics
 import state_store
 from audio_formats import lyrics_sidecar_paths
 from download_history import delivered_sources
@@ -95,7 +96,7 @@ def audio_metadata(path: Path) -> dict | None:
             "codec": audio.format, "artwork": artwork, "tags": tags,
             **{name: value for name, value in fields.items()
                if type(value) in (int, float) and value > 0 and isfinite(value)},
-            "source": source_in(audio.mgfile.tags),
+            "source": source_in(audio.mgfile.tags), "lyrics": lyrics.kind_inside(audio.mgfile.tags),
         }
     except (OSError, ValueError, KeyError, TypeError, MutagenError, UnreadableFileError):
         return None
@@ -220,16 +221,16 @@ def _publish_track_files(config_file: Path) -> None:
             stat = resolved.stat()
             if not S_ISREG(stat.st_mode):
                 continue
-            lyrics = [sidecar.suffix[1:] for sidecar in lyrics_sidecar_paths(path) if sidecar.is_file()]
+            sidecars = [sidecar.suffix[1:] for sidecar in lyrics_sidecar_paths(path) if sidecar.is_file()]
         except (OSError, RuntimeError, ValueError):
             continue
         library_path = resolved.relative_to(root).as_posix()
         fingerprint = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
         cached = previous.get(saved_path)
         metadata = cached["metadata"] if is_current(cached, library_path, fingerprint) else None
-        # Details from an earlier version don't have the source. They stay until the file's turn comes.
+        # Details from an earlier version lack the source or the lyrics. They stay until the file's turn comes.
         can_wait = saved_path not in paths or metadata is not None
-        if (metadata is None or "source" not in metadata) and (not can_wait or reading_ends is None or time.monotonic() < reading_ends):
+        if (metadata is None or not {"source", "lyrics"} <= metadata.keys()) and (not can_wait or reading_ends is None or time.monotonic() < reading_ends):
             if can_wait and reading_ends is None:
                 reading_ends = time.monotonic() + LIBRARY_READ_SECONDS
             metadata = audio_metadata(resolved) or metadata
@@ -239,7 +240,7 @@ def _publish_track_files(config_file: Path) -> None:
         if metadata and metadata.get("artwork_preview"):
             previews.add(metadata["artwork_preview"])
         report[saved_path] = {
-            "format": path.suffix[1:].upper(), "lyrics": lyrics, "library_path": library_path,
+            "format": path.suffix[1:].upper(), "lyrics": sidecars, "library_path": library_path,
             "size_bytes": stat.st_size,
             **({"fingerprint": fingerprint, "metadata": metadata} if metadata is not None else {}),
             **({"history_source": earlier} if earlier else {}),

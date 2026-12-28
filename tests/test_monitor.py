@@ -64,6 +64,10 @@ class MonitorTests(unittest.TestCase):
         self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
         self.start_own_music = stack.enter_context(patch.object(self.monitor, "start_own_music"))
         self.start_song_search = stack.enter_context(patch.object(self.monitor, "start_song_search"))
+        self.lyrics = importlib.import_module("lyrics_worker")
+        self.start_lyrics = stack.enter_context(patch.object(self.lyrics, "start"))
+        self.lyrics_now = stack.enter_context(patch.object(self.lyrics, "run_once"))
+        stack.enter_context(patch.object(self.lyrics, "found", {}))
         self.now = datetime(2026, 12, 7, tzinfo=timezone.utc)
         stack.enter_context(patch.object(self.state, "STATE_DIR", root / "state"))
         self.clock = stack.enter_context(patch.object(self.monitor, "now_utc", return_value=self.now))
@@ -727,6 +731,35 @@ class MonitorTests(unittest.TestCase):
         self.start_song_search.assert_called_once_with()
         self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 0)
         self.start_song_search.assert_called_once_with()
+
+    def test_lyrics_are_looked_up_beside_the_monitor(self):
+        with patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.monitor.main(["--library-only", "--config", str(self.config)]), 0)
+            self.start_lyrics.assert_not_called()
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.start_lyrics.assert_called_once_with(self.config)
+        self.lyrics_now.assert_not_called()
+
+    def test_a_single_check_ends_with_the_lyrics(self):
+        with patch.object(self.monitor, "poll_once", return_value=True), patch.object(self.monitor, "refresh_reports"):
+            self.assertEqual(self.monitor.main(["--once", "--library-only", "--config", str(self.config)]), 0)
+            self.lyrics_now.assert_not_called()
+            self.lyrics_now.side_effect = OSError("no library")
+            with self.assertLogs(self.monitor.LOG, "ERROR"):
+                self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 0)
+        self.lyrics_now.assert_called_once_with(self.config)
+        self.start_lyrics.assert_not_called()
+
+    def test_lyrics_that_were_found_are_saved_between_other_work(self):
+        self.lyrics.found[1] = {"title": "Song"}
+        with (
+            patch.object(self.lyrics, "save_found", side_effect=[self.state.ReconciliationBusy("busy"), OSError("full"), KeyboardInterrupt]) as save,
+            patch.object(self.monitor, "poll_once", return_value=True), patch.object(self.monitor, "refresh_reports"),
+            patch.object(self.monitor.time, "sleep"), patch.object(self.monitor, "MANUAL_REQUEST_CHECK_INTERVAL", 0),
+            self.assertLogs(self.monitor.LOG, "ERROR"),
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertEqual(save.call_args_list, [call(self.config)] * 3)
 
     def test_queued_manual_request_does_not_override_active_backoff(self):
         folder = self.config.parent

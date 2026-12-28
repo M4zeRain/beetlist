@@ -23,7 +23,9 @@ from yaml import YAMLError
 
 import better_copies
 import library_checks
+import lyrics
 import state_store
+from lyrics_settings import load_settings as load_lyrics_settings
 from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
 from kept_songs import follow_kept_song
 from library_artwork import read_separate_cover
@@ -282,6 +284,33 @@ def needed_ids(path: Path) -> list[str]:
 # One song
 
 
+def kept_lyrics(saved: dict) -> dict:
+    """Return the user's choice of lyrics, which changes of the other metadata don't touch."""
+    return {"lyrics": saved["lyrics"]} if isinstance(saved.get("lyrics"), dict) else {}
+
+
+def put_lyrics_in(path: Path, text: str) -> None:
+    if (lyrics.read_inside(path) or "") != text or not text and lyrics.has_any_inside(path):
+        change_file(path, lambda copy: lyrics.write_inside(copy, text))
+
+
+def change_lyrics(config_file: Path, beets_id: int, path: Path, text: str) -> None:
+    """Save the lyrics that the user chose, or remove the present ones. Old lyrics don't stay in another place."""
+    settings, inside = load_lyrics_settings(config_file), lyrics.has_any_inside(path)
+    if not text and lyrics.shares_name(path) and lyrics.own_files(path):
+        raise NotEditable("shared_lyrics")
+    if inside or text and settings.inside:
+        put_lyrics_in(path, text)
+    if not text:
+        lyrics.remove_beside(path)
+    elif not settings.inside or settings.beside or lyrics.own_files(path):
+        lyrics.write_beside(path, text)
+
+    def remember(db: sqlite3.Connection) -> None:
+        save_edits(db, beets_id, {**load_edits(db, beets_id), "lyrics": {"text": text}})
+    update_library(beets_id, path, ["lyrics"] if inside or settings.inside or not text else [], remember)
+
+
 def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> dict:
     """Return what beets has to remember for this change, before anything changes."""
     # A change that failed can have left its plan behind.
@@ -290,9 +319,9 @@ def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> di
         earlier = saved.get("earlier")
         if not earlier:
             raise NotEditable("nothing")
-        return {**earlier["edits"], "request": request["id"], "previous": saved, "restoring": {name: value for name, value in earlier.items() if name != "edits"}}
+        return {**earlier["edits"], **kept_lyrics(saved), "request": request["id"], "previous": saved, "restoring": {name: value for name, value in earlier.items() if name != "edits"}}
     earlier = {"tags": earlier_tags(path, request["tags"]), "edits": {name: saved[name] for name in ("tags", "cover") if name in saved}}
-    changed = {"request": request["id"], "previous": saved, "tags": {**saved.get("tags", {}), **request["tags"]}}
+    changed = {**kept_lyrics(saved), "request": request["id"], "previous": saved, "tags": {**saved.get("tags", {}), **request["tags"]}}
     if "cover" in saved:
         changed["cover"] = saved["cover"]
     if {"artist", "albumartist"} & request["tags"].keys() and not MediaFile(path).albumartist:
@@ -396,6 +425,8 @@ def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
                 keeps_name = True
         if request["tags"] or request["cover"] or request["restore"]:
             change_details(beets_id, path, request)
+        if "lyrics" in request:
+            change_lyrics(config_file, beets_id, path, request["lyrics"])
         if keeps_name:
             raise NotEditable("name")
         if request["rename"] or "to" in request:
@@ -582,22 +613,26 @@ def tidy_folder(old: Path, new: Path) -> None:
 # New files of changed songs
 
 
-def write_again(beets_id: int) -> bool:
+def write_again(config_file: Path, beets_id: int) -> bool:
     """Write what the operator changed into a new file, for example after an upgrade. Return False if it has to wait."""
     with closing(open_library()) as db:
         path, saved = library_path(db, beets_id), load_edits(db, beets_id)
     if path is not None and (path in files_of_unfinished_changes() or path in files_of_unfinished_imports()):
         return False
     names = []
-    if path is not None and exportable_file(path, {}) and (saved.get("tags") or saved.get("cover")):
-        tags = saved.get("tags") or {}
-        names = list(earlier_tags(path, tags))
+    if path is not None and exportable_file(path, {}) and (saved.get("tags") or saved.get("cover") or kept_lyrics(saved)):
+        tags, chosen, settings = saved.get("tags") or {}, kept_lyrics(saved).get("lyrics"), load_lyrics_settings(config_file)
+        names = [*earlier_tags(path, tags), *(["lyrics"] if chosen else [])]
 
         def change(copy: Path) -> None:
             edit_tags(copy, tags)
             if saved.get("cover"):
                 embed_cover(copy, kept_cover(saved["cover"]))
+            if chosen and (lyrics.has_any_inside(copy) or settings.inside):
+                lyrics.write_inside(copy, chosen["text"])
         change_file(path, change)
+        if chosen and chosen["text"] and settings.beside and not lyrics.own_files(path):
+            lyrics.write_beside(path, chosen["text"])
         LOG.info("Kept your metadata in the new file of %s", MediaFile(path).title or path.stem)
     if path is None:
         return True
@@ -605,7 +640,7 @@ def write_again(beets_id: int) -> bool:
     return True
 
 
-def write_due() -> int:
+def write_due(config_file: Path) -> int:
     global due_again
     if not edits_due.is_set() or time.monotonic() < due_again:
         return 0
@@ -617,7 +652,7 @@ def write_due() -> int:
     edits_due.clear()
     for beets_id in waiting:
         try:
-            finished = write_again(beets_id)
+            finished = write_again(config_file, beets_id)
         except FAILED:
             LOG.exception("Could not write your metadata into the new file of a song. BeetList tries again")
             due_again, finished = time.monotonic() + DUE_AGAIN, False
@@ -667,7 +702,7 @@ def process_edits(config_file: Path) -> int:
                 elif not current.get("unfinished"):
                     LOG.warning("Changed %s. The rest follows when the library or the playlists can be changed", request["title"], exc_info=True)
                     _write_json(file, {**current, "unfinished": True})
-        done = len(finished) + write_due()
+        done = len(finished) + write_due(config_file)
         if done:
             library_checks.rescan.set()
             publish_library_songs()

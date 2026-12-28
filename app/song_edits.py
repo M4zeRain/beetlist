@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from failure_backoff import now_utc
+from lyrics import clean
 from own_music import files_of_unfinished_imports
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
@@ -36,7 +37,8 @@ def saved_request(file: Path) -> dict | None:
         if (not isinstance(request, dict) or not all(isinstance(request.get(name), str) for name in ("id", "path", "title"))
                 or datetime.fromisoformat(request["requested_at"]).utcoffset() is None
                 or any(type(request.get(name)) is not bool for name in ("restore", "rename"))
-                or request.get("cover") is not None and not COVER.fullmatch(request["cover"])):
+                or request.get("cover") is not None and not COVER.fullmatch(request["cover"])
+                or "lyrics" in request and (not isinstance(request["lyrics"], str) or clean(request["lyrics"]) != request["lyrics"])):
             return None
         return {**request, "tags": valid_tags(request["tags"])}
     except (OSError, KeyError, TypeError, ValueError):
@@ -63,15 +65,16 @@ def reason_to_wait(path: Path, reviewed) -> str | None:
     return None
 
 
-def request_edit(beets_id: int, song: dict, *, tags: dict, cover: str | None = None, rename: bool = False, restore: bool = False) -> bool:
-    """Ask the monitor to change a song. Return False while it still works on the last change."""
+def request_edit(beets_id: int, song: dict, *, tags: dict, cover: str | None = None, lyrics: str | None = None, rename: bool = False,
+                 restore: bool = False) -> bool:
+    """Ask the monitor to change a song. Empty lyrics remove the present ones. Return False while it still works on the last change."""
     file = request_file(beets_id)
     if file is None:
         raise OSError("The monitor can't be asked to change songs.")
     if (saved_request(file) or {}).get("failed"):
         file.unlink(missing_ok=True)
     request = {"id": uuid4().hex, "path": song["path"], "title": song["title"], "tags": tags, "cover": cover, "rename": rename,
-               "restore": restore, "requested_at": now_utc().isoformat()}
+               "restore": restore, "requested_at": now_utc().isoformat(), **({} if lyrics is None else {"lyrics": lyrics})}
     try:
         write_file(file, lambda output: output.write(json.dumps(request).encode()), mode=0o600, overwrite=False)
     except FileExistsError:

@@ -55,7 +55,7 @@ class RuntimePathsTests(unittest.TestCase):
                 import beets_import
                 import beets_query
                 import cleanup_run
-                import lyrics_sidecar
+                import library_audio
                 import manage_playlists
                 import orphan_maintenance
                 import playlist_writer
@@ -73,7 +73,7 @@ class RuntimePathsTests(unittest.TestCase):
                 state_store.save_playlist_state("sample", {"snapshot_id": "test"})
                 assert (paths.STATE_ROOT / "playlists/sample.json").is_file()
 
-                assert lyrics_sidecar.MEDIA_DIR == orphan_maintenance.MEDIA_DIR == paths.MEDIA_DIR
+                assert library_audio.MEDIA_DIR == orphan_maintenance.MEDIA_DIR == paths.MEDIA_DIR
                 track = paths.MEDIA_DIR / "track.flac"
                 playlist = playlist_writer.write_m3u8("sample.m3u8", [{"path": str(track)}])
                 assert playlist == paths.PLAYLIST_DIR / "sample.m3u8"

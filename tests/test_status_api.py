@@ -230,7 +230,6 @@ class StatusApiTests(unittest.TestCase):
 
     def test_track_browser_reports_local_file_format_and_lyrics_sidecars(self):
         track_files = importlib.import_module("track_files")
-        lyrics_sidecar = importlib.import_module("lyrics_sidecar")
         self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
                                "{name: Other, playlist_id: other, enabled: false}]")
         root = self.config.parent / "media"
@@ -238,10 +237,8 @@ class StatusApiTests(unittest.TestCase):
         flac = root / "Song.v2.flac"
         for path in (flac, root / "Song.lrc", root / "Other copy.mp3"):
             path.touch()
-        self.assertFalse(lyrics_sidecar.has_sidecar(flac))
-        lrc = lyrics_sidecar.write_sidecar(flac, {"syncedLyrics": "[00:01] Fixture"})
-        txt = lyrics_sidecar.write_sidecar(flac, {"plainLyrics": "Fixture"})
-        self.assertEqual((lrc, txt), (root / "Song.v2.lrc", root / "Song.v2.txt"))
+        for suffix in (".lrc", ".txt"):
+            (root / ("Song.v2" + suffix)).write_text("Fixture")
         song = {"spotify_track_id": "shared", "title": "Shared song"}
         missing = {"spotify_track_id": "missing", "title": "Missing song"}
         self.state.save_playlist_state(PLAYLIST_ID, {
@@ -260,7 +257,7 @@ class StatusApiTests(unittest.TestCase):
         self.assertEqual(merged["files"], [*first["files"], {"format": "MP3", "lyrics": [], "library_path": "Other copy.mp3", "lossy": True}])
         self.assertNotIn(str(root), json.dumps(merged))
 
-        lrc.unlink()
+        flac.with_suffix(".lrc").unlink()
         with patch.object(track_files, "MEDIA_DIR", root):
             track_files.publish_track_files(self.config)
         first, _ = self.api.tracks_response(self.config, PLAYLIST_ID)[1]["tracks"]

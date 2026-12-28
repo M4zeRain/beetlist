@@ -70,10 +70,9 @@ def reconcile(payload: dict, root: Path, *, existing_media: Path | None = None) 
         with (
             patch.object(sync_playlist, "get_playlist", return_value=metadata),
             patch.object(sync_playlist, "get_all_playlist_items", return_value=items),
-            patch.object(sync_playlist, "process_lyrics_for_tracks", return_value={}),
         ):
             sync_playlist.sync_playlist(
-                playlist_id, m3u_name, lyrics_dry_run=True, library_only=library_only,
+                playlist_id, m3u_name, library_only=library_only,
             )
         state = load_playlist_state(playlist_id)
     else:

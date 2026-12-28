@@ -4,13 +4,18 @@ from hashlib import sha256
 from pathlib import Path
 from typing import BinaryIO
 
+from mutagen import File as MutagenFile, MutagenError
 from PIL import Image
 
 import song_deletion
+from audio_formats import lyrics_sidecar_paths
+import lyrics
+from library_audio import open_file
 from lossless_upgrades import files_in_review
 from library_artwork import usable_cover
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from replacement_apply import users_of_files, write_file
+from runtime_paths import MEDIA_DIR
 from snapshot_requests import snapshot_request_file
 from song_details import FIELDS, valid_tags
 from song_edits import COVER, reason_to_wait, request_edit, requested_cover, saved_requests
@@ -135,6 +140,57 @@ def save_edits(config_file: Path, body: object) -> tuple[int, dict]:
         return 200, {"done": saved, "skipped": skipped}
     except UNREADABLE:
         return 503, {"error": "Could not save the metadata. Try again."}
+
+
+def read_lyrics(song: Path) -> dict[str, dict | None]:
+    """Return the lyrics of a file. The dashboard only opens what is inside the library, and follows no links."""
+    def describe(text: str | None) -> dict | None:
+        return None if text is None else {"text": text, "synced": lyrics.is_synced(text)}
+
+    found = {"beside": None, "inside": None}
+    for file in lyrics_sidecar_paths(song):
+        if found["beside"] is None and (opened := open_file(MEDIA_DIR, library_path(file))) is not None:
+            with opened:
+                found["beside"] = describe(lyrics.clean(opened.read(lyrics.LONGEST * 4).decode("utf-8", "replace")) or None)
+    if (opened := open_file(MEDIA_DIR, library_path(song))) is not None:
+        with opened:
+            try:
+                audio = MutagenFile(opened)
+                found["inside"] = describe(lyrics.inside(audio.tags) if audio is not None else None)
+            except (MutagenError, OSError, ValueError):
+                pass
+    return found
+
+
+def lyrics_response(config_file: Path, identifier: str) -> tuple[int, dict]:
+    try:
+        song = load_library_songs().get(int(identifier)) if identifier.isdecimal() and len(identifier) <= 18 else None
+    except (OSError, ValueError):
+        return 503, {"error": "Could not read the lyrics. Try again."}
+    if song is None:
+        return 404, {"error": "This song has left your library."}
+    if not MEDIA_DIR.is_dir():
+        return 409, {"error": "To read lyrics here, the dashboard needs read-only access to your library, which compose.dashboard.library.yaml adds."}
+    return 200, {**read_lyrics(media_path(song["path"])), "removed": song.get("lyrics") == "removed"}
+
+
+def save_lyrics(config_file: Path, body: object) -> tuple[int, dict]:
+    """Ask the monitor to save lyrics for a song. Empty ones remove what is there."""
+    beets_id, text = (body.get("id"), body.get("lyrics")) if isinstance(body, dict) else (None, None)
+    if type(beets_id) is not int or not isinstance(text, str) or bool(text) != bool(lyrics.clean(text)):
+        return 400, {"error": "Choose lyrics to save."}
+    if snapshot_request_file() is None:
+        return 503, {"error": "The monitor can't be asked to change songs."}
+    try:
+        songs = Songs(config_file)
+        if beets_id not in songs.songs:
+            return 404, {"error": "This song has left your library."}
+        reason = songs.reason(beets_id)
+        if reason or not request_edit(beets_id, songs.songs[beets_id], tags={}, lyrics=lyrics.clean(text)):
+            return 409, {"error": "This song can't be changed right now.", "reason": reason or "editing"}
+        return 200, {"saved": True}
+    except UNREADABLE:
+        return 503, {"error": "Could not save the lyrics. Try again."}
 
 
 def receive_cover(stream: BinaryIO, length: int) -> tuple[int, dict]:

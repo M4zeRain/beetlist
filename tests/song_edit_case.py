@@ -36,7 +36,7 @@ SHARED = ("albumartist TEXT DEFAULT '', albumartists TEXT DEFAULT '', albumartis
           "month INTEGER DEFAULT 0, day INTEGER DEFAULT 0, mb_albumid TEXT DEFAULT '', mb_albumartistid TEXT DEFAULT '', added REAL")
 SCHEMA = f"""
 CREATE TABLE items (id INTEGER PRIMARY KEY, path BLOB, {NAMES}, {SHARED}, album_id INTEGER, track INTEGER DEFAULT 0, disc INTEGER DEFAULT 0,
-    artists TEXT DEFAULT '', artist_sort TEXT DEFAULT '', mb_artistid TEXT DEFAULT '', mtime REAL, format TEXT, length REAL, bitrate INTEGER, bitdepth INTEGER,
+    lyrics TEXT DEFAULT '', mb_trackid TEXT DEFAULT '', artists TEXT DEFAULT '', artist_sort TEXT DEFAULT '', mb_artistid TEXT DEFAULT '', mtime REAL, format TEXT, length REAL, bitrate INTEGER, bitdepth INTEGER,
     samplerate INTEGER, channels INTEGER);
 CREATE TABLE item_attributes (id INTEGER PRIMARY KEY, entity_id INTEGER, key TEXT, value TEXT, UNIQUE(entity_id, key) ON CONFLICT REPLACE);
 CREATE TABLE albums (id INTEGER PRIMARY KEY, album TEXT DEFAULT '', {SHARED}, artpath BLOB);
@@ -96,7 +96,7 @@ class EditCase(ImportCase):
 
     def ask(self, number, **change):
         song = state_store.load_library_songs()[number]
-        rename = {name: change.pop(name) for name in ("rename", "restore", "cover") if name in change}
+        rename = {name: change.pop(name) for name in ("rename", "restore", "cover", "lyrics") if name in change}
         return song_edits.request_edit(number, song, tags=change, **rename)
 
     def edit(self, number, **change):

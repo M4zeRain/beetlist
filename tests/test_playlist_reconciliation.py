@@ -77,7 +77,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         stack.enter_context(patch.object(self.sync, "build_library_index", return_value=self.library))
         query = importlib.import_module("beets_query")
         stack.enter_context(patch.object(query, "beet_list", return_value=[]))
-        stack.enter_context(patch.object(self.sync, "process_lyrics_for_tracks"))
+        self.lyrics = stack.enter_context(patch.object(importlib.import_module("lyrics_worker"), "run_once"))
         stack.enter_context(patch.object(self.sync, "clear_download_dir"))
         self.tag = stack.enter_context(patch.object(self.sync, "write_track_metadata"))
         stack.enter_context(patch.object(self.sync, "write_source"))
@@ -353,7 +353,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual((self.playlist_dir / "playlist.jpg").read_bytes(), b"\xff\xd8\xfftest-cover")
         download.assert_called_once_with(image)
         self.assertEqual(result["missing"], [])
-        self.sync.process_lyrics_for_tracks.assert_not_called()
+        self.lyrics.assert_not_called()
         self.download.assert_not_called()
 
     def test_complete_run_confirms_legacy_cached_snapshot(self):
@@ -1064,22 +1064,22 @@ class PlaylistReconciliationTests(unittest.TestCase):
             self.assertEqual(approval, track_id)
             jobs = importlib.import_module("audio_jobs")
 
-            applying_during_lyrics = []
+            activity_while_matching = []
 
-            def finish_lyrics(*_args, **_kwargs):
+            def note_activity(*_args, **_kwargs):
                 active = self.state.load_active_audio()
-                applying_during_lyrics.append(active["kind"] if active else None)
+                activity_while_matching.append(active["kind"] if active else None)
                 return {}
 
             with (
                 patch.object(jobs, "publish_track_files") as files,
                 patch.object(jobs, "publish_audio_quality") as quality,
-                patch.object(self.sync, "process_lyrics_for_tracks", side_effect=finish_lyrics),
+                patch.object(self.sync, "log_matches", side_effect=note_activity),
             ):
                 jobs.run_audio_jobs(config, automatic=False, stage_upgrades=False)
             files.assert_called_once_with(config)
             quality.assert_called_once_with()
-            self.assertEqual(applying_during_lyrics, [None, "applying_import"])
+            self.assertEqual(activity_while_matching, [None, "applying_import"])
             self.assertIsNone(self.state.load_active_audio())
             self.assertIsNone(reviews.review_candidate(track_id))
         self.import_downloads.assert_called_once()
@@ -1383,11 +1383,10 @@ class PlaylistReconciliationTests(unittest.TestCase):
         }])
 
     def test_library_only_writes_playlist_and_missing_state_without_library_mutation(self):
-        with patch.object(self.sync, "process_lyrics_for_tracks") as lyrics:
-            with patch.object(self.sync, "clear_download_dir") as clear:
-                result = self.run_sync("--library-only")
+        with patch.object(self.sync, "clear_download_dir") as clear:
+            result = self.run_sync("--library-only")
 
-        lyrics.assert_not_called()
+        self.lyrics.assert_not_called()
         clear.assert_not_called()
         self.download.assert_not_called()
         self.import_downloads.assert_not_called()
@@ -1407,7 +1406,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         with patch.object(self.sync, "get_configured_playlist", return_value=config):
             result = self.run_sync()
 
-        self.sync.process_lyrics_for_tracks.assert_not_called()
+        self.lyrics.assert_not_called()
         self.download.assert_not_called()
         self.import_downloads.assert_not_called()
         self.assertTrue(result["library_only"])

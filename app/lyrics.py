@@ -112,6 +112,17 @@ def names_in(tags) -> dict[str, list[str]]:
     return found
 
 
+def kind(text: str | None) -> str | None:
+    return None if text is None else "synced" if is_synced(text) else "plain"
+
+
+def kind_inside(tags) -> str | None:
+    """Say which lyrics a file has. A SYLT frame has times by itself."""
+    if isinstance(tags, ID3) and any(key.startswith("SYLT") for key in tags):
+        return "synced"
+    return kind(inside(tags))
+
+
 def inside(tags) -> str | None:
     texts = [text for values in names_in(tags).values() for value in values if (text := clean(value))]
     return next((text for text in texts if is_synced(text)), texts[0] if texts else None)
@@ -128,6 +139,12 @@ def read_inside(song: Path) -> str | None:
         return inside(audio.tags) if audio is not None else None
     except Exception:
         return None
+
+
+def has_any_inside(song: Path) -> bool:
+    """Whether a file has a tag for lyrics, also if nothing can be read from it."""
+    audio = MutagenFile(song)
+    return audio is not None and bool(names_in(audio.tags))
 
 
 def write_inside(song: Path, text: str) -> None:

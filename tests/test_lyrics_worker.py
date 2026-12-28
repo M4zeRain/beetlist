@@ -1,0 +1,289 @@
+import sqlite3
+import unittest
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from test_song_lyrics import PLAIN, SYNCED, LyricsCase
+
+import lyrics
+import lyrics_worker
+import state_store
+import track_files
+import track_names
+from search_service import Unavailable
+
+
+NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+FIRST, SECOND = "1" * 22, "2" * 22
+
+
+class WorkerCase(LyricsCase):
+    def setUp(self):
+        super().setUp()
+        self.time = NOW
+        self.enterContext(patch.object(lyrics_worker, "now_utc", side_effect=lambda: self.time))
+        self.enterContext(patch.object(lyrics, "now_utc", side_effect=lambda: self.time))
+        self.enterContext(patch.object(lyrics_worker, "found", {}))
+        # The songs of the tests are shorter than a second.
+        read = track_files.audio_metadata
+        self.length = 200.0
+        self.enterContext(patch.object(track_files, "audio_metadata", side_effect=lambda path: {**read(path), "duration_seconds": self.length}))
+        # What LRCLIB has: the lyrics by title, artist and album.
+        self.known, self.asked, self.problem = {}, [], None
+        self.enterContext(patch.object(lyrics_worker.lrclib, "find", side_effect=self.find))
+        self.recording = self.enterContext(patch.object(lyrics_worker.musicbrainz_search, "song", side_effect=Unavailable("gone")))
+
+    def find(self, title, artist, album, length):
+        self.asked.append((title, artist, album))
+        if self.problem:
+            raise self.problem
+        self.assertGreater(length, 0)
+        text = self.known.get((title, artist, album))
+        return text and {"synced": text if lyrics.is_synced(text) else "", "plain": text}
+
+    def song(self, number, *, playlist=True, track_id=None, artists=("Artist",), title=None, album="Album", **tags):
+        """Add a library song, usually one from a streaming playlist."""
+        path = self.library_song(number, f"Artist/Song {number}.flac", album=album, **tags)
+        if playlist:
+            self.tracks = getattr(self, "tracks", []) + [
+                {"spotify_track_id": track_id or f"{number:022}", "title": title or f"Song {number}", "artists": list(artists), "album": album, "path": str(path)}]
+            self.save_playlist()
+        return path
+
+    def save_playlist(self):
+        state_store.save_playlist_state("road", {"playlist_id": "road", "name": "Road trip", "snapshot_id": "s", "missing": [], "resolved": self.tracks,
+                                                 "tracks": [{name: value for name, value in track.items() if name != "path"} for track in self.tracks]})
+
+    def work(self):
+        """Do what the thread and the monitor do between them."""
+        lyrics_worker.publish(self.config)
+        lyrics_worker.look_up(self.config)
+        return lyrics_worker.save_found(self.config)
+
+
+class LookUpTests(WorkerCase):
+    def test_a_playlist_song_gets_its_lyrics_beside_the_file(self):
+        song = self.song(1)
+        self.song(2, playlist=False)
+        self.known["Song 1", "Artist", "Album"] = SYNCED
+        self.assertEqual((self.work(), self.found(song), self.asked), (1, (SYNCED, None), [("Song 1", "Artist", "Album")]))
+        self.assertEqual((self.work(), len(self.asked)), (0, 1))
+
+    def test_songs_outside_the_playlists_when_they_are_wanted(self):
+        self.keep(songs="all")
+        song = self.song(2, playlist=False)
+        self.known["Song 2", "Artist", "Album"] = PLAIN
+        self.assertEqual((self.work(), self.found(song), song.with_suffix(".txt").is_file()), (1, (PLAIN, None), True))
+
+    def test_nothing_is_asked_when_it_is_turned_off(self):
+        self.song(1)
+        for keep, look_up in (("beside", False), ("none", True)):
+            self.keep(keep, look_up=look_up, songs="all")
+            self.assertEqual((self.work(), self.asked), (0, []))
+
+    def test_a_playlist_without_downloads_has_no_lyrics_either(self):
+        self.song(1)
+        with closing(sqlite3.connect(self.config)) as db, db:
+            db.execute("UPDATE playlists SET config = json_set(config, '$.library_only', json('true'))")
+        self.assertEqual((self.work(), self.asked), (0, []))
+        self.keep(songs="all")
+        self.work()
+        self.assertEqual(len(self.asked), 2)
+
+    def test_the_album_does_not_have_to_fit(self):
+        song = self.song(1)
+        self.known["Song 1", "Artist", ""] = SYNCED
+        self.work()
+        self.assertEqual((self.found(song)[0], self.asked), (SYNCED, [("Song 1", "Artist", "Album"), ("Song 1", "Artist", "")]))
+
+    def test_every_name_of_a_song_is_tried(self):
+        song = self.song(1, artists=("Main", "Guest"), title="Streaming title", track_id=FIRST, mb_trackid="868917b2-5cd4-44d0-ac7d-7dec64c4775a")
+        track_names.save_names(self.config, self.tracks[0], title="Other title", artist="")
+        self.recording.side_effect = [{"title": "Entry", "artist": "Written"}]
+        self.known["Entry", "Written", ""] = PLAIN
+        self.work()
+        self.assertEqual(self.asked, [
+            ("Song 1", "Artist", "Album"), ("Song 1", "Artist", ""), ("Streaming title", "Main, Guest", "Album"), ("Streaming title", "Main, Guest", ""),
+            ("Streaming title", "Main", ""), ("Other title", "Main, Guest", ""), ("Other title", "Main", ""), ("Entry", "Written", "")])
+        self.assertEqual(self.found(song)[0], PLAIN)
+
+    def test_only_synced_lyrics(self):
+        self.keep(plain=False)
+        first, second = self.song(1), self.song(2)
+        self.known |= {("Song 1", "Artist", "Album"): PLAIN, ("Song 2", "Artist", "Album"): PLAIN, ("Song 2", "Artist", ""): SYNCED}
+        self.work()
+        self.assertEqual((self.found(first), self.found(second)), ((None, None), (SYNCED, None)))
+
+    def test_synced_lyrics_go_before_plain_ones_of_the_same_song(self):
+        song = self.song(1)
+        self.known |= {("Song 1", "Artist", "Album"): PLAIN, ("Song 1", "Artist", ""): SYNCED}
+        self.work()
+        self.assertEqual(self.found(song)[0], SYNCED)
+
+    def test_a_song_without_a_match_waits_longer_each_time(self):
+        self.song(1)
+        waits = []
+        for _ in range(6):
+            self.asked.clear()
+            self.work()
+            self.assertEqual(len(self.asked), 2)
+            due = datetime.fromisoformat(lyrics_worker.load_searches()["1"]["next"])
+            waits.append((due - self.time).days)
+            self.time = due - timedelta(seconds=1)
+            self.work()
+            self.assertEqual(len(self.asked), 2)
+            self.time = due
+        self.assertEqual(waits, [7, 14, 28, 56, 90, 90])
+
+    def test_new_names_or_a_new_choice_start_over(self):
+        self.song(1)
+        self.work()
+        self.asked.clear()
+        self.edit(1, title="Better title")
+        self.work()
+        self.assertEqual(self.asked[0], ("Better title", "Artist", "Album"))
+        self.asked.clear()
+        self.work()
+        self.assertEqual(self.asked, [])
+        self.keep(plain=False)
+        self.work()
+        self.assertTrue(self.asked)
+
+    def test_a_connection_that_fails_is_no_missing_song(self):
+        self.song(1), self.song(2)
+        self.problem = Unavailable("unreachable")
+        with self.assertLogs(lyrics_worker.LOG, "WARNING"):
+            self.assertEqual(self.work(), 0)
+        self.assertEqual((len(self.asked), lyrics_worker.load_searches()), (1, {}))
+
+        until = self.time + timedelta(minutes=30)
+        self.problem = Unavailable("waiting", until.isoformat())
+        lyrics_worker.publish(self.config)
+        with self.assertLogs(lyrics_worker.LOG, "WARNING"):
+            self.assertEqual(lyrics_worker.look_up(self.config), 30 * 60)
+
+    def test_removed_or_chosen_lyrics_are_final(self):
+        first, second = self.song(1), self.song(2)
+        self.edit(1, lyrics="")
+        self.edit(2, lyrics=PLAIN)
+        second.with_suffix(".txt").unlink()
+        self.known |= {("Song 1", "Artist", "Album"): SYNCED, ("Song 2", "Artist", "Album"): SYNCED}
+        self.work()
+        self.assertEqual((self.found(first), self.found(second), self.asked), ((None, None), (None, None), []))
+
+    def test_very_long_songs_and_songs_without_names_are_left_out(self):
+        self.song(1)
+        self.song(2, playlist=False, artist="")
+        self.keep(songs="all")
+        self.length = 3601.0
+        self.work()
+        self.assertEqual(self.asked, [])
+
+
+class PlaceTests(WorkerCase):
+    def test_into_the_file(self):
+        self.keep("inside_only")
+        song = self.song(1)
+        before = lyrics_worker.sound(song)
+        self.known["Song 1", "Artist", "Album"] = SYNCED
+        self.assertEqual((self.work(), self.found(song), self.item(1, "lyrics")), (1, (None, SYNCED), SYNCED))
+        self.assertEqual((lyrics_worker.sound(song), self.remembered(1)), (before, {}))
+        self.assertEqual((self.work(), len(self.asked)), (0, 1))
+
+    def test_both_places_are_filled_from_each_other(self):
+        self.keep("both", look_up=False)
+        beside, inside, neither = self.song(1), self.song(2), self.song(3)
+        beside.with_suffix(".lrc").write_text(SYNCED)
+        self.embed(inside, PLAIN)
+        self.assertEqual(self.work(), 2)
+        self.assertEqual([self.found(song) for song in (beside, inside, neither)], [(SYNCED, SYNCED), (PLAIN, PLAIN), (None, None)])
+        self.assertEqual(self.asked, [])
+
+    def test_lyrics_that_are_there_are_never_replaced(self):
+        self.keep("both")
+        song = self.song(1)
+        self.embed(song, PLAIN)
+        self.known["Song 1", "Artist", "Album"] = SYNCED
+        self.work()
+        self.assertEqual(self.found(song), (SYNCED, PLAIN))
+
+    def test_the_usual_choice_does_not_touch_lyrics_inside_a_file(self):
+        song = self.song(1)
+        self.embed(song, PLAIN)
+        before = song.read_bytes()
+        self.work()
+        self.assertEqual((self.found(song), song.read_bytes()), ((None, PLAIN), before))
+
+    def test_lyrics_that_a_download_brought(self):
+        self.keep("beside_only")
+        song = self.song(1, track_id=FIRST)
+        state_store._write_json(lyrics.downloads_file(), {FIRST: {"text": PLAIN, "at": NOW.isoformat()}})
+        self.assertEqual((self.work(), self.found(song), lyrics.from_download(FIRST)), (1, (PLAIN, None), None))
+
+    def test_better_ones_from_lrclib_go_first(self):
+        self.keep("beside_only")
+        song = self.song(1, track_id=FIRST)
+        state_store._write_json(lyrics.downloads_file(), {FIRST: {"text": PLAIN, "at": NOW.isoformat()}})
+        self.known["Song 1", "Artist", "Album"] = SYNCED
+        self.work()
+        self.assertEqual((self.found(song)[0], lyrics.from_download(FIRST)), (SYNCED, None))
+
+    def test_a_song_that_changed_meanwhile_keeps_its_state(self):
+        changes = (lambda song, _: song.with_suffix(".txt").write_text("Mine"), lambda _, number: self.edit(number, lyrics=""), lambda song, _: song.unlink())
+        for number, change in enumerate(changes, 1):
+            with self.subTest(number=number):
+                song = self.song(number)
+                self.known[f"Song {number}", "Artist", "Album"] = SYNCED
+                lyrics_worker.publish(self.config)
+                lyrics_worker.look_up(self.config)
+                self.assertEqual(list(lyrics_worker.found), [number])
+                change(song, number)
+                self.assertEqual((lyrics_worker.save_found(self.config), song.with_suffix(".lrc").exists(), lyrics_worker.found), (0, False, {}))
+
+    def test_a_file_in_review_is_changed_later(self):
+        self.keep("both")
+        song = self.song(1)
+        self.known["Song 1", "Artist", "Album"] = SYNCED
+        with patch.object(lyrics_worker, "reason_to_wait", return_value="review"):
+            self.assertEqual((self.work(), self.found(song)), (0, (None, None)))
+        self.assertEqual((lyrics_worker.save_found(self.config), self.found(song)), (1, (SYNCED, SYNCED)))
+
+    def test_a_problem_with_one_file_does_not_stop_the_others(self):
+        first, second = self.song(1), self.song(2)
+        self.known |= {("Song 1", "Artist", "Album"): SYNCED, ("Song 2", "Artist", "Album"): SYNCED}
+        write = lyrics.write_beside
+
+        def fails(song, text):
+            if song == first:
+                raise PermissionError("read-only")
+            return write(song, text)
+        with patch.object(lyrics_worker.lyrics, "write_beside", side_effect=fails), self.assertLogs(lyrics_worker.LOG, "WARNING"):
+            self.assertEqual(self.work(), 1)
+        self.assertEqual((self.found(first)[0], self.found(second)[0]), (None, SYNCED))
+        self.asked.clear()
+        self.work()
+        self.assertEqual(self.asked, [])
+
+    def test_a_library_that_is_not_mounted_is_left_alone(self):
+        self.song(1)
+        self.known["Song 1", "Artist", "Album"] = SYNCED
+        lyrics_worker.publish(self.config)
+        lyrics_worker.look_up(self.config)
+        with patch.object(lyrics_worker, "library_is_there", return_value=False):
+            self.assertEqual((lyrics_worker.save_found(self.config), len(lyrics_worker.found)), (0, 1))
+
+
+class RunOnceTests(WorkerCase):
+    def test_a_single_run_finishes_the_lyrics(self):
+        song, other = self.song(1), self.song(2)
+        self.known |= {("Song 1", "Artist", "Album"): SYNCED, ("Song 2", "Artist", "Album"): SYNCED}
+        with self.assertLogs(lyrics_worker.LOG, "INFO") as log:
+            lyrics_worker.run_once(self.config, dry_run=True)
+        self.assertEqual((self.found(song), len([line for line in log.output if "Would save" in line])), ((None, None), 2))
+        lyrics_worker.run_once(self.config)
+        self.assertEqual((self.found(song)[0], self.found(other)[0]), (SYNCED, SYNCED))
+
+
+if __name__ == "__main__":
+    unittest.main()
