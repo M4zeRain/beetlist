@@ -171,7 +171,10 @@ def lyrics_response(config_file: Path, identifier: str) -> tuple[int, dict]:
         return 404, {"error": "This song has left your library."}
     if not MEDIA_DIR.is_dir():
         return 409, {"error": "To read lyrics here, the dashboard needs read-only access to your library, which compose.dashboard.library.yaml adds."}
-    return 200, {**read_lyrics(media_path(song["path"])), "removed": song.get("lyrics") == "removed"}
+    found = read_lyrics(media_path(song["path"]))
+    known = lyrics.load_searches().get(str(int(identifier)), {})
+    return 200, {**found, "removed": song.get("lyrics") == "removed",
+                 "instrumental": known.get("instrumental") is True and not any(found.values())}
 
 
 def save_lyrics(config_file: Path, body: object) -> tuple[int, dict]:

@@ -12,19 +12,19 @@ import lrclib
 import lyrics
 import lyrics_settings
 import musicbrainz_search
-import state_store
 from better_copies import saved_rows
 from failure_backoff import iso, now_utc, saved_time
 from local_playlist_tracks import exportable_file, publish_library_songs
 from lossless_upgrades import files_in_review
+from lyrics import load_searches, searches_file
 from playlist_config import configured_playlist_id, load_enabled_playlists, playlist_library_only
 from replacement_apply import open_library
 from runtime_paths import MEDIA_DIR
 from search_service import Unavailable
 from song_deletion import library_is_there
-from song_edit_worker import FAILED, NotEditable, change_file, kept_lyrics, library_path, load_edits, sound, update_library
+from song_edit_worker import FAILED, NotEditable, change_file, kept_lyrics, library_path, load_edits, update_library
 from song_edits import reason_to_wait
-from state_store import _read_json, _write_json, load_library_songs, load_playlist_state, load_track_file_report, reconciliation_lock
+from state_store import _write_json, load_library_songs, load_playlist_state, load_track_file_report, reconciliation_lock
 from track_files import publish_track_files
 from track_names import artist_key, search_names
 
@@ -45,18 +45,6 @@ unreachable = False
 
 
 # Which songs
-
-
-def searches_file() -> Path:
-    return state_store.STATE_DIR / ".lyrics-searches.json"
-
-
-def load_searches() -> dict[str, dict]:
-    try:
-        saved = _read_json(searches_file())
-    except (OSError, ValueError):
-        saved = None
-    return {key: row for key, row in saved.items() if isinstance(row, dict)} if isinstance(saved, dict) else {}
 
 
 def names_of(song: dict, tracks: list[dict], other_names: tuple[dict, dict]) -> list[tuple[str, str, str]]:
@@ -129,19 +117,23 @@ def missing_lyrics(config_file: Path, settings: lyrics_settings.LyricsSettings) 
 # Searches
 
 
+def same_question(row: dict | None, song: dict, settings: lyrics_settings.LyricsSettings) -> bool:
+    return row is not None and row.get("names") == [list(names) for names in song["names"]] and row.get("plain") == settings.plain
+
+
 def is_due(row: dict | None, song: dict, settings: lyrics_settings.LyricsSettings) -> bool:
-    if row is None or row.get("names") != [list(names) for names in song["names"]] or row.get("plain") != settings.plain:
+    if not same_question(row, song, settings):
         return True
     due = saved_time(row.get("next"))
     return due is None or now_utc() >= due
 
 
-def remember_miss(searches: dict, song: dict, settings: lyrics_settings.LyricsSettings) -> None:
+def remember_miss(searches: dict, song: dict, settings: lyrics_settings.LyricsSettings, *, instrumental: bool) -> None:
     earlier = searches.get(str(song["id"]))
-    again = earlier is not None and is_due({**earlier, "next": None}, song, settings) and not is_due({**earlier, "next": iso(now_utc() + REST)}, song, settings)
-    tries = (earlier["tries"] if again and type(earlier.get("tries")) is int else 0) + 1
-    wait = min(FIRST_WAIT * 2 ** min(tries - 1, 10), LONGEST_WAIT)
-    searches[str(song["id"])] = {"names": [list(names) for names in song["names"]], "plain": settings.plain, "tries": tries, "next": iso(now_utc() + wait)}
+    tries = (earlier["tries"] if same_question(earlier, song, settings) and type(earlier.get("tries")) is int else 0) + 1
+    wait = LONGEST_WAIT if instrumental else min(FIRST_WAIT * 2 ** min(tries - 1, 10), LONGEST_WAIT)
+    searches[str(song["id"])] = {"names": [list(names) for names in song["names"]], "plain": settings.plain, "tries": tries,
+                                 "instrumental": instrumental, "next": iso(now_utc() + wait)}
 
 
 def recording_names(song: dict) -> list[tuple[str, str, str]]:
@@ -157,23 +149,26 @@ def recording_names(song: dict) -> list[tuple[str, str, str]]:
     return [] if tuple(part.casefold() for part in names[:2]) in known else [names]
 
 
-def ask_for(song: dict, settings: lyrics_settings.LyricsSettings) -> str | None:
-    """Ask with one name after another. Lyrics with times are better, so plain ones let the same names have another try."""
+def ask_for(song: dict, settings: lyrics_settings.LyricsSettings) -> tuple[str | None, bool]:
+    """Ask with one name after another. Return the lyrics, and whether LRCLIB says that the song has none.
+
+    Another release can have lyrics with times, so other answers let the same names have another try.
+    """
     if song["length"] is None or not song["names"]:
-        return None
-    plain, plain_names = None, None
+        return None, False
+    plain, instrumental, answered = None, False, None
     for part in (lambda: song["names"], lambda: recording_names(song)):
         for title, artist, album in part():
-            if plain is not None and (title, artist) != plain_names:
-                return plain
+            if answered not in (None, (title, artist)):
+                break
             texts = lrclib.find(title, artist, album, song["length"])
             if texts and texts["synced"]:
-                return texts["synced"]
-            if texts and settings.plain and plain is None:
-                plain, plain_names = texts["plain"], (title, artist)
-        if plain is not None:
-            return plain
-    return None
+                return texts["synced"], False
+            if texts and (texts["instrumental"] or settings.plain):
+                plain, instrumental, answered = plain or texts["plain"] or None, instrumental or texts["instrumental"], (title, artist)
+        if answered:
+            break
+    return plain, instrumental and plain is None
 
 
 def look_up(config_file: Path, *, remember: bool = True) -> float | None:
@@ -189,12 +184,12 @@ def look_up(config_file: Path, *, remember: bool = True) -> float | None:
         _write_json(searches_file(), searches)
     pause = None
     for song in songs:
-        text = None
+        text, instrumental = None, False
         if pause is None and settings.searches and song["ask"] and is_due(searches.get(str(song["id"])), song, settings):
             if lyrics_settings.load_settings(config_file) != settings:
                 return None
             try:
-                text = ask_for(song, settings)
+                text, instrumental = ask_for(song, settings)
                 unreachable = False
             except Unavailable as error:
                 until = saved_time(error.until)
@@ -205,9 +200,11 @@ def look_up(config_file: Path, *, remember: bool = True) -> float | None:
                 # Without an answer, nothing is known about this song.
                 continue
             if text is None:
-                remember_miss(searches, song, settings)
-                if remember:
-                    _write_json(searches_file(), searches)
+                remember_miss(searches, song, settings, instrumental=instrumental)
+            else:
+                searches.pop(str(song["id"]), None)
+            if remember:
+                _write_json(searches_file(), searches)
         if text is None and settings.beside and not settings.leave_inside:
             text = next(filter(None, map(lyrics.from_download, song["track_ids"])), None)
             text = text if text and (settings.plain or lyrics.is_synced(text)) else None

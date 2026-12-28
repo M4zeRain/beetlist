@@ -157,6 +157,21 @@ def write_inside(song: Path, text: str) -> None:
     audio.save()
 
 
+# What was looked up without success
+
+
+def searches_file() -> Path:
+    return state_store.STATE_DIR / ".lyrics-searches.json"
+
+
+def load_searches() -> dict[str, dict]:
+    try:
+        saved = state_store._read_json(searches_file())
+    except (OSError, ValueError):
+        saved = None
+    return {key: row for key, row in saved.items() if isinstance(row, dict)} if isinstance(saved, dict) else {}
+
+
 # Lyrics that a download brings
 
 

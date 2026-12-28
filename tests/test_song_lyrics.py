@@ -139,9 +139,9 @@ class PageTests(LyricsCase):
 
     def test_the_lyrics_of_a_song(self):
         self.assertEqual(song_edit_page.lyrics_response(self.config, "1"), (200, {
-            "beside": {"text": SYNCED, "synced": True}, "inside": {"text": PLAIN, "synced": False}, "removed": False}))
+            "beside": {"text": SYNCED, "synced": True}, "inside": {"text": PLAIN, "synced": False}, "removed": False, "instrumental": False}))
         self.edit(1, lyrics="")
-        self.assertEqual(song_edit_page.lyrics_response(self.config, "1"), (200, {"beside": None, "inside": None, "removed": True}))
+        self.assertEqual(song_edit_page.lyrics_response(self.config, "1"), (200, {"beside": None, "inside": None, "removed": True, "instrumental": False}))
 
     def test_unknown_songs_and_a_missing_library(self):
         for identifier in ("2", "x", "", "9" * 30):

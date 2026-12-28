@@ -328,7 +328,7 @@ Include the relevant overlays after the base Compose file.
 | Capability | Overlay and mounts |
 | --- | --- |
 | Display exported covers on the dashboard | [compose.dashboard.covers.yaml](../compose.dashboard.covers.yaml) mounts `BEETLIST_PLAYLIST_HOST_DIR` read-only. |
-| Listen to library songs in **File details** | [compose.dashboard.library.yaml](../compose.dashboard.library.yaml) mounts `BEETLIST_MEDIA_HOST_DIR` read-only in the dashboard. Signed-in users can then play the songs that the **Tracks** page lists. |
+| Listen to library songs and read their lyrics in **File details** | [compose.dashboard.library.yaml](../compose.dashboard.library.yaml) mounts `BEETLIST_MEDIA_HOST_DIR` read-only in the dashboard. Signed-in users can then play the songs that the **Tracks** page lists, and read their lyrics. |
 | Delete manually supplied covers from the dashboard | [compose.playlist-cover-management.yaml](../compose.playlist-cover-management.yaml) makes the monitor’s `playlist-covers` directory writable when settings are otherwise mounted read-only. Set `BEETLIST_PLAYLIST_COVERS_HOST_DIR`. |
 | Listen to and download candidates for review, and show the results of the library check | [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) mounts `track-replacements`, `lossless-upgrades`, `fallback-reviews`, and `audio-checks` from the monitor’s state directory. Create them before applying the overlay. The user the monitor runs as must own them, or the audio checks can’t be saved. |
 | Publish the orphan and trash report | [compose.orphan-report.yaml](../compose.orphan-report.yaml) mounts `BEETLIST_TRASH_HOST_DIR` read-only. |

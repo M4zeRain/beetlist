@@ -250,19 +250,24 @@ class LrclibTests(unittest.TestCase):
 
     def test_a_song_with_its_names_and_length(self):
         self.get.return_value = answer(body=record())
-        self.assertEqual(lrclib.find("Song", "Artist", "Album", 200.4), {"synced": SYNCED, "plain": PLAIN})
+        self.assertEqual(lrclib.find("Song", "Artist", "Album", 200.4), {"synced": SYNCED, "plain": PLAIN, "instrumental": False})
         self.assertEqual(self.asked(), [("https://lrclib.net/api/get", {"track_name": "Song", "artist_name": "Artist", "album_name": "Album", "duration": 200})])
         lrclib.find("Song", "Artist", "", 200)
         self.assertNotIn("album_name", self.asked()[1][1])
 
     def test_no_match_and_no_lyrics(self):
-        for reply in (answer(404, {"code": 404}), answer(400, {}), answer(body=record(plainLyrics=None, syncedLyrics=None, instrumental=True)),
+        for reply in (answer(404, {"code": 404}), answer(400, {}), answer(body=record(plainLyrics=None, syncedLyrics=None)),
                       answer(body=record(plainLyrics=" ", syncedLyrics=5)), answer(body=[])):
             with self.subTest(reply=reply.status_code):
                 self.get.return_value = reply
                 self.assertIsNone(lrclib.find("Song", "Artist", "Album", 200))
         self.get.return_value = answer(body=record(syncedLyrics=None))
-        self.assertEqual(lrclib.find("Song", "Artist", "Album", 200), {"synced": "", "plain": PLAIN})
+        self.assertEqual(lrclib.find("Song", "Artist", "Album", 200), {"synced": "", "plain": PLAIN, "instrumental": False})
+        self.get.return_value = answer(body=record(plainLyrics=None, syncedLyrics=None, instrumental=True))
+        self.assertEqual(lrclib.find("Song", "Artist", "Album", 200), {"synced": "", "plain": "", "instrumental": True})
+        # Someone may have marked a song with lyrics by mistake.
+        self.get.return_value = answer(body=record(instrumental=True))
+        self.assertFalse(lrclib.find("Song", "Artist", "Album", 200)["instrumental"])
 
     def test_requests_name_beetlist_and_keep_their_distance(self):
         self.get.return_value = answer(404, {})

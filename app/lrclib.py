@@ -67,7 +67,10 @@ def texts(record: object) -> dict | None:
 
 def find(title: str, artist: str, album: str, length: float) -> dict | None:
     """Return the lyrics of the song with these names. LRCLIB accepts lengths that differ by up to two seconds."""
-    return texts(ask("get", {"track_name": title, "artist_name": artist, **({"album_name": album} if album else {}), "duration": round(length)}))
+    record = ask("get", {"track_name": title, "artist_name": artist, **({"album_name": album} if album else {}), "duration": round(length)})
+    if found := texts(record):
+        return {**found, "instrumental": False}
+    return {"synced": "", "plain": "", "instrumental": True} if isinstance(record, dict) and record.get("instrumental") is True else None
 
 
 def describe(record: dict) -> dict | None:

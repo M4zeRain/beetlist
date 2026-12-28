@@ -50,7 +50,7 @@ If a track shows no artwork in your player, inspect its exact library copy and a
 
 For a singleton with a known MusicBrainz release ID, the [release artwork tool](../scripts/embed-release-artwork.py) verifies the album, track title, and artist against MusicBrainz, then retrieves the front cover from the Cover Art Archive. Run it in the monitor environment with a library-relative audio path and `--release RELEASE_ID`. It defaults to a dry run. Add `--apply --backup-dir DIRECTORY` to embed the cover and keep the original file outside the library. Use the same private `--receipt /path/to/receipt.json` in the dry run and apply to reuse the verified cover offline. A file change invalidates the receipt. Apply can wait up to two minutes for an active reconciliation to finish and keeps the receipt if the wait expires. The tool removes the receipt after a successful apply. With `--replace-ytptube-cover`, a verified cover can replace an embedded YTPTube thumbnail. Use the same option in both rehearsal and apply. Other existing artwork is preserved. For releases without a usable archive match, verify the release cover at its source and supply the image with `--image-file COVER --expect TITLE ARTIST ALBUM`. The same rehearsal checks the file’s tags and binds apply to that image. If the release ID is missing or points to a different edition, run the tool with the same library-relative path and `--find-release`. It searches MusicBrainz using the title, artist, album and ISRC when available. It lists release and recording IDs for review without changing the library. Choose the correct edition and use its release ID in a separate rehearsal. Add `--write-musicbrainz-ids` to a release-based rehearsal and apply to write the verified release and recording IDs into the audio tags. This requires a unique recording match and rejects conflicts with existing tags. The operation changes the file’s tags and leaves the beets database alone. Use `--find-release --alternate-release-cover` to include other editions in the search. If you choose one, pass `--alternate-release-cover` with its release ID in both rehearsal and apply. BeetList verifies the recording using its saved recording ID, ISRC, or exact title, artist, and compatible duration. It embeds the alternate cover while keeping the file’s album and MusicBrainz IDs. If the Cover Art Archive has no front cover for the verified edition, add `--allow-release-group-cover` to rehearsal and apply to allow its release group cover. That fallback runs only when the edition’s cover lookup returns HTTP 404.
 
-During sync-enabled reconciliation, BeetList looks up lyrics on LRCLIB for resolved tracks. It saves synced lyrics as `.lrc` or plain lyrics as `.txt` beside the audio when available. It skips tracks that already have a sidecar. The **Tracks** page shows the file format and any sidecars found beside that copy.
+BeetList also looks for [lyrics](#lyrics). The **Tracks** page shows the file format of each copy, the lyrics files beside it, and whether it has lyrics inside.
 
 The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, **Not in a playlist**, **Leaving the library**, or **In the trash** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
 
@@ -82,6 +82,33 @@ The dashboard only leaves a request. Within about 15 seconds, the monitor change
 - **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
 
 A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces or imports it. If a change fails, the song’s row says why, and your file stays as it was. If only the new file name fails, the metadata is saved and the file keeps its old name. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
+
+## Lyrics
+
+BeetList looks for missing lyrics on [LRCLIB](https://lrclib.net), a free collection that needs no account. By default, it does this for the songs in playlists with **Sync enabled**, and saves synced lyrics as `.lrc` and others as `.txt` beside the song.
+
+**Settings → Automation → Lyrics** has these choices. They require SQLite playlist settings.
+
+| Keep lyrics | Beside the file | In the file |
+| --- | --- | --- |
+| **Beside the file, and in it if a download has them** (default) | Yes | What a download brings stays |
+| **Only beside the file** | Yes | New downloads lose theirs. If LRCLIB has none, BeetList saves those beside the file |
+| **Only in the file** | No | Yes |
+| **Beside the file and in it** | Yes | Yes |
+| **No lyrics** | No | New downloads lose theirs |
+
+- **Look for missing lyrics on LRCLIB** can be turned off. **Also for songs that are in no playlist** extends it to the whole library, including songs that are only in **Library only** playlists.
+- **Use lyrics without times if there are no synced ones** can be turned off if your player only shows synced lyrics.
+- Lyrics that a song has already are never replaced or removed by a setting. Files that you import yourself keep theirs.
+- With **Only in the file** or **Beside the file and in it**, BeetList also adds lyrics to files that are in your library now. It changes a copy, checks that it sounds exactly the same, and puts it in the place of the old file. With both places, BeetList copies the lyrics if a song has them in only one. For the file beside the song, it asks LRCLIB first.
+
+**How songs are matched.** LRCLIB compares the title, the artist and the length, which can differ by up to two seconds. BeetList asks with the album first and then without it. After the names in your library, it tries those of the playlist, those you added under **Other names**, and those of MusicBrainz if the file has a MusicBrainz recording ID. A song without a match is tried again after a week, then after longer waits of up to 90 days, or as soon as its names change. Songs that LRCLIB lists as instrumental wait 90 days.
+
+BeetList sends LRCLIB these names and the length, and its own name and public GitHub page. It waits between requests, and pauses when LRCLIB asks for it. The search runs beside syncs and downloads. The monitor saves the lyrics between its other work, so they can arrive a few minutes after a song.
+
+**Lyrics of one song.** Select **File details → Lyrics** to read them. **Search** finds others with your own words, and **Use these lyrics** replaces the present ones. **Remove lyrics** deletes them beside the file and in it, and BeetList doesn't look for new ones by itself. Your choice stays when a better copy replaces the file. If another song in the folder has the same file name, both use the same lyrics file, so BeetList doesn't remove it. To read lyrics on the page, the dashboard needs [read-only access to your library](deployment.md#enable-dashboard-actions).
+
+The lyrics plugin of beets isn't needed. During BeetList's imports, it saves lyrics only in the beets database and not in your files.
 
 ## Delete songs
 

@@ -8,6 +8,8 @@ from test_song_lyrics import PLAIN, SYNCED, LyricsCase
 
 import lyrics
 import lyrics_worker
+import song_edit_page
+import song_edit_worker
 import state_store
 import track_files
 import track_names
@@ -15,7 +17,8 @@ from search_service import Unavailable
 
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
-FIRST, SECOND = "1" * 22, "2" * 22
+FIRST = "1" * 22
+INSTRUMENTAL = "no words"
 
 
 class WorkerCase(LyricsCase):
@@ -40,7 +43,9 @@ class WorkerCase(LyricsCase):
             raise self.problem
         self.assertGreater(length, 0)
         text = self.known.get((title, artist, album))
-        return text and {"synced": text if lyrics.is_synced(text) else "", "plain": text}
+        if text == INSTRUMENTAL:
+            return {"synced": "", "plain": "", "instrumental": True}
+        return text and {"synced": text if lyrics.is_synced(text) else "", "plain": text, "instrumental": False}
 
     def song(self, number, *, playlist=True, track_id=None, artists=("Artist",), title=None, album="Album", **tags):
         """Add a library song, usually one from a streaming playlist."""
@@ -136,6 +141,21 @@ class LookUpTests(WorkerCase):
             self.time = due
         self.assertEqual(waits, [7, 14, 28, 56, 90, 90])
 
+    def test_an_instrumental_song_is_left_alone_for_long(self):
+        self.song(1, artists=("Main", "Guest"))
+        self.known["Song 1", "Artist", "Album"] = INSTRUMENTAL
+        self.work()
+        # Another release can have lyrics, but other names need no try.
+        self.assertEqual(self.asked, [("Song 1", "Artist", "Album"), ("Song 1", "Artist", "")])
+        row = lyrics_worker.load_searches()["1"]
+        self.assertEqual((row["instrumental"], (datetime.fromisoformat(row["next"]) - self.time).days), (True, 90))
+        self.assertTrue(song_edit_page.lyrics_response(self.config, "1")[1]["instrumental"])
+
+        self.known["Song 1", "Artist", ""] = SYNCED
+        self.time += timedelta(days=90)
+        self.assertEqual(self.work(), 1)
+        self.assertEqual((lyrics_worker.load_searches(), song_edit_page.lyrics_response(self.config, "1")[1]["instrumental"]), ({}, False))
+
     def test_new_names_or_a_new_choice_start_over(self):
         self.song(1)
         self.work()
@@ -185,10 +205,10 @@ class PlaceTests(WorkerCase):
     def test_into_the_file(self):
         self.keep("inside_only")
         song = self.song(1)
-        before = lyrics_worker.sound(song)
+        before = song_edit_worker.sound(song)
         self.known["Song 1", "Artist", "Album"] = SYNCED
         self.assertEqual((self.work(), self.found(song), self.item(1, "lyrics")), (1, (None, SYNCED), SYNCED))
-        self.assertEqual((lyrics_worker.sound(song), self.remembered(1)), (before, {}))
+        self.assertEqual((song_edit_worker.sound(song), self.remembered(1)), (before, {}))
         self.assertEqual((self.work(), len(self.asked)), (0, 1))
 
     def test_both_places_are_filled_from_each_other(self):

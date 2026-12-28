@@ -1708,6 +1708,7 @@
             <li><a href="#help-modes">Playlist modes</a></li>
             <li><a href="#help-metadata">Metadata refresh</a></li>
             <li><a href="#help-tracks">Tracks</a></li>
+            <li><a href="#help-lyrics">Lyrics</a></li>
             <li><a href="#help-own-songs">Your own songs in playlists</a></li>
             <li><a href="#help-add-music">Add music you bought or ripped</a></li>
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
@@ -1755,7 +1756,7 @@
             <li><strong>Marked as fine</strong>: files that you accepted despite a warning. Select <strong>Undo marked as fine</strong> to change your mind.</li>
           </ul>
           <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>. The page controls are above and below the list. To open a certain page, type its number and press Enter.</p>
-          <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
+          <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>In the file</strong> means that the audio file has lyrics inside. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Source</strong> says where the file came from and when, or <strong>Unknown</strong> for files from before BeetList saved this. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
           <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too.</p>
@@ -1768,6 +1769,17 @@
           <p>For a resolved track that contains the wrong audio, select <strong>More → Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it in place of the YTPTube search, without waiting for Soulseek. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Select <strong>View report</strong> and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
         </section>
 
+        <section>
+          <h3 id="help-lyrics" tabindex="-1">Lyrics</h3>
+          <p>BeetList looks for missing lyrics on <a href="https://lrclib.net" target="_blank" rel="noreferrer">LRCLIB</a>. Synced ones become a <code>.lrc</code> file beside the song, and others a <code>.txt</code> file. Under <strong>Settings → Automation → Lyrics</strong>, choose whether lyrics go beside the file, into it, both, or whether you want none, and for which songs BeetList looks. Lyrics that your songs have already are never replaced or removed by themselves.</p>
+          <p>To read or change the lyrics of one song, open <strong>File details → Lyrics</strong>:</p>
+          <ul>
+            <li><strong>Search</strong> looks for the words in the field. Songs as long as your file come first. <strong>Show lyrics</strong> lets you read a result.</li>
+            <li><strong>Use these lyrics</strong> replaces the present lyrics, also inside the file if it has some there.</li>
+            <li><strong>Remove lyrics</strong> deletes them beside the file and in it. BeetList doesn’t look for new ones by itself.</li>
+          </ul>
+          <p>If BeetList finds nothing, the title or artist may be written differently on LRCLIB. Search with other words, or correct the song with <strong>Edit metadata</strong>. The length can differ by up to two seconds. A song without a match is tried again after a week, and later after up to 90 days. Instrumental songs have no lyrics.</p>
+        </section>
         <section>
           <h3 id="help-own-songs" tabindex="-1">Your own songs in playlists</h3>
           <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on Spotify never changes. On Tracks, open <strong>More</strong> beside a song and select <strong>Add to playlist</strong>, or select several songs first. <strong>Add songs</strong> in <strong>Compare with Spotify</strong> starts from the playlist instead: tick songs on Tracks, then select <strong>Choose their place</strong>. Choose the start, the end or the song before it, or type the <strong>Number</strong> the song should have. The preview shows the new numbers.</p>
@@ -9639,7 +9651,7 @@
         const label = `${name} · ${found[place].synced ? "synced" : "plain"}`;
         return [element("p", label, "muted"), lyricsText(found[place].text, "Lyrics · " + label)];
       }));
-      if (!parts.length) lyricsCurrent.append(element("p", !found ? problem : found.removed ? "You removed the lyrics, so BeetList doesn’t look for new ones by itself." : "No lyrics yet.", "muted"));
+      if (!parts.length) lyricsCurrent.append(element("p", !found ? problem : found.removed ? "You removed the lyrics, so BeetList doesn’t look for new ones by itself." : found.instrumental ? "No lyrics. LRCLIB lists this song as instrumental." : "No lyrics yet.", "muted"));
       // Without a look into the library, there can still be something to remove.
       lyricsRemove.hidden = Boolean(found) && !parts.length;
     }

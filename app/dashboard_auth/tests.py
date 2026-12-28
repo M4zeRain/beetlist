@@ -463,7 +463,8 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(post(settings, chosen, token).status_code, 503)
 
         response = self.client.get(lyrics, {"id": 1}, secure=True)
-        self.assertEqual(response.json(), {"beside": {"text": "[00:01.00] Line", "synced": True}, "inside": None, "removed": False})
+        self.assertEqual(response.json(), {"beside": {"text": "[00:01.00] Line", "synced": True}, "inside": None, "removed": False,
+                                           "instrumental": False})
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertEqual(self.client.get(lyrics, {"id": 2}, secure=True).status_code, 404)
         for body in ("[" * 100_000, "{", '{"id": 1}'):
