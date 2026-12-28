@@ -92,13 +92,22 @@ def restorable_songs(connection: sqlite3.Connection) -> dict[int, bool]:
         "WHERE key = ? AND json_valid(value) AND json_type(value, '$.earlier') = 'object'", (EDITS,))}
 
 
+def decided_lyrics(connection: sqlite3.Connection) -> dict[int, str]:
+    """Return the songs whose lyrics the user chose or removed, so that BeetList doesn't look for others."""
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_attributes'").fetchone() is None:
+        return {}
+    return {song: "chosen" if text else "removed" for song, text in connection.execute(
+        "SELECT entity_id, json_extract(value, '$.lyrics.text') FROM item_attributes "
+        "WHERE key = ? AND json_valid(value) AND json_type(value, '$.lyrics.text') = 'text'", (EDITS,))}
+
+
 def publish_library_songs() -> None:
     """Save the names of all library songs for the dashboard, which can't read the beets database."""
     if not library_database().is_file():
         return
     songs, folders, own = {}, {}, owned_songs()
     with open_library() as connection:
-        restorable = restorable_songs(connection)
+        restorable, decided = restorable_songs(connection), decided_lyrics(connection)
         for item_id, saved, title, artist, album, added in connection.execute("SELECT id, path, title, artist, album, added FROM items ORDER BY id"):
             path = playable_path(saved)
             if exportable_file(path, folders):
@@ -107,7 +116,8 @@ def publish_library_songs() -> None:
                                   "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None,
                                   **({"own": {"upgrades": own[item_id][1]}} if item_id in own else {}),
                                   **({"restorable": True} if item_id in restorable else {}),
-                                  **({"renamed": True} if restorable.get(item_id) else {})}
+                                  **({"renamed": True} if restorable.get(item_id) else {}),
+                                  **({"lyrics": decided[item_id]} if item_id in decided else {})}
     try:
         saved = load_library_songs()
     except (OSError, ValueError):

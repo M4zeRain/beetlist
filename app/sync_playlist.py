@@ -18,7 +18,6 @@ from fallback_reviews import (
     review_candidate, review_folder, review_record, soulseek_details, stage_review,
 )
 from local_playlist_tracks import configured_local_entries, export_with_own_songs
-from lyrics_sidecar import process_resolved_tracks as process_lyrics_for_tracks
 from lossless_upgrades import queue_upgrade
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
 from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
@@ -232,13 +231,17 @@ def main() -> None:
             configured_playlist_id(playlist_cfg),
             playlist_cfg["m3u_name"],
             dry_run=dry_run,
-            lyrics_dry_run=lyrics_dry_run,
             refresh=refresh,
             library_only="--library-only" in flags,
             configured_library_only=playlist_library_only(playlist_cfg),
         )
     except ReconciliationBusy as error:
         raise SystemExit(str(error)) from None
+    if not dry_run and "--library-only" not in flags and not playlist_library_only(playlist_cfg):
+        import lyrics_worker
+
+        logging.getLogger("lyrics_worker").addHandler(show_on_console(logging.INFO, "%(message)s", sys.stdout))
+        lyrics_worker.run_once(CONFIG_FILE, dry_run=lyrics_dry_run, playlist=configured_playlist_id(playlist_cfg))
 
 
 def sync_playlist(
@@ -246,7 +249,6 @@ def sync_playlist(
     m3u_name: str,
     *,
     dry_run: bool = False,
-    lyrics_dry_run: bool = False,
     refresh: bool = False,
     library_only: bool = False,
     configured_library_only: bool = False,
@@ -276,7 +278,6 @@ def sync_playlist(
                 playlist_id,
                 m3u_name,
                 dry_run=dry_run,
-                lyrics_dry_run=lyrics_dry_run,
                 refresh=refresh,
                 library_only=library_only,
                 configured_library_only=configured_library_only,
@@ -340,7 +341,6 @@ def _reconcile_playlist(
     m3u_name: str,
     *,
     dry_run: bool,
-    lyrics_dry_run: bool,
     refresh: bool,
     library_only: bool,
     configured_library_only: bool,
@@ -393,10 +393,6 @@ def _reconcile_playlist(
 
     resolved, missing, *matches = resolve_and_missing(playlist_tracks, library_index)
     log_matches(meta["name"], matches)
-
-    if not library_only:
-        lyric_stats = process_lyrics_for_tracks(resolved, dry_run=lyrics_dry_run)
-        LOG.debug("%s: lyrics %s", meta["name"], lyric_stats)
 
     missing_ids = state_store.playlist_track_ids(missing)
     queued_ids = set((old_state or {}).get("new_missing_downloads", [])) & missing_ids
@@ -623,12 +619,6 @@ def _reconcile_playlist(
     for track_id, (track, _) in imported_attempts.items():
         if track_id in found_ids:
             LOG.info("Added %s to the library", track_label(track))
-
-    lyric_stats = process_lyrics_for_tracks(
-        resolved,
-        dry_run=lyrics_dry_run,
-    )
-    LOG.debug("%s: lyrics %s", meta["name"], lyric_stats)
 
     export, own_songs = export_with_own_songs(old_state, own_entries(config_file, playlist_id), playlist_tracks, resolved)
     playlist_path = write_m3u8(m3u_name, export, source_id=playlist_id, source_url=source_url)

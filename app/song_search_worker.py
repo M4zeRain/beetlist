@@ -9,7 +9,7 @@ from time import monotonic
 from failure_backoff import now_utc
 from search_service import Unavailable
 from snapshot_requests import snapshot_request_file
-from song_search import SERVICES, answer_file, answers, judge, linked_song, request_file, saved_request, waiting_requests
+from song_search import LYRICS, SERVICES, answer_file, answers, judge, linked_song, request_file, saved_request, waiting_requests
 from state_store import _write_json
 
 
@@ -26,7 +26,7 @@ tidy_due = 0.0
 
 def ask(key: str, request: dict, identifier: str | None) -> dict:
     """Return what one service says about a request."""
-    service, songs, problem = SERVICES[key], [], None
+    service, songs, problem = {**SERVICES, **LYRICS}[key], [], None
     try:
         # Someone chose the song of a link, so there is nothing to sort out.
         songs = [{**service.song(identifier), "fits": True, "same_length": False}] if identifier else judge(service.search(request["text"]), request["text"], request["length"])
@@ -39,8 +39,8 @@ def ask(key: str, request: dict, identifier: str | None) -> dict:
 
 
 def search(name: str, request: dict) -> None:
-    link = linked_song(request["text"])
-    wanted = [link[0]] if link else [request["service"]] if request["service"] else list(SERVICES)
+    link = None if request["lyrics"] else linked_song(request["text"])
+    wanted = [link[0]] if link else [request["service"]] if request["service"] else list(LYRICS if request["lyrics"] else SERVICES)
     parts = []
     while wanted:
         parts.append(ask(wanted.pop(0), request, link and link[1]))

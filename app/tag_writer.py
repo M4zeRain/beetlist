@@ -1,5 +1,13 @@
+import logging
 from pathlib import Path
+
 from mutagen import File as MutagenFile
+
+import lyrics
+import lyrics_settings
+
+
+LOG = logging.getLogger(__name__)
 
 
 def _first_artist(track: dict) -> str:
@@ -13,6 +21,12 @@ def _all_artists(track: dict) -> str:
 
 def write_track_metadata(file_path: str | Path, track: dict) -> None:
     path = Path(file_path)
+    try:
+        settings = lyrics_settings.load_settings()
+    except OSError:
+        LOG.warning("Could not read the lyrics settings, so %s keeps its lyrics", path.name)
+    else:
+        lyrics.fit_download(path, track.get("spotify_track_id", "") or "", settings)
     mf = MutagenFile(path, easy=False)
     if mf is None:
         raise ValueError(f"Unsupported audio file: {path}")

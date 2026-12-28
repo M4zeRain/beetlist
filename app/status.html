@@ -556,6 +556,7 @@
     .track-file-player p { margin: 0; }
     .track-file-edit { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin-block-start: .6rem; }
     .track-file-edit[hidden] { display: none; }
+    .track-file-edit > div { display: flex; flex-wrap: wrap; gap: .5rem; }
     .track-file-edit p { flex: 1 1 12rem; }
     .track-file-edit button {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem;
@@ -786,13 +787,13 @@
     .music-by-touch { display: none; }
     .music-row > progress { grid-column: 1 / -1; }
     .music-row .muted { font-variant-numeric: tabular-nums; }
-    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #find-dialog :is(input, button), #music-link input, #music-own-names input, #music-found a {
+    #music-view :is(button, select), #music-setup a, #tags-save, #tags-form :is(input, button), #match-dialog input, #match-list button, #find-dialog :is(input, button), #lyrics-content :is(input, button), #music-link input, #music-own-names input, #music-found a {
       font: inherit; font-size: .875rem; min-block-size: 2rem; padding: .25rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); background: var(--surface);
     }
-    #music-view button, #match-list button, #tags-form button, #find-dialog button { cursor: pointer; }
+    #music-view button, #match-list button, #tags-form button, #find-dialog button, #lyrics-dialog button { cursor: pointer; }
     #music-view :is(button, select):hover:not(:disabled) { border-color: var(--muted); }
     #music-view :is(button, select):disabled { opacity: .5; cursor: default; }
-    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible, #find-dialog :is(input, button, summary, h3):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible, #find-dialog :is(input, button, summary, h3):focus-visible, #lyrics-dialog :is(input, button, summary, h3, .lyrics-text):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     #music-view .danger { color: var(--danger); }
     .music-card { margin-block-start: .85rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
     .music-card-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
@@ -825,7 +826,7 @@
     .music-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .3rem 1rem; }
     .music-row .playlist-actions { margin: 0; }
     #tags-form { display: grid; gap: .8rem; margin-block-start: .75rem; min-block-size: 0; overflow-y: auto; padding: .25rem .5rem .5rem .25rem; }
-    #tags-dialog, #match-dialog, #find-dialog { width: min(44rem, calc(100% - 2rem)); }
+    #tags-dialog, #match-dialog, #find-dialog, #lyrics-dialog { width: min(44rem, calc(100% - 2rem)); }
     .tags-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem .8rem; }
     .tags-grid label { display: grid; gap: .2rem; }
     .tags-grid input, #match-dialog input, .tags-song input { inline-size: 100%; min-inline-size: 0; }
@@ -846,10 +847,27 @@
     #match-list button { inline-size: 100%; text-align: start; }
     /* The results arrive later, so the window has its size from the start. */
     #find-dialog[open] { block-size: min(40rem, calc(100dvh - 2rem)); }
-    #find-form div { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .5rem; margin-block-start: .2rem; }
-    #find-form input { min-inline-size: 0; inline-size: 100%; }
-    #find-status { margin: .6rem 0 0; min-block-size: 1.4em; }
+    #lyrics-dialog[open] { block-size: min(48rem, calc(100dvh - 2rem)); }
+    :is(#find-form, #lyrics-form) div { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: .5rem; margin-block-start: .2rem; }
+    :is(#find-form, #lyrics-form) input { min-inline-size: 0; inline-size: 100%; }
+    #find-status, #lyrics-status { margin: .6rem 0 0; min-block-size: 1.4em; }
     #find-results { margin-block-start: .4rem; padding: .25rem .5rem .5rem .25rem; }
+    #lyrics-settings p { margin: .5rem 0 0; }
+    #lyrics-settings :is(.interval-fields, .interval-fields label) { display: block; }
+    #lyrics-settings select { display: block; inline-size: 100%; max-inline-size: 25rem; }
+    #lyrics-settings p label { display: inline-grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem; }
+    #lyrics-settings-status { min-block-size: 1.4em; }
+    #lyrics-result { margin: .4rem 0 0; min-block-size: 1.4em; }
+    #lyrics-content { padding: .25rem .5rem .5rem .25rem; }
+    #lyrics-content > section + section { margin-block-start: 1.4rem; }
+    #lyrics-content > section > h3 { margin: 0 0 .4rem; font-size: 1rem; }
+    #lyrics-current p { margin: .5rem 0 .3rem; }
+    #lyrics-remove { margin-block-start: .6rem; }
+    #lyrics-results li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: start; gap: .3rem .8rem; padding-block: .6rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+    #lyrics-results li > details { grid-column: 1 / -1; }
+    @media (max-width: 40rem) { #lyrics-results li { grid-template-columns: minmax(0, 1fr); } #lyrics-results li > button { justify-self: start; } }
+    #lyrics-results li summary { padding: .1rem 0; inline-size: max-content; }
+    .lyrics-text { max-block-size: 15rem; overflow-y: auto; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: .45rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.55; }
     .found-songs h3 { margin: .6rem 0 .3rem; font-size: 1rem; }
     .found-songs section + section { margin-block-start: 1.2rem; }
     .found-songs section:first-child h3 { margin-block-start: 0; }
@@ -1577,6 +1595,26 @@
           <div class="interval-fields" id="own-music-settings-fields"></div>
           <p class="muted" id="own-music-settings-status" role="status">Loading…</p>
         </section>
+        <section class="audio-automation" id="lyrics-settings" aria-labelledby="lyrics-settings-heading">
+          <h3 id="lyrics-settings-heading">Lyrics</h3>
+          <div class="interval-fields">
+            <label class="muted">Keep lyrics
+              <select name="keep" aria-describedby="lyrics-keep-help" disabled>
+                <option value="beside">Beside the file, and in it if a download has them</option>
+                <option value="beside_only">Only beside the file</option>
+                <option value="inside_only">Only in the file</option>
+                <option value="both">Beside the file and in it</option>
+                <option value="none">No lyrics</option>
+              </select>
+            </label>
+          </div>
+          <p class="muted" id="lyrics-keep-help"></p>
+          <p><label><input type="checkbox" name="look_up" aria-describedby="lyrics-look-help" disabled> Look for missing lyrics on LRCLIB</label></p>
+          <p><label><input type="checkbox" name="all" aria-describedby="lyrics-look-help" disabled> Also for songs that are in no playlist</label></p>
+          <p><label><input type="checkbox" name="plain" aria-describedby="lyrics-look-help" disabled> Use lyrics without times if there are no synced ones</label></p>
+          <p class="muted" id="lyrics-look-help"><a class="playlist-link" href="https://lrclib.net" target="_blank" rel="noreferrer">LRCLIB</a> is a free collection of lyrics. BeetList sends it the title, artist, album and length of a song. A song without a match is tried again after a week, and later after up to 90 days. Songs that are only in <strong>Library only</strong> playlists count as being in no playlist.</p>
+          <p class="muted" id="lyrics-settings-status" role="status">Loading…</p>
+        </section>
         <section class="audio-automation" aria-labelledby="orphan-settings-heading">
           <h3 id="orphan-settings-heading">Orphans and trash</h3>
           <p class="muted" id="orphan-settings-current" role="status">Loading the trash settings…</p>
@@ -1670,6 +1708,7 @@
             <li><a href="#help-modes">Playlist modes</a></li>
             <li><a href="#help-metadata">Metadata refresh</a></li>
             <li><a href="#help-tracks">Tracks</a></li>
+            <li><a href="#help-lyrics">Lyrics</a></li>
             <li><a href="#help-own-songs">Your own songs in playlists</a></li>
             <li><a href="#help-add-music">Add music you bought or ripped</a></li>
             <li><a href="#help-downloads">Downloads and lossless upgrades</a></li>
@@ -1717,7 +1756,7 @@
             <li><strong>Marked as fine</strong>: files that you accepted despite a warning. Select <strong>Undo marked as fine</strong> to change your mind.</li>
           </ul>
           <p>Expand <strong>Filters</strong> for playlist, artist, album, and file format. Each active filter gets a button that removes it. <strong>Sort by</strong> can put the worst quality first: lossy files by bitrate, then possible transcodes by the frequency where they stop. <strong>Recently added</strong> starts with the songs that joined your library last. The address keeps your search and filters, so Back, reload, and bookmarks work. Change <strong>Tracks per page</strong> under <strong>Settings → Appearance</strong>. The page controls are above and below the list. To open a certain page, type its number and press Enter.</p>
-          <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>Lyrics: No sidecar</strong> means neither file was found. BeetList looks up lyrics on LRCLIB during sync-enabled reconciliation and skips tracks that already have a lyrics sidecar. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
+          <p>Each row shows the saved file format, any lyrics files, and what BeetList is doing for the track. <code>lrc</code> contains synced lyrics and <code>txt</code> contains plain lyrics. <strong>In the file</strong> means that the audio file has lyrics inside. Rows update where they are. A track that no longer fits the filter leaves the list with your next search or page.</p>
           <p>The most useful actions are on the row, and the others are under <strong>More</strong>. <strong>File details</strong> shows the audio format, duration, bitrate, sample rate, file size, common embedded tags, and a preview of supported embedded artwork when available. <strong>Source</strong> says where the file came from and when, or <strong>Unknown</strong> for files from before BeetList saved this. You can also listen to the file there if the dashboard has read-only access to your library. <strong>Copy file path</strong> copies the path from the music library’s root. If your browser blocks clipboard access, BeetList selects the path for you to copy manually. <strong>Show spectrum</strong> appears for files that the library check has drawn.</p>
           <p>To act on several tracks, tick their boxes or <strong>Select all</strong>. The bar at the bottom shows how many of them each action fits. With a full page selected, <strong>Select all</strong> followed by the total takes the other pages too. <strong>Search now</strong> takes up to 10 tracks at once, because these searches go ahead of the automatic ones. Tracks that BeetList had to skip stay selected.</p>
           <p><strong>Edit metadata</strong> in <strong>File details</strong> or under <strong>More</strong> changes the title, artist, album, cover and other fields of a library song. For several songs, tick them first. Fields that differ stay as they are unless you fill them in. BeetList changes a copy, checks that it sounds the same, and then replaces the file. Your playlists keep the song, and a better copy that arrives later gets your changes too.</p>
@@ -1730,6 +1769,17 @@
           <p>For a resolved track that contains the wrong audio, select <strong>More → Report incorrect track</strong>. Review the current file and the playlists that share it. If you have verified a recording, paste its supported link into <strong>Fallback source URL</strong>, then select <strong>Queue replacement</strong>. BeetList saves the link with this report and uses it in place of the YTPTube search, without waiting for Soulseek. If the audio has a different duration, BeetList stages it with a warning so you can listen before approving. A replacement can run as soon as any <strong>Sync enabled</strong> playlist uses the selected copy for the same track, even if you reported it from a <strong>Library only</strong> playlist. BeetList keeps the current file and playlists in place while it stages a candidate for review. Select <strong>View report</strong> and expand <strong>Attempt history</strong> to see the retained attempts for that copy, including the time and any provider outcomes the downloader reported. Older attempts may only have a finish time. A provider can download a file that fails validation, so check the overall attempt outcome before looking for a review copy.</p>
         </section>
 
+        <section>
+          <h3 id="help-lyrics" tabindex="-1">Lyrics</h3>
+          <p>BeetList looks for missing lyrics on <a href="https://lrclib.net" target="_blank" rel="noreferrer">LRCLIB</a>. Synced ones become a <code>.lrc</code> file beside the song, and others a <code>.txt</code> file. Under <strong>Settings → Automation → Lyrics</strong>, choose whether lyrics go beside the file, into it, both, or whether you want none, and for which songs BeetList looks. Lyrics that your songs have already are never replaced or removed by themselves.</p>
+          <p>To read or change the lyrics of one song, open <strong>File details → Lyrics</strong>:</p>
+          <ul>
+            <li><strong>Search</strong> looks for the words in the field. Songs as long as your file come first. <strong>Show lyrics</strong> lets you read a result.</li>
+            <li><strong>Use these lyrics</strong> replaces the present lyrics, also inside the file if it has some there.</li>
+            <li><strong>Remove lyrics</strong> deletes them beside the file and in it. BeetList doesn’t look for new ones by itself.</li>
+          </ul>
+          <p>If BeetList finds nothing, the title or artist may be written differently on LRCLIB. Search with other words, or correct the song with <strong>Edit metadata</strong>. The length can differ by up to two seconds. A song without a match is tried again after a week, and later after up to 90 days. Instrumental songs have no lyrics.</p>
+        </section>
         <section>
           <h3 id="help-own-songs" tabindex="-1">Your own songs in playlists</h3>
           <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on Spotify never changes. On Tracks, open <strong>More</strong> beside a song and select <strong>Add to playlist</strong>, or select several songs first. <strong>Add songs</strong> in <strong>Compare with Spotify</strong> starts from the playlist instead: tick songs on Tracks, then select <strong>Choose their place</strong>. Choose the start, the end or the song before it, or type the <strong>Number</strong> the song should have. The preview shows the new numbers.</p>
@@ -1861,7 +1911,7 @@
             <audio id="track-file-audio" controls preload="none" aria-label="Song player" hidden></audio>
             <p class="muted" id="track-file-audio-note" role="status" hidden></p>
             <div class="track-file-edit" id="track-file-edit" hidden>
-              <button type="button">Edit metadata</button>
+              <div><button type="button" id="track-file-tags">Edit metadata</button><button type="button" id="track-file-lyrics" aria-haspopup="dialog">Lyrics</button></div>
               <p class="muted" role="status"></p>
             </div>
           </div>
@@ -2199,6 +2249,32 @@
       </form>
       <p class="muted" id="find-status" role="status"></p>
       <div class="scrolling-tracks found-songs" id="find-results"></div>
+    </dialog>
+    <dialog class="scrolling-dialog" id="lyrics-dialog" aria-labelledby="lyrics-heading">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="lyrics-heading">Lyrics</h2>
+          <p class="muted" id="lyrics-song"></p>
+        </div>
+        <form method="dialog"><button>Close</button></form>
+      </header>
+      <p class="muted" id="lyrics-result" role="status"></p>
+      <div class="scrolling-tracks" id="lyrics-content">
+        <section aria-labelledby="lyrics-current-heading">
+          <h3 id="lyrics-current-heading">This song</h3>
+          <div id="lyrics-current"></div>
+          <button type="button" id="lyrics-remove" hidden>Remove lyrics</button>
+        </section>
+        <section aria-labelledby="lyrics-find-heading">
+          <h3 id="lyrics-find-heading">Find lyrics</h3>
+          <form class="missing-policy" id="lyrics-form">
+            <label class="muted" for="lyrics-query">Title and artist</label>
+            <div><input type="search" id="lyrics-query" maxlength="300" autocomplete="off" required><button type="submit">Search</button></div>
+          </form>
+          <p class="muted" id="lyrics-status" role="status"></p>
+          <div class="found-songs" id="lyrics-results"></div>
+        </section>
+      </div>
     </dialog>
     <dialog class="scrolling-dialog" id="match-dialog" aria-labelledby="match-heading">
       <header class="dialog-heading">
@@ -3513,7 +3589,9 @@
     const trackFileAudio = document.querySelector("#track-file-audio");
     const trackFileAudioNote = document.querySelector("#track-file-audio-note");
     const trackFileEdit = document.querySelector("#track-file-edit");
-    const [trackFileEditButton, trackFileEditNote] = trackFileEdit.children;
+    const trackFileEditButton = document.querySelector("#track-file-tags");
+    const trackFileLyrics = document.querySelector("#track-file-lyrics");
+    const trackFileEditNote = trackFileEdit.querySelector("p");
     let trackFileRequest;
     let trackFileEditTimer;
 
@@ -3555,7 +3633,7 @@
       trackFileEdit.hidden = !edit;
       if (!edit) return;
       trackFileEdit.dataset.song = edit.id;
-      trackFileEditButton.disabled = Boolean(edit.reason);
+      trackFileEditButton.disabled = trackFileLyrics.disabled = Boolean(edit.reason);
       trackFileEditNote.textContent = edit.reason ? editReasons[edit.reason][0] : edit.failed ? editProblem(edit.failed) : "";
       const option = trackFileCopy.selectedOptions[0];
       if (edit.reason === "editing") trackFileEditTimer = window.setTimeout(() => followTrackFileEdit(edit.id, option), 3000);
@@ -3639,6 +3717,8 @@
         if (signal.aborted || !trackFileDialog.open) return;
         const metadata = data.metadata;
         showTrackFileEdit(csrfInput && data.edit);
+        Object.assign(trackFileLyrics.dataset, { title: metadata?.tags?.title || trackFileTrack.title,
+          artist: metadata?.tags?.artist || trackFileTrack.artists.join(", "), length: metadata?.duration_seconds ?? "" });
         setTrackFilePlayer(data.audio ? `/api/track-audio?${new URLSearchParams({ path })}` : "",
           data.audio === null ? "To listen here, the dashboard needs read-only access to your library, which compose.dashboard.library.yaml adds."
             : data.audio ? "" : "This file can’t be opened right now.");
@@ -3663,6 +3743,9 @@
           trackFileFields.append(element("dt", "Source"), value);
         }
         field("Artwork", embeddedArtworkLabels.get(metadata.artwork));
+        const lyrics = [...data.lyrics.map(kind => `${kind === "lrc" ? "Synced" : "Plain"}, beside the file`),
+          ...(metadata.lyrics ? [`${metadata.lyrics === "synced" ? "Synced" : "Plain"}, in the file`] : [])];
+        if (lyrics.length || "lyrics" in metadata) field("Lyrics", lyrics.join(" · ") || "None");
         if (metadata.artwork_preview) {
           const image = element("img");
           image.alt = embeddedArtworkLabels.get(metadata.artwork) ?? "Embedded artwork";
@@ -5809,6 +5892,8 @@
       twice: ["beets lists this file twice, so it can’t be renamed. Save without renaming."],
       space: ["There is too little free space to change this file safely."],
       permission: ["BeetList isn’t allowed to change this file. Check the permissions of your library folder."],
+      shared_lyrics: ["Another song with the same file name uses this lyrics file, so BeetList left it as it is."],
+      lyrics_link: ["The lyrics file beside this song is a link, so BeetList left it as it is."],
       error: ["Something went wrong. Logs says what."],
     };
     const editProblem = code => code === "name" ? "The metadata is saved, but the file could not be renamed. Logs says why."
@@ -6301,13 +6386,14 @@
       const formats = new Set();
       for (const file of track.files) {
         const rate = file.lossy && file.bitrate_bps ? ` · ${number.format(Math.round(file.bitrate_bps / 1000))} kbps` : "";
-        const key = JSON.stringify([file.format, rate, file.lyrics]);
+        const key = JSON.stringify([file.format, rate, file.lyrics, file.lyrics_inside]);
         if (formats.has(key)) continue;
         formats.add(key);
         const info = element("span", file.format + rate, "muted");
         if (file.lyrics) {
-          info.append(" · Lyrics: ", ...(file.lyrics.length ? [] : ["No sidecar"]));
+          info.append(" · Lyrics: ", ...(file.lyrics.length || file.lyrics_inside ? [] : [file.lyrics_inside === false ? "none" : "none beside the file"]));
           for (const [index, format] of file.lyrics.entries()) info.append(index ? ", " : "", element("code", format, "lyrics-extension"));
+          if (file.lyrics_inside) info.append(file.lyrics.length ? ", " : "", "in the file");
         }
         titleLine.append(info);
       }
@@ -9374,8 +9460,8 @@
       return item;
     }
 
-    // Search for songs in a window or on a page. `row` shows one result.
-    function makeSongSearch({ status, results, row, known = false, refused }) {
+    // Search for songs in a window or on a page. `row` shows one result, and `only` can ask for lyrics.
+    function makeSongSearch({ status, results, row, known = false, refused, only = {} }) {
       let finding;
 
       function findSection({ service, name, songs, problem }, search, part) {
@@ -9439,7 +9525,7 @@
         let problem = "Could not search. Try again.";
         try {
           const { id } = await askSongs("search", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, length: current.length, service }) });
+            body: JSON.stringify({ text, length: current.length, service, ...only }) });
           const begun = Date.now();
           let answered = 0;
           while (active()) {
@@ -9509,6 +9595,128 @@
       metadataSearch.search(findQuery.value.trim());
     });
     findDialog.addEventListener("close", () => metadataSearch.end());
+
+    // Lyrics of one song
+
+    const lyricsDialog = document.querySelector("#lyrics-dialog");
+    const lyricsCurrent = document.querySelector("#lyrics-current");
+    const lyricsRemove = document.querySelector("#lyrics-remove");
+    const lyricsResult = document.querySelector("#lyrics-result");
+    const lyricsQuery = document.querySelector("#lyrics-query");
+    const lyricsResults = document.querySelector("#lyrics-results");
+    const lyricsSearch = makeSongSearch({ status: document.querySelector("#lyrics-status"), results: lyricsResults, row: lyricsRow, only: { lyrics: true } });
+    let lyricsOf;
+
+    function lyricsText(text, label) {
+      const box = element("div", text, "lyrics-text");
+      box.tabIndex = 0;
+      box.setAttribute("role", "region");
+      box.setAttribute("aria-label", label);
+      return box;
+    }
+
+    function lyricsRow(song) {
+      const item = element("li");
+      const about = element("div");
+      about.append(element("strong", song.title), element("p", [song.artist, song.album, song.length && trackLength(song.length), song.synced ? "Synced" : "Plain"].filter(Boolean).join(" · "), "muted"));
+      if (song.same_length) about.append(element("p", "Same length as your file", "same-length"));
+      const use = element("button", "Use these lyrics");
+      use.type = "button";
+      use.disabled = Boolean(lyricsOf?.busy);
+      use.setAttribute("aria-label", `Use these lyrics: ${song.title}, ${song.synced ? "synced" : "plain"}`);
+      use.addEventListener("click", () => saveLyrics(song.lyrics));
+      const shown = element("details");
+      shown.append(element("summary", "Show lyrics"), lyricsText(song.lyrics, "Lyrics of " + song.title));
+      item.append(about, use, shown);
+      return item;
+    }
+
+    function lockLyrics(current, busy) {
+      current.busy = busy;
+      lyricsRemove.disabled = busy;
+      for (const button of lyricsResults.querySelectorAll("li > button")) button.disabled = busy;
+    }
+
+    async function loadLyrics(current) {
+      let found, problem = "Could not read the lyrics. Close this window and open it again.";
+      try {
+        found = await askSongs("lyrics?" + new URLSearchParams({ id: current.id }));
+      } catch (error) {
+        if (error.told) problem = error.message;
+      }
+      if (lyricsOf !== current) return;
+      const parts = found ? [["beside", "Beside the file"], ["inside", "In the file"]].filter(([place]) => found[place]) : [];
+      const same = parts.length === 2 && found.beside.text === found.inside.text;
+      const shown = same ? [["beside", "Beside the file and in it"]] : parts;
+      lyricsCurrent.replaceChildren(...shown.flatMap(([place, name]) => {
+        const label = `${name} · ${found[place].synced ? "synced" : "plain"}`;
+        return [element("p", label, "muted"), lyricsText(found[place].text, "Lyrics · " + label)];
+      }));
+      if (!parts.length) lyricsCurrent.append(element("p", !found ? problem : found.removed ? "You removed the lyrics, so BeetList doesn’t look for new ones by itself." : found.instrumental ? "No lyrics. LRCLIB lists this song as instrumental." : "No lyrics yet.", "muted"));
+      // Without a look into the library, there can still be something to remove.
+      lyricsRemove.hidden = Boolean(found) && !parts.length;
+    }
+
+    async function saveLyrics(text) {
+      const current = lyricsOf;
+      if (!text) {
+        const answer = await askFirst({ heading: "Remove the lyrics?", yes: "Remove",
+          content: [element("p", `“${current.title}” loses its lyrics beside the file and in it. BeetList doesn’t look for new ones by itself. You can still find some here.`)] });
+        if (!answer || lyricsOf !== current) return;
+      }
+      lockLyrics(current, true);
+      lyricsResult.textContent = text ? "Saving…" : "Removing…";
+      let problem = "Could not reach BeetList. Try again.";
+      try {
+        const sent = await fetch("/api/songs/lyrics", { method: "POST", signal: AbortSignal.timeout(20000),
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value }, body: JSON.stringify({ id: current.id, lyrics: text }) });
+        if (sent.status === 401) signInAgain();
+        const answer = await sent.json().catch(() => ({}));
+        problem = sent.ok ? "" : answer.reason ? editReasons[answer.reason][0] : answer.error || problem;
+        if (sent.ok && trackFileDialog.open) loadTrackFileDetails();
+      } catch {
+        // The message above says so.
+      }
+      // The monitor changes the files. It can be busy with a download.
+      const begun = Date.now();
+      while (!problem && lyricsOf === current) {
+        await new Promise(resolve => window.setTimeout(resolve, 2000));
+        const songs = await askSongs(`metadata?ids=${current.id}`).then(found => found.songs, () => undefined);
+        if (songs && songs[0]?.reason !== "editing") {
+          problem = songs[0]?.failed ? editProblem(songs[0].failed) : "";
+          break;
+        }
+        if (Date.now() - begun > 15000) lyricsResult.textContent = "BeetList saves this as soon as it has finished its present work. You can close this window.";
+      }
+      if (lyricsOf !== current) return;
+      lyricsResult.textContent = problem || (text ? "The lyrics are saved." : "The lyrics are removed.");
+      await loadLyrics(current);
+      if (lyricsOf === current) lockLyrics(current, false);
+    }
+
+    trackFileLyrics.addEventListener("click", () => {
+      const current = lyricsOf = { id: Number(trackFileEdit.dataset.song), title: trackFileTrack.title, busy: false };
+      const { length, title, artist } = trackFileLyrics.dataset;
+      document.querySelector("#lyrics-song").textContent = [title, artist, length && trackLength(Number(length))].filter(Boolean).join(" · ");
+      lyricsQuery.value = [title, artist].filter(Boolean).join(" ").slice(0, 300);
+      lyricsResult.textContent = "";
+      lyricsCurrent.replaceChildren(element("p", "Loading…", "muted"));
+      lyricsRemove.hidden = true;
+      lyricsRemove.disabled = false;
+      lyricsSearch.begin(Number(length) || null);
+      lyricsDialog.showModal();
+      loadLyrics(current);
+    });
+    lyricsRemove.addEventListener("click", () => saveLyrics(""));
+    document.querySelector("#lyrics-form").addEventListener("submit", event => {
+      event.preventDefault();
+      lyricsSearch.search(lyricsQuery.value.trim());
+    });
+    lyricsDialog.addEventListener("close", () => {
+      if (lyricsDialog.open) return;
+      lyricsOf = undefined;
+      lyricsSearch.end();
+    });
 
     tagsRestore.addEventListener("click", async () => {
       const current = tagging;
@@ -9604,6 +9812,67 @@
 
     window.addEventListener("hashchange", loadMusic);
     loadMusic();
+
+    // Where lyrics are kept, and for which songs BeetList looks for them
+
+    const lyricsSettings = document.querySelector("#lyrics-settings");
+    const lyricsSettingsStatus = document.querySelector("#lyrics-settings-status");
+    const lyricsChoice = name => lyricsSettings.querySelector(`[name=${name}]`);
+    const lyricsControls = ["keep", "look_up", "all", "plain"].map(lyricsChoice);
+    const changesLibrary = " BeetList also adds missing lyrics to files that are in your library now, a few at a time. Their sound stays the same.";
+    const lyricsKeepHelp = {
+      beside: "BeetList saves synced lyrics as .lrc files and others as .txt files. Lyrics that a download has inside stay there.",
+      beside_only: "New downloads lose the lyrics inside them. BeetList saves those beside the file if they are synced, or if LRCLIB has nothing better.",
+      inside_only: "New songs get no .lrc or .txt files." + changesLibrary,
+      both: "Every song gets its lyrics in both places." + changesLibrary,
+      none: "BeetList doesn’t look for lyrics, and new downloads lose theirs.",
+    };
+    let savedLyricsSettings;
+
+    function showLyricsSettings(settings, editable) {
+      lyricsChoice("keep").value = settings.keep;
+      lyricsChoice("look_up").checked = settings.look_up;
+      lyricsChoice("all").checked = settings.songs === "all";
+      lyricsChoice("plain").checked = settings.plain;
+      document.querySelector("#lyrics-keep-help").textContent = lyricsKeepHelp[settings.keep] + " Lyrics that your songs have now are never removed, and your own imports keep theirs.";
+      const off = settings.keep === "none";
+      lyricsChoice("keep").disabled = !editable;
+      lyricsChoice("look_up").disabled = !editable || off;
+      lyricsChoice("all").disabled = lyricsChoice("plain").disabled = !editable || off || !settings.look_up;
+    }
+
+    async function loadLyricsSettings() {
+      if (window.location.hash !== "#settings" || !csrfInput) return;
+      try {
+        const response = await fetch("/api/settings/lyrics", { signal: AbortSignal.timeout(6000) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (!response.ok) throw new Error();
+        const { editable, library_only: libraryOnly, ...settings } = await response.json();
+        savedLyricsSettings = settings;
+        showLyricsSettings(settings, editable);
+        lyricsSettingsStatus.textContent = !editable ? "Changing these settings requires SQLite settings."
+          : libraryOnly ? "This installation only matches your music, so BeetList doesn’t look for lyrics by itself." : "";
+      } catch {
+        lyricsSettingsStatus.textContent = "These settings are unavailable. Reopen Settings to retry.";
+      }
+    }
+    for (const control of lyricsControls) control.addEventListener("change", async () => {
+      const chosen = { keep: lyricsChoice("keep").value, look_up: lyricsChoice("look_up").checked,
+        songs: lyricsChoice("all").checked ? "all" : "playlists", plain: lyricsChoice("plain").checked };
+      for (const other of lyricsControls) other.disabled = true;
+      lyricsSettingsStatus.textContent = "Saving…";
+      try {
+        await saveSettings("/api/settings/lyrics", chosen);
+        savedLyricsSettings = chosen;
+        lyricsSettingsStatus.textContent = "Saved";
+      } catch (error) {
+        lyricsSettingsStatus.textContent = error.message;
+      }
+      showLyricsSettings(savedLyricsSettings, true);
+      control.focus({ preventScroll: true });
+    });
+    window.addEventListener("hashchange", loadLyricsSettings);
+    loadLyricsSettings();
 
     const ownMusicFields = document.querySelector("#own-music-settings-fields");
     const ownMusicStatus = document.querySelector("#own-music-settings-status");

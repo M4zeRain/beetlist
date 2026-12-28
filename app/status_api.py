@@ -946,6 +946,7 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
                 "library_path": library_path,
                 "format": details.get("format"),
                 "size_bytes": size if type(size) is int and size >= 0 else None,
+                "lyrics": [kind for kind in ("lrc", "txt") if kind in (details.get("lyrics") or ())],
                 "metadata": {**metadata, "source": source_of(details)} if isinstance(metadata, dict) else None,
                 "audio": can_play(library_path),
             }

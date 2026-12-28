@@ -267,6 +267,8 @@ class Library:
         return {
             "library_path": library_path(path), "format": kind,
             "lyrics": None if lyrics is None else [kind for kind in ("lrc", "txt") if kind in lyrics],
+            # Without an answer, BeetList hasn't looked into the file yet.
+            "lyrics_inside": bool(metadata["lyrics"]) if "lyrics" in metadata else None,
             "bitrate_bps": positive_int(metadata.get("bitrate_bps")), "lossy": self.is_lossy(path), "has_details": bool(details),
             "warnings": [warning["text"] for warning in finding["warnings"]] if finding else [],
             "spectrum_url": f"/api/possible-transcodes/{key}/spectrum" if key and library_checks.spectrum_file(key) else None,

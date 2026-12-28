@@ -419,10 +419,56 @@ class DashboardAuthTests(TestCase):
             response = self.client.get(endpoint, {"path": "Artist/song.opus"}, secure=True)
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
-            self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000,
+            self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000, "lyrics": [],
                                                "metadata": {"codec": "Opus", "source": None}, "audio": None, "edit": None})
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
+
+    def test_lyrics_and_their_settings_need_a_sign_in_and_a_token(self):
+        from playlist_config import _write_playlist_settings
+        from state_store import save_library_songs
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config, requests, media = root / "settings.sqlite3", root / "requests", root / "media"
+        requests.mkdir()
+        media.mkdir()
+        _write_playlist_settings([], config)
+        for context in (patch("dashboard_auth.urls.CONFIG_FILE", config), patch("state_store.STATE_DIR", root / "state"),
+                        patch("song_edit_page.MEDIA_DIR", media), patch("track_manager.MEDIA_DIR", media),
+                        patch.dict("os.environ", {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)})):
+            self.enterContext(context)
+        (media / "Song.lrc").write_text("[00:01.00] Line")
+        save_library_songs({1: {"path": str(media / "Song.flac"), "title": "Song", "artist": "Artist", "album": ""}})
+        settings, lyrics = "/api/settings/lyrics", "/api/songs/lyrics"
+        chosen = {"keep": "both", "look_up": True, "songs": "all", "plain": False}
+
+        def post(url, body, token):
+            return self.client.post(url, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token)
+
+        token = csrf_token(self.client.get("/login/", secure=True))
+        for url, body in ((settings, chosen), (lyrics, {"id": 1, "lyrics": ""})):
+            self.assertEqual((self.client.get(url, secure=True).status_code, post(url, body, token).status_code), (401, 401))
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        for url in (settings, lyrics):
+            self.assertEqual(self.client.post(url, {}, content_type="application/json", secure=True).status_code, 403)
+        token = csrf_token(self.client.get("/", secure=True))
+
+        self.assertEqual(self.client.get(settings, secure=True).json(), {
+            "keep": "beside", "look_up": True, "songs": "playlists", "plain": True, "editable": True, "library_only": False})
+        self.assertEqual(post(settings, {**chosen, "keep": "cloud"}, token).status_code, 400)
+        self.assertEqual(post(settings, chosen, token).json(), {**chosen, "editable": True, "library_only": False})
+        self.assertEqual(self.client.get(settings, secure=True).json()["keep"], "both")
+        with patch("dashboard_auth.urls.CONFIG_FILE", root / "playlists.yaml"):
+            self.assertFalse(self.client.get(settings, secure=True).json()["editable"])
+            self.assertEqual(post(settings, chosen, token).status_code, 503)
+
+        response = self.client.get(lyrics, {"id": 1}, secure=True)
+        self.assertEqual(response.json(), {"beside": {"text": "[00:01.00] Line", "synced": True}, "inside": None, "removed": False,
+                                           "instrumental": False})
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(self.client.get(lyrics, {"id": 2}, secure=True).status_code, 404)
+        for body in ("[" * 100_000, "{", '{"id": 1}'):
+            self.assertEqual(self.client.post(lyrics, body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token).status_code, 400)
 
     @contextmanager
     def library_songs(self, *names):

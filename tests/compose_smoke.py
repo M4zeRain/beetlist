@@ -92,55 +92,52 @@ def verify_sync(config: Path, database: Path, playlist: Path, retry_ready: Path)
         raise AssertionError(f"Unexpected Spotify URL {url}")
 
     with patch.object(spotify_api, "spotify_get", side_effect=fake_spotify_get) as spotify:
-        with patch.object(sync_playlist, "process_lyrics_for_tracks", return_value={}) as lyrics:
-            assert monitor.poll_once(config), "Initial monitor poll failed"
-            partial = load_playlist_state(PLAYLIST_ID)
-            assert database.is_file()
-            assert [track["spotify_track_id"] for track in partial["missing"]] == ["retry-track"]
-            assert partial["failures"]["retry-track"]["count"] == 1
-            assert partial["last_reconciled_snapshot_id"] is None
-            assert playlist.read_text(encoding="utf-8").splitlines() == [
-                *PLAYLIST_HEADER, "../media/Fixture Artist/First Track.flac",
-            ]
+        assert monitor.poll_once(config), "Initial monitor poll failed"
+        partial = load_playlist_state(PLAYLIST_ID)
+        assert database.is_file()
+        assert [track["spotify_track_id"] for track in partial["missing"]] == ["retry-track"]
+        assert partial["failures"]["retry-track"]["count"] == 1
+        assert partial["last_reconciled_snapshot_id"] is None
+        assert playlist.read_text(encoding="utf-8").splitlines() == [
+            *PLAYLIST_HEADER, "../media/Fixture Artist/First Track.flac",
+        ]
 
-            lyrics.reset_mock()
-            with patch.object(sync_playlist, "download_track") as download:
-                assert monitor.poll_once(config, library_only=True), "Library-only pass failed"
-            lyrics.assert_not_called()
-            download.assert_not_called()
-            assert load_playlist_state(PLAYLIST_ID) == partial
+        with patch.object(sync_playlist, "download_track") as download:
+            assert monitor.poll_once(config, library_only=True), "Library-only pass failed"
+        download.assert_not_called()
+        assert load_playlist_state(PLAYLIST_ID) == partial
 
-            retry_ready.touch()
-            assert monitor.poll_once(config), "Monitor retry failed"
-            complete = load_playlist_state(PLAYLIST_ID)
-            assert complete["missing"] == [] and complete["failures"] == {}
-            assert complete["last_reconciled_snapshot_id"] == SNAPSHOT
-            assert playlist.read_text(encoding="utf-8").splitlines() == [
-                *PLAYLIST_HEADER, "../media/Fixture Artist/First Track.flac",
-                "../media/Fixture Artist/Second Track.flac",
-            ]
-            for name in ("First Track.flac", "Second Track.flac"):
-                assert (playlist.parent / "../media/Fixture Artist" / name).is_file()
-            item_requests = [request for request in spotify.call_args_list if request.args[0].endswith("/items")]
-            assert len(item_requests) == 1, "The retry should reuse the cached track list"
+        retry_ready.touch()
+        assert monitor.poll_once(config), "Monitor retry failed"
+        complete = load_playlist_state(PLAYLIST_ID)
+        assert complete["missing"] == [] and complete["failures"] == {}
+        assert complete["last_reconciled_snapshot_id"] == SNAPSHOT
+        assert playlist.read_text(encoding="utf-8").splitlines() == [
+            *PLAYLIST_HEADER, "../media/Fixture Artist/First Track.flac",
+            "../media/Fixture Artist/Second Track.flac",
+        ]
+        for name in ("First Track.flac", "Second Track.flac"):
+            assert (playlist.parent / "../media/Fixture Artist" / name).is_file()
+        item_requests = [request for request in spotify.call_args_list if request.args[0].endswith("/items")]
+        assert len(item_requests) == 1, "The retry should reuse the cached track list"
 
-            spotify.reset_mock()
-            assert monitor.poll_once(config), "Confirmed snapshot poll failed"
-            spotify.assert_called_once_with(
-                f"{spotify_api.API_BASE}/playlists/{PLAYLIST_ID}", params={"fields": "snapshot_id,images"},
-            )
-            assert extra_file.read_text(encoding="utf-8") == "Outside BeetList's temporary directories"
+        spotify.reset_mock()
+        assert monitor.poll_once(config), "Confirmed snapshot poll failed"
+        spotify.assert_called_once_with(
+            f"{spotify_api.API_BASE}/playlists/{PLAYLIST_ID}", params={"fields": "snapshot_id,images"},
+        )
+        assert extra_file.read_text(encoding="utf-8") == "Outside BeetList's temporary directories"
 
-            exclusions = database.with_name("excluded-paths.txt")
-            exclusions.write_text("Fixture Artist/First Track.flac" + chr(10), encoding="utf-8")
-            with patch.dict(os.environ, {"BEETLIST_EXCLUDED_PATHS_FILE": str(exclusions)}):
-                assert monitor.poll_once(config, library_only=True), "Run with an excluded file failed"
-            filtered = load_playlist_state(PLAYLIST_ID)
-            assert [track["spotify_track_id"] for track in filtered["missing"]] == ["ready-track"]
-            assert playlist.read_text(encoding="utf-8").splitlines() == [
-                *PLAYLIST_HEADER, "../media/Fixture Artist/Second Track.flac",
-            ]
-            assert (playlist.parent / "../media/Fixture Artist/First Track.flac").is_file()
+        exclusions = database.with_name("excluded-paths.txt")
+        exclusions.write_text("Fixture Artist/First Track.flac" + chr(10), encoding="utf-8")
+        with patch.dict(os.environ, {"BEETLIST_EXCLUDED_PATHS_FILE": str(exclusions)}):
+            assert monitor.poll_once(config, library_only=True), "Run with an excluded file failed"
+        filtered = load_playlist_state(PLAYLIST_ID)
+        assert [track["spotify_track_id"] for track in filtered["missing"]] == ["ready-track"]
+        assert playlist.read_text(encoding="utf-8").splitlines() == [
+            *PLAYLIST_HEADER, "../media/Fixture Artist/Second Track.flac",
+        ]
+        assert (playlist.parent / "../media/Fixture Artist/First Track.flac").is_file()
 
 
 if __name__ == "__main__":

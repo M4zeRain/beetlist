@@ -36,6 +36,7 @@ import own_music_page
 import own_music_settings
 import own_music_upload as own_music_upload_files
 import song_edit_page
+import lyrics_settings
 import song_search
 import wanted_songs
 from orphan_settings import (
@@ -892,6 +893,41 @@ def library_check_setting(request):
 
 
 @never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def lyrics_setting(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    editable = is_settings_database(CONFIG_FILE)
+    try:
+        if request.method == "POST":
+            if not editable:
+                return JsonResponse({"error": "Lyrics settings require SQLite settings."}, status=503)
+            settings = lyrics_settings.save_settings(CONFIG_FILE, json.loads(request.body))
+        else:
+            settings = lyrics_settings.load_settings(CONFIG_FILE)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid lyrics settings."}, status=400)
+    except OSError:
+        return JsonResponse({"error": "The lyrics settings are unavailable."}, status=503)
+    return JsonResponse({**settings.public(), "editable": editable, "library_only": os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"})
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def song_lyrics(request):
+    """Show the lyrics of a library song, or ask the monitor to change them."""
+    if request.method != "POST":
+        return authenticated_json(request, song_edit_page.lyrics_response, CONFIG_FILE, request.GET.get("id", ""))
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Sign in required"}, status=401)
+    try:
+        body = json.loads(request.body)
+    except (RecursionError, ValueError):
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    return authenticated_json(request, song_edit_page.save_lyrics, CONFIG_FILE, body)
+
+
+@never_cache
 @require_POST
 def better_copy_setting(request):
     if not request.user.is_authenticated:
@@ -1122,6 +1158,7 @@ urlpatterns = [
             queue_playlist_action, name="queue-playlist-audio"),
     path("api/settings/downloads", download_settings, name="download-settings"),
     path("api/settings/better-copies", better_copy_setting, name="better-copy-setting"),
+    path("api/settings/lyrics", lyrics_setting, name="lyrics-setting"),
     path("api/settings/library-check", library_check_setting, name="library-check-setting"),
     path("api/own-music", own_music),
     path("api/own-music/tracks", own_music_tracks),
@@ -1158,6 +1195,7 @@ urlpatterns = [
     path("api/tracks", tracks, name="track-search"),
     path("api/songs/metadata", song_metadata, name="song-metadata"),
     path("api/songs/cover", song_cover, name="song-cover"),
+    path("api/songs/lyrics", song_lyrics, name="song-lyrics"),
     path("api/songs/search", song_searches, name="song-search"),
     path("api/track-file", track_file_details, name="track-file-details"),
     path("api/track-audio", track_audio, name="track-audio"),

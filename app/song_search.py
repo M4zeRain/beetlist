@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import lrclib
 import musicbrainz_search
 import spotify_search
 from failure_backoff import now_utc
@@ -19,6 +20,8 @@ import state_store
 
 # The first one is searched by itself. The page offers the others, and they step in if the one before can't answer.
 SERVICES = {service.KEY: service for service in (spotify_search, musicbrainz_search)}
+# Lyrics have their own service, and results of the others would have none.
+LYRICS = {lrclib.KEY: lrclib}
 REQUEST_NAME = re.compile(r"search-songs-([0-9a-f]{32})\.json")
 MAX_TEXT, MAX_WAITING = 300, 10
 # Of ten real searches, this kept every right answer and left out the unrelated ones.
@@ -70,18 +73,23 @@ def linked_song(text: str) -> tuple[str, str] | None:
 def valid_request(body: object) -> dict:
     if not isinstance(body, dict):
         raise ValueError("Invalid request.")
-    text, length, service = body.get("text"), body.get("length"), body.get("service")
+    text, length, service, lyrics = body.get("text"), body.get("length"), body.get("service"), body.get("lyrics", False)
+    if type(lyrics) is not bool:
+        raise ValueError("Invalid request.")
+    services = LYRICS if lyrics else SERVICES
     # The tags of a file can have other kinds of spaces and invisible signs, which nobody sees in the field.
     text = " ".join("".join(sign for sign in text if sign.isprintable() or sign.isspace()).split()) if isinstance(text, str) else ""
     if not text:
         raise ValueError("Enter a title and an artist, or a link.")
+    if lyrics and re.match(r"https?://", text, re.IGNORECASE):
+        raise ValueError("Enter the title and artist of the song.")
     # Links can carry long notes about where they were copied.
-    if linked_song(text) is None and len(text) > MAX_TEXT:
+    if (lyrics or linked_song(text) is None) and len(text) > MAX_TEXT:
         raise ValueError(f"Enter up to {MAX_TEXT} letters.")
-    if (service is not None and (not isinstance(service, str) or service not in SERVICES)
+    if (service is not None and (not isinstance(service, str) or service not in services)
             or length is not None and (type(length) not in (int, float) or not 0 < length < LONGEST)):
         raise ValueError("Invalid request.")
-    return {"text": text, "length": length, "service": service}
+    return {"text": text, "length": length, "service": service, "lyrics": lyrics}
 
 
 def saved_request(file: Path) -> dict | None:

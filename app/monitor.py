@@ -44,6 +44,7 @@ from snapshot_requests import (
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
 import kept_songs
+import lyrics_worker
 import state_store
 from song_deletion import process_deletions
 from song_edit_worker import process_edits
@@ -359,6 +360,8 @@ def run(args: argparse.Namespace) -> int:
         start_audio_checks(args.config)
         start_own_music(args.config)
         start_song_search()
+        if not args.library_only:
+            lyrics_worker.start(args.config)
     orphan_config = args.config if os.environ.get("BEETLIST_PUBLISH_ORPHAN_REPORT") == "1" else None
     audio_quality = os.environ.get("BEETLIST_PUBLISH_AUDIO_QUALITY") == "1"
     stage_upgrades = os.environ.get("BEETLIST_STAGE_LOSSLESS_UPGRADES") == "1"
@@ -396,6 +399,7 @@ def run(args: argparse.Namespace) -> int:
         next_audio_request = now
         next_soulseek = now
         next_cover_request = now
+        next_lyrics = now
         last_audio = None
         providers_paused = False
         priority_audio_pending = False
@@ -465,6 +469,14 @@ def run(args: argparse.Namespace) -> int:
                 except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not go on with the imported music")
                 next_cover_request = now + MANUAL_REQUEST_CHECK_INTERVAL
+            if lyrics_worker.found and not args.once and now >= next_lyrics:
+                try:
+                    lyrics_worker.save_found(args.config)
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
+                    LOG.exception("Could not save the lyrics that were found")
+                next_lyrics = now + MANUAL_REQUEST_CHECK_INTERVAL
             if not args.once:
                 try:
                     interval = load_default_interval(args.config) or args.interval
@@ -558,6 +570,8 @@ def run(args: argparse.Namespace) -> int:
                         deadline = min(deadline, next_audio_request)
                 elif is_settings_database(args.config):
                     deadline = min(deadline, now + MANUAL_REQUEST_CHECK_INTERVAL)
+                if lyrics_worker.found:
+                    deadline = min(deadline, next_lyrics)
                 if orphan_config is not None or audio_quality:
                     deadline = min(deadline, next_report)
                 time.sleep(max(0, deadline - time.monotonic()))
@@ -684,6 +698,12 @@ def run(args: argparse.Namespace) -> int:
             refresh_reports(args.config, orphan_config, audio_quality)
             next_report = time.monotonic() + min(args.interval, REPORT_INTERVAL)
             if args.once:
+                if not args.library_only:
+                    try:
+                        lyrics_worker.run_once(args.config)
+                    except Exception:
+                        # The playlists are done, and the next run looks again.
+                        LOG.exception("Could not look for lyrics")
                 return 0 if succeeded else 1
     except KeyboardInterrupt:
         return 0
