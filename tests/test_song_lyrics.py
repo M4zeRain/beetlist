@@ -10,6 +10,7 @@ from mutagen.flac import FLAC
 from own_music_case import write_song
 from song_edit_case import EditCase
 
+import local_playlist_tracks
 import lyrics
 import lyrics_settings
 import replacement_apply
@@ -142,6 +143,18 @@ class ChosenLyricsTests(LyricsCase):
         for wrong in (5, None, ["a"], "x" * (lyrics.LONGEST + 1), "One\x00"):
             file.write_text(json.dumps({**json.loads(file.read_text()), "lyrics": wrong}))
             self.assertIsNone(song_edits.saved_request(file), repr(wrong)[:20])
+
+
+class MissingDatabaseTests(LyricsCase):
+    def test_a_library_without_a_beets_database_is_named_once(self):
+        self.database.unlink()
+        self.enterContext(patch.object(local_playlist_tracks, "missing_named", False))
+        with self.assertNoLogs(song_edit_worker.LOG, "ERROR"):
+            self.assertEqual(song_edit_worker.process_edits(self.config), 0)
+        with self.assertLogs(local_playlist_tracks.LOG, "WARNING") as log:
+            local_playlist_tracks.publish_library_songs()
+            local_playlist_tracks.publish_library_songs()
+        self.assertEqual((len(log.output), "BEETLIST_BEETS_DB" in log.output[0]), (1, True))
 
 
 class ReportTests(LyricsCase):

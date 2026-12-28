@@ -17,6 +17,7 @@ import wanted_songs
 from download_sources import refusal
 from library_audio import open_file, open_song, reported_paths
 from own_music_match import TRACK_ID, Catalog, wanted_track
+from orphan_settings import protect_kept_songs
 from own_music_prepare import ACTIONS, cover_image, originals_failed, originals_request, request_action, request_file, request_originals_deletion, valid_decision, valid_tags
 from own_music_settings import load_settings
 from own_music_upload import UploadProblem, WrongOffset
@@ -317,6 +318,8 @@ def act(config_file: Path, key: str, body: object) -> tuple[int, dict]:
         except ValueError as problem:
             text = str(problem)
             return 400 if text.startswith("Invalid") or action == "tags" else 409, {"error": text}
+        if action == "approve":
+            protect_kept_songs(config_file)
         if not request_action(key, request):
             return 409, {"error": "The monitor is still working on your last choice. Try again in a few seconds."}
         if action in ("approve", "remove"):

@@ -19,7 +19,7 @@ LOSSY_FORMATS = frozenset({
 def read_lossy_tracks(database: Path | None = None) -> list[dict]:
     if database is None:
         default = Path(os.environ.get("BEETSDIR", "/opt/appdata/beets")) / "library.db"
-        database = Path(os.environ.get("BEETLIST_BEETS_DB", str(default)))
+        database = Path(os.environ.get("BEETLIST_BEETS_DB") or default)
     uri = database.resolve().as_uri() + "?mode=ro"
     tracks = []
     with closing(sqlite3.connect(uri, uri=True, timeout=5)) as connection:

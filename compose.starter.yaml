@@ -12,6 +12,7 @@ services:
       - /tmp:mode=1777,size=256m
     environment:
       BEETSDIR: /opt/appdata/beets
+      BEETLIST_BEETS_DB: ${BEETLIST_BEETS_DB:-}
     command: ["python", "app/monitor.py", "--once", "--library-only"]
     volumes:
       - type: bind

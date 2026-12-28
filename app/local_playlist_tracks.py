@@ -26,6 +26,7 @@ from state_store import load_library_songs, load_playlist_state, reconciliation_
 
 
 LOG = logging.getLogger(__name__)
+missing_named = False
 
 
 class NotEditable(ValueError):
@@ -103,8 +104,14 @@ def decided_lyrics(connection: sqlite3.Connection) -> dict[int, str]:
 
 def publish_library_songs() -> None:
     """Save the names of all library songs for the dashboard, which can't read the beets database."""
+    global missing_named
     if not library_database().is_file():
+        if not missing_named:
+            LOG.warning("There is no beets database at %s. Without it, BeetList can't edit, find lyrics for or remove songs. "
+                        "It appears with your first import, or set BEETLIST_BEETS_DB if yours has another name", library_database())
+        missing_named = True
         return
+    missing_named = False
     songs, folders, own = {}, {}, owned_songs()
     with open_library() as connection:
         restorable, decided = restorable_songs(connection), decided_lyrics(connection)
