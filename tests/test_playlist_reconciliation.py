@@ -131,14 +131,18 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
     def test_running_a_check_by_hand_still_shows_the_result(self):
         environment = {**os.environ, "PYTHONPATH": str(APP_DIR)}
-        code = ("import sync_playlist as s, logging\n"
+        code = ("import sync_playlist as s, logging, lyrics_worker\n"
+                "lyrics_worker.run_once = lambda *a, **k: 1 / 0\n"
                 "s.get_configured_playlist = lambda name: {'playlist_id': 'x', 'm3u_name': 'x.m3u8'}\n"
                 "s.sync_playlist = lambda *a, **k: (s.LOG.debug('Road trip: playlist written to x.m3u8'),\n"
                 "    s.LOG.info('Road trip: 2 tracks, 1 found, 1 missing', extra={'details': 'Missing: A - B'}))\n"
                 "import sys; sys.argv = ['sync_playlist.py', 'x']; s.main()")
         shown = subprocess.run([sys.executable, "-c", code], env={**environment, "SPOTIFY_CLIENT_ID": "x", "SPOTIFY_CLIENT_SECRET": "x"},
                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(shown.stdout, "Road trip: playlist written to x.m3u8\nRoad trip: 2 tracks, 1 found, 1 missing\nMissing: A - B\n")
+        # The playlist is done, so a problem with the lyrics doesn't make the command fail.
+        self.assertEqual((shown.returncode, shown.stdout.partition("Could not look for lyrics")[0]),
+                         (0, "Road trip: playlist written to x.m3u8\nRoad trip: 2 tracks, 1 found, 1 missing\nMissing: A - B\n"), shown.stderr)
+        self.assertIn("ZeroDivisionError", shown.stdout + shown.stderr)
 
     def test_local_beets_entry_survives_refresh_and_protects_the_last_reference(self):
         import sqlite3
