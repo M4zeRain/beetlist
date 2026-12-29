@@ -15,6 +15,7 @@ from yaml import YAMLError
 
 from audio_formats import AUDIO_EXTS
 from playlist_config import configured_playlist_id, find_imported, is_settings_database, load_enabled_playlists, load_playlists, open_settings
+from file_choices import saved_choices
 from own_music_library import owned_songs
 from own_songs import current_places, is_exported, save_order
 from playlist_places import arranged, settle
@@ -112,7 +113,7 @@ def publish_library_songs() -> None:
         missing_named = True
         return
     missing_named = False
-    songs, folders, own = {}, {}, owned_songs()
+    songs, folders, own, choices = {}, {}, owned_songs(), saved_choices()
     with open_library() as connection:
         restorable, decided = restorable_songs(connection), decided_lyrics(connection)
         for item_id, saved, title, artist, album, added in connection.execute("SELECT id, path, title, artist, album, added FROM items ORDER BY id"):
@@ -122,6 +123,7 @@ def publish_library_songs() -> None:
                 songs[item_id] = {"path": str(path), "title": title or path.stem, "artist": artist, "album": album,
                                   "added": int(added) if isinstance(added, (int, float)) and 0 < added < 1e11 else None,
                                   **({"own": {"upgrades": own[item_id][1]}} if item_id in own else {}),
+                                  **({"choice": choices[item_id][1]} if item_id in choices else {}),
                                   **({"restorable": True} if item_id in restorable else {}),
                                   **({"renamed": True} if restorable.get(item_id) else {}),
                                   **({"lyrics": decided[item_id]} if item_id in decided else {})}

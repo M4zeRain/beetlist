@@ -1704,6 +1704,34 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(len(list(requests.glob("approve-upgrade-*.json"))), 1)
         self.assertEqual(saved_marks(config), {"U" * 22: (root / "media" / "What If.flac", f"flac:{7:032x}")})
 
+    def test_an_upgrade_can_be_rejected_while_the_current_file_is_marked_as_fine(self):
+        from file_choices import requested
+        from state_store import save_library_songs
+
+        state, candidates, _ = self.staged_reviews_fixture()
+        original = state.parent / "media" / "What If.mp3"
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        token = csrf_token(self.client.get("/", secure=True))
+        current = self.review_queue()["upgrade"]
+        self.assertFalse(current["can_keep_copy"])
+        save_library_songs({3: {"path": str(original), "title": "What If", "artist": "", "album": ""}})
+        self.assertTrue(self.review_queue()["upgrade"]["can_keep_copy"])
+        self.assertNotIn("can_keep_copy", self.review_queue()["replacement"])
+
+        def reject(body):
+            return self.client.post(current["reject_url"], body, content_type="application/json", secure=True, HTTP_X_CSRFTOKEN=token).status_code
+
+        self.assertEqual((reject({"keep_copy": "yes"}), requested()), (400, {}))
+        self.assertEqual((reject({"keep_copy": True}), requested()), (202, {3: (original, "fine")}))
+        self.assertNotIn("upgrade", self.review_queue())
+
+    def test_a_playlists_totals_need_a_sign_in(self):
+        self.staged_reviews_fixture()
+        self.assertEqual(self.client.get("/api/playlists/something/totals", secure=True).status_code, 401)
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        self.assertEqual(self.client.get("/api/playlists/something/totals", secure=True).json()["files"], 2)
+        self.assertEqual(self.client.get("/api/playlists/unknown/totals", secure=True).status_code, 404)
+
     def test_can_queue_lossless_retry_for_a_specific_enabled_lossy_copy(self):
         from runtime_paths import MEDIA_DIR
         from snapshot_requests import claimed_request_file, upgrade_retry_file

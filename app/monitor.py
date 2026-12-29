@@ -22,10 +22,10 @@ from download_history import (
     archive_success_entries, audio_settings_for_history, record_audio_successes, trim_download_history, trim_success_history,
 )
 from failure_backoff import RETRY_LIMIT, now_utc, should_retry
+from lossless_upgrades import publish_upgrade_queue
 from local_playlist_tracks import process_export_requests, publish_library_songs, repair_exports
 from orphan_status import publish_report
 from own_music_import import import_next
-from own_music_library import process_upgrade_requests
 from own_music_worker import start as start_own_music
 from song_search_worker import start as start_song_search
 from playlist_artwork import spotify_artwork_reference
@@ -43,6 +43,7 @@ from snapshot_requests import (
 )
 from track_files import publish_track_files
 from track_replacements import trim_replacement_history
+import file_choices
 import kept_songs
 import lyrics_worker
 import state_store
@@ -448,6 +449,14 @@ def run(args: argparse.Namespace) -> int:
                 except (OSError, KeyError, ValueError, sqlite3.Error):
                     LOG.exception("Could not process requests to keep songs")
                 try:
+                    if file_choices.process_requests():
+                        next_report = now
+                        publish_upgrade_queue(args.config, stage_upgrades)
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
+                    LOG.exception("Could not process what was chosen for single files")
+                try:
                     if process_deletions(args.config):
                         next_report = now
                 except ReconciliationBusy:
@@ -462,7 +471,7 @@ def run(args: argparse.Namespace) -> int:
                 except (OSError, KeyError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not process requests for the trash")
                 try:
-                    if process_upgrade_requests() + import_next(args.config):
+                    if import_next(args.config):
                         next_report = now
                 except ReconciliationBusy:
                     pass

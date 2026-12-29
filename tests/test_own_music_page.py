@@ -355,23 +355,19 @@ class UpgradeChoiceTests(PageCase):
         [row] = [row for row in report["tracks"] if row.get("own")]
         return row
 
-    def test_upgrades_of_an_own_file_can_be_allowed_on_the_tracks_page(self):
+    def test_a_lossless_version_of_an_own_file_can_be_asked_for_on_the_tracks_page(self):
         track = {"spotify_track_id": "a" * 22, "title": "Song", "artists": ["Artist"], "album": "Album", "duration_ms": 1000}
         state_store.save_playlist_state("road", {"name": "Road trip", "tracks": [track], "resolved": [{**track, "path": str(self.path)}],
                                                  "missing": [], "m3u_path": "x"})
         row = self.row()
-        self.assertEqual((row["own"], "allow_upgrades" in row["actions"]), ({"upgrades": False}, True))
-        code, result = track_manager.manager_action(self.config, "allow_upgrades", [row["id"]])
-        self.assertEqual((code, result.get("done")), (200, 1), result)
-        row = self.row()
-        self.assertEqual((row["own"], "keep_file" in row["actions"]), ({"upgrades": True}, True))
-        track_manager.manager_action(self.config, "keep_file", [row["id"]])
-        self.assertEqual(self.row()["own"], {"upgrades": False})
+        self.assertEqual((row["own"], {"look", "fine"} <= set(row["actions"])), ({"upgrades": False}, True))
+        code, result = track_manager.manager_action(self.config, "look", [row["id"]])
+        self.assertEqual((code, result.get("done"), result["tracks"][0]["flags"]), (200, 1, ["lossy", "looking"]), result)
 
     def test_a_song_without_a_spotify_track_offers_no_upgrades(self):
         """BeetList looks for upgrades by the Spotify track, so the choice would do nothing."""
         row = self.row()
-        self.assertEqual((row["own"], {"allow_upgrades", "keep_file"} & set(row["actions"])), ({"upgrades": None}, set()))
+        self.assertEqual((row["own"], {"look", "fine"} & set(row["actions"])), ({"upgrades": None}, {"fine"}))
 
 
 class LinkPageTests(PageCase):

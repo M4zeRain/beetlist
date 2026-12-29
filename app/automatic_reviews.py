@@ -101,7 +101,7 @@ def settle_missing(config_file: Path, track_id: str, review: bool) -> bool:
 
 
 def settle_upgrade(config_file: Path, folder: Path, review: bool) -> bool:
-    from lossless_upgrades import upgrade_started
+    from lossless_upgrades import is_kept, upgrade_started
 
     track_id, path = folder.name, folder / "retry.json"
     try:
@@ -109,6 +109,8 @@ def settle_upgrade(config_file: Path, folder: Path, review: bool) -> bool:
         request = upgrade_approval_path(track_id)
         if record.get("status") != "staged" or not record.get("without_review") or request is None:
             return False
+        # The user can have marked the present copy as fine while the new file was being prepared.
+        review = review or isinstance(record.get("current_path"), str) and is_kept(config_file, Path(record["current_path"]))
         if not review and not request.exists():
             return approve_lossless_upgrade(config_file, track_id, automatic=True)
         with (request.parent / ".upgrade-approvals.lock").open("a") as lock:

@@ -94,7 +94,7 @@ def attempt_due(track_id: str, limit: timedelta, requested_at: datetime | None) 
 
 
 def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: datetime | None = None,
-        replace_id: str | None = None, reported_at: datetime | None = None) -> bool:
+        replace_id: str | None = None, reported_at: datetime | None = None, chosen: bool = False) -> bool:
     """Let a library copy, a reported one, or a missing track without any wait for Soulseek.
 
     An operator's request goes first and skips one saved wait. A new report only skips the wait.
@@ -119,6 +119,9 @@ def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: d
             return False
         others = [other for other in state["queue"] if other is not waiting]
         place = len(others)
+        if chosen:
+            # The search belongs to the user's choice for this file and ends with it.
+            entry["chosen"] = True
         if requested_at is not None:
             entry["requested"], place = True, 0
         elif not is_upgrade(entry):

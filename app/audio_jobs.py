@@ -16,7 +16,7 @@ from failure_backoff import should_retry
 from fallback_reviews import due_next_turns, pending_approvals, stage_requested_source
 import library_checks
 from lossless_upgrades import (
-    apply_queued_upgrade, apply_rejected_upgrades, clean_applied_upgrades, offer_leftovers, publish_upgrade_queue, queue_soulseek_upgrade,
+    apply_queued_upgrade, apply_rejected_upgrades, chosen_copies, clean_applied_upgrades, offer_leftovers, publish_upgrade_queue, queue_soulseek_upgrade,
     stage_due_upgrade,
 )
 import mornye_version
@@ -222,7 +222,8 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         if upgrades_paused():
             # The request keeps waiting for the providers, and Soulseek can already try.
             if "soulseek" in upgrade_sources:
-                soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker))
+                soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker),
+                                   chosen=copy_id in chosen_copies())
             continue
         try:
             with claim_audio_request(marker) as manual:

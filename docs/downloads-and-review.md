@@ -23,9 +23,9 @@ Open **Settings → Automation → Downloads** in the dashboard. Changing these 
   | **Quick copy first** | YTPTube without review, then lossless providers, then Soulseek with review | Automatically | Lossless providers, Soulseek, YTPTube |
 
 - **Missing tracks.** BeetList asks the ticked sources from top to bottom until one has a usable file. Move a source with **↑** and **↓**. A link that you saved for a track comes before all of them.
-- **Lossless upgrades.** With **Automatically**, BeetList looks for a FLAC for your lossy files. With **Only when I ask**, it looks only for files that you pick with **Look for a better copy** or **Search now**, or when you select **Check lossless upgrades** for a playlist. **Never** turns these searches off and hides them. The lossless providers always come before Soulseek here, because a search on Soulseek can take hours.
+- **Lossless upgrades.** With **Automatically**, BeetList looks for a FLAC for your lossy files. With **Only when I ask**, it looks only for files that you pick with **Look for a better copy** or **Search now**, or when you select **Check lossless upgrades** for a playlist. **Never** turns these searches off. You can also [decide for each file](#decide-for-each-lossy-file). The lossless providers always come before Soulseek here, because a search on Soulseek can take hours.
 
-  An automatic check tries one track. Fallback copies that wait for an upgrade come first, then your other lossy files in playlist order, and then the [possible transcodes](#find-possible-transcodes-in-your-library) you marked. A track that failed recently waits, so a transcode gets its turn while no lossy track is due. If you ask for a single track, its search starts right away.
+  An automatic check tries one track. Lossy files that you chose with **Look for a better copy** come first, then fallback copies that wait for an upgrade, then your other lossy files in playlist order, and then the [possible transcodes](#find-possible-transcodes-in-your-library) you marked. A track that failed recently waits, so a transcode gets its turn while no lossy track is due. If you ask for a single track, its search starts right away.
 - **Incorrect tracks.** BeetList asks the ticked sources in your order, as for missing tracks. A new file always waits for your review. A link that you saved takes the place of the YTPTube search and doesn’t wait for Soulseek.
 - **Review.** Clear **Review YTPTube files before importing them** to import those files right away. Soulseek has [its own boxes](#use-soulseek-files-without-review).
 
@@ -254,6 +254,20 @@ The monitor checks staged files in the background with FFmpeg and saves the resu
 
 A warning is a reason to listen closely. It doesn't prove where a file came from. If the new file of an upgrade has a transcode or vinyl warning, **Approve and keep looking** uses it and continues the search for a better one. BeetList skips the frequency and rumble measurements for tracks under 10 seconds. For longer files it measures and draws the first 10 minutes.
 
+### Decide for each lossy file
+
+Files under **Tracks → Lossy** have the same choices as possible transcodes:
+
+| Choice | What BeetList does |
+| --- | --- |
+| None | Follows **Lossless upgrades** under **Settings → Automation → Downloads**. It leaves files that you imported alone, unless you allowed upgrades for them during the import. |
+| **Look for a better copy** | Looks for a FLAC before it turns to your other lossy files, also with **Only when I ask** and for files that you imported. With **Never**, you can’t select it, and files that you already chose wait until you turn upgrades on. |
+| **This copy is fine** | Keeps the file and never looks for a better one. The file moves from **Lossy** to **Marked as fine**, and a running search ends. |
+
+**More → Look in the usual order** takes back a request while automatic upgrades go on. **Stop looking** and **Undo** also return a file to the setting. **Search now** starts a search at once, but not for a file that you marked as fine.
+
+The choice belongs to the file. If several songs use it, BeetList names them before you mark it as fine. It survives new metadata, a new file name and a trip through the trash, and ends when another file takes the place of this one. A new file that already waits for review stays there until you decide.
+
 ### Find possible transcodes in your library
 
 A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automation → Library check** to look for such files. It needs settings in SQLite and is off by default. The dashboard shows the results only with [compose.dashboard.review.yaml](../compose.dashboard.review.yaml) and its folders, described in [Deployment](deployment.md).
@@ -264,8 +278,8 @@ The monitor measures one FLAC at a time, at low priority and after staged review
 
 - **Look for a better copy** queues a search for the track. It starts within about 15 seconds unless other audio work is running.
 - To replace several, tick them or **Select all**, then select **Look for a better copy** in the bar at the bottom. BeetList then searches for one track per automatic check, after the lossy tracks.
-- **This copy is fine** moves the file to **Marked as fine** until its audio changes.
-- **Stop looking** ends the search. **Looking** lists every FLAC that BeetList is still looking for.
+- **This copy is fine** moves the file to **Marked as fine** until its audio changes. There, **What it is** shows only lossy files, possible transcodes or possible vinyl.
+- **Stop looking** ends the search. **Looking** lists every file that you want a better copy of.
 - **More → Show spectrum** draws its frequencies, which helps to tell a transcode from a recording that simply has little treble.
 
 A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you. The download history then says **No better copy found** and gives a reason for each file, such as **it is a possible transcode too**. If the audio differs from your copy, your copy may be the wrong recording. In that case, report it as an incorrect track.
@@ -301,7 +315,7 @@ BeetList remembers the files that it or you turned down for a track. While it is
 **Reject** discards the new file and keeps the current copy.
 
 - **Upgrades and replacements:** BeetList remembers the audio itself, so it recognizes the same file with new tags or artwork. If a provider returns it again, BeetList asks the remaining providers in the same attempt. BeetList also skips the source link of a rejected fallback replacement in later searches.
-- **Rejected upgrades** follow the normal retry schedule.
+- **Rejected upgrades** follow the normal retry schedule. To end the search instead, select **Reject and keep my copy**. It also marks your present copy as fine, for every song that uses it.
 - **Rejected replacements** leave the report open until you retry it or add another link. The reported copy isn't eligible for lossless upgrades in the meantime.
 - **Fallback downloads:** BeetList skips the rejected source in future searches.
 
