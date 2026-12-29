@@ -7,12 +7,13 @@ from yaml import YAMLError
 
 import better_copies
 import download_sources
+import file_choices
 import library_checks
 import state_store
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import forget_refused_file, request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
-from state_store import load_playlist_state
+from state_store import load_library_songs, load_playlist_state
 from track_replacements import has_pending_replacement, library_copy_id
 from upgrade_review import staged_lossless_reviews
 
@@ -149,3 +150,23 @@ def decide(config_file: Path, action: str, keys: list[str], tracks: dict[str, st
     # A search without a finding leaves the list once it is stopped.
     stopped = {key: "stopped" for key in keys if key in rows and not rows[key]["warnings"]}
     return stopped | {key: current[key]["status"] for key in keys if key in current}
+
+
+class KeepableFiles:
+    """The current files of reviews, which the user can mark as fine while turning a new file down."""
+
+    def __init__(self, config_file: Path):
+        self.config_file = config_file
+        self.findings = {row["path"]: key for key, row in listed_findings(config_file).items()} if is_settings_database(config_file) else {}
+        self.songs = {song["path"]: beets_id for beets_id, song in load_library_songs().items()} if snapshot_request_file() is not None else {}
+
+    def can_keep(self, path: Path) -> bool:
+        return path in self.findings if path.suffix.casefold() == ".flac" else str(path) in self.songs
+
+    def keep(self, path: Path) -> None:
+        if not self.can_keep(path):
+            raise ValueError("This file can't be marked as fine.")
+        if path.suffix.casefold() == ".flac":
+            decide(self.config_file, "fine", [self.findings[path]])
+        else:
+            file_choices.request_choice(self.songs[str(path)], str(path), "fine")

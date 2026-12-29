@@ -20,6 +20,7 @@ from failure_backoff import failure_retry_time, now_utc, parse_iso
 from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
 from own_songs import without_file
 from playlist_artwork import live_spotify_artwork
+from possible_transcodes import KeepableFiles
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
 from library_audio import can_play
 from playlist_config import (
@@ -37,11 +38,12 @@ from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
 import download_sources
+import file_choices
 import playlist_order
 import soulseek_queue
 from state_store import (
     TRANSFER_FIELDS, _read_json, load_active_audio, load_audio_quality_report, load_orphan_report, load_playlist_checks,
-    load_playlist_poll_default,
+    load_library_songs, load_playlist_poll_default,
     load_playlist_state, load_run_status, load_spotify_backoff, load_spotify_check_outcomes,
     load_spotify_request_usage, load_track_file_report,
 )
@@ -144,6 +146,9 @@ def epoch_timestamp(timestamp: float) -> str | None:
 def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
     library_only = os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"
     quality, _ = lossy_inventory()
+    if quality:
+        kept = files_marked_as_fine()
+        quality = {path: track for path, track in quality.items() if path not in kept}
     try:
         checked = load_playlist_checks()
     except (OSError, ValueError):
@@ -263,6 +268,35 @@ def saved_text(value: object) -> str:
 
 def positive_int(value: object) -> int | None:
     return value if type(value) is int and value > 0 else None
+
+
+def files_marked_as_fine() -> set[str]:
+    """Return the lossy files that the user wants to keep, so that they no longer count as lossy."""
+    try:
+        songs = load_library_songs()
+        waiting = file_choices.requested()
+    except (OSError, ValueError):
+        return set()
+    chosen = {os.path.normpath(song["path"]): song.get("choice") for song in songs.values()}
+    chosen.update({str(path): choice for path, choice in waiting.values()})
+    return {path for path, choice in chosen.items() if choice == "fine"}
+
+
+def playlist_totals_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
+    """Say how many songs and files a playlist has, and how much space they take. A file that several songs share counts once."""
+    try:
+        playlist = next((playlist for playlist in load_playlists(config_file) if configured_playlist_id(playlist) == playlist_id), None)
+        if playlist is None:
+            return 404, {"error": "Playlist not found"}
+        state = load_playlist_state(playlist_id) or {}
+        report = load_track_file_report()
+        source, own = state.get("tracks"), state.get("local_tracks") or []
+        paths = [track["path"] for track in (*(state.get("resolved") or ()), *own) if track.get("path")]
+        sizes = {path: positive_int((report.get(path) or {}).get("size_bytes")) for path in paths}
+        return 200, {"songs": len(source) + max(len(own), len(playlist.get("local_entries", []))) if isinstance(source, list) else None, "with_file": len(paths), "files": len(sizes),
+                     "size_bytes": sum(filter(None, sizes.values())), "unmeasured": sum(size is None for size in sizes.values())}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
+        return 503, {"error": "The playlist's totals are unavailable"}
 
 
 def playlist_lossy_tracks(state: dict, inventory: dict[str, dict] | None) -> list[dict] | None:
@@ -412,7 +446,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 })
 
         inventory, _ = lossy_inventory()
-        users = None
+        users = keepable = None
         eligible_upgrades = {track_id for track_id, _, _ in staged_lossless_reviews(config_file, enabled_only=True)}
         for track_id, original, candidate in staged_lossless_reviews(config_file):
             approval = upgrade_approval_path(track_id)
@@ -436,6 +470,8 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "reject_url": f"{url}/upgrade-rejection" if can_reject else None, "rejection": {},
             })
             users = users_of_files() if users is None else users
+            keepable = keepable or KeepableFiles(config_file)
+            tracks[-1]["can_keep_copy"] = can_reject and keepable.can_keep(original)
             tracks[-1].update(sharing(original, track_id, users) or {})
             tracks[-1]["can_keep_looking"] = tracks[-1]["approve_url"] is not None and is_settings_database(config_file) and any(
                 warning["code"] in ("transcode", "vinyl") for warning in tracks[-1]["comparison"]["warnings"])

@@ -85,7 +85,7 @@ class TrackManagerTests(TrackManagerCase):
         [file] = row["files"]
         self.assertEqual((file["library_path"], file["format"], file["lyrics"], file["bitrate_bps"], file["warnings"]),
                          ("a.flac", "FLAC", ["lrc"], 900000, ["Possible transcode: content stops at 19 kHz."]))
-        self.assertEqual(row["actions"], ["stop", "search", "report"])
+        self.assertEqual(row["actions"], ["fine", "stop", "search", "report"])
         self.assertNotIn(str(self.root), str(row))
 
     def test_an_own_file_can_be_uploaded_for_tracks_that_need_one(self):
@@ -129,7 +129,7 @@ class TrackManagerTests(TrackManagerCase):
         self.assertEqual((report["done"], report["skipped"]), (1, {}))
         self.assertEqual(better_copies.saved_marks(self.config), {track_id("B"): (self.media / "a.flac", "flac:a.flac")})
         rows = self.rows()
-        self.assertEqual((rows["Song B"]["reason"], rows["Song B"]["actions"]), (None, ["stop", "report"]))
+        self.assertEqual((rows["Song B"]["reason"], rows["Song B"]["actions"]), (None, ["fine", "stop", "report"]))
         self.assertIn("looking", rows["Song B"]["flags"])
         self.assertEqual((rows["Song A"]["reason"], rows["Song A"]["actions"]), ("shared_search", ["report"]))
         self.assertEqual(self.act("look", f"track:{track_id('A')}")["skipped"], {f"track:{track_id('A')}": "shared_search"})
@@ -440,15 +440,15 @@ class TrackManagerTests(TrackManagerCase):
         report = self.act("look", f"track:{track_id('A')}")
         self.assertEqual((report["done"], report["skipped"]), (1, {}))
         [row] = report["tracks"]
-        self.assertEqual((row["flags"], row["work"]["status"], row["actions"]), (["transcode", "looking"], "queued", ["stop", "report"]))
+        self.assertEqual((row["flags"], row["work"]["status"], row["actions"]), (["transcode", "looking"], "queued", ["fine", "stop", "report"]))
         self.assertEqual(self.queued(), ["retry-lossless-A"])
         self.assertEqual(self.act("look", *(f"track:{track_id(letter)}" for letter in "BC"))["done"], 2)
         self.assertEqual(self.queued(), ["retry-lossless-A"])
         self.assertEqual(self.act("stop", *(f"track:{track_id(letter)}" for letter in "AB"))["done"], 2)
         self.assertEqual((self.queued(), set(better_copies.saved_marks(self.config))), ([], {track_id("C")}))
-        self.assertEqual(self.act("fine", f"track:{track_id('C')}")["skipped"], {f"track:{track_id('C')}": "changed"})
-        self.act("stop", f"track:{track_id('C')}")
+        self.assertEqual(self.act("undo", f"track:{track_id('C')}")["skipped"], {f"track:{track_id('C')}": "changed"})
         self.assertEqual(self.act("fine", f"track:{track_id('C')}")["tracks"][0]["flags"], ["fine"])
+        self.assertEqual(better_copies.saved_marks(self.config), {})
         self.assertEqual(self.act("undo", f"track:{track_id('C')}")["tracks"][0]["flags"], ["transcode"])
 
     def two_files(self):
@@ -466,14 +466,15 @@ class TrackManagerTests(TrackManagerCase):
     def test_an_action_only_changes_the_files_that_it_fits(self):
         key = self.two_files()
         better_copies.accept(self.config, self.media / "b.flac", "flac:b.flac")
-        self.assertEqual(self.act("look", key)["tracks"][0]["actions"], ["stop", "undo", "report"])
+        self.assertEqual(self.act("look", key)["tracks"][0]["actions"], ["fine", "stop", "undo", "report"])
         self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, {"b.flac"}), ["retry-lossless-A"]))
         self.act("undo", key)
         self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, set()), ["retry-lossless-A"]))
-        self.act("fine", key)
-        self.assertEqual((self.decided(), self.queued()), (({"a.flac"}, {"b.flac"}), ["retry-lossless-A"]))
         self.act("stop", key)
-        self.assertEqual((self.decided(), self.queued()), ((set(), {"b.flac"}), []))
+        self.assertEqual((self.decided(), self.queued()), ((set(), set()), []))
+        self.act("look", key)
+        self.act("fine", key)
+        self.assertEqual((self.decided(), self.queued()), ((set(), {"a.flac", "b.flac"}), []))
 
     def test_one_file_of_a_track_is_looked_for_at_a_time(self):
         key = self.two_files()
@@ -610,12 +611,12 @@ class TrackManagerTests(TrackManagerCase):
         better_copies.mark(self.config, track_id("C"), self.media / "c.flac", "flac:c.flac")
         state_store._write_json(state_store.STATE_DIR / ".soulseek.json", {})
         before = {title: row["actions"] for title, row in self.rows().items()}
-        self.assertEqual(before, {"Song A": ["look", "fine", "report"], "Song B": ["search", "names", "report"], "Song C": ["stop", "search", "report"]})
+        self.assertEqual(before, {"Song A": ["look", "fine", "report"], "Song B": ["search", "names", "report"], "Song C": ["fine", "stop", "search", "report"]})
         for mode, sources in (("never", ("lossless", "soulseek")), ("automatic", ())):
             with self.subTest(mode):
                 self.choose(mode, upgrade=sources)
                 self.assertEqual({title: row["actions"] for title, row in self.rows().items()},
-                                 {"Song A": ["fine", "report"], "Song B": ["report"], "Song C": ["stop", "report"]})
+                                 {"Song A": ["fine", "report"], "Song B": ["report"], "Song C": ["fine", "stop", "report"]})
                 self.assertEqual({title: row["work"] for title, row in self.rows().items()}, dict.fromkeys(before))
                 for action in ("look", "search", "again"):
                     self.assertIn("Settings → Automation → Downloads", self.act(action, f"track:{track_id('A')}", code=409)["error"])

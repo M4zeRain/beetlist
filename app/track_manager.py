@@ -14,9 +14,9 @@ from yaml import YAMLError
 
 import better_copies
 import download_sources
+import file_choices
 import kept_songs
 import library_checks
-import own_music_library
 import own_music_upload
 import song_deletion
 import song_edits
@@ -43,19 +43,25 @@ from upgrade_review import staged_lossless_reviews
 
 
 FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused", "leaving", "trash")
-SORTS = ("title", "artist", "added", "quality", "playlist", "leaving")
-ACTIONS = ("look", "fine", "stop", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove", "keep", "restore", "erase",
-           "allow_upgrades", "keep_file", "edit", "delete")
+SORTS = ("title", "artist", "added", "quality", "largest", "smallest", "longest", "shortest", "playlist", "leaving")
+# What a file that is marked as fine can be otherwise.
+FINE_KINDS = ("lossy", "transcode", "vinyl")
+# The tags that a file can lack. Any stands for the three that every song should have.
+TAG_FIELDS = ("title", "artist", "album", "albumartist", "year", "track", "genre")
+LACKS = {"any": TAG_FIELDS[:3], **{name: (name,) for name in TAG_FIELDS}}
+FILE_FILTERS = {"lyrics": ("yes", "no"), "cover": ("missing", "thumbnail"), "lacks": tuple(LACKS)}
+ACTIONS = ("look", "fine", "stop", "usual", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove", "keep", "restore", "erase",
+           "edit", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
+# The same for a lossy file. Usual ends a choice too, but BeetList goes on looking, because the settings say so.
+CHOICES = {"look": "look", "fine": "fine", "stop": None, "usual": None, "undo": None}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
-BULK_ACTIONS = ("look", "fine", "stop", "search", "keep", "restore", "erase", "add", "edit", "allow_upgrades", "keep_file", "delete")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "keep", "restore", "erase", "add", "edit", "delete")
 # What can be done with the files in the trash.
 TRASH_ACTIONS = ("restore", "erase")
 # A file of the user can be better than what the library has for these tracks.
 NEEDS_FILE = {"missing", "incorrect", "lossy", "transcode", "vinyl"}
-# Whether BeetList may look for lossless versions of the user's own lossy files.
-UPGRADE_CHOICES = {"allow_upgrades": True, "keep_file": False}
 # The monitor calls the last step of a job something else.
 APPLYING = {"applying": "replacement", "applying_upgrade": "upgrade", "applying_import": "missing"}
 # Manual searches go ahead of the automatic ones, so a long list would hold up the downloads.
@@ -195,7 +201,10 @@ class Library:
         findings = self.read(lambda: listed_findings(config_file), {}, "looking")
         self.found = {row["path"]: (key, row) for key, row in findings.items()}
         if not self.report or "looking" in self.unavailable:
-            self.unavailable.update(("transcode", "vinyl", "fine"))
+            self.unavailable.update(("transcode", "vinyl"))
+        # Without any library check, only lossy files can be marked as fine. A damaged report hides the others.
+        if "looking" in self.unavailable or not self.report and library_checks.report_path().exists():
+            self.unavailable.add("fine")
         code, reviews = self.read(lambda: review_queue_response(config_file), (503, {}))
         self.reviews = defaultdict(list)
         for review in reviews["tracks"] if code == 200 else ():
@@ -220,6 +229,8 @@ class Library:
         self.reviewed = {path: track_id for track_id, path in self.staged.items()}
         upgrades = self.read(lambda: download_sources.usable(config_file, "upgrade"), ())
         self.can_look = bool(upgrades)
+        # Without a choice, BeetList then looks for a better copy of every lossy file.
+        self.automatic = self.can_look and self.read(lambda: download_sources.reported_settings(config_file).upgrades, "ask") == "automatic"
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
         self.editable = self.known and is_settings_database(config_file)
         self.can_add = is_settings_database(config_file) and snapshot_request_file() is not None
@@ -227,7 +238,9 @@ class Library:
         self.can_delete = self.known and snapshot_request_file() is not None
         self.deletions = self.read(song_deletion.saved_requests, {})
         self.edits = self.read(song_edits.saved_requests, {}) if snapshot_request_file() is not None else None
-        self.upgrade_choices = self.read(own_music_library.requested_changes, {})
+        self.choices = {beets_id: song["choice"] for beets_id, song in self.songs.items() if song.get("choice") in file_choices.CHOICES}
+        # The monitor saves a choice a little later.
+        self.choices.update({beets_id: choice for beets_id, (path, choice) in self.read(file_choices.requested, {}).items() if self.song_ids.get(path) == beets_id})
         self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
         self.can_delete = self.can_delete and self.unfinished is not None
         # The folder of the accounts holds the dismissed notices.
@@ -258,9 +271,34 @@ class Library:
         kind = codec or details.get("format")
         return isinstance(kind, str) and kind.strip().casefold() in LOSSY_FORMATS
 
+    def metadata(self, path: Path) -> dict:
+        saved = self.details.get(path, {}).get("metadata")
+        return saved if isinstance(saved, dict) else {}
+
+    def size(self, path: Path) -> int | None:
+        return positive_int(self.details.get(path, {}).get("size_bytes"))
+
+    def seconds(self, path: Path) -> float | None:
+        length = self.metadata(path).get("duration_seconds")
+        return length if type(length) in (int, float) and length > 0 else None
+
+    def fits(self, path: Path, about: dict[str, str]) -> bool | None:
+        """Return whether a file fits the filters about its content, or None if BeetList hasn't read it yet."""
+        details, metadata, answers = self.details.get(path, {}), self.metadata(path), []
+        for name, wanted in about.items():
+            if name == "lyrics":
+                known = bool(details.get("lyrics") or metadata.get("lyrics")) if details.get("lyrics") or "lyrics" in metadata else None
+                answers.append(known if known is None else known == (wanted == "yes"))
+            elif name == "cover":
+                answers.append(metadata["artwork"] == {"missing": "none"}.get(wanted, wanted) if "artwork" in metadata else None)
+            else:
+                tags = metadata.get("tags")
+                answers.append(any(field not in tags for field in LACKS[wanted]) if isinstance(tags, dict) else None)
+        return False if False in answers else None if None in answers else True
+
     def describe_file(self, path: Path) -> dict:
         details, known = self.details.get(path, {}), (self.inventory or {}).get(str(path), {})
-        metadata = details.get("metadata") if isinstance(details.get("metadata"), dict) else {}
+        metadata = self.metadata(path)
         lyrics = details.get("lyrics") if isinstance(details.get("lyrics"), list) else None
         key, finding = self.found.get(path, (None, None))
         kind = saved_text(details.get("format")) or known.get("format") or path.suffix[1:].upper()
@@ -270,9 +308,24 @@ class Library:
             # Without an answer, BeetList hasn't looked into the file yet.
             "lyrics_inside": bool(metadata["lyrics"]) if "lyrics" in metadata else None,
             "bitrate_bps": positive_int(metadata.get("bitrate_bps")), "lossy": self.is_lossy(path), "has_details": bool(details),
+            "size_bytes": self.size(path), "seconds": self.seconds(path),
             "warnings": [warning["text"] for warning in finding["warnings"]] if finding else [],
             "spectrum_url": f"/api/possible-transcodes/{key}/spectrum" if key and library_checks.spectrum_file(key) else None,
         }
+
+    def judge_choice(self, row: dict, path: Path, choice: str | None) -> set[str]:
+        """Return what the user can choose for a lossy file. A FLAC gets the same choices from the library check's finding."""
+        track_id, beets_id = row["track_id"], self.song_ids.get(path)
+        if (beets_id is None or not self.known or snapshot_request_file() is None or track_id in self.staged
+                or self.reviewed.get(path, track_id) != track_id):
+            return set()
+        if choice == "fine":
+            return {"undo"}
+        if choice == "look":
+            own = self.songs[beets_id].get("own")
+            return {"fine", "usual" if self.automatic and (own is None or own["upgrades"]) else "stop"}
+        possible = self.can_look and (path, track_id) in self.upgradable and TRACK_ID.fullmatch(track_id or "") and not has_pending_replacement(path)
+        return {"look", "fine"} if possible else {"fine"}
 
     def judge(self, row: dict) -> None:
         """Add what is known about the row's files, and what can be done about them now."""
@@ -280,6 +333,7 @@ class Library:
         waiting = track_id in self.staged
         # Each action has its own files, because the files of one track can differ.
         row["findings"], row["searches"], row["cutoff_hz"], row["queued"] = defaultdict(list), [], None, False
+        row["kinds"], row["choices"] = set(), defaultdict(dict)
         for path in row["paths"]:
             key, finding = self.found.get(path, (None, None))
             searched = finding is not None and finding["status"] == "looking"
@@ -288,9 +342,17 @@ class Library:
             left_over = searched and self.known and finding["track_id"] not in self.owners.get(path, ())
             lossy = self.is_lossy(path)
             if lossy:
-                row["flags"].add("lossy")
+                row["kinds"].add("lossy")
+                choice = self.choices.get(self.song_ids.get(path))
+                row["flags"].update({"fine": ("fine",), "look": ("lossy", "looking")}.get(choice, ("lossy",)))
+                offered = self.judge_choice(row, path, choice)
+                for name in offered:
+                    row["choices"][name][self.song_ids[path]] = path
+                actions |= offered
+                lossy = choice != "fine"
             if finding is not None:
                 status = finding["status"]
+                row["kinds"].update(warning["code"] for warning in finding["warnings"] if warning["code"] in FINE_KINDS)
                 if status == "fine":
                     row["flags"].add("fine")
                 else:
@@ -304,7 +366,7 @@ class Library:
                 if self.editable and not waiting:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
                     if looking or left_over:
-                        offered = {"stop"}
+                        offered = {"stop", "fine"} if looking and finding["warnings"] else {"stop"}
                     elif (not self.can_look or (path, track_id) not in self.upgradable or not TRACK_ID.fullmatch(track_id or "")
                           or elsewhere or row["findings"]["look"] or self.reviewed.get(path, track_id) != track_id):
                         offered = offered - {"look"}
@@ -339,6 +401,8 @@ class Library:
                 if lossy and self.editable and self.has_soulseek:
                     actions.add("names")
                     row["names_url"] = f"/api/tracks/{track_id}/names/{library_copy_id(path)}"
+        if "looking" in row["flags"] and not self.can_look:
+            reason = reason or "no_source"
         row["added"] = max((added for path in row["paths"] if type(added := self.added.get(path)) is int), default=None)
         row["new"] = "missing" in row["flags"] and f"track:{track_id}" in self.unseen or any(
             f"file:{self.found[path][0]}" in self.unseen for path in row["paths"] if path in self.found)
@@ -361,13 +425,9 @@ class Library:
         for path in row["paths"]:
             beets_id = self.song_ids.get(path)
             own = self.songs[beets_id].get("own") if beets_id is not None else None
-            if own is not None and self.is_lossy(path):
-                # Upgrades are found by the Spotify track, so other songs have no choice.
-                possible = TRACK_ID.fullmatch(track_id or "") is not None
-                allowed = self.upgrade_choices.get(beets_id, own["upgrades"]) if possible else None
-                row["own"], row["own_song"] = {"upgrades": allowed}, beets_id
-                if possible and snapshot_request_file() is not None:
-                    actions.add("keep_file" if allowed else "allow_upgrades")
+            if own is not None and self.is_lossy(path) and self.choices.get(beets_id) is None:
+                # Upgrades are found by the Spotify track, so BeetList can't look for other songs.
+                row["own"] = {"upgrades": own["upgrades"] if TRACK_ID.fullmatch(track_id or "") else None}
         self.judge_edit(row, actions)
         if "leaving" in row["flags"] and row["song_id"] is not None and snapshot_request_file() is not None and row.get("edit") != "editing":
             actions.add("keep")
@@ -439,6 +499,12 @@ def track_rows(config_file: Path, playlist: str = "", accounts: Path | None = No
     return rows, library, available
 
 
+def about_files(row: dict, about: dict[str, str], library: Library) -> bool | None:
+    """Return whether a file of the row fits the filters about its content, or None if that isn't known yet."""
+    answers = [library.fits(path, about) for path in row["paths"]] if "trash" not in row else []
+    return True if True in answers else None if None in answers else False
+
+
 def matches(row: dict, terms: list[str], artist: list[str], album: list[str], file_format: str, library: Library) -> bool:
     if artist and not any(all(term in name for term in artist) for name in map(search_text, row["artists"])):
         return False
@@ -451,17 +517,26 @@ def matches(row: dict, terms: list[str], artist: list[str], album: list[str], fi
     return all(term in text for term in terms)
 
 
-def sort_key(sort: str, library: Library):
+def sort_key(sort: str, library: Library, *, fine: bool = False):
+    """Return how to order the rows. A row that lacks the value comes last."""
     def title(row: dict) -> tuple:
         return search_text(row["title"]), search_text(" ".join(row["artists"])), row["id"]
 
+    def number(row: dict, value: Callable, sign: int) -> tuple:
+        known = [found for path in row.get("paths", ()) if (found := value(path)) is not None]
+        if value == library.size and "trash" in row and row["trash"]["size_bytes"] is not None:
+            known = [row["trash"]["size_bytes"]]
+        return not known, sign * max(known, default=0), title(row)
+
     def quality(row: dict) -> tuple:
-        if "lossy" in row["flags"]:
+        # Among the files that are fine, the kind still says which one is worst.
+        flags = row["kinds"] if fine else row["flags"]
+        if "lossy" in flags:
             rates = [library.describe_file(path)["bitrate_bps"] for path in row["paths"] if library.is_lossy(path)]
             return 0, min(filter(None, rates), default=math.inf), title(row)
-        if "transcode" in row["flags"]:
+        if "transcode" in flags:
             return 1, row["cutoff_hz"] or math.inf, title(row)
-        return 2 if "vinyl" in row["flags"] else 3, 0, title(row)
+        return 2 if "vinyl" in flags else 3, 0, title(row)
 
     def leaving(row: dict) -> tuple:
         ends = None if row.get("trash", {}).get("blocked") else row["trash"]["delete_at"] if "trash" in row else row.get("leaves", {}).get("at")
@@ -469,6 +544,8 @@ def sort_key(sort: str, library: Library):
 
     return {
         "title": title, "quality": quality, "leaving": leaving, "added": lambda row: (-(row["added"] or 0), title(row)), "playlist": lambda row: row["position"],
+        "largest": lambda row: number(row, library.size, -1), "smallest": lambda row: number(row, library.size, 1),
+        "longest": lambda row: number(row, library.seconds, -1), "shortest": lambda row: number(row, library.seconds, 1),
         "artist": lambda row: (search_text(" ".join(row["artists"])), search_text(row["album"]), title(row)),
     }[sort]
 
@@ -522,10 +599,12 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
     show, sort, playlist = params.get("show", ""), params.get("sort", "title"), params.get("playlist", "")
     offset, limit, wanted = params.get("offset", "0"), params.get("limit", "50"), params.get("ids")
     texts = [params.get(name, "") for name in ("q", "artist", "album")]
-    reason = params.get("reason", "")
+    # Why a file is in the trash, or what a file is that was marked as fine.
+    reason, reasons = params.get("reason", ""), {"trash": track_trash.REASONS, "fine": FINE_KINDS}.get(show, ())
+    about = {name: params[name] for name in FILE_FILTERS if params.get(name)}
     file_format = params.get("format", "").strip().removeprefix(".").casefold()
     ids = wanted.split(",") if wanted else []
-    if (show and show not in FILTERS or reason and reason not in track_trash.REASONS or sort not in SORTS or limit not in TRACK_PAGE_SIZES or not re.fullmatch(r"[0-9]{1,9}", offset)
+    if (show and show not in FILTERS or reason and reason not in reasons or any(value not in FILE_FILTERS[name] for name, value in about.items()) or sort not in SORTS or limit not in TRACK_PAGE_SIZES or not re.fullmatch(r"[0-9]{1,9}", offset)
             or any(len(text) > 160 for text in texts) or len(file_format) > 16 or not file_format.isprintable()
             or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist) or len(ids) > 100):
         return 400, {"error": "Invalid track search"}
@@ -537,22 +616,28 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         known = {row["id"]: row for row in (*rows, *trash)}
         terms, artist, album = (search_text(text).split() for text in texts)
         rows = [row for row in rows if (row["new"] or params.get("new") != "1") and matches(row, terms, artist, album, file_format, library)]
+        details = {}
+        if about:
+            answers = [(row, about_files(row, about, library)) for row in rows]
+            rows, details["unread"] = [row for row, fits in answers if fits], sum(fits is None for _, fits in answers)
         counts = {"all": len(rows), **{name: None if name in library.unavailable else sum(name in row["flags"] for row in rows)
                                        for name in FILTERS}}
         # These files aren't part of the library, so they are only counted on their own.
-        trash = [row for row in trash if not playlist and params.get("new") != "1" and matches(row, terms, artist, album, file_format, library)]
+        trash = [row for row in trash if not playlist and not about and params.get("new") != "1" and matches(row, terms, artist, album, file_format, library)]
         if "trash" not in library.unavailable:
             counts["trash"] = len(trash)
         if library.trash_report is None and "trash" not in library.unavailable:
             del counts["leaving"], counts["trash"]
-        about = {}
         if show == "trash":
             rows = [row for row in trash if reason in ("", row["choice"])]
             sizes = [row["trash"]["size_bytes"] for row in rows]
-            about = {"reasons": {"all": len(trash), **{name: sum(row["choice"] == name for row in trash) for name in track_trash.REASONS}},
+            details = {"reasons": {"all": len(trash), **{name: sum(row["choice"] == name for row in trash) for name in track_trash.REASONS}},
                      "size_bytes": None if None in sizes else sum(sizes)}
-        rows = sorted((row for row in rows if not show or show in row["flags"]),
-                      key=sort_key("title" if sort == "playlist" and not playlist else sort, library))
+        rows = [row for row in rows if not show or show in row["flags"]]
+        if show == "fine":
+            details["reasons"] = {"all": len(rows), **{name: sum(name in row["kinds"] for row in rows) for name in FINE_KINDS}}
+            rows = [row for row in rows if not reason or reason in row["kinds"]]
+        rows.sort(key=sort_key("title" if sort == "playlist" and not playlist else sort, library, fine=show == "fine"))
         if params.get("ids_only") == "1":
             offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
             return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows),
@@ -564,12 +649,26 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         lost = {f"trash:{key}" for key, request in trash_requests.saved_requests().items() if request.get("failed") == trash_requests.LOST} if ids else set()
         return 200, {
             "available": available, "lost": sorted(lost.intersection(ids)), "unreadable": library.unreadable, "total": len(rows), "page_size": int(limit), "counts": counts,
-            "tracks": public_rows(listed, library), **about,
+            "tracks": public_rows(listed, library), **details,
             "library_check": {"enabled": library_checks.is_enabled(config_file), "readable": library_checks.results_readable(), **{
                 name: library.report.get(name) for name in ("checked", "total", "complete")}},
         }
     except UNREADABLE:
         return 503, {"error": "The track list is unavailable"}
+
+
+def choose_files(action: str, rows: list[dict], library: Library) -> None:
+    """Ask the monitor to save what the user chose for lossy files."""
+    for row in rows:
+        for beets_id, path in row["choices"].get(action, {}).items():
+            file_choices.request_choice(beets_id, library.songs[beets_id]["path"], CHOICES[action])
+            if action in ("fine", "stop"):
+                for track_id in library.owners.get(path, {}):
+                    if request := upgrade_retry_file(track_id, library_copy_id(path)):
+                        request.unlink(missing_ok=True)
+            # One search can start now. Many at once would hold up the downloads, so they wait for the automatic checks.
+            elif action == "look" and len(rows) == 1 and (request := upgrade_retry_file(row["track_id"], library_copy_id(path))):
+                request_snapshot(request)
 
 
 def about_deletion(config_file: Path, rows: list[dict], library: Library) -> dict:
@@ -626,7 +725,7 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
     starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
     once the page says how with delete.
     """
-    if (not isinstance(action, str) or action not in ("search", "delete", "keep", *TRASH_ACTIONS, *UPGRADE_CHOICES) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete", "keep", "usual", *TRASH_ACTIONS) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
             or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
             or delete not in (None, "trash", "permanent")):
@@ -652,12 +751,12 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
         # Songs that share a file also share its search, so the first one of them stands for all.
         chosen = {}
         for row in list(fitting) if action == "look" else ():
-            if chosen.keys() >= set(row["findings"]["look"]):
+            if row["findings"]["look"] and not row["choices"]["look"] and chosen.keys() >= set(row["findings"]["look"]):
                 fitting.remove(row)
                 skipped[row["id"]] = "shared_search"
             for finding in row["findings"]["look"]:
                 chosen.setdefault(finding, row["track_id"])
-        asks = [row for row in fitting if row["shared_with"] and "looking" not in row["flags"]] if action in ("look", "search") else []
+        asks = [row for row in fitting if row["shared_with"] and ("looking" not in row["flags"] or action == "fine")] if action in ("look", "fine", "search") else []
         if asks and shared is not True:
             return 409, {"error": "Other songs use this file too.", "shared": [
                 {name: row[name] for name in ("title", "artists", "album", "shared_with")} for row in asks]}
@@ -678,11 +777,10 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
             protect_kept_songs(config_file)
             for row in fitting:
                 kept_songs.request_keep(row["song_id"], library.songs[row["song_id"]]["path"])
-        elif action in UPGRADE_CHOICES:
-            for row in fitting:
-                own_music_library.request_upgrades(row["own_song"], library.songs[row["own_song"]]["path"], UPGRADE_CHOICES[action])
         elif fitting:
-            decide(config_file, DECISIONS[action], [finding for row in fitting for finding in row["findings"][action]], chosen)
+            if findings := [finding for row in fitting for finding in row["findings"].get(action, ())]:
+                decide(config_file, DECISIONS[action], findings, chosen)
+            choose_files(action, fitting, library)
         rows, library, _ = track_rows(config_file, playlist, accounts)
         known = {row["id"]: row for row in rows}
         return 200, {"done": len(fitting), "skipped": skipped,

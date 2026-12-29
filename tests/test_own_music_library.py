@@ -89,18 +89,6 @@ class OwnedFileTests(LibraryCase):
         songs = state_store.load_library_songs()
         self.assertEqual([songs[number].get("own") for number in (1, 2, 3)], [{"upgrades": False}, {"upgrades": True}, None])
 
-    def test_the_choice_for_one_song_can_change(self):
-        for number in (1, 2):
-            self.owned(f"{number}.flac", number)
-        self.mark(1)
-        self.mark(2, upgrades=True)
-        own_music_library.request_upgrades(1, str(self.media / "1.flac"), True)
-        own_music_library.request_upgrades(2, str(self.media / "another.flac"), False)
-        self.assertEqual(own_music_library.requested_changes(), {1: True, 2: False})
-        self.assertEqual(own_music_library.process_upgrade_requests(), 1)
-        self.assertEqual({number: upgrades for number, (_, upgrades) in own_music_library.owned_songs().items()}, {1: True, 2: True})
-        self.assertEqual(own_music_library.requested_changes(), {})
-
 
 class ReportTests(LibraryCase):
     def test_a_replaced_file_is_listed_and_kept_as_long_as_configured(self):

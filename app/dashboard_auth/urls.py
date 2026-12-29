@@ -60,7 +60,8 @@ from snapshot_requests import (
     snapshot_request_file, upgrade_retry_file,
 )
 from status_api import (
-    FAVICON, is_library_path, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response, review_queue_response,
+    FAVICON, is_library_path, lossy_tracks_response, missing_tracks_response, orphan_response, playlist_cover_response,
+    playlist_totals_response, review_queue_response,
     status_response, track_file_details_response, tracks_response,
 )
 
@@ -109,6 +110,12 @@ def authenticated_json(request, reader, *args, **kwargs):
         return JsonResponse({"error": "Sign in required"}, status=401)
     code, data = reader(*args, **kwargs)
     return JsonResponse(data, status=code)
+
+
+@never_cache
+@require_safe
+def playlist_totals(request, playlist_id):
+    return authenticated_json(request, playlist_totals_response, CONFIG_FILE, playlist_id)
 
 
 @never_cache
@@ -420,7 +427,14 @@ def reject_upgrade(request, track_id):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Sign in required"}, status=401)
     try:
-        if not reject_lossless_upgrade(CONFIG_FILE, track_id):
+        body = json.loads(request.body or b"{}") if request.content_type == "application/json" else {}
+        keep_copy = body.get("keep_copy", False)
+        if type(keep_copy) is not bool:
+            raise TypeError
+    except (AttributeError, RecursionError, TypeError, ValueError):
+        return JsonResponse({"error": "Invalid rejection."}, status=400)
+    try:
+        if not reject_lossless_upgrade(CONFIG_FILE, track_id, keep_copy=keep_copy):
             return JsonResponse({"error": "This file is no longer waiting for review."}, status=409)
     except (OSError, KeyError, TypeError, ValueError, YAMLError):
         return JsonResponse({"error": "Could not queue the rejection."}, status=503)
@@ -1140,6 +1154,7 @@ urlpatterns = [
             queue_playlist_action, {"action": "delete-cover"}, name="delete-playlist-cover"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/cover$", playlist_cover, name="playlist-cover"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/recent-changes$", playlist_changes, name="playlist-changes"),
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/totals$", playlist_totals, name="playlist-totals"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/version$", playlist_version, name="playlist-version"),
     path("api/settings/audio-automation", audio_automation, name="audio-automation"),
     path("api/settings/orphan-policy", orphan_policy, name="orphan-policy"),

@@ -132,7 +132,8 @@ def rejection_pending(track_id: str, candidate: Path) -> bool:
     return bool(saved) and saved.get("signature") == file_signature(candidate)
 
 
-def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
+def reject_lossless_upgrade(config_file: Path, track_id: str, *, keep_copy: bool = False) -> bool:
+    """Turn a new file down. With keep_copy, the current file is marked as fine, so BeetList stops looking."""
     from replacement_apply import audio_digest
 
     approval, request = upgrade_approval_path(track_id), upgrade_rejection_path(track_id)
@@ -144,6 +145,11 @@ def reject_lossless_upgrade(config_file: Path, track_id: str) -> bool:
         if review is None or approval.is_file():
             return False
         candidate = review[2]
+        if keep_copy:
+            # This module is part of the list of findings.
+            from possible_transcodes import KeepableFiles
+
+            KeepableFiles(config_file).keep(review[1])
         state_store._write_json(request, {
             "track_id": track_id, "signature": file_signature(candidate), "sha256": audio_digest(candidate),
             "rejected_at": now_utc().isoformat(),
