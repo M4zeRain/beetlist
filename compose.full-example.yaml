@@ -16,7 +16,7 @@ services:
         restart: true
 
   gluetun:
-    image: ${BEETLIST_GLUETUN_IMAGE:-qmcgaw/gluetun:v3.41.3}
+    image: ${BEETLIST_GLUETUN_IMAGE:-docker.io/qmcgaw/gluetun:v3.41.4}
     restart: unless-stopped
     healthcheck:
       start_period: 75s
