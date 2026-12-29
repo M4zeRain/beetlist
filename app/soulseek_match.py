@@ -67,6 +67,9 @@ def search_text(track: dict) -> str:
     if not artist or not title:
         return ""
     by = track.get("by")
+    if by and not any(len(word) > 1 for word in title.split()):
+        # Soulseek programs ignore single letters, so nothing would be left to search for.
+        return ""
     return " ".join([*([] if by else [without_and(artist)]), without_and(title), *track.get("versions", []),
                      *([album_to_search(track)] if by == "album" else [])]).strip()
 
@@ -79,11 +82,14 @@ def album_to_search(track: dict) -> str:
 
 
 def naming_artist(responses: list[dict], track: dict) -> int:
-    """Count the people whose files name the artist."""
+    """Count the people whose files name the artist, spelled so that a search with the artist would find them."""
     artist, found = names(track)[0], 0
+    searched = set(without_and(artist).split())
     for response in responses:
         try:
-            found += any(contains_name(words(file["filename"]), artist) for file in response.get("files") or [])
+            # Other programs split words at an apostrophe.
+            paths = [words(re.sub("['’`]", " ", file["filename"])) for file in response.get("files") or []]
+            found += any(searched <= set(path.split()) and contains_name(path, artist) for path in paths)
         except (AttributeError, KeyError, TypeError):
             continue
     return found

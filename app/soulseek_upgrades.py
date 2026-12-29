@@ -51,8 +51,9 @@ TURN_LIMIT = timedelta(hours=2)
 SEARCH_TRIES = 3
 # So many people naming the artist would have answered the search with the artist too.
 PEOPLE_NAMING_ARTIST = 2
-# slskd ends a search after about 250 people, so the right file can be missing from an answer of this size.
+# slskd ends a search after about 250 people or 10,000 files, so the right file can be missing from an answer of this size.
 MANY_ANSWERS = 200
+MANY_FILES = 8000
 # A search by several names must not keep the other tracks waiting for hours.
 PEERS_PER_ATTEMPT = 6
 # slskd itself waits up to three minutes for a peer to accept a request.
@@ -247,18 +248,38 @@ def named(job: dict, track: dict) -> dict:
     return {**track, **job["names"][job["name"]]} if job.get("names") else track
 
 
+def artist_of(track: dict, row: dict) -> str:
+    return names_of({**track, **row})[0]
+
+
 def without_blocked(state: dict, track: dict, rows: list[dict]) -> list[dict]:
-    """Search by title alone for artists whose names get no answers."""
-    found = []
+    """Start with the title for artists whose names get no answers. The search with the artist comes last, in case it is answered again."""
+    first, last = [], []
     for row in rows:
-        add_search(found, track, {**row, "by": "title"} if names_of({**track, **row})[0] in state["blocked"] else row)
-    return found
+        blocked = artist_of(track, row) in state["blocked"] and search_text({**track, **row, "by": "title"})
+        if blocked:
+            add_search_by_title(first, track, row)
+        (last if blocked else first).append(row)
+    return first + last
 
 
-def add_search(rows: list[dict], track: dict, row: dict) -> None:
+def add_search_by_title(rows: list[dict], track: dict, row: dict) -> None:
+    row = {**row, "by": "title"}
     text = search_text({**track, **row})
-    if text and text not in [search_text({**track, **other}) for other in rows]:
+    if text and text not in [search_text({**track, **other}) for other in rows if other.get("by")]:
         rows.append(row)
+
+
+def same_search(job: dict, track: dict) -> list[dict]:
+    """Return the names that the current search covers. Without the artist, one search is for all artist names."""
+    if not job.get("names"):
+        return [{}]
+    row = job["names"][job["name"]]
+    if not row.get("by"):
+        return [row]
+    text = search_text({**track, **row, "by": "title"})
+    others = [{**other, "by": row["by"]} for other in job["names"] if not other.get("by") and search_text({**track, **other, "by": "title"}) == text]
+    return [row, *(other for other in others if (other["title"], other["artists"]) != (row["title"], row["artists"]))]
 
 
 def add_searches_without_artist(state: dict, track: dict, results: list[dict]) -> None:
@@ -268,19 +289,42 @@ def add_searches_without_artist(state: dict, track: dict, results: list[dict]) -
         return
     row = job["names"][job["name"]]
     if not row.get("by"):
-        if not results:
-            add_search(job["names"], track, {**row, "by": "title"})
-        return
-    artist = names_of({**track, **row})[0]
-    if row["by"] == "title" and artist not in state["blocked"] and naming_artist(results, {**track, **row}) >= PEOPLE_NAMING_ARTIST:
-        LOG.info("Soulseek answers no searches for the artist of %s, so their songs are searched by title", job["track_id"])
-        state["blocked"][artist] = now_utc().isoformat()
-    if row["by"] == "title" and artist in state["blocked"] and len(results) >= MANY_ANSWERS and album_to_search({**track, **row}):
-        add_search(job["names"], track, {**row, "by": "album"})
+        if results:
+            job["artist_answered"] = True
+            state["blocked"].pop(artist_of(track, row), None)
+            return
+        row["unanswered"] = True
+        # Missing tracks only have so much time on Soulseek, so a long queue needs this hour's searches for itself.
+        if sum(map(queue.is_missing, state["queue"])) < queue.SEARCHES_PER_HOUR:
+            add_search_by_title(job["names"], track, row)
+    elif row["by"] == "title":
+        for name in same_search(job, track):
+            if name.get("unanswered") and naming_artist(results, {**track, **name}) >= PEOPLE_NAMING_ARTIST:
+                LOG.info("Soulseek answers no searches for the artist of %s, so their songs are searched by title", job["track_id"])
+                state["blocked"].setdefault(artist_of(track, name), now_utc().isoformat())
+        cut_off = len(results) >= MANY_ANSWERS or sum(len(response.get("files") or []) for response in results) >= MANY_FILES
+        if cut_off and album_to_search({**track, **row}):
+            job["names"].insert(job["name"] + 1, {**row, "by": "album"})
+
+
+def choose_by_name(job: dict, track: dict, results: list[dict], refused: set[str]) -> tuple[list[dict], dict[str, int]]:
+    """Judge the files by every name that this search covers, and go on with the one that fits."""
+    answers = []
+    for row in same_search(job, track):
+        picks, reasons = choose(results, {**track, **row}, refused, other_lengths=queue.is_incorrect(job))
+        if picks:
+            if row:
+                job["names"][job["name"]] = row
+            return picks, reasons
+        answers.append(reasons)
+    return [], min(answers, key=lambda reasons: reasons.get("different artist", 0))
 
 
 def searched_blocked(state: dict, track: dict) -> bool:
-    return any(row.get("by") and names_of({**track, **row})[0] in state["blocked"] for row in state["job"].get("names") or [])
+    """Tell whether only searches without the artist had answers, because the name is blocked."""
+    job = state["job"]
+    names = job.get("names") or []
+    return not job.get("artist_answered") and any(row.get("by") for row in names) and any(artist_of(track, row) in state["blocked"] for row in names)
 
 
 def search_next_name(state: dict, track: dict) -> bool:
@@ -367,8 +411,7 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     if results is not None:
         add_searches_without_artist(state, track, results)
     tried = job.setdefault("tried", [])
-    picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried),
-                            other_lengths=queue.is_incorrect(job))
+    picks, reasons = choose_by_name(job, track, results or [], rejected_sources(job["track_id"]) | set(tried))
     picks = picks[:PEERS_PER_ATTEMPT - len(tried)]
     if picks:
         LOG.info("Soulseek has %d suitable %s for %s", len(picks), "file" if len(picks) == 1 else "files", job["track_id"])
@@ -377,7 +420,10 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
     if picks:
         ask_next_peer(config_file, state, track)
         return
-    job["reasons"] = reasons = dict(Counter(job.get("reasons") or {}) + Counter(reasons))
+    before, reasons = Counter(job.get("reasons") or {}), Counter(reasons)
+    # A search by title finds most files of the later searches too, so don't count them twice.
+    by_title = any(row.get("by") for row in (job.get("names") or [])[:job.get("name", 0)])
+    job["reasons"] = reasons = dict(before | reasons if by_title else before + reasons)
     if search_next_name(state, track):
         return
     if job["results"]:

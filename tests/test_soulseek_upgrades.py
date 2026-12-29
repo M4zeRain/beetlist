@@ -420,11 +420,12 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.assertEqual(row, {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"different version": 2}, "artist_blocked": True})
         self.search_again()
         self.run_until_done()
-        self.assertEqual(self.searched()[2:], ["track"])
+        # The artist comes last, in case the name is answered again.
+        self.assertEqual(self.searched()[2:], ["track", "artist track"])
         self.now += timedelta(days=30)
         self.search_again()
         self.run_until_done()
-        self.assertEqual(self.searched()[3:], ["artist track", "track"])
+        self.assertEqual(self.searched()[4:], ["artist track", "track"])
         self.now += timedelta(days=60)
         self.answer("artist track", "Unrelated")
         self.search_again()
@@ -443,8 +444,6 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.save_track(album="My Album (Deluxe Edition)")
         self.offer()
         self.answer_from("track", 250, artist="Somebody")
-        for response in self.fake.answers["track"][:2]:
-            response["files"][0]["filename"] = "Music\\Artist\\Live\\Track (Live).flac"
         self.answer_from("track my album", 1, folder="My Album")
         for _ in range(4):
             self.step()
@@ -462,6 +461,91 @@ class SoulseekUpgradeTests(unittest.TestCase):
                 self.search_again()
                 self.run_until_done()
                 self.assertEqual(self.searched(), ["artist track", "track"])
+
+    def test_a_search_with_many_files_was_cut_off_too(self):
+        self.offer()
+        self.answer_from("track", 2, artist="Somebody")
+        self.fake.answers["track"][0]["files"] *= 8000
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["artist track", "track", "track album"])
+
+    def test_files_in_both_searches_are_counted_once(self):
+        self.offer()
+        self.answer_from("track", 250, name="Track (Live)")
+        self.fake.answers["track album"] = self.fake.answers["track"]
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.attempts()[0]["providers"][0]["file_reasons"], {"different version": 250})
+
+    def test_a_search_by_title_accepts_every_name_of_the_artist(self):
+        for blocked in ({}, {"artist": NOW.isoformat(), "known name": NOW.isoformat()}, {"artist": NOW.isoformat()}):
+            with self.subTest(blocked=blocked):
+                self.add_names("", "Known Name")
+                self.offer()
+                self.answer_from("track", 2, artist="Known Name")
+                self.fake.bodies.clear()
+                self.queue.save({**self.queue.load(), "job": None, "blocked": blocked, "searches": []})
+                self.search_again()
+                for _ in range(4):
+                    if self.queue.load()["job"]["phase"] != "downloading":
+                        self.step()
+                job = self.queue.load()["job"]
+                self.assertEqual((job["phase"], job["names"][job["name"]]["artists"][0]), ("downloading", "Known Name"))
+                self.assertEqual(self.searched().count("track"), 1)
+
+    def test_an_added_title_with_the_same_words_keeps_its_own_search(self):
+        self.save_track(title="My Song - Live")
+        self.add_names("My Song", "")
+        self.offer()
+        self.answer("artist my song live", "My Song (Wembley Live)")
+        self.step()
+        for _ in range(3):
+            self.step()
+        self.assertEqual(self.searched(), ["artist my song live"] * 2)
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
+    def test_an_answer_with_the_artist_ends_the_block(self):
+        self.queue.save({**self.queue.load(), "blocked": {"artist": NOW.isoformat()}})
+        self.offer()
+        self.answer("artist track", "Track (Live)")
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["track", "artist track"])
+        self.assertEqual(self.blocked(), {})
+        self.assertNotIn("artist_blocked", self.attempts()[0]["providers"][0])
+
+    def test_only_an_unanswered_search_with_the_artist_makes_it_blocked(self):
+        self.queue.save({**self.queue.load(), "blocked": {"artist": NOW.isoformat()}})
+        self.offer()
+        self.answer_from("track", 2, name="Track (Live)")
+        self.answer("artist track", "Unrelated")
+        self.step()
+        self.queue.save({**self.queue.load(), "blocked": {}})
+        self.step()
+        self.assertEqual(self.blocked(), {})
+
+    def test_a_title_of_one_letter_is_not_searched_alone(self):
+        self.save_track(title="7", album="Symbol")
+        self.offer()
+        for blocked in ({}, {"artist": NOW.isoformat()}):
+            self.fake.bodies.clear()
+            self.queue.save({**self.queue.load(), "blocked": blocked, "searches": []})
+            self.search_again()
+            self.run_until_done()
+            self.assertEqual(self.searched(), ["artist 7"])
+
+    def test_many_waiting_missing_tracks_come_before_a_search_by_title(self):
+        self.offer()
+        for count, searched in ((30, ["artist track"]), (29, ["artist track", "track"])):
+            with self.subTest(count=count):
+                self.fake.bodies.clear()
+                self.search_again()
+                waiting = [{"track_id": f"{index:022d}", "kind": "missing", "queued_at": self.now.isoformat()} for index in range(count)]
+                self.queue.save({**self.queue.load(), "queue": waiting, "searches": []})
+                with patch.object(self.soulseek, "start_next"):
+                    self.run_until_done()
+                self.assertEqual(self.searched(), searched)
 
     def test_a_job_from_an_earlier_version_is_not_searched_by_title(self):
         self.offer()
