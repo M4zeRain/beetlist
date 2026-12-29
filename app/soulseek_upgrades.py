@@ -21,7 +21,7 @@ from failure_backoff import now_utc, saved_time
 from fallback_reviews import needs_soulseek, stage_soulseek_review
 from lossless_upgrades import (
     LibraryUnavailable, NotBetterError, RejectedAudioError, UpgradeCandidateError, check_candidate, is_better_copy_search, leftover_details, offer_leftovers,
-    publish_upgrade_queue, require_better_copy, stage_arrived_upgrade, upgrade_candidates,
+    lossy_choices, publish_upgrade_queue, require_better_copy, stage_arrived_upgrade, upgrade_candidates,
 )
 from provider_outcomes import REJECTED_REASONS
 from rejected_audio import rejected_sources, remember_values
@@ -37,7 +37,7 @@ from track_names import load_names, search_names
 from upgrade_review import file_signature
 import wanted_rounds
 from track_replacements import (
-    add_replacement_attempt, refuse_same_recording, replacement_in_turn, stage_soulseek_replacement,
+    add_replacement_attempt, library_copy_id, refuse_same_recording, replacement_in_turn, stage_soulseek_replacement,
 )
 
 
@@ -117,13 +117,19 @@ def end_unwanted(config_file: Path, state: dict) -> None:
     settings = download_sources.load_settings(config_file)
     only_requests = settings.upgrades == "ask"
     marks = better_copies.saved_marks(config_file) if only_requests else {}
+    entries = (*state["queue"], *([state["job"]] if state["job"] else []))
+    choices = {library_copy_id(path): choice for path, choice in lossy_choices().items()} if any(map(queue.is_upgrade, entries)) else {}
 
     def wanted(entry: dict) -> bool:
         if not queue.is_upgrade(entry):
             return "soulseek" in settings.enabled("incorrect" if queue.is_incorrect(entry) else "missing")
         # A search from an earlier version doesn't say whether it was requested, so it may finish.
         requested = entry.get("on_request", entry is state["job"]) or entry.get("requested")
-        return "soulseek" in settings.enabled("upgrade") and (not only_requests or requested or entry["track_id"] in marks)
+        choice = choices.get(entry["copy_id"])
+        # One tick on Look for a better copy also requests a search, and that one ends with the choice.
+        requested = requested and not entry.get("chosen")
+        return "soulseek" in settings.enabled("upgrade") and (
+            choice == "look" or requested or entry["track_id"] in marks or not only_requests and not (entry.get("chosen") and choice == "own"))
 
     ended = [entry for entry in state["queue"] if not wanted(entry)]
     if ended:
@@ -219,7 +225,7 @@ def start_next(config_file: Path, state: dict) -> None:
         return
     now, names = now_utc().isoformat(), search_names(track, load_names(config_file, track))
     state["job"] = job = {
-        **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at") if key in entry}, "title": track.get("title"),
+        **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at", "chosen") if key in entry}, "title": track.get("title"),
         "artists": track.get("artists") or [], "on_request": bool(entry.get("requested")), "started_at": now, "phase": "searching", "since": now,
         "search_id": str(uuid4()), "picks": [], "results": [], "names": names, "name": 0,
     }

@@ -20,6 +20,7 @@ from mutagen.oggopus import OggOpus
 
 import better_copies
 import download_sources
+import file_choices
 import leftovers
 from audio_quality import read_lossy_tracks
 from audio_queue import describe_work, pending_retry
@@ -91,14 +92,19 @@ def indexed_lossy_paths(*, strict: bool = False) -> set[Path]:
         return set()
 
 
-def user_files_to_keep() -> set[Path]:
-    """Return the imported lossy files that only a request of the user may replace."""
+def lossy_choices() -> dict[Path, str]:
+    """Return what counts for lossy files: "look", "fine", or "own" for an imported file that only a request of the user may replace."""
     try:
-        return files_to_leave_alone()
+        return {**dict.fromkeys(files_to_leave_alone(), "own"), **file_choices.file_choices()}
     except (OSError, sqlite3.Error):
         # Without the library no file counts as lossy either.
-        LOG.debug("Could not read which files are the user's own.")
-        return set()
+        LOG.debug("Could not read what the user chose for single files.")
+        return {}
+
+
+def chosen_copies() -> set[str]:
+    """Return the copy IDs of the lossy files that the user wants a better copy of."""
+    return {library_copy_id(path) for path, choice in lossy_choices().items() if choice == "look"}
 
 
 def upgrade_reason(path: Path, track_id: str, lossy_paths: set[Path], marks: dict) -> str | None:
@@ -700,7 +706,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     root = STATE_ROOT / "lossless-upgrades"
     with reconciliation_lock():
         lossy_paths, marks, reviewed = indexed_lossy_paths(), better_copies.saved_marks(config), files_in_review(config)
-        left_alone = user_files_to_keep()
+        choices = lossy_choices()
         for playlist in load_enabled_playlists(config):
             identifier = configured_playlist_id(playlist)
             saved = load_playlist_state(identifier) or {}
@@ -724,13 +730,15 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 reason = upgrade_reason(Path(path), track_id, lossy_paths, marks)
                 if reason is None and not approval_waits(track_id, Path(path), folder):
                     continue
+                choice = choices.get(Path(path)) if reason == "lossy" else None
                 retry = upgrade_record(folder)
                 if retry.get("status") == "applied":
-                    if reason == "lossy":
+                    if reason == "lossy" and choice != "look":
                         continue
                     retry = {}
                 candidate = folder / "candidate.flac"
-                if candidate.is_symlink():
+                # A new file that already waits for review stays there.
+                if candidate.is_symlink() or choice == "fine" and not candidate.is_file():
                     continue
                 if not sources and not candidate.is_file():
                     continue
@@ -740,7 +748,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
-                    else "manual_only" if reason != "marked" and (settings.upgrades == "ask" or Path(path) in left_alone)
+                    else "manual_only" if reason != "marked" and choice != "look" and (settings.upgrades == "ask" or choice == "own")
                     else "retry_wait" if retry_at else "next_pass"
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
@@ -756,13 +764,14 @@ def upgrade_candidates(
     config_file: Path, playlist_id: str | None, now: datetime, bypass_retry: bool,
     target: tuple[str, str] | None = None, *, strict: bool = False, marked_only: bool = False,
 ) -> Iterator[tuple[dict, Path, dict]]:
+    """Return the files to look for: lossy files that the user chose, then the other lossy ones, then FLACs that may not be genuine."""
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
-    reviewed, left_alone = files_in_review(config_file), user_files_to_keep() if target is None else set()
+    reviewed, choices = files_in_review(config_file), lossy_choices()
     # The saved wait is about them. Soulseek keeps its own.
     uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
-    marked = []
+    chosen, marked, others = [], [], []
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
         duration = track.get("duration_ms")
@@ -775,18 +784,19 @@ def upgrade_candidates(
         if folder.is_symlink() or candidate.exists() or candidate.is_symlink():
             continue
         retry = upgrade_record(folder)
+        saved_path = track.get("path")
+        if not isinstance(saved_path, str) or not saved_path:
+            continue
+        path = Path(saved_path)
+        choice = choices.get(path)
         applied = retry.get("status") == "applied"
         if applied:
-            if track_id not in marks:
+            if track_id not in marks and choice != "look":
                 continue
             retry = {}
         eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
         if eligible and not bypass_retry and now < eligible and uses_lossless:
             continue
-        saved_path = track.get("path")
-        if not isinstance(saved_path, str) or not saved_path:
-            continue
-        path = Path(saved_path)
         if target is not None and target != (track_id, library_copy_id(path)):
             continue
         reason = upgrade_reason(path, track_id, lossy_paths, marks)
@@ -795,11 +805,11 @@ def upgrade_candidates(
             continue
         if reason == "marked":
             marked.append((track, folder, retry))
-        elif path in left_alone:
-            continue
-        elif not applied and not marked_only:
-            yield track, folder, retry
-    yield from marked
+        elif choice == "look":
+            chosen.append((track, folder, retry))
+        elif not applied and not marked_only and choice != "fine" and (choice != "own" or target is not None):
+            others.append((track, folder, retry))
+    yield from (*chosen, *others, *marked)
 
 
 def due_upgrades(
@@ -827,8 +837,9 @@ def queue_soulseek_upgrade(
     matches = due_upgrades(config_file, playlist_id, now, bypass_retry, target, marked_only)
     if bypass_retry:
         matches.sort(key=lambda match: soulseek_queue.last_search(match[0]["spotify_track_id"]))
-    return any(soulseek_queue.add(track["spotify_track_id"], library_copy_id(Path(track["path"])), limit,
-                                  requested_at=now if bypass_retry else None) for track, _, _ in matches)
+    chosen = chosen_copies()
+    return any(soulseek_queue.add(track["spotify_track_id"], copy_id := library_copy_id(Path(track["path"])), limit,
+                                  requested_at=now if bypass_retry else None, chosen=copy_id in chosen) for track, _, _ in matches)
 
 
 def leftover_details(config_file: Path, current: Path, started: datetime) -> dict | None:
@@ -898,13 +909,21 @@ def stage_due_upgrade(
 
             def ask_soulseek() -> None:
                 if "soulseek" in sources:
-                    soulseek_queue.add(track_id, library_copy_id(original_path), limit,
-                                       requested_at=started if bypass_retry else None)
+                    copy_id = library_copy_id(original_path)
+                    soulseek_queue.add(track_id, copy_id, limit, requested_at=started if bypass_retry else None, chosen=copy_id in chosen_copies())
 
             def marked() -> bool:
                 return better_copies.is_marked(original_path, better_copies.saved_marks(config_file).get(track_id))
 
             started_marked = marked()  # A lossy file is looked for without a mark.
+            started_choice = lossy_choices().get(original_path)
+
+            def still_wanted() -> bool:
+                if started_marked:
+                    return marked()
+                choice = lossy_choices().get(original_path)
+                # Without its choice, the file is only looked for if the settings say so.
+                return choice != "fine" and not (started_choice == "look" and choice != "look" and (marked_only or choice == "own"))
 
             def restore_previous() -> None:
                 if previous:
@@ -920,7 +939,7 @@ def stage_due_upgrade(
                                                     duration_warning=duration_warning, artwork_source=original_path,
                                                     better_than=original_path if is_better_copy_search(original_path) else None,
                                                     leftover=leftover_details(config_file, original_path, started),
-                                                    still_wanted=lambda: not started_marked or marked())
+                                                    still_wanted=still_wanted)
                     except UpgradeCandidateError as error:
                         history["failure_reason"] = error.reason
                         raise
