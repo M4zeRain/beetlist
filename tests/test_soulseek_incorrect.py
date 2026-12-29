@@ -96,7 +96,8 @@ class IncorrectTrackTests(test_upgrade_sources.ReplacementSourceCase):
                     self.replace()
                     self.assertEqual(self.finish()["status"], "failed")
                     searches = sum(method == "POST" and path.endswith("/searches") for method, path in self.fake.requests)
-                    self.assertEqual(searches, int("soulseek" in sources))
+                    # Nobody answers, so Soulseek is asked with the artist and then by title.
+                    self.assertEqual(searches, 2 * ("soulseek" in sources))
                     self.assertEqual([name for name in self.order if name != "mapped"], [name for name in sources if name != "soulseek"])
 
     def test_a_found_file_always_waits_for_review(self):

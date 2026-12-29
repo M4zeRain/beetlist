@@ -209,6 +209,19 @@ class SoulseekMatchTests(unittest.TestCase):
         track = {**TRACK, "title": "Déjà Vu (feat. B)", "artists": ["AC/DC", "B"]}
         self.assertEqual(self.match.search_text(track), "ac dc deja vu")
 
+    def test_a_search_can_leave_out_the_artist(self):
+        track = {**TRACK, "title": "Hello", "artists": ["Adele"]}
+        for by, album, text in (("title", "25", "hello"), ("album", "25", "hello 25"), ("album", "808s & Heartbreak (Deluxe)", "hello 808s heartbreak"),
+                                ("album", "Hello", "hello"), ("album", "Adele 25", "hello"), ("album", None, "hello")):
+            with self.subTest(by=by, album=album):
+                self.assertEqual(self.match.search_text({**track, "album": album, "by": by}), text)
+        self.assertEqual(self.match.search_text({**track, "artists": [], "by": "title"}), "")
+
+    def test_people_who_name_the_artist_are_counted_once(self):
+        named = flac("Music\\Uplift Spice\\01.flac")
+        responses = [peer("a", named, named), peer("b", flac("Music\\Uplifting\\01.flac")), peer("c", {"filename": None}), None, {"files": 3}]
+        self.assertEqual(self.match.naming_artist(responses, TRACK), 1)
+
     def test_picks_prefer_a_free_slot_then_a_short_queue_then_speed(self):
         responses = [peer("fast", flac(PATH), queue=5, speed=9000), peer("free", flac(PATH), flac("UPLIFT SPICE\\2\\Omega Rhythm.flac"), free=True),
                      peer("short", flac(PATH), queue=1), peer("long", flac(PATH), queue=9)]

@@ -30,7 +30,9 @@ from slskd_client import (
     PeerUnavailable, SearchFailed, SlskdUnavailable, UnexpectedStatus, configured, cut_off_transfer, delete_search,
     download_root, end_transfer, request_download, resumed_transfer, search_results, start_search, transfer,
 )
-from soulseek_match import REVIEWED_TOLERANCE, choose, has_plain_name, original_name, quality, search_text
+from soulseek_match import (
+    REVIEWED_TOLERANCE, album_to_search, choose, has_plain_name, names as names_of, naming_artist, original_name, quality, search_text,
+)
 from spotiflac_download import DurationMismatch, duration_matches, validate_audio
 from state_store import ReconciliationBusy, reconciliation_lock
 from track_names import load_names, search_names
@@ -47,6 +49,10 @@ SEARCH_LIMIT = timedelta(minutes=2)
 # Afterwards the sources after Soulseek have their turn, whether or not it answered. Upgrades have none after it.
 TURN_LIMIT = timedelta(hours=2)
 SEARCH_TRIES = 3
+# So many people naming the artist would have answered the search with the artist too.
+PEOPLE_NAMING_ARTIST = 2
+# slskd ends a search after about 250 people, so the right file can be missing from an answer of this size.
+MANY_ANSWERS = 200
 # A search by several names must not keep the other tracks waiting for hours.
 PEERS_PER_ATTEMPT = 6
 # slskd itself waits up to three minutes for a peer to accept a request.
@@ -223,7 +229,7 @@ def start_next(config_file: Path, state: dict) -> None:
         queue.save(state)
     else:
         return
-    now, names = now_utc().isoformat(), search_names(track, load_names(config_file, track))
+    now, names = now_utc().isoformat(), without_blocked(state, track, search_names(track, load_names(config_file, track)))
     state["job"] = job = {
         **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at", "chosen") if key in entry}, "title": track.get("title"),
         "artists": track.get("artists") or [], "on_request": bool(entry.get("requested")), "started_at": now, "phase": "searching", "since": now,
@@ -239,6 +245,42 @@ def start_next(config_file: Path, state: dict) -> None:
 def named(job: dict, track: dict) -> dict:
     """Return the track under the name that is searched now. A job from an earlier version has no list."""
     return {**track, **job["names"][job["name"]]} if job.get("names") else track
+
+
+def without_blocked(state: dict, track: dict, rows: list[dict]) -> list[dict]:
+    """Search by title alone for artists whose names get no answers."""
+    found = []
+    for row in rows:
+        add_search(found, track, {**row, "by": "title"} if names_of({**track, **row})[0] in state["blocked"] else row)
+    return found
+
+
+def add_search(rows: list[dict], track: dict, row: dict) -> None:
+    text = search_text({**track, **row})
+    if text and text not in [search_text({**track, **other}) for other in rows]:
+        rows.append(row)
+
+
+def add_searches_without_artist(state: dict, track: dict, results: list[dict]) -> None:
+    """Soulseek's server leaves searches for some artists unanswered. Search for their songs by title, then with the album."""
+    job = state["job"]
+    if not job.get("names"):
+        return
+    row = job["names"][job["name"]]
+    if not row.get("by"):
+        if not results:
+            add_search(job["names"], track, {**row, "by": "title"})
+        return
+    artist = names_of({**track, **row})[0]
+    if row["by"] == "title" and artist not in state["blocked"] and naming_artist(results, {**track, **row}) >= PEOPLE_NAMING_ARTIST:
+        LOG.info("Soulseek answers no searches for the artist of %s, so their songs are searched by title", job["track_id"])
+        state["blocked"][artist] = now_utc().isoformat()
+    if row["by"] == "title" and artist in state["blocked"] and len(results) >= MANY_ANSWERS and album_to_search({**track, **row}):
+        add_search(job["names"], track, {**row, "by": "album"})
+
+
+def searched_blocked(state: dict, track: dict) -> bool:
+    return any(row.get("by") and names_of({**track, **row})[0] in state["blocked"] for row in state["job"].get("names") or [])
 
 
 def search_next_name(state: dict, track: dict) -> bool:
@@ -322,6 +364,8 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         return
     if results is None and not past(job["since"], SEARCH_LIMIT):
         return
+    if results is not None:
+        add_searches_without_artist(state, track, results)
     tried = job.setdefault("tried", [])
     picks, reasons = choose(results or [], named(job, track), rejected_sources(job["track_id"]) | set(tried),
                             other_lengths=queue.is_incorrect(job))
@@ -343,7 +387,8 @@ def read_search(config_file: Path, state: dict, track: dict) -> None:
         report(config_file, state, "timed_out")
     else:
         only_hires = "hires" in reasons and "refused before" not in reasons
-        report(config_file, state, "hires_only" if only_hires else "no_search_match", file_reasons=reasons)
+        report(config_file, state, "hires_only" if only_hires else "no_search_match", file_reasons=reasons,
+               **({"artist_blocked": True} if searched_blocked(state, track) else {}))
 
 
 def ask_next_peer(config_file: Path, state: dict, track: dict) -> None:

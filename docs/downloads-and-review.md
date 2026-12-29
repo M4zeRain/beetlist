@@ -153,7 +153,11 @@ When it is Soulseek’s turn for a track, the track joins a queue. By default th
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
-BeetList searches with the title and first artist from Spotify. It doesn’t use Soulseek for downloads that you start with `sync_playlist.py` on the command line.
+BeetList searches with the title and first artist from Spotify, and then with [names that you added](#search-by-other-names).
+
+**Artists that Soulseek blocks.** The Soulseek server doesn’t answer searches for some artists, such as Adele or Kanye West. If nobody answers a search with the artist, BeetList searches by title alone. The rules for choosing a file stay the same, so it must still name the artist. When at least two people have such files, BeetList remembers the artist as blocked and starts with the title for 30 days. If the title is so common that about 250 people answer, which is where slskd stops, BeetList also searches with the title and album. The attempt history then says that Soulseek blocks the name. Some titles are blocked too, and BeetList can’t find those songs on Soulseek.
+
+BeetList doesn’t use Soulseek for downloads that you start with `sync_playlist.py` on the command line.
 
 ### Use Soulseek files without review
 

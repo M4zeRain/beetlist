@@ -343,8 +343,8 @@ class SoulseekTurnTests(MissingTrackTests):
 
     def test_without_a_file_the_lossy_search_is_next(self):
         self.fake.responses = []
-        self.step()
-        self.step()
+        for _ in range(3):
+            self.step()
         self.assertEqual(self.outcomes(), ["no_search_match"])
         self.assert_over()
         self.assertFalse(self.queue.add(TRACK_ID, None, WEEK))
@@ -686,7 +686,8 @@ class DownloadOrderTests(MissingTrackTests):
         self.assertEqual(self.calls(), (2, 0))
         self.assertEqual(len(self.queue.load()["queue"]), 1)
         self.soulseek()
-        self.assertEqual(self.fake.posts("/searches"), 1)
+        # One with the artist, and one by title.
+        self.assertEqual(self.fake.posts("/searches"), 2)
         self.audio_pass()
         self.assertEqual(self.calls(), (2, 1))
         [review] = self.fallback_reviews.list_reviews(self.config)
@@ -795,7 +796,7 @@ class DownloadOrderTests(MissingTrackTests):
         request.touch()
         os.utime(request, (self.now.timestamp() + 5,) * 2)
         # A long audio pass kept the monitor from reading the request before the search ended.
-        self.soulseek(1)
+        self.soulseek(2)
         self.assertEqual(self.queue.next_turns(), {TRACK_ID})
         self.audio_pass()
         self.assertEqual((self.lossy.call_count, self.queue.waits(TRACK_ID)), (0, True))

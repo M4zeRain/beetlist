@@ -25,7 +25,14 @@ class DownloadRoundTests(MissingTrackTests):
         self.lossless.side_effect = self.answer("lossless", self.flac_file, self.not_found)
         self.lossy.side_effect = self.answer("web", self.lossy_file, self.nothing_lossy)
         search = self.upgrades.start_search
-        self.enterContext(patch.object(self.upgrades, "start_search", side_effect=lambda *args: (self.asked.append("soulseek"), search(*args))))
+
+        def start_search(search_id, text):
+            # A search by title alone goes on with the same turn.
+            if text != "track":
+                self.asked.append("soulseek")
+            search(search_id, text)
+
+        self.enterContext(patch.object(self.upgrades, "start_search", side_effect=start_search))
 
     def fresh(self):
         self.doCleanups()

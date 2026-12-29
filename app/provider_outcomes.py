@@ -83,6 +83,8 @@ def validated_outcomes(rows: object) -> list[dict]:
         if outcome in ("no_search_match", "hires_only") and isinstance(reasons, dict):
             result["file_reasons"] = {name: count for name, count in reasons.items()
                                       if name in FILE_REASONS and type(count) is int and 0 < count < 1_000_000}
+        if outcome in ("no_search_match", "hires_only") and row.get("artist_blocked") is True:
+            result["artist_blocked"] = True
         results.append(result)
     return results
 

@@ -62,8 +62,31 @@ def without_and(name: str) -> str:
 
 
 def search_text(track: dict) -> str:
+    """Return the words to search for. A search by title or album leaves out the artist, but the files still have to name them."""
     artist, title = names(track)
-    return " ".join([without_and(artist), without_and(title), *track.get("versions", [])]) if artist and title else ""
+    if not artist or not title:
+        return ""
+    by = track.get("by")
+    return " ".join([*([] if by else [without_and(artist)]), without_and(title), *track.get("versions", []),
+                     *([album_to_search(track)] if by == "album" else [])]).strip()
+
+
+def album_to_search(track: dict) -> str:
+    """Return the album's name without notes, or nothing if it names the artist or adds no word to the title."""
+    artist, title = names(track)
+    album = words(NOTES.sub("", track.get("album") or ""))
+    return "" if contains_name(album, artist) or set(album.split()) <= set(title.split()) else without_and(album)
+
+
+def naming_artist(responses: list[dict], track: dict) -> int:
+    """Count the people whose files name the artist."""
+    artist, found = names(track)[0], 0
+    for response in responses:
+        try:
+            found += any(contains_name(words(file["filename"]), artist) for file in response.get("files") or [])
+        except (AttributeError, KeyError, TypeError):
+            continue
+    return found
 
 
 def without(parts: list[str], name: str) -> list[str] | None:

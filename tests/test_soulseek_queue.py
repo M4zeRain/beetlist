@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import unittest
@@ -147,7 +148,15 @@ class SoulseekQueueTests(unittest.TestCase):
         for text in ("{", "[]", '{"queue": 3, "job": [], "searches": {}, "cleanup": null}', '{"queue": [{"track_id": 1}, null]}'):
             with self.subTest(text=text):
                 (self.state / ".soulseek.json").write_text(text)
-                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": {}})
+                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": {}, "blocked": {}})
+
+    def test_blocked_artists_are_remembered_for_a_month(self):
+        self.state.mkdir(parents=True)
+        saved = {"new": (NOW - timedelta(days=29)).isoformat(), "old": (NOW - timedelta(days=31)).isoformat(), "damaged": 3}
+        (self.state / ".soulseek.json").write_text(json.dumps({"blocked": saved}))
+        self.assertEqual(self.queue.load()["blocked"], {"new": saved["new"]})
+        (self.state / ".soulseek.json").write_text('{"blocked": ["new"]}')
+        self.assertEqual(self.queue.load()["blocked"], {})
 
 
 if __name__ == "__main__":

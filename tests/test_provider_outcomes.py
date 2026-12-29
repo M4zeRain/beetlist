@@ -19,6 +19,14 @@ class FileReasonTests(unittest.TestCase):
         downloaded = {"provider": "slskd", "outcome": "downloaded"}
         self.assertEqual(outcomes.validated_outcomes([{**downloaded, "file_reasons": {"vinyl": 1}}]), [downloaded])
 
+    def test_a_blocked_artist_is_only_named_for_searches_without_a_file(self):
+        with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
+            outcomes = importlib.import_module("provider_outcomes")
+        row = {"provider": "slskd", "outcome": "no_search_match"}
+        self.assertEqual(outcomes.validated_outcomes([{**row, "artist_blocked": True}]), [{**row, "artist_blocked": True}])
+        self.assertEqual(outcomes.validated_outcomes([{**row, "artist_blocked": "Artist"}]), [row])
+        self.assertEqual(outcomes.validated_outcomes([{**row, "outcome": "failed", "artist_blocked": True}]), [{**row, "outcome": "failed"}])
+
     def test_only_a_fixed_reason_explains_a_file_that_is_no_better(self):
         with patch.object(sys, "path", [str(APP_DIR), *sys.path]):
             outcomes = importlib.import_module("provider_outcomes")

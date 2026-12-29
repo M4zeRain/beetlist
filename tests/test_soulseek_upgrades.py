@@ -194,8 +194,8 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.offer()
         self.now += timedelta(days=1)
         self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7))
-        self.step()
-        self.step()
+        for _ in range(3):
+            self.step()
         self.assertEqual(self.attempts()[0]["providers"], [{"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {}}])
 
     def test_refused_files_are_counted_without_naming_them(self):
@@ -346,6 +346,132 @@ class SoulseekUpgradeTests(unittest.TestCase):
         self.fake.deliver(SILENCE_FLAC)
         self.step()
         self.assertNotIn("found_as", json.loads((self.review / "retry.json").read_text()))
+
+    def answer_from(self, text, people, name="Track", folder="Album", artist="Artist", **changes):
+        """Let this many people offer a file for one search text."""
+        self.answer(text, *[name] * people, artist=f"{artist}\\{folder}", **changes)
+
+    def run_until_done(self):
+        for _ in range(12):
+            if self.queue.load()["job"] is None:
+                return
+            self.step()
+
+    def search_again(self):
+        self.now += timedelta(days=1)
+        self.queue.add(TRACK_ID, self.copy_id(self.original), timedelta(days=7), requested_at=self.now)
+        self.step()
+
+    def blocked(self):
+        return self.queue.load()["blocked"]
+
+    def test_a_song_whose_artist_gets_no_answers_is_searched_by_title(self):
+        self.offer()
+        self.answer_from("track", 2)
+        for _ in range(3):
+            self.step()
+        self.assertEqual(self.searched(), ["artist track", "track"])
+        self.fake.deliver(SILENCE_FLAC)
+        self.step()
+        retry = json.loads((self.review / "retry.json").read_text())
+        self.assertEqual(retry["status"], "staged")
+        self.assertEqual(list(self.blocked()), ["artist"])
+        # The file names the artist, so it isn't doubtful.
+        self.assertNotIn("found_as", retry)
+        self.settle()
+
+    def test_a_file_without_the_artist_is_refused_in_a_search_by_title(self):
+        self.offer()
+        self.answer_from("track", 3, artist="Somebody")
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["artist track", "track"])
+        self.assertEqual(self.attempts()[0]["providers"], [
+            {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"different artist": 3}}])
+        self.assertEqual(self.blocked(), {})
+
+    def test_answers_with_the_artist_start_no_search_by_title(self):
+        self.answer("artist track", "Unrelated")
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["artist track"])
+
+    def test_a_search_that_never_ended_starts_no_search_by_title(self):
+        self.fake.search_running = True
+        self.step()
+        self.step(121)
+        self.assertEqual((self.searched(), self.outcomes()), (["artist track"], ["timed_out"]))
+
+    def test_other_names_come_before_the_search_by_title(self):
+        self.add_names("Other", "Someone")
+        self.offer()
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["artist track", "someone other", "artist other", "someone track", "track", "other"])
+
+    def test_a_blocked_artist_is_remembered_for_a_month(self):
+        self.offer()
+        self.answer_from("track", 2, name="Track (Live)")
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["artist track", "track"])
+        self.assertEqual(list(self.blocked()), ["artist"])
+        [row] = self.attempts()[0]["providers"]
+        self.assertEqual(row, {"provider": SLSKD, "outcome": "no_search_match", "file_reasons": {"different version": 2}, "artist_blocked": True})
+        self.search_again()
+        self.run_until_done()
+        self.assertEqual(self.searched()[2:], ["track"])
+        self.now += timedelta(days=30)
+        self.search_again()
+        self.run_until_done()
+        self.assertEqual(self.searched()[3:], ["artist track", "track"])
+        self.now += timedelta(days=60)
+        self.answer("artist track", "Unrelated")
+        self.search_again()
+        self.run_until_done()
+        self.assertEqual(self.blocked(), {})
+
+    def test_one_person_does_not_make_an_artist_blocked(self):
+        self.offer()
+        self.answer_from("track", 1, name="Track (Live)")
+        self.step()
+        self.run_until_done()
+        self.assertEqual(self.blocked(), {})
+        self.assertNotIn("artist_blocked", self.attempts()[0]["providers"][0])
+
+    def test_a_common_title_is_searched_again_with_the_album(self):
+        self.save_track(album="My Album (Deluxe Edition)")
+        self.offer()
+        self.answer_from("track", 250, artist="Somebody")
+        for response in self.fake.answers["track"][:2]:
+            response["files"][0]["filename"] = "Music\\Artist\\Live\\Track (Live).flac"
+        self.answer_from("track my album", 1, folder="My Album")
+        for _ in range(4):
+            self.step()
+        self.assertEqual(self.searched(), ["artist track", "track", "track my album"])
+        self.assertEqual(self.queue.load()["job"]["phase"], "downloading")
+
+    def test_the_album_is_left_out_when_it_would_not_help(self):
+        for album in ("Track", "Artist", "The Best of Artist", None, "(2015)"):
+            with self.subTest(album=album):
+                self.save_track(album=album)
+                self.offer()
+                self.answer_from("track", 250, name="Track (Live)")
+                self.fake.bodies.clear()
+                self.queue.save({**self.queue.load(), "blocked": {}, "searches": []})
+                self.search_again()
+                self.run_until_done()
+                self.assertEqual(self.searched(), ["artist track", "track"])
+
+    def test_a_job_from_an_earlier_version_is_not_searched_by_title(self):
+        self.offer()
+        self.step()
+        state = self.queue.load()
+        for key in ("names", "name"):
+            state["job"].pop(key)
+        self.queue.save(state)
+        self.run_until_done()
+        self.assertEqual(self.searched(), ["artist track"])
 
     def test_a_name_without_letters_is_not_searched(self):
         self.save_track(title="???")

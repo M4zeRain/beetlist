@@ -1880,7 +1880,7 @@
           <p>Under <strong>Settings → Automation → Downloads</strong>, tick where BeetList looks for missing tracks, lossless upgrades and incorrect tracks. <strong>↑</strong> and <strong>↓</strong> change the order for missing and incorrect tracks. A source that isn’t connected is skipped.</p>
           <ul>
             <li><strong>Lossless providers</strong> find a song by its Spotify track and deliver FLACs.</li>
-            <li><strong>Soulseek</strong> has files that other people share, through slskd. BeetList prefers CD quality and accepts up to 24-bit/48 kHz. A track waits up to 2 hours for it before the next source has its turn.</li>
+            <li><strong>Soulseek</strong> has files that other people share, through slskd. BeetList prefers CD quality and accepts up to 24-bit/48 kHz. A track waits up to 2 hours for it before the next source has its turn. Soulseek answers no searches for some artists, such as Adele. BeetList then searches by title, and still only takes files that name the artist.</li>
             <li><strong>YTPTube</strong> gets lossy files from Bandcamp, SoundCloud and YouTube. BeetList looks for a lossless version later.</li>
           </ul>
           <p><strong>Start from</strong> fills in a common setup: <strong>Lossless library</strong> uses every source and lets you review lossy files. <strong>Any quality</strong> only uses YTPTube and imports right away. <strong>Quick copy first</strong> gets a YTPTube copy that plays soon and replaces it later.</p>
@@ -4206,7 +4206,8 @@
           outcome += row.outcome === "verification_failed" ? ` (paused for ${wait})` : ` (${wait} remaining at the time)`;
         }
         const artwork = row.cover_file_embedded ? "Separate cover file embedded" : embeddedArtworkLabels.get(row.embedded_artwork);
-        list.append(element("li", [name, outcome, row.file_reasons && fileReasons(row.file_reasons), artwork].filter(Boolean).join(" · ")));
+        list.append(element("li", [name, outcome, row.file_reasons && fileReasons(row.file_reasons),
+          row.artist_blocked && "searched without the artist, because Soulseek blocks the name", artwork].filter(Boolean).join(" · ")));
       }
       return list;
     }
