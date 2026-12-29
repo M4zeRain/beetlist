@@ -225,6 +225,21 @@ class OwnSongsTests(unittest.TestCase):
         file.write_text(json.dumps({"songs": {"x": 1, "2": {"path": 3}}}))
         self.assertEqual(self.state.load_library_songs(), {})
 
+    def test_names_can_have_wide_spaces_and_joined_signs(self):
+        names = ["悲しみがとまらない\u3000Loneliness", "Où\u00a0?", "👩\u200d🎤"]
+        refused = ["a\nb", "a\u2028b", "a\x85b", os.fsdecode(b"a\xffb")]
+        with closing(sqlite3.connect(self.database)) as db, db:
+            for number, name in enumerate(names + refused, 4):
+                (self.media / f"{name}.flac").touch()
+                db.execute("INSERT INTO items VALUES (?, ?, 'Title', 'Me', '', 0)", (number, os.fsencode(f"{name}.flac")))
+        self.local.publish_library_songs()
+        songs = self.state.load_library_songs()
+        # Players would read a line break in a file name as the start of another file.
+        self.assertEqual([Path(song["path"]).stem for song in songs.values()], ["Own 1", "Own 2", "Own 3", *names])
+        self.add(4, 5, 6, position=5)
+        self.rebuild()
+        self.assertEqual(self.exported(), "abcde" + "".join(names))
+
 
 if __name__ == "__main__":
     unittest.main()

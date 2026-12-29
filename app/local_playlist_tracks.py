@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import sqlite3
+import unicodedata
 from uuid import uuid4
 
 from yaml import YAMLError
@@ -23,6 +24,7 @@ from playlist_writer import write_m3u8
 from replacement_apply import EDITS
 from runtime_paths import MEDIA_DIR, PLAYLIST_CONFIG
 from snapshot_requests import queued_export_requests, request_snapshot
+from song_details import NO_NAME
 from state_store import load_library_songs, load_playlist_state, reconciliation_lock, save_library_songs, save_playlist_state
 
 
@@ -55,8 +57,9 @@ def playable_path(saved: bytes | str | None) -> Path | None:
     if not saved:
         return None
     path = MEDIA_DIR / os.fsdecode(saved)
+    # A line break would start another line in the playlist file. Wide spaces, as in Japanese titles, are fine.
     if (not path.is_relative_to(MEDIA_DIR) or ".." in path.parts or path.suffix.casefold() not in AUDIO_EXTS
-            or not str(path).isprintable()):
+            or any(unicodedata.category(letter) in NO_NAME for letter in str(path))):
         return None
     return path
 
