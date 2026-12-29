@@ -37,17 +37,23 @@ def request_file(beets_id: int) -> Path | None:
     return marker and marker.with_name(f"file-choice-{beets_id}.json")
 
 
+def read_request(file: Path) -> tuple[Path, str | None] | None:
+    try:
+        request = _read_json(file)
+    except (OSError, ValueError):
+        return None
+    if isinstance(request, dict) and isinstance(request.get("path"), str) and request.get("choice") in (*CHOICES, None):
+        return Path(os.path.normpath(MEDIA_DIR / request["path"])), request.get("choice")
+    return None
+
+
 def requested() -> dict[int, tuple[Path, str | None]]:
     """Return the choices that the monitor hasn't saved yet. None takes one back."""
     marker, found = snapshot_request_file(), {}
     for file in marker.parent.glob("file-choice-*.json") if marker is not None else ():
         match = REQUEST_NAME.fullmatch(file.name)
-        try:
-            request = _read_json(file) if match else None
-        except (OSError, ValueError):
-            continue
-        if isinstance(request, dict) and isinstance(request.get("path"), str) and request.get("choice") in (*CHOICES, None):
-            found[int(match[1])] = Path(os.path.normpath(MEDIA_DIR / request["path"])), request.get("choice")
+        if match and (request := read_request(file)) is not None:
+            found[int(match[1])] = request
     return found
 
 
@@ -114,8 +120,7 @@ def process_requests() -> int:
         if changed:
             show_choices(changed)
         for file in files:
-            number = int(REQUEST_NAME.fullmatch(file.name)[1])
             # A choice that arrived in the meantime has its own turn.
-            if requested().get(number) == waiting.get(number):
+            if read_request(file) == waiting.get(int(REQUEST_NAME.fullmatch(file.name)[1])):
                 file.unlink(missing_ok=True)
     return len(changed)

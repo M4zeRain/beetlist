@@ -8,6 +8,7 @@ from track_manager_case import TrackManagerCase, track_id
 import better_copies
 import download_sources
 import file_choices
+import library_checks
 import own_music_library
 import possible_transcodes
 import replacement_apply
@@ -123,6 +124,31 @@ class LossyChoiceTests(ChoiceCase):
         self.act("fine", "A", shared=True)
         self.assertEqual(self.one("Song C")["flags"], ["fine"])
 
+    def test_a_song_the_user_added_names_the_others_too(self):
+        row = track_manager.own_row({"entry_id": "e", "title": "Mine", "artists": [], "album": "", "number": 1,
+                                     "path": str(self.media / "a.mp3"), "file_missing": False}, {"id": "two", "name": "Two"})
+        track_manager.Library(self.config).judge(row)
+        self.assertIn("fine", row["actions"])
+        self.assertEqual([song["title"] for song in row["shared_with"]], ["Song A"])
+
+    def test_nothing_is_offered_while_the_metadata_changes(self):
+        request = {"path": str(self.media / "a.mp3")}
+        for saved, offered in ((request, set()), ({**request, "failed": "error"}, {"look", "fine"})):
+            with patch.object(track_manager.song_edits, "saved_requests", return_value={1: saved}):
+                self.assertEqual({"look", "fine"} & set(self.one()["actions"]), offered)
+
+    def test_a_chosen_file_that_left_its_playlist_can_only_be_stopped(self):
+        self.act("look", "A")
+        self.save("one", self.track("B", "b.mp3"))
+        self.save("paused", self.track("A", "a.mp3"))
+        row = self.one()
+        self.assertEqual((row["reason"], {"stop", "usual"} & set(row["actions"])), ("no_playlist", {"stop"}))
+
+    def test_the_older_list_has_no_search_for_a_fine_file(self):
+        self.act("fine", "A")
+        rows = status_api.lossy_tracks_response(self.config, include_reviews=True)[1]["tracks"]
+        self.assertEqual({row["title"]: "upgrade_retry_url" in row for row in rows}, {"a": False, "b": True})
+
     def test_two_songs_of_one_file_are_both_marked(self):
         self.save("two", self.track("C", "a.mp3"))
         self.assertEqual(self.act("look", "A", "C", shared=True)["done"], 2)
@@ -157,6 +183,15 @@ class FineFilterTests(ChoiceCase):
             self.assertEqual(self.titles(show="fine", reason=kind), [title])
         self.assertEqual(self.titles(show="fine", sort="quality"), ["Song A", "Song B", "Song C"])
         self.assertEqual(track_manager.manager_response(self.config, {"show": "fine", "reason": "orphan"})[0], 400)
+
+    def test_only_the_file_that_is_fine_decides_the_kind(self):
+        self.save("one", self.track("A", "a.mp3"))
+        self.save("two", self.track("A", "a.flac"))
+        self.lossy("a.mp3")
+        self.song(1, "a.mp3")
+        self.flag("a.flac")
+        better_copies.accept(self.config, self.media / "a.flac", "flac:a.flac")
+        self.assertEqual(self.ask(show="fine")["reasons"], {"all": 1, "lossy": 0, "transcode": 1, "vinyl": 0})
 
     def test_lossy_files_can_be_fine_without_a_library_check(self):
         self.save("one", self.track("A", "a.mp3"))
@@ -199,6 +234,9 @@ class FileFilterTests(FileCase):
         self.assertEqual((report["counts"]["all"], report["unread"]), (1, 1))
         self.assertNotIn("unread", self.ask())
 
+    def test_only_tracks_of_the_view_count_as_unread(self):
+        self.assertEqual([self.ask(show=show, lyrics="no")["unread"] for show in ("", "missing", "lossy")], [1, 0, 0])
+
     def test_unknown_values_are_refused(self):
         for params in ({"lyrics": "maybe"}, {"cover": "x"}, {"lacks": "path"}):
             self.assertEqual(track_manager.manager_response(self.config, params)[0], 400, params)
@@ -229,6 +267,26 @@ class KeepCopyTests(ChoiceCase):
         self.assertEqual(better_copies.saved_marks(self.config), {})
         with self.assertRaises(ValueError):
             keepable.keep(self.media / "c.flac")
+
+
+    def test_a_damaged_report_only_takes_the_button_away(self):
+        self.save("one", self.track("A", "a.mp3"))
+        self.lossy("a.mp3")
+        self.song(1, "a.mp3")
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / track_id("A")
+        folder.mkdir(parents=True)
+        (folder / "candidate.flac").write_bytes(b"x")
+        state_store._write_json(folder / "retry.json", {"status": "staged", "spotify_track_id": track_id("A"), "candidate": "candidate.flac",
+                                                        "current_path": str(self.media / "a.mp3")})
+
+        def offered():
+            code, reviews = status_api.review_queue_response(self.config)
+            return code, [row["can_keep_copy"] for row in reviews["tracks"]]
+        self.assertEqual(offered(), (200, [True]))
+        state_store._write_json(library_checks.report_path(), {"files": {"x.flac": {"digest": "d"}}})
+        self.assertEqual(offered(), (200, [True]))
+        state_store.library_songs_file().write_text("{")
+        self.assertEqual(offered(), (200, [False]))
 
 
 class PlaylistTotalTests(FileCase):

@@ -81,6 +81,17 @@ class SavedChoiceTests(FileChoiceCase):
         with self.assertRaises(ValueError):
             self.choices.request_choice(2, str(self.lossy), "other")
 
+    def test_many_choices_are_read_a_few_times_each(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executemany("INSERT INTO items (id, path, title, format) VALUES (?, ?, 'Track', 'Opus')",
+                           [(number, os.fsencode(self.media / f"{number}.opus")) for number in range(10, 60)])
+        for number in range(10, 60):
+            self.choices.request_choice(number, str(self.media / f"{number}.opus"), "fine")
+        with patch.object(self.choices, "_read_json", side_effect=self.choices._read_json) as read:
+            self.assertEqual(self.choices.process_requests(), 50)
+        self.assertLessEqual(read.call_count, 100)
+        self.assertEqual(list(self.requests_folder.iterdir()), [])
+
     def test_a_waiting_choice_follows_a_renamed_file(self):
         self.choices.request_choice(2, str(self.lossy), "fine")
         new = self.media / "renamed.opus"
@@ -116,6 +127,18 @@ class ChosenSearchTests(FileChoiceCase):
         self.decide("look")
         with patch.object(self.upgrades, "indexed_lossy_paths", return_value={self.lossy, other}):
             self.assertEqual(self.candidates(), [LOSSY_ID, third, TRACK_ID])
+
+    def test_a_chosen_lossy_file_goes_before_a_queued_fallback_copy(self):
+        third = "3" * 22
+        other = self.media / "other.opus"
+        shutil.copyfile(self.lossy, other)
+        self.save_tracks(self.track(third, other), self.track(), self.track(LOSSY_ID, self.lossy))
+        self.choose()
+        self.decide("look")
+        with patch.object(self.upgrades, "indexed_lossy_paths", return_value={self.lossy, other}):
+            self.upgrades.queue_upgrade(third)
+            self.assertEqual([track["spotify_track_id"] for track, _, _ in self.upgrades.due_upgrades(self.config, None, self.now)],
+                             [LOSSY_ID, third, TRACK_ID])
 
     def test_only_when_asked_keeps_looking_for_a_chosen_file(self):
         self.choose("ask")
@@ -161,6 +184,25 @@ class ChosenSearchTests(FileChoiceCase):
         self.assertIsNone(self.attempt(self.now))
         self.assertEqual((self.attempts()[0]["failure_reason"], (self.state_root / "lossless-upgrades" / LOSSY_ID / "candidate.flac").exists()),
                          ("stopped", False))
+
+    def test_a_choice_that_ends_during_an_attempt_asks_no_other_source(self):
+        self.own()
+
+        def download(*_args, **_kwargs):
+            self.choices.request_choice(2, str(self.lossy), None)
+            raise RuntimeError("Not found")
+        self.download.side_effect = download
+        for mode in ("automatic", "ask"):
+            with self.subTest(mode=mode):
+                self.queue.save({**self.queue.load(), "queue": [], "job": None, "searches": []})
+                self.choose(mode)
+                self.decide("look")
+                self.request()
+                self.audio_pass(automatic=False)
+                self.choices.process_requests()
+                self.assertEqual((self.asked()[-1], self.waiting()), (LOSSY_ID, []))
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute("DELETE FROM item_attributes")
 
     def test_a_file_that_waits_for_review_stays_there(self):
         self.choose()

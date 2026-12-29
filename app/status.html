@@ -6455,7 +6455,7 @@
     }
 
     function trackWork({ work, flags, missing, reason }) {
-      const looking = flags.includes("looking") && !["old_search", "no_source"].includes(reason) ? "Looking for a better copy" : "";
+      const looking = flags.includes("looking") && !["old_search", "no_source", "no_playlist"].includes(reason) ? "Looking for a better copy" : "";
       if (!work) return looking;
       if (missing?.retry && !work.soulseek && ["retry_wait", "next_pass"].includes(work.status)) return "";
       const kind = { replacement: "Replacement", upgrade: looking || "Lossless upgrade" }[work.kind];

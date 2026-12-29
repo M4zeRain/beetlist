@@ -371,6 +371,20 @@ class UpgradeWithoutReviewTests(better_copy_case.BetterCopyCase):
         self.automatic.settle(self.config)
         self.assertIsNotNone(self.request())
 
+    def test_a_copy_that_was_marked_as_fine_in_the_meantime_is_kept(self):
+        """The mark can arrive while the new file is being prepared."""
+        self.lossy()
+        self.fetch()
+        with (patch.object(self.upgrades, "lossy_choices", return_value={self.current: "fine"}),
+              patch.object(importlib.import_module("replacement_apply"), "apply_candidate") as apply):
+            self.assertFalse(self.upgrades.apply_queued_upgrade(self.config))
+            self.automatic.settle(self.config)
+        apply.assert_not_called()
+        self.assertIsNone(self.request())
+        self.automatic.settle(self.config)
+        self.assertIsNone(self.request())
+        self.assertEqual(len(self.status_api.review_queue_response(self.config)[1]["tracks"]), 1)
+
     def test_a_copy_that_another_track_uses_too_waits(self):
         self.lossy()
         self.save_tracks(self.track(), self.track(better_copy_case.LOSSY_ID))

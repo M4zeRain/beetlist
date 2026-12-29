@@ -484,6 +484,7 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
     sources = download_sources.usable(config_file, "upgrade")
     if snapshot_request_file() is None or not sources:
         return
+    fine = files_marked_as_fine()
     for playlist in load_enabled_playlists(config_file):
         for track in optional_playlist_state(configured_playlist_id(playlist)).get("resolved", []):
             track_id, path = track.get("spotify_track_id"), track.get("path")
@@ -491,8 +492,9 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
                 continue
             if not positive_int(track.get("duration_ms")) or not isinstance(path, str) or not path:
                 continue
-            row = inventory.get(os.path.normpath(MEDIA_DIR / path))
-            if row is None or "upgrade_review_url" in row or "upgrade_retry_url" in row or has_pending_replacement(Path(path)):
+            file = os.path.normpath(MEDIA_DIR / path)
+            row = inventory.get(file)
+            if row is None or file in fine or "upgrade_review_url" in row or "upgrade_retry_url" in row or has_pending_replacement(Path(path)):
                 continue
             copy_id = library_copy_id(Path(path))
             marker = upgrade_retry_file(track_id, copy_id)

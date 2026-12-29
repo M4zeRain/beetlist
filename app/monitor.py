@@ -454,7 +454,7 @@ def run(args: argparse.Namespace) -> int:
                         publish_upgrade_queue(args.config, stage_upgrades)
                 except ReconciliationBusy:
                     pass
-                except (OSError, KeyError, TypeError, ValueError, sqlite3.Error):
+                except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
                     LOG.exception("Could not process what was chosen for single files")
                 try:
                     if process_deletions(args.config):

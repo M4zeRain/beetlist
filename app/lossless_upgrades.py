@@ -102,6 +102,11 @@ def lossy_choices() -> dict[Path, str]:
         return {}
 
 
+def is_kept(config_file: Path, path: Path) -> bool:
+    """Return whether the user marked this file as fine, which also counts for a new file that would replace it without review."""
+    return lossy_choices().get(path) == "fine" or str(path) in better_copies.accepted_copies(config_file)
+
+
 def chosen_copies() -> set[str]:
     """Return the copy IDs of the lossy files that the user wants a better copy of."""
     return {library_copy_id(path) for path, choice in lossy_choices().items() if choice == "look"}
@@ -525,6 +530,8 @@ def apply_queued_upgrade(config_file: Path) -> bool:
                     raise ValueError("The approved upgrade no longer matches the staged track.")
 
                 started = upgrade_started(approved)
+                if approved.get("automatic") and not started and is_kept(config_file, original):
+                    continue
                 if not started:
                     shared = sharing(original, track_id)
                     if shared is None:
@@ -821,9 +828,10 @@ def due_upgrades(
     if bypass_retry:
         # Give untried and least recently tried tracks a turn on repeated manual checks.
         return sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
-    # Sorting keeps the order of the tracks that aren't queued.
-    return sorted(matches, key=lambda match: (0, match[2].get("attempted_at") or "", match[2].get("queued_at") or "")
-                  if match[2].get("status") == "queued" else (1, "", ""))
+    chosen = {path for path, choice in lossy_choices().items() if choice == "look"}
+    # Sorting keeps the order of the tracks that the user chose, and of those that aren't queued.
+    return sorted(matches, key=lambda match: (0, "", "") if Path(match[0]["path"]) in chosen
+                  else (1, match[2].get("attempted_at") or "", match[2].get("queued_at") or "") if match[2].get("status") == "queued" else (2, "", ""))
 
 
 def queue_soulseek_upgrade(
@@ -908,9 +916,9 @@ def stage_due_upgrade(
             duration_warning = {}
 
             def ask_soulseek() -> None:
-                if "soulseek" in sources:
-                    copy_id = library_copy_id(original_path)
-                    soulseek_queue.add(track_id, copy_id, limit, requested_at=started if bypass_retry else None, chosen=copy_id in chosen_copies())
+                if "soulseek" in sources and still_wanted():
+                    soulseek_queue.add(track_id, library_copy_id(original_path), limit, requested_at=started if bypass_retry else None,
+                                       chosen=started_choice == "look")
 
             def marked() -> bool:
                 return better_copies.is_marked(original_path, better_copies.saved_marks(config_file).get(track_id))
@@ -922,8 +930,10 @@ def stage_due_upgrade(
                 if started_marked:
                     return marked()
                 choice = lossy_choices().get(original_path)
+                if started_choice != "look" or choice == "look":
+                    return choice != "fine"
                 # Without its choice, the file is only looked for if the settings say so.
-                return choice != "fine" and not (started_choice == "look" and choice != "look" and (marked_only or choice == "own"))
+                return choice is None and download_sources.load_settings(config_file).upgrades == "automatic"
 
             def restore_previous() -> None:
                 if previous:

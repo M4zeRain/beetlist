@@ -1,5 +1,6 @@
 """List the library check's findings for the dashboard and save what to do about them."""
 
+import logging
 import sqlite3
 from pathlib import Path
 
@@ -16,6 +17,10 @@ from snapshot_requests import forget_refused_file, request_pending, request_snap
 from state_store import load_library_songs, load_playlist_state
 from track_replacements import has_pending_replacement, library_copy_id
 from upgrade_review import staged_lossless_reviews
+
+
+LOG = logging.getLogger(__name__)
+UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
 
 
 MAX_DECISIONS = 5000
@@ -157,8 +162,18 @@ class KeepableFiles:
 
     def __init__(self, config_file: Path):
         self.config_file = config_file
-        self.findings = {row["path"]: key for key, row in listed_findings(config_file).items()} if is_settings_database(config_file) else {}
-        self.songs = {song["path"]: beets_id for beets_id, song in load_library_songs().items()} if snapshot_request_file() is not None else {}
+        self.findings, self.songs = {}, {}
+        # Without a readable report, only this choice is missing. The reviews themselves don't need it.
+        try:
+            if is_settings_database(config_file):
+                self.findings = {row["path"]: key for key, row in listed_findings(config_file).items()}
+        except UNREADABLE:
+            LOG.debug("Could not read which files the library check found.")
+        try:
+            if snapshot_request_file() is not None:
+                self.songs = {song["path"]: beets_id for beets_id, song in load_library_songs().items()}
+        except UNREADABLE:
+            LOG.debug("Could not read the songs of the library.")
 
     def can_keep(self, path: Path) -> bool:
         return path in self.findings if path.suffix.casefold() == ".flac" else str(path) in self.songs

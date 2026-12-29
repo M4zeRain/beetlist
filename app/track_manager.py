@@ -319,11 +319,16 @@ class Library:
         if (beets_id is None or not self.known or snapshot_request_file() is None or track_id in self.staged
                 or self.reviewed.get(path, track_id) != track_id):
             return set()
+        # The file can get another name while its metadata changes.
+        edit = (self.edits or {}).get(beets_id)
+        if edit is not None and not edit.get("failed"):
+            return set()
         if choice == "fine":
             return {"undo"}
         if choice == "look":
             own = self.songs[beets_id].get("own")
-            return {"fine", "usual" if self.automatic and (own is None or own["upgrades"]) else "stop"}
+            goes_on = self.automatic and (path, track_id) in self.upgradable and (own is None or own["upgrades"])
+            return {"fine", "usual" if goes_on else "stop"}
         possible = self.can_look and (path, track_id) in self.upgradable and TRACK_ID.fullmatch(track_id or "") and not has_pending_replacement(path)
         return {"look", "fine"} if possible else {"fine"}
 
@@ -342,8 +347,9 @@ class Library:
             left_over = searched and self.known and finding["track_id"] not in self.owners.get(path, ())
             lossy = self.is_lossy(path)
             if lossy:
-                row["kinds"].add("lossy")
                 choice = self.choices.get(self.song_ids.get(path))
+                if choice == "fine":
+                    row["kinds"].add("lossy")
                 row["flags"].update({"fine": ("fine",), "look": ("lossy", "looking")}.get(choice, ("lossy",)))
                 offered = self.judge_choice(row, path, choice)
                 for name in offered:
@@ -352,9 +358,9 @@ class Library:
                 lossy = choice != "fine"
             if finding is not None:
                 status = finding["status"]
-                row["kinds"].update(warning["code"] for warning in finding["warnings"] if warning["code"] in FINE_KINDS)
                 if status == "fine":
                     row["flags"].add("fine")
+                    row["kinds"].update(warning["code"] for warning in finding["warnings"] if warning["code"] in FINE_KINDS)
                 else:
                     row["flags"].update(warning["code"] for warning in finding["warnings"] if warning["code"] in ("transcode", "vinyl"))
                     row["cutoff_hz"] = min(filter(None, (row["cutoff_hz"], finding.get("cutoff_hz"))), default=None)
@@ -406,7 +412,7 @@ class Library:
         row["added"] = max((added for path in row["paths"] if type(added := self.added.get(path)) is int), default=None)
         row["new"] = "missing" in row["flags"] and f"track:{track_id}" in self.unseen or any(
             f"file:{self.found[path][0]}" in self.unseen for path in row["paths"] if path in self.found)
-        others = {other: song for path in row["paths"] for other, song in self.owners.get(path, {}).items() if track_id and other != track_id}
+        others = {other: song for path in row["paths"] for other, song in self.owners.get(path, {}).items() if other != track_id}
         row["shared_with"] = [{"title": saved_text(song.get("title")), "artists": song.get("artists") or [], "album": saved_text(song.get("album")),
                                "playlists": song["playlists"]} for song in others.values()]
         row["review_ids"] = self.reviews.get(track_id, []) if track_id else []
@@ -619,7 +625,8 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         details = {}
         if about:
             answers = [(row, about_files(row, about, library)) for row in rows]
-            rows, details["unread"] = [row for row, fits in answers if fits], sum(fits is None for _, fits in answers)
+            rows, details["unread"] = [row for row, fits in answers if fits], sum(
+                fits is None and (not show or show in row["flags"]) for row, fits in answers)
         counts = {"all": len(rows), **{name: None if name in library.unavailable else sum(name in row["flags"] for row in rows)
                                        for name in FILTERS}}
         # These files aren't part of the library, so they are only counted on their own.
