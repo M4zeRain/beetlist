@@ -728,7 +728,7 @@
     #tracks-form > .track-toolbar { margin-block-start: .6rem; }
     #track-filters-toggle { min-inline-size: 6.5rem; }
     .track-toolbar label.track-sort { flex: 0 1 14rem; }
-    #track-trash-reason[hidden] { display: none; }
+    #track-reason[hidden] { display: none; }
     .track-shows { display: flex; flex-wrap: wrap; gap: .4rem; margin-block-start: .75rem; }
     .track-shows button, .track-filter-bar button, .track-dock button, #tracks-view > .playlist-actions button, #tracks-notice button,
     :is(#ask-dialog, #discard-playlist-dialog) .playlist-actions button {
@@ -749,6 +749,8 @@
     .track-filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block-start: .6rem; min-inline-size: 0; }
     .track-filter-bar button { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-filter-bar:empty { display: none; }
+    #track-filter-fields:not([hidden]) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 40rem) { #track-filter-fields:not([hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     #track-filter-fields[hidden] { display: none; }
     #add-music { display: grid; place-items: center; min-block-size: 2rem; box-sizing: border-box; padding: .25rem .8rem; border: 1px solid var(--muted); border-radius: .5rem; color: var(--text); text-decoration: none; }
     #music-view { margin-block-start: 1.25rem; }
@@ -889,10 +891,11 @@
     }
     #review-choices { display: flex; flex-wrap: wrap; gap: .5rem .7rem; }
     #review-choices[hidden], .review-footer [hidden] { display: none; }
+    @media (max-width: 40rem) { #review-keep-looking, #review-keep-copy { flex: 1 1 100%; } }
     #review-choices button[aria-pressed="true"] { border-color: var(--accent); }
     @media (max-width: 40rem) {
       #tracks-form label.track-sort { flex-basis: 100%; }
-      #tracks-form .track-toolbar:has(#track-trash-reason:not([hidden])) label.track-sort { flex: 1 1 calc(50% - .3rem); }
+      #tracks-form .track-toolbar:has(#track-reason:not([hidden])) label.track-sort { flex: 1 1 calc(50% - .3rem); }
       #track-filters-toggle, #add-music { flex: 1 1 0; }
       .music-card { padding: .85rem; }
       .music-song { grid-template-columns: 1.3rem minmax(0, 1fr); gap: .45rem .5rem; }
@@ -1240,11 +1243,15 @@
               <option value="artist">Artist</option>
               <option value="added">Recently added</option>
               <option value="quality">Worst quality first</option>
+              <option value="largest">Largest file first</option>
+              <option value="smallest">Smallest file first</option>
+              <option value="longest">Longest first</option>
+              <option value="shortest">Shortest first</option>
               <option value="leaving" hidden disabled>Leaving soonest</option>
               <option value="playlist" hidden disabled>Playlist order</option>
             </select>
           </label>
-          <label class="muted track-sort" id="track-trash-reason" hidden>Why it is there <select name="reason"></select></label>
+          <label class="muted track-sort" id="track-reason" hidden><span>Why it is there</span> <select name="reason"></select></label>
           <button type="button" id="track-filters-toggle" aria-expanded="false" aria-controls="track-filter-fields">Filters</button>
           <a id="add-music" href="#add-music">Add music</a>
         </div>
@@ -1261,6 +1268,9 @@
               <option value="M4A"></option><option value="AAC"></option><option value="OGG"></option><option value="WAV"></option>
             </datalist>
           </label>
+          <label class="muted">Lyrics <select name="lyrics"></select></label>
+          <label class="muted">Cover <select name="cover"></select></label>
+          <label class="muted">Missing metadata <select name="lacks"></select></label>
         </div>
       </form>
       <p class="muted missing-policy" id="tracks-hint" hidden></p>
@@ -1302,8 +1312,6 @@
             <button type="button" data-bulk="erase"></button>
             <button type="button" data-bulk="add"></button>
             <button type="button" data-bulk="edit"></button>
-            <button type="button" data-bulk="allow_upgrades"></button>
-            <button type="button" data-bulk="keep_file"></button>
             <button type="button" data-bulk="delete"></button>
           </div>
           <p class="muted" id="track-search-limit" hidden></p>
@@ -1697,6 +1705,7 @@
           <a id="review-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
           <span id="review-choices" role="group" aria-label="What to do with your file" hidden></span>
           <button type="button" id="review-keep-looking" hidden>Approve and keep looking</button>
+          <button type="button" id="review-keep-copy" hidden>Reject and keep my copy</button>
           <button type="button" id="review-reject">Reject</button>
           <button type="button" id="review-approve">Approve</button>
         </div>
@@ -1782,15 +1791,15 @@
             <li><strong>Incorrect</strong>: you reported that the file is the wrong recording.</li>
             <li><strong>Lossy</strong>: an MP3, AAC, Opus or other lossy copy.</li>
             <li><strong>Possible transcodes</strong> and <strong>Possible vinyl</strong>: the library check has a warning about the file.</li>
-            <li><strong>Looking</strong>: FLACs that you chose to replace.</li>
+            <li><strong>Looking</strong>: files that you want a better copy of.</li>
             <li><strong>To review</strong>: a new file waits for your decision.</li>
-            <li><strong>Marked as fine</strong>: files that you accepted despite a warning.</li>
+            <li><strong>Marked as fine</strong>: files that you keep as they are. <strong>What it is</strong> narrows them down to lossy files, possible transcodes or possible vinyl.</li>
             <li><strong>Added by you</strong>: songs that you put in a playlist yourself.</li>
             <li><strong>Not in a playlist</strong>: library songs that no playlist uses.</li>
             <li><strong>Leaving the library</strong>: songs that will move to the trash, with the day.</li>
             <li><strong>In the trash</strong>: files that left your library. <strong>All</strong> doesn’t count them.</li>
           </ul>
-          <p><strong>Filters</strong> has the playlist, artist, album and file format. <strong>Sort by</strong> can put the worst quality or the newest songs first. The address keeps your search, so Back and bookmarks work.</p>
+          <p><strong>Filters</strong> has the playlist, artist, album and file format. It can also find files without lyrics, without a cover, or with missing metadata. <strong>Sort by</strong> can put the worst quality, the newest songs, or the largest or longest files first. The address keeps your search, so Back and bookmarks work.</p>
           <p>A row shows the format and the lyrics of a file: <code>lrc</code> is a sidecar with synced lyrics, <code>txt</code> one with plain lyrics, and <strong>embedded</strong> means that they are inside the audio file.</p>
           <p><strong>File details</strong> shows everything that BeetList knows about a file: its quality, its tags and cover, and under <strong>Source</strong> where it came from. You can listen to it there if the dashboard may read your library.</p>
           <p>To act on several tracks, tick them or <strong>Select all</strong>. The bar at the bottom shows how many each action fits. Tracks that BeetList had to skip stay ticked.</p>
@@ -1896,7 +1905,14 @@
 
         <section>
           <h3 id="help-upgrades" tabindex="-1">Lossless upgrades and better copies</h3>
-          <p><strong>Lossy files.</strong> BeetList looks for a FLAC for one lossy track in each round. Under <strong>Settings → Automation → Downloads</strong>, <strong>Only when I ask</strong> waits for you to select <strong>Search now</strong> or <strong>Check lossless upgrades</strong>, and <strong>Never</strong> turns upgrades off.</p>
+          <p><strong>Lossy files.</strong> BeetList looks for a FLAC for one lossy track in each round. Under <strong>Settings → Automation → Downloads</strong>, <strong>Only when I ask</strong> waits until you choose a file or select <strong>Check lossless upgrades</strong>, and <strong>Never</strong> turns upgrades off.</p>
+          <p>You can decide for each file under <strong>Tracks → Lossy</strong>:</p>
+          <ul>
+            <li><strong>Look for a better copy</strong> puts the file before your other lossy files. This also works for songs that you imported.</li>
+            <li><strong>This copy is fine</strong> keeps the file. BeetList never looks for a better one, and the file moves to <strong>Marked as fine</strong>.</li>
+            <li><strong>Search now</strong> doesn’t wait for the next round.</li>
+          </ul>
+          <p>Your choice belongs to the file, so it counts for every song that uses it. It ends when another file takes its place.</p>
           <p><strong>Possible transcodes and vinyl.</strong> Turn on <strong>Settings → Automation → Library check</strong> to measure your FLACs. Files with a warning are under <strong>Tracks → Possible transcodes</strong> and <strong>Possible vinyl</strong>:</p>
           <ul>
             <li><strong>Look for a better copy</strong> searches for another FLAC of the same recording.</li>
@@ -1923,7 +1939,7 @@
             <li>Warnings say what is unusual: a possible transcode, a vinyl recording, another ISRC or length, or audio that differs from your copy. A warning is a reason to listen closely, not a proof.</li>
             <li><strong>Rumble</strong> is low noise between the channels in the quietest second. Vinyl often has more of it.</li>
           </ul>
-          <p><strong>Approve</strong> puts the new file into your library, and the old one moves to the trash. <strong>Approve and keep looking</strong> uses the file for now and goes on searching. <strong>Reject</strong> discards the new file, and BeetList won’t offer it for this track again.</p>
+          <p><strong>Approve</strong> puts the new file into your library, and the old one moves to the trash. <strong>Approve and keep looking</strong> uses the file for now and goes on searching. <strong>Reject</strong> discards the new file, and BeetList won’t offer it for this track again. <strong>Reject and keep my copy</strong> also marks your present copy as fine, so the search ends.</p>
         </section>
 
         <section>
@@ -2160,6 +2176,7 @@
         <button type="button" id="playlist-settings-close">Close</button>
       </header>
       <p class="muted" id="settings-schedule"></p>
+      <p class="muted" id="settings-totals"></p>
       <div class="playlist-browse-action">
         <button type="button" id="browse-playlist-tracks">Browse tracks</button>
         <button type="button" id="open-comparison" aria-haspopup="dialog"></button>
@@ -3487,6 +3504,28 @@
       showPlaylistCoverActions(playlist.local_cover);
       resetPlaylistDraft();
       settingsDialog.showModal();
+      showPlaylistTotals(settingsPlaylist);
+    }
+
+    async function showPlaylistTotals(playlist) {
+      const line = document.querySelector("#settings-totals");
+      line.textContent = "Counting songs…";
+      let text = "The number of songs is unavailable at the moment.";
+      try {
+        const response = await fetch(`/api/playlists/${encodeURIComponent(playlist.playlist_id)}/totals`, { signal: AbortSignal.timeout(10000) });
+        if (response.status === 401) { signInAgain(); return; }
+        if (response.ok) text = playlistTotals(await response.json());
+      } catch {
+        // The line says so.
+      }
+      if (settingsPlaylist === playlist) line.textContent = text;
+    }
+
+    function playlistTotals({ songs, with_file: withFile, files, size_bytes: size, unmeasured }) {
+      if (songs == null) return "BeetList hasn’t saved this playlist yet.";
+      const count = withFile < songs ? `${number.format(withFile)} of ${number.format(songs)} songs have a file` : `${number.format(songs)} ${songs === 1 ? "song" : "songs"}`;
+      const missing = unmeasured ? ` without ${number.format(unmeasured)} ${unmeasured === 1 ? "file" : "files"} that BeetList hasn’t measured yet` : "";
+      return [count, files > unmeasured ? byteSize(size) + missing : "", files < withFile ? "a file that several songs share counts once" : ""].filter(Boolean).join(" · ");
     }
 
     const coverActions = document.querySelector("#playlist-cover-actions");
@@ -4532,6 +4571,7 @@
     const reviewReject = document.querySelector("#review-reject");
     const reviewApprove = document.querySelector("#review-approve");
     const reviewKeepLooking = document.querySelector("#review-keep-looking");
+    const reviewKeepCopy = document.querySelector("#review-keep-copy");
     const reviewAudio = document.querySelector("#review-audio");
     const reviewKinds = {
       fallback: "Missing track",
@@ -4854,6 +4894,7 @@
       reviewApprove.disabled = reviewSaving || !track.approve_url;
       reviewApprove.title = track.approve_url ? "" : "An eligible playlist and the monitor request directory are required.";
       reviewKeepLooking.hidden = !track.can_keep_looking;
+      reviewKeepCopy.hidden = !track.can_keep_copy;
       reviewApprove.hidden = reviewReject.hidden = Boolean(importedReview);
       reviewChoices.hidden = !track.choices?.length;
       reviewChoices.replaceChildren(...(track.choices ?? []).map(({ label, chosen, disabled, act }) => {
@@ -4864,7 +4905,7 @@
         button.addEventListener("click", act);
         return button;
       }));
-      reviewKeepLooking.disabled = reviewSaving;
+      reviewKeepLooking.disabled = reviewKeepCopy.disabled = reviewSaving;
       reviewReject.disabled = reviewSaving || !track.reject_url;
       if (reviewDialog.open && reviewDialog.contains(focused) && (focused.disabled || focused.hidden)) {
         reviewTitle.focus({ preventScroll: true });
@@ -4910,9 +4951,9 @@
       if (!button.disabled) button.focus({ preventScroll: true });
     }
 
-    function decideReview(decision, keepLooking = false) {
+    function decideReview(decision, { keepLooking = false, keepCopy = false } = {}) {
       const track = currentReview();
-      if (track) savePendingReview(track, decision, track[decision + "_url"], durationWarningText(track.duration_warning), keepLooking);
+      if (track) savePendingReview(track, decision, track[decision + "_url"], durationWarningText(track.duration_warning), keepLooking, keepCopy);
     }
 
     reviewCopy.addEventListener("click", () => {
@@ -4921,10 +4962,11 @@
     reviewPrevious.addEventListener("click", () => moveReview(-1));
     reviewNext.addEventListener("click", () => moveReview(1));
     reviewApprove.addEventListener("click", () => decideReview("approve"));
-    reviewKeepLooking.addEventListener("click", () => decideReview("approve", true));
+    reviewKeepLooking.addEventListener("click", () => decideReview("approve", { keepLooking: true }));
     reviewReject.addEventListener("click", () => decideReview("reject"));
+    reviewKeepCopy.addEventListener("click", () => decideReview("reject", { keepCopy: true }));
 
-    async function savePendingReview(track, decision, endpoint, warning, keepLooking) {
+    async function savePendingReview(track, decision, endpoint, warning, keepLooking, keepCopy) {
       if (reviewSaving || !endpoint) return;
       const approving = decision === "approve";
       const scope = approving && track.scopes ? reviewDetails.querySelector("[name=review-scope]:checked")?.value : undefined;
@@ -4937,6 +4979,8 @@
         scope && (scope === "all" ? "The new file replaces the current one for: " : "Only this song gets the new file. These keep the current one: ") +
           track.shared_with.map(songAndAlbum).join(", "),
         keepLooking && "BeetList will use this file and keep looking for a better one.", sharedFileNote(track.other_tracks)].filter(Boolean).join("\n\n") :
+        keepCopy ? ["Discard the new file and mark your current copy as fine? BeetList won’t look for a better one anymore.",
+          track.shared_with?.length && "This also counts for the other songs that use your copy: " + track.shared_with.map(songAndAlbum).join(", ")].filter(Boolean).join("\n\n") :
         track.source ? "Discard this file? BeetList will skip its source in future searches." :
         track.kind === "fallback" ? "Discard this file? BeetList won't offer the same audio again for this track." :
         "Discard this file? BeetList won't offer the same audio again. Your current copy stays.";
@@ -4950,7 +4994,7 @@
       let following;
       let saved = false;
       try {
-        const payload = !approving ? track.rejection : track.approval ?? { ...(keepLooking && { keep_looking: true }), ...(scope && { scope }) };
+        const payload = !approving ? { ...track.rejection, ...(keepCopy && { keep_copy: true }) } : track.approval ?? { ...(keepLooking && { keep_looking: true }), ...(scope && { scope }) };
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
@@ -4965,7 +5009,7 @@
         saved = true;
         showPendingReviews({ tracks, count: new Set(tracks.map(row => row.track_id)).size });
         if (approving) reviewApprovalActions.hidden = false;
-        message = approving ? "Approved · waiting to apply" : "Rejection queued.";
+        message = approving ? "Approved · waiting to apply" : keepCopy ? "Rejected · your copy is marked as fine" : "Rejection queued.";
       } catch (error) {
         message = error.name === "Error" && error.message ? error.message
           : approving ? "Could not save approval. Try again." : "Could not queue rejection. Try again.";
@@ -5865,8 +5909,16 @@
       return [song.title || "Unknown track", ...song.artists, song.album].filter(Boolean).join(" · ");
     }
 
-    function askAboutSharedFiles(rows) {
+    function askAboutSharedFiles(rows, action) {
       const single = rows.length === 1;
+      if (action === "fine") return askFirst({
+        heading: single ? "Other songs use this file too" : "Some of these files have several songs",
+        content: [
+          element("p", single ? `If you keep the file of “${rows[0].title}”, BeetList also stops looking for a better copy for:` : "If you keep these files, BeetList also stops looking for a better copy for the other songs:"),
+          songList(single ? rows[0].shared_with.map(songAndAlbum) : rows.map(row => `${row.title}: also ${row.shared_with.map(songAndAlbum).join(", ")}`)),
+        ],
+        yes: single ? "This copy is fine" : "These copies are fine",
+      });
       return askFirst({
         heading: single ? "Other songs use this file too" : "Some of these files have several songs",
         content: [
@@ -5937,6 +5989,17 @@
     const trashChoices = new Map([
       ["", "Any reason"], ["orphan", "Removed from playlists"], ["deleted", "Deleted by you"], ["replaced", "Replaced"], ["upgraded", "Upgraded"], ["unknown", "Unknown"],
     ]);
+    const fineChoices = new Map([["", "Any kind"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"], ["vinyl", "Possible vinyl"]]);
+    // Two views have a second choice of their own.
+    const reasonChoices = { trash: trashChoices, fine: fineChoices };
+    // Filters about the content of the files. The trash has no such details.
+    const fileFilters = {
+      lyrics: new Map([["", "Any"], ["yes", "Has lyrics"], ["no", "No lyrics"]]),
+      cover: new Map([["", "Any"], ["missing", "Missing cover"], ["thumbnail", "Thumbnail only"]]),
+      lacks: new Map([["", "Any"], ["any", "Title, artist or album"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"],
+        ["albumartist", "Album artist"], ["year", "Year"], ["track", "Track number"], ["genre", "Genre"]]),
+    };
+    for (const [name, choices] of Object.entries(fileFilters)) tracksForm.elements[name].append(...[...choices].map(([value, label]) => new Option(label, value)));
     const trashReasons = {
       orphan_trash: "Removed from its last playlist", deleted_by_user: "Deleted by you", superseded_by_upgrade: "Replaced by an upgrade",
       superseded_by_replacement: "Replaced, because you reported it as incorrect", superseded_by_own_music: "Replaced by your own file",
@@ -5944,9 +6007,9 @@
     };
     // Songs that will leave can also be sorted among the others without a playlist.
     const leavingShows = ["unused", "leaving", "trash"];
-    const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"], ["new", "New only"]]);
-    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", keep: "Keep in library", restore: "Restore", erase: "Delete now", add: "Add to playlist", edit: "Edit metadata",
-      allow_upgrades: "Allow lossless upgrades", keep_file: "Keep my file", delete: "Delete file" };
+    const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"],
+      ["lyrics", "Lyrics"], ["cover", "Cover"], ["lacks", "Missing metadata"], ["new", "New only"]]);
+    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", keep: "Keep in library", restore: "Restore", erase: "Delete now", add: "Add to playlist", edit: "Edit metadata", delete: "Delete file" };
     const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move", "edit"]);
     const maxTrackSearches = 10;
     const maxAddedTracks = 100;
@@ -5963,6 +6026,7 @@
       replacement: "This file is already reported as an incorrect track.",
       other_copy: "BeetList looks for a better copy of one file of this track at a time.",
       old_search: "BeetList was looking for a better copy, but that track is no longer in your playlists.",
+      no_source: "BeetList looks for a better copy of this file once lossless upgrades are on and a source is connected. See Settings → Automation → Downloads.",
       unreadable: "A saved playlist can't be read, so BeetList can't tell which tracks use this file.",
       deleting: "This file is being deleted.",
       deleted: "This file has left your library.",
@@ -5975,7 +6039,7 @@
       no_playlist: "not in an enabled playlist", shared_search: "BeetList already looks through another song of the same file",
       shared_review: "a new file waits for review with another song", replacement: "reported as incorrect",
       other_copy: "another file of the track is looked for", old_search: "the search is for a track that left your playlists",
-      unreadable: "a saved playlist can't be read", review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
+      no_source: "lossless upgrades are off", unreadable: "a saved playlist can't be read", review: "a new file waits for review", queued: "already queued", changed: "changed in the meantime",
       in_playlist: "in a playlist", deleting: "already being deleted", delete_failed: "could not be deleted",
     };
     // Why a song can't be edited now, or what went wrong with the last change. The second text is for several songs.
@@ -6005,8 +6069,7 @@
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
       search: "Search queued", again: "Refused files are allowed again", delete: "Deletion requested",
-      keep: "Kept in your library", restore: "Restore requested", erase: "Deletion requested",
-      allow_upgrades: "BeetList may look for lossless versions", keep_file: "BeetList only looks for a better file when you ask",
+      keep: "Kept in your library", restore: "Restore requested", erase: "Deletion requested", usual: "Back in the usual order",
     };
     // What is said about a file in the trash after BeetList couldn't do something with it.
     const trashProblems = {
@@ -6050,15 +6113,17 @@
       const view = {
         show: trackShowNames.has(values.show) ? values.show : "", q: text("q"), playlist, artist: text("artist"), album: text("album"),
         format: text("format", 16).replace(/[^\p{L}\p{N}]/gu, ""),
-        sort: ["title", "artist", "added", "quality", "playlist", "leaving"].includes(values.sort) ? values.sort : "",
-        reason: values.show === "trash" && trashChoices.has(values.reason) ? values.reason : "",
+        sort: ["title", "artist", "added", "quality", "largest", "smallest", "longest", "shortest", "playlist", "leaving"].includes(values.sort) ? values.sort : "",
+        reason: reasonChoices[values.show]?.has(values.reason) ? values.reason : "",
+        ...Object.fromEntries(Object.entries(fileFilters).map(([name, choices]) => [name, values.show !== "trash" && choices.has(values[name]) ? values[name] : ""])),
         page: Number.isSafeInteger(page) && page > 0 && page < 1e6 ? page : 1,
         // Only the tracks of the notices that aren't dismissed.
         new: values.new === "1" && values.show !== "trash" ? "1" : "",
         // The playlist that songs are chosen for.
         pick: /^[A-Za-z0-9_-]+$/.test(values.pick ?? "") ? values.pick : "",
       };
-      if (view.sort === defaultTrackSort(view) || (view.sort === "playlist" && !playlist) || (view.sort === "leaving" && !leavingShows.includes(view.show))) view.sort = "";
+      if (view.sort === defaultTrackSort(view) || (view.sort === "playlist" && !playlist) || (view.sort === "leaving" && !leavingShows.includes(view.show))
+        || (view.show === "trash" && ["longest", "shortest"].includes(view.sort))) view.sort = "";
       return view;
     }
 
@@ -6138,10 +6203,20 @@
       leaving.hidden = leaving.disabled = !leavingShows.includes(trackView.show);
       leaving.textContent = trash ? "Deleted soonest" : "Leaving soonest";
       elements.sort.querySelector("[value=added]").textContent = trash ? "Recently moved there" : "Recently added";
-      document.querySelector("#track-trash-reason").hidden = !trash;
+      for (const name of ["longest", "shortest"]) {
+        const option = elements.sort.querySelector(`[value=${name}]`);
+        option.hidden = option.disabled = trash;
+      }
+      const reasonLabel = document.querySelector("#track-reason");
+      reasonLabel.hidden = !reasonChoices[trackView.show];
+      reasonLabel.querySelector("span").textContent = trash ? "Why it is there" : "What it is";
       elements.playlist.disabled = trash;
-      const reasons = trash && trackReport?.reasons;
-      const choices = JSON.stringify([...trashChoices].map(([reason, name]) => [reasons ? `${name} (${number.format(reasons[reason || "all"])})` : name, reason]));
+      for (const name of Object.keys(fileFilters)) {
+        elements[name].disabled = trash;
+        elements[name].value = trackView[name];
+      }
+      const reasons = trackView.show === listedView.show && trackReport?.reasons;
+      const choices = JSON.stringify([...reasonChoices[trackView.show] ?? []].map(([reason, name]) => [reasons ? `${name} (${number.format(reasons[reason || "all"])})` : name, reason]));
       if (elements.reason.dataset.options !== choices) {
         elements.reason.dataset.options = choices;
         elements.reason.replaceChildren(...JSON.parse(choices).map(([name, reason]) => new Option(name, reason)));
@@ -6163,7 +6238,7 @@
       const focused = trackFilterChips.contains(document.activeElement);
       const chips = active.map(([name, label]) => {
         const value = name === "playlist" ? trackPlaylistName(trackView.playlist) : trackView[name];
-        const text = name === "new" ? label : `${label}: ${value}`;
+        const text = name === "new" ? label : name === "lyrics" || name === "cover" ? fileFilters[name].get(value) : `${label}: ${fileFilters[name]?.get(value) ?? value}`;
         const chip = element("button", text + " ×");
         chip.type = "button";
         chip.setAttribute("aria-label", "Remove filter " + text);
@@ -6194,7 +6269,9 @@
         playlist.library_only ? "Automatic downloads are paused in library-only mode." : "";
       const unreadable = trackReport?.unreadable.length && !trash
         ? `BeetList can't read the saved tracks of ${trackReport.unreadable.join(", ")}, so this list is incomplete.` : "";
-      showTrackHint([unreadable, hint].filter(Boolean).join(" "));
+      const unread = !trash && listedView === trackView && trackReport?.unread
+        ? `${number.format(trackReport.unread)} ${trackReport.unread === 1 ? "track is" : "tracks are"} left out, because BeetList hasn’t read ${trackReport.unread === 1 ? "its file" : "their files"} yet.` : "";
+      showTrackHint([unreadable, hint, unread].filter(Boolean).join(" "));
       showMissingControls(playlist);
     }
 
@@ -6221,7 +6298,7 @@
 
     async function fetchTracks(view, options, signal) {
       const params = new URLSearchParams();
-      for (const name of ["show", "q", "artist", "album", "playlist", "format", "new", "reason"]) if (view[name]) params.set(name, view[name]);
+      for (const name of ["show", "q", "artist", "album", "playlist", "format", "new", "reason", ...Object.keys(fileFilters)]) if (view[name]) params.set(name, view[name]);
       params.set("sort", view.sort || defaultTrackSort(view));
       for (const [name, value] of Object.entries(options)) if (name !== "ids") params.set(name, value);
       // A page of IDs would get too long for the server with every separator escaped.
@@ -6342,10 +6419,10 @@
     function showEmptyTracks(report) {
       if (report.tracks.length) return showTracksNotice("");
       const { show, playlist, ...rest } = trackView;
-      const searching = rest.q || rest.artist || rest.album || rest.format;
+      const searching = rest.q || rest.artist || rest.album || rest.format || Object.keys(fileFilters).some(name => rest[name]);
       const clear = () => {
         for (const name of ["q", "artist", "album", "format"]) tracksForm.elements[name].value = "";
-        goToTracks({ show: "", playlist: "" });
+        goToTracks({ show: "", playlist: "", ...Object.fromEntries(Object.keys(fileFilters).map(name => [name, ""])) });
       };
       if (["leaving", "trash"].includes(show) && report.counts[show] === undefined) {
         return showTracksNotice("The monitor hasn’t saved a report about the trash yet.", "Show all tracks", clear);
@@ -6365,7 +6442,7 @@
         missing: "No missing tracks.", incorrect: "No tracks reported incorrect.", lossy: "No lossy tracks.",
         transcode: report.library_check.complete ? "No possible transcodes." : "No possible transcodes found so far.",
         vinyl: report.library_check.complete ? "No possible vinyl recordings." : "No possible vinyl recordings found so far.",
-        looking: "BeetList isn't looking for a better copy of any FLAC.", review: "No new files wait for your review.",
+        looking: "You haven’t asked BeetList to look for a better copy of any file.", review: "No new files wait for your review.",
         fine: "No files marked as fine.", added: "You haven’t added any songs to a playlist yet.", unused: "Every song of the library is in a playlist.",
         leaving: "No songs are leaving your library.", trash: "The trash is empty.",
       }[show] ?? "No tracks.");
@@ -6378,7 +6455,7 @@
     }
 
     function trackWork({ work, flags, missing, reason }) {
-      const looking = flags.includes("looking") && reason !== "old_search" ? "Looking for a better copy" : "";
+      const looking = flags.includes("looking") && !["old_search", "no_source"].includes(reason) ? "Looking for a better copy" : "";
       if (!work) return looking;
       if (missing?.retry && !work.soulseek && ["retry_wait", "next_pass"].includes(work.status)) return "";
       const kind = { replacement: "Replacement", upgrade: looking || "Lossless upgrade" }[work.kind];
@@ -6421,8 +6498,8 @@
       const report = ["report", reported ? "View report" : "Report incorrect track", () => openReplacement(track)];
       const canReport = actionsEnabled && offered.has("report") && !paused;
       if (canReport && reported) main.push(report);
-      for (const name of ["look", "fine", "stop"]) if (offered.has(name)) main.push([name, trackBulkNames[name], act(name)]);
-      if (offered.has("search")) main.push(["search", trackBulkNames.search, act("search")]);
+      // Only two buttons fit. Once BeetList looks for a copy, trying at once is more useful than deciding again.
+      for (const name of track.flags.includes("looking") ? ["stop", "search", "look", "fine"] : ["look", "fine", "search"]) if (offered.has(name)) main.push([name, trackBulkNames[name], act(name)]);
       for (const name of ["keep", "restore", "erase"]) if (offered.has(name)) main.push([name, trackBulkNames[name], act(name)]);
       if (offered.has("undo")) main.push(["undo", "Undo marked as fine", act("undo")]);
       if (offered.has("move")) main.push(["move", "Move", () => openPlace({ action: "move", track, playlistId: listedView.playlist })],
@@ -6435,7 +6512,7 @@
       if (offered.has("add")) other.push(["add", trackBulkNames.add, () => openPlace({ action: "add", songs: [track.song_id], track })]);
       if (offered.has("edit")) other.push(["edit", trackBulkNames.edit, () => editTracks([track.song_id])]);
       if (offered.has("own_file")) other.push(["own_file", "Use my own file", () => pickMusic({ track: track.track_id })]);
-      for (const name of ["allow_upgrades", "keep_file"]) if (offered.has(name)) other.push([name, trackBulkNames[name], act(name)]);
+      if (offered.has("usual")) other.push(["usual", "Look in the usual order", act("usual"), "BeetList goes on looking, but no longer before your other lossy files."]);
       if (offered.has("names")) other.push(["names", "Other names", () => openTrackNames(track.names_url, refreshTrackRows)]);
       if (offered.has("again")) other.push(["again", "Allow refused files again", act("again"),
         "BeetList forgets which files it or you turned down for this track, and searches again."]);
@@ -6477,6 +6554,15 @@
       ];
     }
 
+    // What the list is sorted by, as far as the row doesn't show it anyway.
+    function sortedValue({ files }) {
+      if (!files.length) return "";
+      const highest = name => Math.max(0, ...files.map(file => file[name] ?? 0));
+      if (["largest", "smallest"].includes(trackView.sort)) return highest("size_bytes") ? byteSize(highest("size_bytes")) : "Size not known yet";
+      if (["longest", "shortest"].includes(trackView.sort)) return highest("seconds") ? trackLength(highest("seconds")) : "Length not known yet";
+      return "";
+    }
+
     function renderTrackRow(row) {
       const { track, item, extra } = row;
       const focused = item.contains(document.activeElement) ? document.activeElement.dataset.control ?? "more" : null;
@@ -6507,6 +6593,7 @@
       if (track.leaves && !["deleting", "deleted"].includes(track.reason)) details.append(element("p", leavingText(track.leaves), "muted orphan-waiting"));
       if (track.trash) details.append(...trashLines(track.trash));
       else if (trackView.sort === "added" && track.added) details.append(element("p", "Added " + shortTime.format(new Date(track.added)), "muted"));
+      else if (sortedValue(track)) details.append(element("p", sortedValue(track), "muted"));
       const playlistNames = track.playlists.map(playlist => playlist.name).join(", ");
       if (playlistNames && !trackView.playlist) details.append(shortLine("p", "Playlists: " + playlistNames, "muted"));
       if (track.reported_in.length && track.reported_in.length < track.playlists.length) {
@@ -6519,7 +6606,7 @@
       for (const text of new Set(track.files.flatMap(file => file.warnings))) details.append(element("p", text, fine ? "muted" : "review-warning"));
       if (track.file_missing) details.append(element("p", "The file is gone from the library. The song keeps its place until the file is back.", "review-warning"));
       if (track.waiting) details.append(element("p", "Waits for its import. The song joins the playlist as soon as its file is in the library.", "muted"));
-      if (track.own) details.append(element("p", track.own.upgrades === null ? "Your own file. BeetList can only look for a lossless version of a song from a Spotify playlist." : track.own.upgrades ? "Your own file. BeetList may look for a lossless version." : "Your own file. BeetList doesn’t look for a lossless version unless you ask.", "muted"));
+      if (track.own) details.append(element("p", track.own.upgrades === null ? "Your own file. BeetList can only look for a lossless version of a song from a streaming playlist." : track.own.upgrades ? "Your own file. BeetList may look for a lossless version." : "Your own file. BeetList leaves it alone unless you select Look for a better copy.", "muted"));
       const reason = track.status === "library" && track.playlists.length && track.reason === "no_playlist" ? "" : trackReasons[track.reason];
       const state = [fine ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
       if (state) details.append(element("p", state, "muted track-work"));
@@ -6748,6 +6835,7 @@
         // A song outside the playlists is listed by its file, so it comes back as another row after it was renamed.
         if ([...trackRows.values()].some(row => row.track.edit === "editing" && !left.has(row.track.id))) return loadTracks(false, true);
         trackReport.unreadable = report.unreadable;
+        trackReport.unread = report.unread;
         if (report.reasons) {
           // Files leave the trash by themselves, so its numbers follow.
           for (const name of ["reasons", "total", "size_bytes"]) trackReport[name] = report[name];
@@ -6936,7 +7024,7 @@
         // Nothing is being saved while a question is open.
         if (response.status === 409) showTrackMessage("");
         if (response.status === 409 && result.shared && !answers.shared) {
-          return await askAboutSharedFiles(result.shared) ? await saveTrackAction({ action, ids, playlist }, { shared: true }) : { action, ids, done: 0, skipped: {} };
+          return await askAboutSharedFiles(result.shared, action) ? await saveTrackAction({ action, ids, playlist }, { shared: true }) : { action, ids, done: 0, skipped: {} };
         }
         if (response.status === 409 && result.deletion && !answers.delete) {
           const chosen = await askAboutDeletion(result.deletion);
@@ -7551,7 +7639,9 @@
     tracksForm.addEventListener("compositionend", queueTrackSearch);
     tracksForm.elements.sort.addEventListener("change", event => goToTracks({ sort: event.target.value }));
     tracksForm.elements.reason.addEventListener("change", event => goToTracks({ reason: event.target.value }));
-    tracksForm.elements.playlist.addEventListener("change", event => goToTracks({ playlist: event.target.value }));
+    for (const name of ["playlist", ...Object.keys(fileFilters)]) {
+      tracksForm.elements[name].addEventListener("change", event => goToTracks({ [name]: event.target.value }));
+    }
     trackFiltersToggle.addEventListener("click", () => {
       trackFilterFields.hidden = !trackFilterFields.hidden;
       trackFiltersToggle.setAttribute("aria-expanded", String(!trackFilterFields.hidden));
