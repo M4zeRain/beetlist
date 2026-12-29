@@ -1,6 +1,6 @@
 services:
   gluetun:
-    image: ${BEETLIST_GLUETUN_IMAGE:-qmcgaw/gluetun:v3.41.3}
+    image: ${BEETLIST_GLUETUN_IMAGE:-docker.io/qmcgaw/gluetun:v3.41.4}
     restart: unless-stopped
     healthcheck:
       start_period: 75s
@@ -15,6 +15,8 @@ services:
       OPENVPN_ENDPOINT_PORT: ${BEETLIST_PIA_OPENVPN_PORT:-}
       SERVER_REGIONS: ${BEETLIST_PIA_REGIONS:?Set BEETLIST_PIA_REGIONS to the permitted PIA regions}
       OPENVPN_FLAGS: ${BEETLIST_PIA_OPENVPN_FLAGS:-}
+      # PIA replaces its servers often. An old list can stop the VPN from connecting.
+      UPDATER_PERIOD: ${BEETLIST_GLUETUN_UPDATER_PERIOD:-480h}
     secrets:
       - openvpn_user
       - openvpn_password
