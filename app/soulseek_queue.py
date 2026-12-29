@@ -16,6 +16,8 @@ TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 # The Soulseek server bans accounts that search too quickly.
 SEARCH_SPACING = timedelta(seconds=10)
 SEARCHES_PER_HOUR = 30
+# How long to leave out an artist that the Soulseek server blocks. After that, the usual search is tried again.
+BLOCKED_LIMIT = timedelta(days=30)
 
 
 def state_path() -> Path:
@@ -68,6 +70,8 @@ def load() -> dict:
     saved = saved if isinstance(saved, dict) else {}
     rows = {key: saved[key] if isinstance(saved.get(key), list) else [] for key in ("queue", "searches", "cleanup")}
     lossy = saved["lossy"] if isinstance(saved.get("lossy"), dict) else {}
+    blocked = saved["blocked"] if isinstance(saved.get("blocked"), dict) else {}
+    now = now_utc()
     return {
         "queue": [entry for entry in rows["queue"] if _valid_target(entry)],
         "job": saved["job"] if _valid_target(saved.get("job")) else None,
@@ -76,6 +80,8 @@ def load() -> dict:
         # Missing tracks that Soulseek had its turn for, so the sources after it are next. A time means not before then.
         # Older versions share this file, and there the lossy search was always next.
         "lossy": {track_id: after for track_id, after in lossy.items() if _valid_id(track_id)},
+        # Artists whose names get no answers, and since when.
+        "blocked": {artist: since for artist, since in blocked.items() if (time := saved_time(since)) and now - time < BLOCKED_LIMIT},
     }
 
 
