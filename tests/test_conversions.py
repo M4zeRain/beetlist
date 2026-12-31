@@ -46,6 +46,8 @@ class ConversionCase(TrashCase):
         for module in (replacement_apply, quality_goals, conversions, conversion_worker, file_choices):
             self.enterContext(patch.object(module, "MEDIA_DIR", self.media))
         self.enterContext(patch.object(conversion_worker, "TRASH_DIR", self.trash))
+        # The tests can run on a small disk.
+        self.enterContext(patch.object(conversion_worker, "free_bytes", return_value=100 * 1024 ** 3))
         self.enterContext(patch.object(lossless_upgrades, "STATE_ROOT", self.root / "state"))
         with closing(sqlite3.connect(self.database)) as db, db:
             for column in ("length REAL", "bitrate INTEGER", "bitdepth INTEGER", "samplerate INTEGER", "channels INTEGER", "mtime REAL"):
