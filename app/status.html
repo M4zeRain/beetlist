@@ -26,6 +26,8 @@
       --success: #66e391;
       --warning: #f4cd8a;
       --danger: #ffaba4;
+      --stop: #ff7b72;
+      --destroy: #d32f3a;
       --missing-fill: #ef626d;
       font-family: system-ui, sans-serif;
     }
@@ -362,6 +364,9 @@
     /* Room for the usual text, so the fields below stay where they are. */
     .playlist-quality > p { flex-basis: 100%; min-block-size: 3lh; }
     #playlist-interval-form .playlist-quality > p { min-block-size: 4lh; }
+    .playlist-convert { display: grid; gap: .5rem; inline-size: 100%; }
+    .playlist-convert[hidden] { display: none; }
+    .playlist-convert p { margin: 0; min-block-size: 1lh; }
     @media (max-width: 34rem) { .playlist-quality > p, #playlist-interval-form .playlist-quality > p { min-block-size: 6lh; } }
     #playlist-interval-form select, #add-playlist-form select, .interval-fields input, .playlist-alias-editor input {
       padding: .3rem .45rem;
@@ -462,7 +467,29 @@
       cursor: pointer;
     }
     .view-tracks:hover { color: var(--text); }
+    /* The look of a button that no other rule changes, instead of the browser's own. */
+    :where(button) {
+      padding: .25rem .6rem;
+      border: 1px solid var(--line);
+      border-radius: .45rem;
+      color: var(--text);
+      background: var(--surface);
+      font: inherit;
+      font-size: .875rem;
+      cursor: pointer;
+    }
+    #playlist-settings .playlist-actions button { padding-inline: .5rem; font-size: .8125rem; }
+    :where(button:hover:not(:disabled)) { border-color: var(--muted); }
+    :where(button:disabled) { opacity: .5; cursor: default; }
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    /* What a button does: filled green saves, a red outline stops or removes, and filled red confirms a deletion.
+       The label says it too. These win over the plain look that each part of the page gives its buttons. */
+    button.save { color: var(--background) !important; background: var(--accent) !important; border-color: var(--accent) !important; }
+    button.cancel { color: var(--stop) !important; border-color: color-mix(in srgb, var(--surface) 30%, var(--stop)) !important; }
+    button.destroy { color: #fff !important; background: var(--destroy) !important; border-color: var(--destroy) !important; }
+    button:is(.save, .cancel, .destroy):disabled { opacity: .5; cursor: default; }
+    button:is(.save, .destroy):hover:not(:disabled) { filter: brightness(1.12); }
+    button.cancel:hover:not(:disabled) { background: color-mix(in srgb, var(--surface) 88%, var(--stop)); }
     dialog {
       width: min(35rem, calc(100% - 2rem));
       max-height: 80vh;
@@ -808,7 +835,6 @@
     #music-view :is(button, select):hover:not(:disabled) { border-color: var(--muted); }
     #music-view :is(button, select):disabled { opacity: .5; cursor: default; }
     #music-view :is(button, select, input, a, summary, h2):focus-visible, #tags-form :is(input, button):focus-visible, #match-dialog :is(input, button):focus-visible, #find-dialog :is(input, button, summary, h3):focus-visible, #lyrics-dialog :is(input, button, summary, h3, .lyrics-text):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    #music-view .danger { color: var(--danger); }
     .music-card { margin-block-start: .85rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
     .music-card-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
     .music-card-heading > div { min-inline-size: 0; overflow-wrap: anywhere; }
@@ -836,7 +862,6 @@
     .music-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-block-start: .9rem; }
     .music-foot > p { flex: 1 1 12rem; }
     .music-foot .playlist-actions { margin: 0; }
-    #music-view .music-approve { border-color: var(--accent); }
     .music-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: .3rem 1rem; }
     .music-row .playlist-actions { margin: 0; }
     #tags-form { display: grid; gap: .8rem; margin-block-start: .75rem; min-block-size: 0; overflow-y: auto; padding: .25rem .5rem .5rem .25rem; }
@@ -968,7 +993,7 @@
     #track-search-limit { flex: 1 0 100%; }
     #track-search-limit[hidden] { display: none; }
     .track-dock button:disabled { opacity: .5; cursor: default; }
-    .track-dock :is([data-bulk="keep"], [data-bulk="restore"], [data-bulk="erase"])[data-count="0"], #track-selection[data-show="trash"] [data-bulk][data-count="0"] { display: none; }
+    .track-dock :is([data-bulk="convert"], [data-bulk="keep"], [data-bulk="restore"], [data-bulk="erase"])[data-count="0"], #track-selection[data-show="trash"] [data-bulk][data-count="0"] { display: none; }
     @media (max-width: 40rem) {
       .selectable > .track-row { grid-template-columns: 1.05rem minmax(0, 1fr); }
       .selectable > .track-row > .track-row-actions { grid-column: 2; }
@@ -1054,7 +1079,6 @@
     #ask-dialog { width: min(32rem, calc(100% - 2rem)); }
     #ask-tick { display: block; margin-block-end: 1rem; }
     #ask-tick[hidden] { display: none; }
-    #ask-dialog #ask-yes.danger { border-color: var(--danger); }
     #ask-content p { margin-block-end: .35rem; }
     .song-list { margin-block: .5rem; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
     .review-scope { display: grid; gap: .5rem; margin: 0 0 1rem; }
@@ -1242,7 +1266,7 @@
           <strong id="track-picking-name"></strong>
           <p class="muted">Tick songs, then choose their place. They stay ticked while you search, filter and change pages.</p>
         </div>
-        <button type="button" id="track-picking-cancel">Cancel</button>
+        <button type="button" class="cancel" id="track-picking-cancel">Cancel</button>
       </div>
       <form id="tracks-form" role="search" aria-label="Search saved tracks">
         <div class="track-toolbar">
@@ -1311,18 +1335,19 @@
           <span id="track-selected" role="status"></span>
           <button type="button" id="track-select-clear">Clear</button>
           <button type="button" id="track-select-matching" hidden></button>
-          <button type="button" id="track-picking-place" hidden>Choose their place</button>
+          <button type="button" class="save" id="track-picking-place" hidden>Choose their place</button>
           <div class="track-bulk">
             <button type="button" data-bulk="look"></button>
             <button type="button" data-bulk="fine"></button>
             <button type="button" data-bulk="stop"></button>
             <button type="button" data-bulk="search"></button>
+            <button type="button" data-bulk="convert"></button>
             <button type="button" data-bulk="keep"></button>
             <button type="button" data-bulk="restore"></button>
-            <button type="button" data-bulk="erase"></button>
+            <button type="button" class="cancel" data-bulk="erase"></button>
             <button type="button" data-bulk="add"></button>
             <button type="button" data-bulk="edit"></button>
-            <button type="button" data-bulk="delete"></button>
+            <button type="button" class="cancel" data-bulk="delete"></button>
           </div>
           <p class="muted" id="track-search-limit" hidden></p>
         </div>
@@ -1370,7 +1395,7 @@
               <label><span class="muted">Length, such as 3:05 (optional)</span><input name="time" maxlength="8" autocomplete="off" inputmode="text"></label>
             </div>
             <p class="muted" id="music-own-names-help" role="status">With a length, BeetList can refuse other versions of the song.</p>
-            <button type="submit">Download</button>
+            <button type="submit" class="save">Download</button>
           </form>
         </details>
       </section>
@@ -1412,7 +1437,7 @@
         <h2 id="music-kept-heading">Originals</h2>
         <div class="music-row missing-policy">
           <p class="muted" id="music-kept-text"></p>
-          <button type="button" class="danger" id="music-delete-originals">Delete originals</button>
+          <button type="button" class="cancel" id="music-delete-originals">Delete originals</button>
         </div>
       </section>
       <div class="track-dock"><p class="toast" id="music-toast" role="status"></p></div>
@@ -1506,7 +1531,7 @@
             <label class="muted">Days <input type="number" name="days" min="0" max="24855" required></label>
             <label class="muted">Hours <input type="number" name="hours" min="0" max="23" required></label>
             <label class="muted">Minutes <input type="number" name="minutes" min="0" max="59" required></label>
-            <button type="submit" disabled>Save interval</button>
+            <button type="submit" class="save" disabled>Save interval</button>
           </fieldset>
         </form>
         <p class="muted" id="default-interval-result" role="status" hidden></p>
@@ -1556,7 +1581,7 @@
               </fieldset>
             </fieldset>
             <div class="download-save">
-              <button type="submit">Save download settings</button>
+              <button type="submit" class="save">Save download settings</button>
               <span class="muted" id="download-settings-result" role="status"></span>
             </div>
             <p class="visually-hidden" id="download-settings-moved" role="status"></p>
@@ -1591,7 +1616,7 @@
               </div>
             </fieldset>
             <p class="muted">Lowering a limit removes older history entries when the monitor next reads the settings. Archived audio stays under Tracks → In the trash.</p>
-            <button type="submit" disabled>Save audio settings</button>
+            <button type="submit" class="save" disabled>Save audio settings</button>
           </form>
           <p class="muted" id="audio-automation-result" role="status" hidden></p>
         </section>
@@ -1659,7 +1684,7 @@
                 <label class="muted">Superseded copies <input type="number" name="superseded_copy_days" min="1" placeholder="Keep"></label>
               </div>
             </fieldset>
-            <button type="submit" disabled>Save trash settings</button>
+            <button type="submit" class="save" disabled>Save trash settings</button>
           </form>
           <p class="muted" id="orphan-settings-result" role="status" hidden></p>
         </section>
@@ -1715,9 +1740,9 @@
           <a id="review-source" target="_blank" rel="noopener noreferrer" hidden>Open source</a>
           <span id="review-choices" role="group" aria-label="What to do with your file" hidden></span>
           <button type="button" id="review-keep-looking" hidden>Approve and keep looking</button>
-          <button type="button" id="review-keep-copy" hidden>Reject and keep my copy</button>
-          <button type="button" id="review-reject">Reject</button>
-          <button type="button" id="review-approve">Approve</button>
+          <button type="button" class="cancel" id="review-keep-copy" hidden>Reject and keep my copy</button>
+          <button type="button" class="cancel" id="review-reject">Reject</button>
+          <button type="button" class="save" id="review-approve">Approve</button>
         </div>
       </div>
     </dialog>
@@ -1796,7 +1821,14 @@
             <li><strong>Don’t download</strong> only uses YTPTube. What it can’t find stays missing.</li>
           </ul>
           <p>A lossy playlist asks Soulseek last, because a search there can take hours.</p>
-          <p>A song that is also in a lossless playlist stays lossless, even if that playlist is in <strong>Library only</strong>. Disabled playlists don’t count. BeetList doesn’t convert or delete FLACs that you already have.</p>
+          <p>A song that is also in a lossless playlist stays lossless, even if that playlist is in <strong>Library only</strong>. Disabled playlists don’t count.</p>
+          <p id="help-convert" tabindex="-1"><strong>FLACs that you already have</strong> stay until you convert them:</p>
+          <ul>
+            <li><strong>Convert to Opus</strong> in the pencil menu of a lossy playlist converts all of them, except for songs that you added yourself. First you see how much space it is about.</li>
+            <li><strong>Choose files</strong> beside it opens <strong>Tracks → Can be converted</strong>. Convert one file there, or tick several.</li>
+            <li>Only FLACs that no lossless playlist uses can be converted. The song keeps its metadata, cover, lyrics and places in playlists.</li>
+            <li>The originals go to the trash. <strong>Restore</strong> there swaps a FLAC back. The space is free once the originals are deleted from the trash.</li>
+          </ul>
           <p>To get the songs of a lossless playlist quickly, select <strong>Quick copy first</strong> under <strong>Settings → Automation → Downloads</strong>. BeetList then takes lossy copies first and replaces them with FLACs over time.</p>
         </section>
 
@@ -1827,6 +1859,7 @@
             <li><strong>Added by you</strong>: songs that you put in a playlist yourself.</li>
             <li><strong>Not in a playlist</strong>: library songs that no playlist uses.</li>
             <li><strong>Leaving the library</strong>: songs that will move to the trash, with the day.</li>
+            <li><strong>Can be converted</strong>: FLACs that only lossy playlists use. It is there if you have a <a class="playlist-link" href="#help-quality">lossy playlist</a>.</li>
             <li><strong>In the trash</strong>: files that left your library. <strong>All</strong> doesn’t count them.</li>
           </ul>
           <p><strong>Filters</strong> has the playlist, artist, album and file format. It can also find files without lyrics, without a cover, or with missing metadata. <strong>Sort by</strong> can put the worst quality, the newest songs, or the largest or longest files first. The address keeps your search, so Back and bookmarks work.</p>
@@ -2016,7 +2049,8 @@
           <p><strong>Tracks → In the trash</strong> lists the files that left your library, and why:</p>
           <ul>
             <li><strong>Restore</strong> puts a song back with its lyrics and metadata, and keeps it there without a playlist. Nothing is overwritten.</li>
-            <li><strong>Restore</strong> for a copy that another file replaced puts it into <strong>Add music</strong>, where you compare both. This needs the import folder.</li>
+            <li><strong>Restore</strong> for a FLAC that was converted to Opus swaps it back. The Opus file is deleted.</li>
+            <li><strong>Restore</strong> for another copy that a file replaced puts it into <strong>Add music</strong>, where you compare both. This needs the import folder.</li>
             <li><strong>Delete now</strong> deletes a file for good after you confirm it.</li>
           </ul>
           <p><strong>Days before permanent deletion</strong> sets how long files stay in the trash. Leave a field blank to keep that group until you delete it. A file without these buttons wasn’t moved by BeetList, or BeetList can’t change that part of the trash.</p>
@@ -2038,8 +2072,8 @@
       <p class="notice">A full refresh can trigger a cooldown. If the provider rate limits the batch, BeetList will pause and resume after the cooldown.</p>
       <p class="muted missing-policy" id="bulk-refresh-cooldown" hidden></p>
       <form method="dialog" class="playlist-actions missing-policy">
-        <button type="submit" value="cancel" autofocus>Cancel</button>
-        <button type="submit" value="refresh">Queue full refresh</button>
+        <button type="submit" class="cancel" value="cancel" autofocus>Cancel</button>
+        <button type="submit" class="save" value="refresh">Queue full refresh</button>
       </form>
     </dialog>
     <dialog class="scrolling-dialog" id="track-file-dialog" aria-labelledby="track-file-heading">
@@ -2133,7 +2167,7 @@
           <p class="muted" id="replacement-source-help">Enter a single track link from YouTube, YouTube Music, SoundCloud, or Bandcamp. BeetList uses it in place of the YTPTube search.</p>
         </div>
         <div class="playlist-actions">
-          <button type="submit" id="replacement-submit" disabled>Queue replacement</button>
+          <button type="submit" class="save" id="replacement-submit" disabled>Queue replacement</button>
         </div>
       </form>
     </dialog>
@@ -2150,7 +2184,7 @@
         <input id="missing-source-url" type="text" inputmode="url" autocomplete="off" maxlength="2048" required autofocus
                aria-describedby="missing-source-help">
         <p id="missing-source-help" class="muted">Enter a single track link from YouTube, YouTube Music, SoundCloud, or Bandcamp. The download will wait for review.</p>
-        <div class="playlist-actions"><button type="submit">Queue fallback</button></div>
+        <div class="playlist-actions"><button type="submit" class="save">Queue fallback</button></div>
         <p id="missing-source-result" class="muted" role="status"></p>
       </form>
     </dialog>
@@ -2169,7 +2203,7 @@
         <label for="names-artist">Artist</label>
         <input id="names-artist" type="text" autocomplete="off" maxlength="200" aria-describedby="names-artist-help">
         <p id="names-artist-help" class="muted"></p>
-        <div class="playlist-actions"><button type="submit">Save and search</button></div>
+        <div class="playlist-actions"><button type="submit" class="save">Save and search</button></div>
         <p id="names-result" class="muted" role="status"></p>
       </form>
     </dialog>
@@ -2215,7 +2249,7 @@
           </select>
         </label>
         <p class="muted" id="add-playlist-mode"></p>
-        <div class="playlist-actions"><button type="submit">Add playlist</button></div>
+        <div class="playlist-actions"><button type="submit" class="save">Add playlist</button></div>
         <p class="muted" id="add-playlist-result" role="status" hidden></p>
         <button type="button" id="add-playlist-alias-suggestion" class="alias-suggestion" hidden>Use suggested alias</button>
       </form>
@@ -2260,6 +2294,13 @@
           </label>
           <p class="muted" id="quality-hint"></p>
         </div>
+        <div class="playlist-convert" id="playlist-convert" hidden>
+          <p class="muted" id="playlist-convert-status" role="status"></p>
+          <div class="playlist-actions">
+            <button type="button" id="playlist-convert-all" aria-describedby="playlist-convert-status">Convert to Opus</button>
+            <button type="button" id="playlist-convert-choose" aria-describedby="playlist-convert-status">Choose files</button>
+          </div>
+        </div>
         <label class="muted playlist-schedule-picker">Sync mode
           <select name="sync_mode">
             <option value="sync">Sync enabled</option>
@@ -2282,8 +2323,8 @@
           </fieldset>
         </div>
         <div class="playlist-actions">
-          <button type="submit" disabled>Save changes</button>
-          <button type="button" id="playlist-interval-cancel">Cancel</button>
+          <button type="submit" class="save" disabled>Save changes</button>
+          <button type="button" class="cancel" id="playlist-interval-cancel">Cancel</button>
         </div>
         <p class="muted" id="playlist-interval-result" role="status" hidden></p>
         <button type="button" id="playlist-alias-suggestion" class="alias-suggestion" hidden>Use suggested alias</button>
@@ -2302,7 +2343,7 @@
       <p class="notice" id="settings-result" role="status" hidden></p>
       <div class="playlist-action-groups" id="playlist-cover-actions" hidden>
         <div class="playlist-actions">
-          <button type="button" id="delete-playlist-cover">Delete local playlist cover</button>
+          <button type="button" class="cancel" id="delete-playlist-cover">Delete local playlist cover</button>
         </div>
         <p class="muted" id="playlist-cover-result" role="status" hidden></p>
       </div>
@@ -2349,12 +2390,12 @@
           <h2 id="order-heading">Playlist order</h2>
           <p class="muted" id="order-help">Drag a playlist by its handle, or use the arrows. New playlists go on top.</p>
         </div>
-        <button type="button" id="order-cancel">Cancel</button>
+        <button type="button" class="cancel" id="order-cancel">Cancel</button>
       </header>
       <ol class="scrolling-tracks" id="order-list" aria-label="Playlists"></ol>
       <div class="place-foot">
         <p class="muted" id="order-result" role="status"></p>
-        <button type="button" id="order-save">Save order</button>
+        <button type="button" class="save" id="order-save">Save order</button>
       </div>
     </dialog>
     <dialog id="place-dialog" aria-labelledby="place-heading">
@@ -2363,7 +2404,7 @@
           <h2 id="place-heading"></h2>
           <p class="muted" id="place-song"></p>
         </div>
-        <button type="button" id="place-cancel">Cancel</button>
+        <button type="button" class="cancel" id="place-cancel">Cancel</button>
       </header>
       <form id="place-form">
         <div class="place-body">
@@ -2386,7 +2427,7 @@
         </div>
         <div class="place-foot">
           <p class="muted" id="place-result" role="status"></p>
-          <div class="playlist-actions"><button type="submit" id="place-save"></button></div>
+          <div class="playlist-actions"><button type="submit" class="save" id="place-save"></button></div>
         </div>
       </form>
     </dialog>
@@ -2396,7 +2437,7 @@
           <h2 id="tags-heading"></h2>
           <p class="muted" id="tags-source"></p>
         </div>
-        <button type="button" id="tags-cancel">Cancel</button>
+        <button type="button" class="cancel" id="tags-cancel">Cancel</button>
       </header>
       <form id="tags-form" class="scrolling-tracks">
         <div id="tags-cover" hidden>
@@ -2421,7 +2462,7 @@
       </form>
       <div class="place-foot">
         <p class="muted" id="tags-result" role="status"></p>
-        <div class="playlist-actions"><button type="submit" form="tags-form" id="tags-save">Save</button></div>
+        <div class="playlist-actions"><button type="submit" class="save" form="tags-form" id="tags-save">Save</button></div>
       </div>
     </dialog>
     <dialog class="scrolling-dialog" id="find-dialog" aria-labelledby="find-heading">
@@ -2430,7 +2471,7 @@
           <h2 id="find-heading">Find metadata</h2>
           <p class="muted" id="find-song"></p>
         </div>
-        <form method="dialog"><button>Cancel</button></form>
+        <form method="dialog"><button class="cancel">Cancel</button></form>
       </header>
       <form class="missing-policy" id="find-form">
         <label class="muted" for="find-query">Title and artist, or a link to the song</label>
@@ -2452,7 +2493,7 @@
         <section aria-labelledby="lyrics-current-heading">
           <h3 id="lyrics-current-heading">This song</h3>
           <div id="lyrics-current"></div>
-          <button type="button" id="lyrics-remove" hidden>Remove lyrics</button>
+          <button type="button" class="cancel" id="lyrics-remove" hidden>Remove lyrics</button>
         </section>
         <section aria-labelledby="lyrics-find-heading">
           <h3 id="lyrics-find-heading">Find lyrics</h3>
@@ -2471,7 +2512,7 @@
           <h2 id="match-heading">Match to another song</h2>
           <p class="muted" id="match-song"></p>
         </div>
-        <form method="dialog"><button>Cancel</button></form>
+        <form method="dialog"><button class="cancel">Cancel</button></form>
       </header>
       <label class="muted missing-policy">Song in your playlists or library <input type="search" id="match-query" maxlength="160" autocomplete="off" placeholder="Title, artist or album" autofocus></label>
       <ul class="scrolling-tracks" id="match-list" aria-label="Songs"></ul>
@@ -2485,7 +2526,7 @@
       <form method="dialog" class="missing-policy">
         <label id="ask-tick" hidden><input type="checkbox" name="tick"> <span></span></label>
         <div class="playlist-actions">
-          <button type="submit" value="" autofocus>Cancel</button>
+          <button type="submit" class="cancel" value="" autofocus>Cancel</button>
           <button type="submit" value="yes" id="ask-yes"></button>
         </div>
       </form>
@@ -2497,7 +2538,7 @@
       <p class="muted missing-policy" id="discard-playlist-message">Your playlist settings edits will be lost.</p>
       <form method="dialog" class="playlist-actions missing-policy">
         <button type="submit" value="continue" autofocus>Continue editing</button>
-        <button type="submit" value="discard">Discard changes</button>
+        <button type="submit" class="destroy" value="discard">Discard changes</button>
       </form>
     </dialog>
     <noscript><p class="notice">Enable JavaScript to view live playlist status.</p></noscript>
@@ -2737,7 +2778,7 @@
       const noWeb = downloadSetup && !web;
       const review = web && !downloadSetup.import_web ? " Files from YTPTube wait for your review." : "";
       return [lossy, {
-        convert: "BeetList turns each FLAC that it downloads into an Opus file, which is much smaller." +
+        convert: "BeetList turns each FLAC that it downloads into a much smaller Opus file." +
           (noWeb ? "" : " If the lossless providers have nothing or are paused, it asks YTPTube." + review),
         keep: noWeb ? "YTPTube isn’t in use for missing tracks, so BeetList can only find FLACs." :
           "BeetList asks YTPTube first. If it finds nothing there, it downloads a FLAC and keeps it." + review,
@@ -2755,11 +2796,62 @@
       const label = downloads.closest("label");
       label.hidden = quality.value !== "lossy" || downloadSetup?.downloads === false;
       const line = form.querySelector(".playlist-quality > p");
-      const lossless = quality.value === "lossy" && totals?.lossless.files;
+      const lossless = quality.value === "lossy" && settingsPlaylist?.quality !== "lossy" && totals?.lossless.files;
       const text = qualityHint(quality.value, downloads.value, totals?.shared_with_lossless) + (lossless
-        ? ` ${fileCount(lossless)} that you already have ${lossless === 1 ? "is" : "are"} lossless (${byteSize(totals.lossless.size_bytes)}) and won’t be converted.` : "");
+        ? ` After saving, you can convert ${fileCount(lossless)} (${byteSize(totals.lossless.size_bytes)}).` : "");
       if (line.textContent !== text) line.textContent = text;
     }
+
+    const convertPart = document.querySelector("#playlist-convert");
+    const convertStatus = document.querySelector("#playlist-convert-status");
+    const convertAll = document.querySelector("#playlist-convert-all");
+    const convertChoose = document.querySelector("#playlist-convert-choose");
+    let convertAsking = false;
+    let convertMessage = "";
+    let convertTimer;
+
+    // Only for a playlist that is saved as lossy, so the part doesn't come and go while the form is filled in.
+    function showConversion() {
+      convertPart.hidden = settingsPlaylist?.quality !== "lossy";
+      const { convertible, converting } = playlistTotalsSaved ?? {};
+      const text = [convertMessage, converting ? `Converting ${fileCount(converting)} to Opus…` : "", convertMessage && !convertible?.files ? "" : !convertible ? (playlistTotalsSaved === null ? "The number of lossless files is unavailable at the moment." : "Counting lossless files…")
+        : convertible.files ? `${fileCount(convertible.files)} ${convertible.files === 1 ? "is" : "are"} lossless (${byteSize(convertible.size_bytes)}).` : converting ? "" : "No lossless files to convert."].filter(Boolean).join(" ");
+      if (convertStatus.textContent !== text) convertStatus.textContent = text;
+      convertAll.disabled = convertChoose.disabled = convertAsking || playlistIntervalSaving || !convertible?.files;
+    }
+
+    convertChoose.addEventListener("click", () => {
+      if (playlistIntervalSaving) return;
+      browseAfterSettings = tracksAddress({ show: "convertible", playlist: settingsPlaylist.playlist_id });
+      requestPlaylistSettingsClose();
+    });
+
+    convertAll.addEventListener("click", async () => {
+      const playlist = settingsPlaylist;
+      convertAsking = true;
+      convertMessage = "";
+      showConversion();
+      try {
+        const view = { show: "convertible", playlist: playlist.playlist_id };
+        const report = await fetchTracks(view, { ids_only: 1 }, AbortSignal.timeout(10000));
+        if (!report || report.gone || settingsPlaylist !== playlist || !settingsDialog.open) return;
+        const own = new Set(report.own);
+        const ids = Object.keys(report.actions).filter(id => report.actions[id].includes("convert") && !own.has(id));
+        if (!ids.length) {
+          convertMessage = own.size ? "You added these files yourself. Use Choose files if you want to convert them." : "Nothing can be converted right now, because BeetList still works on these files.";
+          return;
+        }
+        const result = await saveTrackAction({ action: "convert", ids, playlist: playlist.playlist_id }, {}, own.size);
+        showTrackMessage("");
+        convertMessage = result.error ?? "";
+      } catch {
+        convertMessage = "Could not reach BeetList. Try again.";
+      } finally {
+        convertAsking = false;
+        if (settingsPlaylist === playlist && settingsDialog.open) showPlaylistTotals(playlist, true);
+        showConversion();
+      }
+    });
 
     function playlistQualityChanges() {
       const { quality, lossless_downloads: downloads } = playlistIntervalForm.elements;
@@ -2808,6 +2900,7 @@
       playlistSyncMode.disabled = playlistIntervalSaving;
       playlistIntervalForm.elements.quality.disabled = playlistIntervalForm.elements.lossless_downloads.disabled = playlistIntervalSaving;
       showQuality(playlistIntervalForm, playlistTotalsSaved);
+      showConversion();
       playlistIntervalCancel.disabled = playlistIntervalSaving;
       browsePlaylistTracks.disabled = playlistIntervalSaving;
       playlistSettingsClose.disabled = playlistIntervalSaving;
@@ -3030,6 +3123,11 @@
         if (settingsPlaylist === playlist && settingsDialog.open) {
           showSavedPlaylistSettings(playlist);
           resetPlaylistDraft();
+          if (Object.keys(qualityChanges).length) {
+            // What can be converted depends on the quality that was just saved.
+            playlistTotalsSaved = undefined;
+            showPlaylistTotals(playlist, true);
+          }
           playlistIntervalResult.hidden = false;
           playlistIntervalResult.textContent = saved.downloads_start ? "Changes saved. BeetList now looks for the missing tracks." : "Changes saved.";
         }
@@ -3655,15 +3753,17 @@
       coverResult.textContent = "";
       showPlaylistCoverActions(playlist.local_cover);
       playlistTotalsSaved = undefined;
+      convertMessage = "";
       resetPlaylistDraft();
       settingsDialog.showModal();
       showPlaylistTotals(settingsPlaylist);
       loadDownloadSetup().then(updatePlaylistIntervalFields);
     }
 
-    async function showPlaylistTotals(playlist) {
+    async function showPlaylistTotals(playlist, again = false) {
+      window.clearTimeout(convertTimer);
       const line = document.querySelector("#settings-totals");
-      line.textContent = "Counting songs…";
+      if (!again) line.textContent = "Counting songs…";
       let text = "The number of songs is unavailable at the moment.", totals;
       try {
         const response = await fetch(`/api/playlists/${encodeURIComponent(playlist.playlist_id)}/totals`, { signal: AbortSignal.timeout(10000) });
@@ -3674,8 +3774,10 @@
       }
       if (settingsPlaylist !== playlist) return;
       line.textContent = text;
-      playlistTotalsSaved = totals;
+      playlistTotalsSaved = totals ?? null;
       updatePlaylistIntervalFields();
+      // The monitor converts one file after another.
+      if (totals?.converting) convertTimer = window.setTimeout(() => { if (settingsPlaylist === playlist && settingsDialog.open) showPlaylistTotals(playlist, true); }, 5000);
     }
 
     function playlistTotals({ songs, with_file: withFile, files, size_bytes: size, unmeasured }) {
@@ -4232,9 +4334,9 @@
         input.value = copy.source_url ?? "";
         label.append(input);
         const actions = element("div", undefined, "playlist-actions");
-        const save = element("button", "Save URL");
+        const save = element("button", "Save URL", "save");
         save.type = "submit";
-        const cancel = element("button", "Cancel");
+        const cancel = element("button", "Cancel", "cancel");
         cancel.type = "button";
         cancel.addEventListener("click", () => {
           form.remove();
@@ -6044,7 +6146,7 @@
       document.querySelector("#ask-content").replaceChildren(...content);
       const confirm = document.querySelector("#ask-yes");
       confirm.textContent = yes;
-      confirm.classList.toggle("danger", danger);
+      confirm.className = danger ? "destroy" : "save";
       const label = document.querySelector("#ask-tick");
       const box = label.querySelector("input");
       label.hidden = !tick;
@@ -6140,13 +6242,34 @@
       });
     }
 
+    function askAboutConversion({ count, songs, size_bytes: size, copy_bytes: copy, own, trash_days: days }, leftOut = 0) {
+      const single = count === 1;
+      const names = songs.map(songAndAlbum);
+      const list = songList(names);
+      if (count > names.length) list.append(element("li", `and ${number.format(count - names.length)} more`, "muted"));
+      const space = size == null ? "" : copy == null || copy >= size ? ` ${single ? "It takes" : "They take"} ${byteSize(size)} now.` : ` ${single ? "It takes" : "They take"} ${byteSize(size)} now and about ${byteSize(copy)} afterwards.`;
+      return askFirst({
+        heading: single ? "Convert this file to Opus?" : `Convert ${number.format(count)} files to Opus?`,
+        content: [
+          list,
+          element("p", `The metadata, the cover and the lyrics stay.${space}`),
+          element("p", `The ${single ? "original goes" : "originals go"} to the trash. You can restore ${single ? "it" : "them"} from there, and the space is free once ${single ? "it is" : "they are"} deleted. ${
+            days == null ? "That only happens when you do it." : `That happens after ${number.format(days)} ${days === 1 ? "day" : "days"}.`}`),
+          ...(own ? [element("p", own === count ? `You added ${single ? "this file" : "these files"} yourself. Without the original, BeetList can’t get exactly this file again.`
+            : `You added ${number.format(own)} of these files yourself. Without the originals, BeetList can’t get exactly these files again.`, "review-warning")] : []),
+          ...(leftOut ? [element("p", `${fileCount(leftOut)} that you added yourself ${leftOut === 1 ? "stays" : "stay"} lossless. You can convert ${leftOut === 1 ? "it" : "them"} with Choose files.`, "muted")] : []),
+        ],
+        yes: "Convert to Opus",
+      });
+    }
+
     const trackShowNames = new Map([
       ["", "All"], ["missing", "Missing"], ["incorrect", "Incorrect"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"],
-      ["vinyl", "Possible vinyl"], ["looking", "Looking"], ["review", "To review"], ["fine", "Marked as fine"],
+      ["vinyl", "Possible vinyl"], ["looking", "Looking"], ["review", "To review"], ["fine", "Marked as fine"], ["convertible", "Can be converted"],
       ["added", "Added by you"], ["unused", "Not in a playlist"], ["leaving", "Leaving the library"], ["trash", "In the trash"],
     ]);
     const trashChoices = new Map([
-      ["", "Any reason"], ["orphan", "Removed from playlists"], ["deleted", "Deleted by you"], ["replaced", "Replaced"], ["upgraded", "Upgraded"], ["unknown", "Unknown"],
+      ["", "Any reason"], ["orphan", "Removed from playlists"], ["deleted", "Deleted by you"], ["replaced", "Replaced"], ["upgraded", "Upgraded"], ["converted", "Converted to Opus"], ["unknown", "Unknown"],
     ]);
     const fineChoices = new Map([["", "Any kind"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"], ["vinyl", "Possible vinyl"], ["playlist", "Lossy because of a playlist"]]);
     // Two views have a second choice of their own.
@@ -6161,14 +6284,14 @@
     for (const [name, choices] of Object.entries(fileFilters)) tracksForm.elements[name].append(...[...choices].map(([value, label]) => new Option(label, value)));
     const trashReasons = {
       orphan_trash: "Removed from its last playlist", deleted_by_user: "Deleted by you", superseded_by_upgrade: "Replaced by an upgrade",
-      superseded_by_replacement: "Replaced, because you reported it as incorrect", superseded_by_own_music: "Replaced by your own file",
+      superseded_by_replacement: "Replaced, because you reported it as incorrect", superseded_by_own_music: "Replaced by your own file", converted_to_lossy: "Converted to Opus",
       replacement_backup: "Backup from a replacement that BeetList can’t confirm",
     };
     // Songs that will leave can also be sorted among the others without a playlist.
     const leavingShows = ["unused", "leaving", "trash"];
     const trackFilterNames = new Map([["playlist", "Playlist"], ["artist", "Artist"], ["album", "Album"], ["format", "File format"],
       ["lyrics", "Lyrics"], ["cover", "Cover"], ["lacks", "Missing metadata"], ["new", "New only"]]);
-    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", keep: "Keep in library", restore: "Restore", erase: "Delete now", add: "Add to playlist", edit: "Edit metadata", delete: "Delete file" };
+    const trackBulkNames = { look: "Look for a better copy", fine: "This copy is fine", stop: "Stop looking", search: "Search now", convert: "Convert to Opus", keep: "Keep in library", restore: "Restore", erase: "Delete now", add: "Add to playlist", edit: "Edit metadata", delete: "Delete file" };
     const trackWindows = new Set(["review", "source", "report", "details", "names", "add", "move", "edit"]);
     const maxTrackSearches = 10;
     const maxAddedTracks = 100;
@@ -6228,14 +6351,24 @@
     const trackDone = {
       look: "Looking for a better copy", fine: "Marked as fine", stop: "Stopped looking", undo: "No longer marked as fine",
       search: "Search queued", again: "Refused files are allowed again", delete: "Deletion requested",
-      keep: "Kept in your library", restore: "Restore requested", erase: "Deletion requested", usual: "Back in the usual order",
+      keep: "Kept in your library", restore: "Restore requested", erase: "Deletion requested", convert: "Conversion requested", usual: "Back in the usual order",
     };
     // What is said about a file in the trash after BeetList couldn't do something with it.
     const trashProblems = {
       taken: "This file couldn’t be restored, because your library has another file with this name.",
       no_space: "This file couldn’t be restored, because the disk is full.",
       changed: "This file couldn’t be restored, because it changed in the trash.",
+      busy: "This file couldn’t be restored, because another file is about to replace its Opus copy. Try again after that.",
       failed: "This file couldn’t be restored. Logs says why.",
+    };
+    // Why a FLAC stayed as it is after it was meant to become an Opus file.
+    const conversionProblems = {
+      playlist: "Not converted, because no lossy playlist uses this file anymore or a lossless one needs it.",
+      busy: "Not converted, because BeetList still works on this file. Try again after that.",
+      name: "Not converted, because the folder has an Opus file with the same name.",
+      no_space: "Not converted, because there is too little free space. The original needs its space until it leaves the trash.",
+      no_trash: "Not converted, because the trash isn’t set up. It keeps the originals.",
+      failed: "Not converted, because something went wrong. The file is unchanged. Logs says what happened.",
     };
     let trackPlaylists = [];
     let trackView = cleanTrackView({});
@@ -6602,7 +6735,7 @@
         transcode: report.library_check.complete ? "No possible transcodes." : "No possible transcodes found so far.",
         vinyl: report.library_check.complete ? "No possible vinyl recordings." : "No possible vinyl recordings found so far.",
         looking: "You haven’t asked BeetList to look for a better copy of any file.", review: "No new files wait for your review.",
-        fine: "No files marked as fine.", added: "You haven’t added any songs to a playlist yet.", unused: "Every song of the library is in a playlist.",
+        fine: "No files marked as fine.", convertible: "No FLAC can be converted. This view lists the FLACs that only lossy playlists use.", added: "You haven’t added any songs to a playlist yet.", unused: "Every song of the library is in a playlist.",
         leaving: "No songs are leaving your library.", trash: "The trash is empty.",
       }[show] ?? "No tracks.");
     }
@@ -6629,8 +6762,8 @@
       return [kind, state].filter(Boolean).join(" · ");
     }
 
-    function trackIsBusy({ work, fallback_source: source, actions, flags, reason, edit, trash }) {
-      return reason === "deleting" || Boolean(trash?.pending) || edit === "editing" || Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
+    function trackIsBusy({ work, fallback_source: source, actions, flags, reason, edit, conversion, trash }) {
+      return conversion === "waiting" || reason === "deleting" || Boolean(trash?.pending) || edit === "editing" || Boolean(work && (["active", "queued", "approved"].includes(work.status) || work.soulseek)) || source?.status === "queued" ||
         (flags.includes("looking") && !reason && !actions.includes("search"));
     }
 
@@ -6660,6 +6793,8 @@
       // Only two buttons fit. Once BeetList looks for a copy, trying at once is more useful than deciding again.
       for (const name of track.flags.includes("looking") ? ["stop", "search", "look", "fine"] : ["look", "fine", "search"]) if (offered.has(name)) main.push([name, trackBulkNames[name], act(name)]);
       for (const name of ["keep", "restore", "erase"]) if (offered.has(name)) main.push([name, trackBulkNames[name], act(name)]);
+      const convert = ["convert", trackBulkNames.convert, act("convert")];
+      if (offered.has("convert")) trackView.show === "convertible" ? main.unshift(convert) : other.push(convert);
       if (offered.has("undo")) main.push(["undo", "Undo marked as fine", act("undo")]);
       if (offered.has("move")) main.push(["move", "Move", () => openPlace({ action: "move", track, playlistId: listedView.playlist })],
         ["remove", "Remove from playlist", () => removeAddition(listedView.playlist, track.entry_id, trackName(track))]);
@@ -6772,6 +6907,7 @@
       if (state) details.append(element("p", state, "muted track-work"));
       if (reason) details.append(element("p", reason, "muted"));
       if (track.edit) details.append(element("p", track.edit === "editing" ? "Changing the metadata…" : editProblem(track.edit), "muted"));
+      if (track.conversion) details.append(element("p", track.conversion === "waiting" ? "Being converted to Opus…" : conversionProblems[track.conversion] ?? conversionProblems.failed, track.conversion === "waiting" ? "muted track-work" : "muted"));
       if (track.missing) {
         appendRetry(track.missing, track.missing.paused, details);
         const attempt = track.missing.download_attempt;
@@ -7157,7 +7293,7 @@
         const starts = action === "search" || action === "again" || (action === "look" && same.some(result => result.done === 1));
         const wait = starts ? providerWait() : "";
         const single = same.length === 1 && same[0].ids.length === 1;
-        const unit = ["restore", "erase"].includes(action) ? ["file", "files"] : ["track", "tracks"];
+        const unit = ["restore", "erase", "convert"].includes(action) ? ["file", "files"] : ["track", "tracks"];
         parts.push(trackDone[action] + (single ? "" : `: ${number.format(done)} ${unit[done === 1 ? 0 : 1]}`) + (wait ? ". " + wait : ""));
       }
       for (const [reason, count] of reasons) parts.push(`${number.format(count)} skipped: ${trackSkipReasons[reason] ?? reason}`);
@@ -7166,7 +7302,7 @@
       showTrackMessage(parts.join(" · "), { error: failed.length > 0 });
     }
 
-    async function saveTrackAction({ action, ids, playlist }, answers = {}) {
+    async function saveTrackAction({ action, ids, playlist }, answers = {}, leftOut = 0) {
       showTrackMessage("Saving…", { stays: true });
       try {
         const response = await fetch("/api/manager/actions", {
@@ -7189,6 +7325,9 @@
         if (response.status === 409 && result.deletion && !answers.delete) {
           const chosen = await askAboutDeletion(result.deletion);
           return chosen ? await saveTrackAction({ action, ids, playlist }, { delete: chosen }) : { action, ids, done: 0, skipped: {} };
+        }
+        if (response.status === 409 && result.conversion && !answers.shared) {
+          return await askAboutConversion(result.conversion, leftOut) ? await saveTrackAction({ action, ids, playlist }, { shared: true }) : { action, ids, done: 0, skipped: {} };
         }
         if (response.status === 409 && result.restoring && !answers.shared) {
           return await askAboutReplacedCopies(result.restoring) ? await saveTrackAction({ action, ids, playlist }, { shared: true }) : { action, ids, done: 0, skipped: {} };
@@ -8142,7 +8281,7 @@
         const facts = element("div");
         facts.append(element("strong", musicRowTitle(row)), element("p", text, name === "help" ? "review-warning" : "muted"));
         const buttons = element("div", undefined, "playlist-actions");
-        if (musicReport.can_change) buttons.append(...actions.map(([, label, act]) => musicButton(label, `${label}: ${row.source}`, act)));
+        if (musicReport.can_change) buttons.append(...actions.map(([kind, label, act]) => musicButton(label, `${label}: ${row.source}`, act, kind === "retry" ? "" : "cancel")));
         item.append(facts, buttons);
         return item;
       }));
@@ -8521,7 +8660,7 @@
             showUploads();
             runUploads();
           }));
-          if (upload.state !== "finished") buttons.push(musicButton("Discard", `Discard the upload of ${upload.name}`, () => stopUpload(upload, job)));
+          if (upload.state !== "finished") buttons.push(musicButton("Discard", `Discard the upload of ${upload.name}`, () => stopUpload(upload, job), "cancel"));
           item.querySelector(".playlist-actions").replaceChildren(...buttons);
           item.querySelector("p").className = ["failed", "interrupted", "problem"].includes(upload.state) ? "review-warning" : "muted";
         }
@@ -8792,7 +8931,7 @@
           song.step === "removed" && !song.asked_again && musicButton("Look for another", `Look for another file: ${name}`, () => changeSong(song, "again")),
           uploadsEnabled && (idle || song.problem === "no_source") && musicButton("Use my own file", `Use my own file: ${name}`,
             () => pickMusic(song.playlist ? { playlist: song.playlist } : null, { one: true, then: () => changeSong(song, "cancel") })),
-          musicButton(["failed", "removed"].includes(song.step) ? "Discard" : "Cancel", `Stop looking for ${name}`, () => changeSong(song, "cancel"))].filter(Boolean));
+          musicButton(["failed", "removed"].includes(song.step) ? "Discard" : "Cancel", `Stop looking for ${name}`, () => changeSong(song, "cancel"), "cancel")].filter(Boolean));
         item.replaceChildren(facts, buttons);
         if (song.outcomes.length && song.step === "waiting") {
           const answers = element("details");
@@ -8886,7 +9025,7 @@
           const failed = link.step === "failed";
           item.querySelector(".playlist-actions").replaceChildren(...report.can_change ? [
             failed && musicButton("Try again", `Try again: ${name}`, () => repeatLink(link)),
-            musicButton(failed ? "Discard" : "Cancel", `${failed ? "Discard" : "Cancel the download of"} ${name}`, () => stopLink(link))].filter(Boolean) : []);
+            musicButton(failed ? "Discard" : "Cancel", `${failed ? "Discard" : "Cancel the download of"} ${name}`, () => stopLink(link), "cancel")].filter(Boolean) : []);
         }
         return item;
       });
@@ -9162,9 +9301,9 @@
         parts.push(...musicCardChoices(card));
         card.state = element("p", "", "muted");
         card.state.setAttribute("role", "status");
-        card.approve = musicButton("", "", () => approveMusic(card), "music-approve");
+        card.approve = musicButton("", "", () => approveMusic(card), "save");
         const actions = element("div", undefined, "playlist-actions");
-        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "danger"), musicButton("Edit metadata", `Edit metadata: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
+        actions.append(musicButton("Remove", `Remove: ${title}`, () => removeMusic(card.row), "cancel"), musicButton("Edit metadata", `Edit metadata: ${title}`, () => musicWindow(card, null, "names", () => openMusicTags(card, view.songs.filter(song => [null, "names"].includes(song.problem))))));
         actions.lastChild.dataset.control = "names";
         if (view.songs.filter(song => song.match).length > 1) {
           actions.append(musicButton("Add to playlist", `Add all songs to a playlist: ${title}`, () => musicWindow(card, null, "place", () => placeMusic(card, view.songs))));
@@ -10014,7 +10153,7 @@
     async function saveLyrics(text) {
       const current = lyricsOf;
       if (!text) {
-        const answer = await askFirst({ heading: "Remove the lyrics?", yes: "Remove",
+        const answer = await askFirst({ heading: "Remove the lyrics?", yes: "Remove", danger: true,
           content: [element("p", `“${current.title}” loses its lyrics, both the sidecar and the embedded ones. BeetList doesn’t look for new ones by itself. You can still find some here.`)] });
         if (!answer || lyricsOf !== current) return;
       }
