@@ -175,9 +175,14 @@ def around_soulseek(config_file: Path, handling: str | None = None) -> tuple[tup
 class MissingSources:
     """The sources for each missing track. The goals of its playlists can change them."""
 
-    def __init__(self, config_file: Path, *, soulseek: bool = True, current: dict[str, set[str]] | None = None):
-        self.config_file, self.soulseek, self.goals = config_file, soulseek, load_goals(config_file, current=current)
+    def __init__(self, config_file: Path, *, soulseek: bool = True, current: dict[str, list[dict]] | None = None):
+        self.config_file, self.soulseek, self.current = config_file, soulseek, current
         self.plans, self.parts = {}, {}
+        self.read_goals()
+
+    def read_goals(self) -> None:
+        """Follow what someone changed since then. A round can take hours."""
+        self.goals = load_goals(self.config_file, current=self.current)
 
     def handling(self, track_id: str) -> str | None:
         return self.goals.for_track(track_id)

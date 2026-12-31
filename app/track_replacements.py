@@ -33,6 +33,8 @@ from state_store import _read_json, _write_json, active_audio, load_playlist_sta
 
 
 LOG = logging.getLogger(__name__)
+# A FLAC for a lossy playlist waits as this next to the approved file while it is applied.
+CONVERTED_FILE = "converted.opus"
 _unreadable: set[str] = set()
 
 
@@ -418,13 +420,14 @@ def clean_applied_replacement(request: Path, job: dict) -> None:
     candidate = saved_candidate_path(job, track_id, copy_id)
     if candidate is not None:
         candidate.unlink(missing_ok=True)
+        candidate.with_name(CONVERTED_FILE).unlink(missing_ok=True)
     completed = {key: job[key] for key in ("track_id", "status", "approval_id", "applied_at", "replacement_path")
                  if key in job}
     _write_json(request, completed)
 
 
 def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
-    from lossless_upgrades import queue_upgrade
+    from lossless_upgrades import keep_applied_record, queue_upgrade, upgrade_folder
     from lossy_copy import PROBLEMS, make_copy
     from replacement_apply import (
         ReplacementIndexError, audio_digest, apply_candidate, apply_shared_candidate, other_tracks, shared_copy_path,
@@ -457,7 +460,7 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 if folder.resolve() != folder:
                     raise ValueError("The original backup directory is a symbolic link.")
                 # An interrupted change has to continue with the same file.
-                converted = candidate.with_name("converted.opus")
+                converted = candidate.with_name(CONVERTED_FILE)
                 ready = converted if job.get("converted_sha256") else candidate
                 separate = shared_copy_path(original, track_id, ready.suffix).exists()
                 shared = not archive.exists() and (separate or bool(other_tracks(original, track_id)))
@@ -477,7 +480,10 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                                                "artists": job.get("artists")}):
                     if not started:
                         ready, was_converted = candidate, job.pop("converted_sha256", None)
-                        if candidate.suffix == ".flac" and converts(goal):
+                        name = shared_copy_path(original, track_id, ".opus") if shared else original.with_suffix(".opus")
+                        if candidate.suffix == ".flac" and converts(goal) and name != original and name.exists():
+                            LOG.warning("The replacement for %s stays lossless, because %s already exists", track_id, name.name)
+                        elif candidate.suffix == ".flac" and converts(goal):
                             if audio_digest(candidate) != job["approved_sha256"]:
                                 raise ValueError("The review candidate changed after approval.")
                             try:
@@ -514,7 +520,9 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 job.update(status="applied", applied_at=applied_at, replacement_path=str(target))
                 job.pop("apply_retry_at", None)
                 job.pop("apply_error", None)
-                converted.unlink(missing_ok=True)
+                if job.get("converted_sha256"):
+                    # If the goal changes back, an upgrade from the past doesn't count for this file.
+                    keep_applied_record(upgrade_folder(track_id))
                 if job.get("queue_upgrade") and goal is None and download_sources.load_settings(config).upgrades == "automatic":
                     queue_upgrade(track_id)
                 LOG.info("Applied reviewed replacement for %s", track_id)

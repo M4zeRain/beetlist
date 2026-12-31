@@ -18,7 +18,7 @@ from fallback_reviews import (
     review_candidate, review_folder, review_record, soulseek_details, stage_review,
 )
 from local_playlist_tracks import configured_local_entries, export_with_own_songs
-from lossless_upgrades import queue_upgrade
+from lossless_upgrades import keep_applied_record, queue_upgrade, upgrade_folder
 from lossy_copy import replace_with_lossy
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
 from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
@@ -446,7 +446,7 @@ def _reconcile_playlist(
     settings, upgrade_sources = download_sources.load_settings(config_file), download_sources.plan(config_file, "upgrade")
     # Only the monitor's downloads have a worker that asks Soulseek.
     missing_sources = download_sources.MissingSources(
-        config_file, soulseek=cached_only, current={playlist_id: state_store.playlist_track_ids(playlist_tracks)})
+        config_file, soulseek=cached_only, current={playlist_id: playlist_tracks})
     askable = askable_tracks(config_file, missing, missing_sources, continued_ids)
 
     approved_reviews = set()
@@ -480,6 +480,8 @@ def _reconcile_playlist(
                   extra={"details": "\n".join(map(track_label, skipped_due_to_backoff))})
 
     ready_for_import = []
+    # These become Opus if their goal is still lossy at the end of the round.
+    lossless_files = {}
     prepared_reviews = set()
     without_review = set()
     imported_attempts = {}
@@ -492,12 +494,14 @@ def _reconcile_playlist(
         track_id = track["spotify_track_id"]
         requested = bypass_retry or track_id in queued_ids
         queued_ids.discard(track_id)
+        missing_sources.read_goals()
         handling = missing_sources.handling(track_id)
         if track_id in approved_reviews:
             try:
                 staged = review_record(track_id)
                 approved = approved_import(track_id)
-                ready_for_import.append(replace_with_lossy(approved) if converts(handling) else approved)
+                ready_for_import.append(approved)
+                lossless_files[approved] = track_id
             except (OSError, ValueError) as error:
                 defer_approval(track_id, "validation")
                 LOG.warning("Could not use the approved file for %s: %s", track_label(track), error)
@@ -579,8 +583,7 @@ def _reconcile_playlist(
                             write_source(new_file, delivered_by(outcomes) or "Lossless")
                         except Exception as tag_exc:
                             raise RuntimeError(f"Could not retag {new_file.name}: {tag_exc}") from tag_exc
-                    if converts(handling):
-                        new_files = [replace_with_lossy(new_file) for new_file in new_files]
+                    lossless_files.update(dict.fromkeys(new_files, track_id))
 
                 ready_for_import.extend(new_files)
                 attempt["status"] = "downloaded"
@@ -611,7 +614,16 @@ def _reconcile_playlist(
         if reviewed_batch:
             audio_activity.enter_context(state_store.active_audio("applying_import", reviewed_batch[0], batch=reviewed_batch))
         try:
+            missing_sources.read_goals()
+            converted = set()
+            for number, audio in enumerate(ready_for_import):
+                if converts(missing_sources.handling(lossless_files.get(audio))) and (copy := replace_with_lossy(audio)) != audio:
+                    ready_for_import[number] = copy
+                    converted.add(lossless_files[audio])
             import_downloads(ready_for_import)
+            for track_id in converted:
+                # If the goal changes back, an upgrade from the past doesn't count for this file.
+                keep_applied_record(upgrade_folder(track_id))
         except Exception:
             for track_id in prepared_reviews:
                 defer_approval(track_id, "library_import")

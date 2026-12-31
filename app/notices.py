@@ -16,7 +16,7 @@ from failure_backoff import now_utc
 from fallback_reviews import TRACK_ID, review_candidate
 from own_songs import without_file
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
-from quality_goals import load_goals
+from quality_goals import Goals, load_goals
 from runtime_paths import MEDIA_DIR
 
 
@@ -65,13 +65,14 @@ class Sources:
         playlists = load_playlists(self.config_file)
         self.sign_in_needed = any(playlist.get("enabled", True) for playlist in playlists)
         found = set()
+        sources, goals = download_sources.usable(self.config_file, "missing"), load_goals(self.config_file)
         for playlist in playlists:
-            for track_id in self.read("track", lambda: self.failed_tracks(playlist), ()):
+            for track_id in self.read("track", lambda: self.failed_tracks(playlist, sources, goals), ()):
                 if track_id not in found and self.read("track", lambda: review_candidate(track_id), True) is None:
                     found.add(track_id)
         return sorted(f"track:{track_id}" for track_id in found)
 
-    def failed_tracks(self, playlist: dict) -> list[str]:
+    def failed_tracks(self, playlist: dict, sources: tuple[str, ...], goals: Goals) -> list[str]:
         """Return the tracks that this playlist looks for in vain."""
         state = state_store.load_playlist_state(configured_playlist_id(playlist))
         if state is None:
@@ -80,7 +81,6 @@ class Sources:
         self.known["track"].update(f"track:{track_id}" for track_id in missing)
         if not playlist.get("enabled", True) or playlist_library_only(playlist):
             return []
-        sources, goals = download_sources.usable(self.config_file, "missing"), load_goals(self.config_file)
         missing = [track_id for track_id in missing if download_sources.in_order(sources, goals.for_track(track_id))]
         failures = state.get("failures", {})
         return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]

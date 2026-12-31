@@ -29,7 +29,7 @@ from playlist_config import (
     playlist_library_only, playlist_poll_interval, playlist_quality,
 )
 from provider_cooldowns import public_pauses
-from quality_goals import converts, file_path, load_goals
+from quality_goals import Goals, converts, file_path, load_goals
 from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from replacement_apply import users_of_files
@@ -297,13 +297,14 @@ def playlist_totals_response(config_file: Path, playlist_id: str) -> tuple[int, 
         source, own = state.get("tracks"), state.get("local_tracks") or []
         paths = [track["path"] for track in (*(state.get("resolved") or ()), *own) if track.get("path")]
         sizes = {path: positive_int((report.get(path) or {}).get("size_bytes")) for path in paths}
-        lossless = [path for path in sizes if is_lossless(path, report.get(path))]
-        # What another playlist wants as lossless stays that way, whatever this one is set to.
-        stays_lossy = load_goals(config_file, as_lossy=playlist_id).lossy_files if playlist.get("enabled", True) else {file_path(path) for path in lossless}
+        lossless = {path for path in sizes if is_lossless(path, report.get(path))}
+        # What another playlist wants as lossless stays that way, whatever this one is set to. A disabled one has no say.
+        lossy = [file_path(path) for path in sizes if path not in lossless] if playlist.get("enabled", True) else []
+        stays_lossy = load_goals(config_file, as_lossy=playlist_id).lossy_files if lossy else {}
         return 200, {"songs": len(source) + max(len(own), len(playlist.get("local_entries", []))) if isinstance(source, list) else None, "with_file": len(paths), "files": len(sizes),
                      "size_bytes": sum(filter(None, sizes.values())), "unmeasured": sum(size is None for size in sizes.values()),
                      "lossless": {"files": len(lossless), "size_bytes": sum(sizes[path] or 0 for path in lossless)},
-                     "shared_with_lossless": sum(file_path(path) not in stays_lossy for path in sizes)}
+                     "shared_with_lossless": sum(path not in stays_lossy for path in lossy)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
         return 503, {"error": "The playlist's totals are unavailable"}
 
@@ -721,7 +722,7 @@ def missing_fallback_status(track_id: str) -> dict:
     return {"status": source.get("status"), "url": source.get("source")}
 
 
-def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
+def missing_tracks_response(config_file: Path, playlist_id: str, *, goals: Goals | None = None) -> tuple[int, dict]:
     try:
         playlists = load_playlists(config_file)
         playlist = next((entry for entry in playlists if configured_playlist_id(entry) == playlist_id), None)
@@ -746,7 +747,8 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     tracks = []
     manual_fallback = snapshot_request_file() is not None and not library_only and playlist.get("enabled", True)
     retry_limit = audio_settings_for_history(config_file).retry_limit
-    usable, goals, without_source = download_sources.usable(config_file, "missing"), load_goals(config_file), []
+    usable, without_source = download_sources.usable(config_file, "missing"), []
+    goals = load_goals(config_file) if goals is None else goals
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
             continue

@@ -15,6 +15,7 @@ from song_source import read_source, write_source
 LOG = logging.getLogger(__name__)
 BITRATE = "160k"
 LENGTH_TOLERANCE_SECONDS = 0.5
+CONVERTED = " (converted)"
 PROBLEMS = (OSError, ValueError, MutagenError, subprocess.SubprocessError)
 
 
@@ -34,10 +35,17 @@ def make_copy(audio: Path, copy: Path) -> None:
             opus["metadata_block_picture"] = [base64.b64encode(picture.write()).decode("ascii") for picture in original.pictures]
         opus.save()
         if source := read_source(audio):
-            write_source(copy, f"{source['name']} (converted)", source.get("url", ""), source.get("date"))
+            write_source(copy, f"{source['name']}{CONVERTED}", source.get("url", ""), source.get("date"))
     except BaseException:
         copy.unlink(missing_ok=True)
         raise
+
+
+def is_converted(audio: Path) -> bool:
+    try:
+        return audio.suffix.casefold() == ".opus" and (read_source(audio) or {}).get("name", "").endswith(CONVERTED)
+    except PROBLEMS:
+        return False
 
 
 def replace_with_lossy(audio: Path) -> Path:

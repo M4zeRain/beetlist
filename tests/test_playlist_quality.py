@@ -98,6 +98,9 @@ class GoalTests(FileChoiceCase):
         self.goals = importlib.import_module("quality_goals")
         self.enterContext(patch.object(self.goals, "MEDIA_DIR", self.media))
 
+    def track(self, track_id=TRACK_ID, path=None):
+        return {**super().track(track_id, path), "isrc": f"ISRC {track_id}"}
+
     def add_playlist(self, number, **settings):
         """Add another playlist that holds the lossy song."""
         config, name = importlib.import_module("playlist_config"), f"other{number}"
@@ -123,6 +126,30 @@ class GoalTests(FileChoiceCase):
         self.assertEqual(self.lossy_files(), {self.current, self.lossy})
         self.add_playlist(2)
         self.assertEqual(self.lossy_files(), {self.current})
+
+    def test_the_same_recording_under_another_id_counts_for_a_lossless_playlist(self):
+        one = self.only_playlist()
+        self.add_playlist(1)
+        lossy, twin = ({**self.track(track_id, self.lossy), "isrc": isrc} for track_id, isrc in ((LOSSY_ID, "seab123"), (TRACK_ID, "SEAB123")))
+        set_goal(self.config, one)
+        self.state.save_playlist_state("other1", {"playlist_id": "other1", "tracks": [twin], "missing": [twin]})
+        for found in ({"missing": [lossy]}, {"resolved": [lossy]}):
+            with self.subTest(found):
+                self.state.save_playlist_state(one, {"playlist_id": one, "tracks": [lossy], **found})
+                goals = self.goals.load_goals(self.config)
+                self.assertEqual((goals.for_track(LOSSY_ID), goals.lossy_files), (None, {}))
+        set_goal(self.config, "other1")
+        self.assertEqual(self.goals.load_goals(self.config).for_track(LOSSY_ID), "convert")
+
+    def test_a_saved_playlist_is_read_again_only_after_a_change(self):
+        one = self.only_playlist()
+        self.add_playlist(1)
+        set_goal(self.config, one)
+        self.assertEqual(self.lossy_files(), {self.current})
+        with patch.object(self.goals, "load_playlist_state", side_effect=AssertionError("read again")):
+            self.assertEqual(self.lossy_files(), {self.current})
+        self.state.save_playlist_state("other1", {"playlist_id": "other1", "tracks": []})
+        self.assertEqual(self.lossy_files(), {self.current, self.lossy})
 
     def test_disabled_playlists_dont_count_and_library_only_ones_do(self):
         set_goal(self.config, self.only_playlist())
@@ -334,6 +361,41 @@ class MissingTrackGoalTests(MissingTrackTests):
         self.audio_pass(automatic=True)
         self.assertEqual(sorted(self.files()), [(f"{TRACK_ID}.opus", OPUS), (f"{OTHER_ID}.flac", "fLaC")])
 
+    def change_during_the_first_download(self, *goal):
+        other = {**self.track, "spotify_track_id": OTHER_ID, "title": "Other"}
+        set_goal(self.config, "one")
+        self.save("one", self.track, other)
+        answer = self.lossless.side_effect
+
+        def change(*args, **options):
+            set_goal(self.config, "one", *goal)
+            return answer(*args, **options)
+        self.lossless.side_effect = change
+        self.choose("lossless web -soulseek")
+        self.audio_pass(automatic=True)
+
+    def test_a_goal_that_changes_during_a_long_round_counts_at_once(self):
+        self.change_during_the_first_download("lossless")
+        self.assertEqual(sorted(self.files()), [(f"{TRACK_ID}.flac", "fLaC"), (f"{OTHER_ID}.flac", "fLaC")])
+
+    def test_the_next_track_follows_the_new_order_of_sources(self):
+        self.change_during_the_first_download("lossy", "keep")
+        self.assertEqual(self.asked, ["lossless", "web", "lossless"])
+        self.assertEqual({name for name, _ in self.files()}, {f"{TRACK_ID}.flac", f"{OTHER_ID}.flac"})
+
+    def test_an_earlier_upgrade_doesnt_keep_the_converted_file_lossy_forever(self):
+        upgrades = importlib.import_module("lossless_upgrades")
+        folder = upgrades.STATE_ROOT / "lossless-upgrades" / TRACK_ID
+        for goal, kept in (("lossless", True), ("lossy", False)):
+            with self.subTest(goal):
+                state_store._write_json(folder / "retry.json", {"spotify_track_id": TRACK_ID, "status": "applied", "archived_path": "a.mp3"})
+                set_goal(self.config, "one", goal)
+                self.save("one", self.track)
+                self.library["by_spotify_track_id"].clear()
+                self.audio_pass(automatic=True)
+                self.assertEqual((folder / "retry.json").exists(), kept)
+        self.assertEqual(len(list(folder.glob("applied-*.json"))), 1)
+
     def test_an_approved_soulseek_file_is_converted(self):
         set_goal(self.config, "one")
         self.stage()
@@ -453,8 +515,27 @@ class DashboardTests(ChoiceCase):
             code, totals = status_api.playlist_totals_response(self.config, "one")
             self.assertEqual((code, totals["lossless"]), (200, {"files": 1, "size_bytes": 30_000_000}))
             self.assertEqual(totals["shared_with_lossless"], 1)
+        shared = lambda: status_api.playlist_totals_response(self.config, "one")[1]["shared_with_lossless"]
+        # A FLAC stays as it is anyway.
+        self.save("two", self.track("C", "C.flac"))
+        self.assertEqual(shared(), 0)
+        self.save("two", self.track("B", "B.mp3"))
+        importlib.import_module("playlist_config").save_playlist_settings(self.config, "one", {"enabled": False})
+        self.assertEqual(shared(), 0)
+        importlib.import_module("playlist_config").save_playlist_settings(self.config, "one", {"enabled": True})
         set_goal(self.config, "two")
-        self.assertEqual(status_api.playlist_totals_response(self.config, "one")[1]["shared_with_lossless"], 0)
+        self.assertEqual(shared(), 0)
+
+    def test_the_goals_are_read_once_for_all_playlists(self):
+        import notices
+        self.save("two", missing=[self.track("D")])
+        with patch.object(notices, "load_goals", wraps=notices.load_goals) as load:
+            notices.Sources(self.config)
+        self.assertEqual(load.call_count, 1)
+        with patch.object(status_api, "load_goals", wraps=status_api.load_goals) as load:
+            rows = [{"missing_in": ["one", "two"], "track_id": track_id("D"), "actions": set()}]
+            track_manager.add_missing_details(self.config, rows, track_manager.load_goals(self.config))
+        load.assert_not_called()
 
     def test_a_missing_track_without_a_source_for_its_goal_says_so(self):
         self.connect(web=False)
@@ -538,6 +619,42 @@ class ApprovedReplacementTests(SharedReplacementTests):
         self.assertEqual(replacement_apply.audio_digest(self.media / "track.opus"), converted)
         self.assertFalse(self.original.exists())
 
+    def test_a_stop_after_the_change_doesnt_leave_it_unfinished(self):
+        self.goal()
+        self.save_playlist("example", [self.reported])
+        self.stage()
+        write = track_replacements._write_json
+
+        def stop(path, data, **options):
+            if data.get("status") == "applied":
+                raise KeyboardInterrupt
+            write(path, data, **options)
+        with patch.object(track_replacements, "_write_json", stop), self.assertRaises(KeyboardInterrupt):
+            self.approve_and_apply()
+        self.assertEqual(self.job()["status"], "approved")
+        track_replacements.apply_queued_replacement(self.config)
+        self.assertEqual(self.job()["status"], "applied")
+        self.assertEqual([path.suffix for path in (self.state / "track-replacements").rglob("*") if path.is_file()], [])
+
+    def test_an_occupied_name_leaves_the_flac(self):
+        self.goal()
+        self.save_playlist("example", [self.reported])
+        reviewed = self.stage()
+        taken = self.media / "track.opus"
+        taken.write_bytes(SILENCE_OPUS)
+        self.assertEqual(self.approve_and_apply()["status"], "applied")
+        self.assertEqual((self.original.read_bytes(), taken.read_bytes()), (reviewed, SILENCE_OPUS))
+
+    def test_an_earlier_upgrade_is_set_aside(self):
+        self.enterContext(patch.object(importlib.import_module("lossless_upgrades"), "STATE_ROOT", self.state))
+        folder = self.state / "lossless-upgrades" / REPORTED
+        state_store._write_json(folder / "retry.json", {"spotify_track_id": REPORTED, "status": "applied", "archived_path": "a.mp3"})
+        self.goal()
+        self.save_playlist("example", [self.reported])
+        self.stage()
+        self.assertEqual(self.approve_and_apply()["status"], "applied")
+        self.assertEqual(([path.name.split("-")[0] for path in folder.iterdir()]), ["applied"])
+
     def test_a_failed_conversion_uses_the_flac(self):
         self.goal()
         self.save_playlist("example", [self.reported])
@@ -545,6 +662,36 @@ class ApprovedReplacementTests(SharedReplacementTests):
         with patch.object(importlib.import_module("lossy_copy"), "make_copy", side_effect=OSError), self.assertLogs("track_replacements", "WARNING"):
             self.assertEqual(self.approve_and_apply()["status"], "applied")
         self.assertEqual(self.original.read_bytes(), reviewed)
+
+
+@unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")
+class ReportedConversionTests(unittest.TestCase):
+    """A wrong FLAC became Opus. After the report, the provider returns the same FLAC again."""
+
+    def test_the_same_recording_is_refused_again(self):
+        upgrades, lossy_copy = (importlib.import_module(name) for name in ("lossless_upgrades", "lossy_copy"))
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        wrong, library, folder = root / "wrong.flac", root / "song.flac", root / "stage"
+        folder.mkdir()
+        ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=30:c=pink:seed=4", "-ac", "2", "-ar", "44100", wrong)
+        importlib.import_module("song_source").write_source(wrong, "Qobuz")
+        shutil.copyfile(wrong, library)
+        opus = lossy_copy.replace_with_lossy(library)
+        track = {"spotify_track_id": TRACK_ID, "title": "Song", "artists": ["A"], "album": "B", "duration_ms": 30000}
+
+        def download(*args, provider_outcomes, **options):
+            if any(row["outcome"] == "downloaded" for row in provider_outcomes):
+                raise RuntimeError("no other provider")
+            provider_outcomes.append({"provider": "ext:qobuz-web", "outcome": "downloaded"})
+            audio = root / "download.flac"
+            shutil.copyfile(wrong, audio)
+            return [audio]
+        with (patch.object(upgrades, "download_track", side_effect=download), patch.object(upgrades, "is_rejected", return_value=False),
+              patch.object(upgrades, "publish_candidate", return_value=folder / "candidate.flac")):
+            with self.assertRaises(upgrades.RejectedAudioError):
+                upgrades.stage_candidate(track, 30000, folder, artwork_source=opus, was_reported=True)
+            # An upgrade of the converted file is the same recording on purpose.
+            self.assertEqual(upgrades.stage_candidate(track, 30000, folder, artwork_source=opus), folder / "candidate.flac")
 
 
 for case in (MissingTrackGoalTests, IncorrectTrackGoalTests, ApprovedReplacementTests):

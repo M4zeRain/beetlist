@@ -576,13 +576,13 @@ def next_try(missing: dict) -> tuple:
     return bool(missing["paused"]), (retry or {}).get("next_retry_after") or "", retry is None
 
 
-def add_missing_details(config_file: Path, rows: list[dict]) -> None:
+def add_missing_details(config_file: Path, rows: list[dict], goals: Goals) -> None:
     """Add failed attempts, the next retry and the fallback link to the missing tracks on a page."""
     reports = {}
     for row in rows:
         for playlist in row["missing_in"]:
             if playlist not in reports:
-                code, report = missing_tracks_response(config_file, playlist)
+                code, report = missing_tracks_response(config_file, playlist, goals=goals)
                 paused = next((name for name in ("disabled", "library_only", "no_source") if report.get(name)), None)
                 reports[playlist] = {track["track_id"]: (track, paused) for track in report.get("tracks", []) if "track_id" in track} \
                     if code == 200 else {}
@@ -601,7 +601,7 @@ def add_missing_details(config_file: Path, rows: list[dict]) -> None:
 
 
 def public_rows(rows: list[dict], library: Library) -> list[dict]:
-    add_missing_details(library.config_file, rows)
+    add_missing_details(library.config_file, rows, library.goals)
     return [{
         **{name: row[name] for name in ("id", "track_id", "title", "artists", "album", "position", "status", "playlists", "reported_in",
                                         "review_ids", "reason", "shared_with", "new")},

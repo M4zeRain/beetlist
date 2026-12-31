@@ -1301,8 +1301,8 @@ class DashboardAuthTests(TestCase):
         requests.mkdir()
         saved = {"title": "Incorrect audio", "spotify_track_id": source, "path": str(original), "duration_ms": 180000}
 
-        def stage(track, duration, directory, *, provider_outcomes, artwork_source):
-            self.assertEqual((track, duration), (saved, 180000))
+        def stage(track, duration, directory, *, provider_outcomes, artwork_source, was_reported):
+            self.assertEqual((track, duration, was_reported), (saved, 180000, True))
             self.assertEqual(artwork_source, original)
             if download.call_count == 1:
                 provider_outcomes.append({"provider": "ext:deezer", "outcome": "http_error", "http_status": 503})
