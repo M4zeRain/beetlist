@@ -2,7 +2,7 @@
 
 ## Add a playlist and choose a mode
 
-With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. New playlists start in **Library only** and use the default metadata interval. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings. If the title has no usable characters, the generator suggests `playlist`. When an alias is already in use, BeetList offers the first available numbered suffix starting at `-2`. Select the suggestion to fill the alias field, then save.
+With SQLite playlist settings, select **Playlists → Add playlist** and paste a Spotify playlist link, URI, or ID. Choose its [quality](#choose-lossless-or-lossy-files) and its mode, which you can change later in the playlist settings. **Library only** is the default, and **Lossy** selects **Sync enabled** for you. New playlists use the default metadata interval. With **Sync enabled**, the monitor reads a new playlist within about 15 seconds unless it is busy or Spotify asked it to wait, and its missing tracks go to the next audio round right after that. The original title appears after the first successful check. The export filename and CLI alias default to the playlist ID. You can set a custom alias or generate one from the title in playlist settings. If the title has no usable characters, the generator suggests `playlist`. When an alias is already in use, BeetList offers the first available numbered suffix starting at `-2`. Select the suggestion to fill the alias field, then save.
 
 **Sort by** on **Playlists** lists playlists by **Oldest first** (the default), **Recently added**, **Name** or **My order**. With **My order**, select **Change order** to drag playlists or move them with the arrows, then **Save order**. New playlists go on top of your own order. The choice is saved in the SQLite settings for everyone who signs in, and the playlist menus on **Tracks** follow it. It doesn't change the order in which the monitor works through playlists.
 
@@ -23,6 +23,26 @@ docker compose --env-file deploy.env -f compose.deploy.yaml exec -T beetlist pyt
 ```
 
 `excluded-paths.txt` accepts one media-relative or in-container absolute path per line. Both indexed and fallback matching respect this file.
+
+## Choose lossless or lossy files
+
+**Quality** says which files a playlist should have. With **Lossless**, the default, BeetList prefers FLACs and upgrades lossy files if upgrades are on. With **Lossy**, it leaves lossy files as they are, and **Lossless downloads** says what happens when a source has a FLAC:
+
+| Lossless downloads | What BeetList does |
+| --- | --- |
+| **Convert to Opus** (default) | Uses your sources in their usual order and turns a FLAC into an Opus file of about 160 kbps during the import. Tags, cover and lyrics stay. If the conversion fails, BeetList keeps the FLAC and logs a warning. |
+| **Keep as FLAC** | Asks YTPTube first. If it finds nothing, BeetList downloads a FLAC and keeps it. |
+| **Don't download** | Only uses YTPTube. Tracks that it can't find stay missing. |
+
+- A song that is also in a lossless playlist stays lossless, also if that playlist is in **Library only**. Disabled playlists don't count. If BeetList can't read a saved playlist, it treats every song as lossless.
+- If several lossy playlists have a song and disagree, **Keep as FLAC** goes before **Convert to Opus**, and that before **Don't download**.
+- FLACs that you already have aren't converted or deleted.
+- A better copy that you ask for yourself stays a FLAC. Songs that you add from search results go through the import folder as before.
+- Files from YTPTube and Soulseek wait for your review if the [download settings](downloads-and-review.md#choose-your-sources) say so. A FLAC that waits is converted after you approve it.
+
+To have the songs of a lossless playlist quickly, use **Quick copy first** in the download settings. BeetList then replaces the lossy copies with FLACs over time.
+
+In YAML, set `quality: lossy` and, if you want, `lossless_downloads: convert`, `keep` or `skip`.
 
 ## Metadata schedules and Spotify quota
 

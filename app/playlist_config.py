@@ -219,13 +219,19 @@ def parse_spotify_playlist_source(source: str) -> str:
 
 
 def register_playlist(path: Path, settings: dict, export_dir: Path) -> str:
-    if not isinstance(settings, dict) or settings.keys() - {"source", "alias", "export_name"}:
+    if not isinstance(settings, dict) or settings.keys() - {
+            "source", "alias", "export_name", "library_only", "quality", "lossless_downloads"}:
         raise ValueError("Enter a playlist source, export name, and optional CLI alias.")
     playlist_id = parse_spotify_playlist_source(settings.get("source"))
     alias = settings.get("alias", "")
     export_name = settings.get("export_name", "")
     if not isinstance(alias, str) or not isinstance(export_name, str):
         raise ValueError("Enter a valid export name and CLI alias.")
+    library_only = settings.get("library_only", True)
+    if not isinstance(library_only, bool):
+        raise ValueError("Choose a valid sync mode.")
+    quality = {name: settings[name] for name in ("quality", "lossless_downloads") if name in settings}
+    lossless_downloads(quality)
     alias = alias.strip() or playlist_id
     export_name = export_name.strip() or playlist_id
     if len(alias) > 128 or not alias.isprintable():
@@ -238,7 +244,7 @@ def register_playlist(path: Path, settings: dict, export_dir: Path) -> str:
         raise ValueError("Enter an export name without path separators or reserved characters.")
     m3u_name = export_name + ".m3u8"
     playlist = {"playlist_id": playlist_id, "name": alias, "m3u_name": m3u_name,
-                "display_name": export_name, "library_only": True}
+                "display_name": export_name, "library_only": library_only, **quality}
     with open_settings(path, mode="rw") as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         used_aliases = set()

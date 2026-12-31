@@ -309,7 +309,7 @@ Add [compose.playlist-settings.yaml](../compose.playlist-settings.yaml) after `c
      up -d --no-build --pull never
    ```
 
-Sign in and use **Playlists → Add playlist** or the edit button on an existing playlist. New playlists start in library-only mode. In the full stack, use the playlist settings to switch to **Sync enabled** when you want BeetList to download missing tracks. Back up `settings.sqlite3` with the BeetList state. If you migrated from YAML and need to roll back, stop the stack and restart it with its base Compose file and the preserved YAML.
+Sign in and use **Playlists → Add playlist** or the edit button on an existing playlist. New playlists start in library-only mode unless you choose **Sync enabled**, which lets BeetList download missing tracks in the full stack. You can switch in the playlist settings later. Back up `settings.sqlite3` with the BeetList state. If you migrated from YAML and need to roll back, stop the stack and restart it with its base Compose file and the preserved YAML.
 
 For separately deployed services, run `python app/playlist_config.py /path/to/playlists.yaml /path/to/settings/settings.sqlite3` with the project requirements installed. Mount the settings directory into both services and set `BEETLIST_PLAYLIST_CONFIG` to the database path inside each container. Give the dashboard write access to the SQLite directory.
 

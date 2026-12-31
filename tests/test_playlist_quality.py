@@ -73,6 +73,22 @@ class SettingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load(", quality: best")
 
+    def test_a_new_playlist_can_be_lossy_and_synced_from_the_start(self):
+        self.load()
+        source = "0N7PZuc9c9b0ScwAFUoJEK"
+        added = self.settings.register_playlist(self.config, {
+            "source": source, "library_only": False, "quality": "lossy", "lossless_downloads": "skip"}, self.root)
+        playlist = self.settings.load_playlists(self.config)[-1]
+        self.assertEqual((added, playlist["library_only"], self.settings.lossless_downloads(playlist)), (source, False, "skip"))
+
+    def test_a_new_playlist_with_unknown_choices_is_refused(self):
+        self.load()
+        for choice in ({"library_only": "no"}, {"library_only": None}, {"quality": "best"}, {"quality": []},
+                       {"lossless_downloads": "later"}, {"enabled": False}):
+            with self.subTest(choice), self.assertRaises(ValueError):
+                self.settings.register_playlist(self.config, {"source": "0N7PZuc9c9b0ScwAFUoJEK", **choice}, self.root)
+        self.assertEqual(len(self.settings.load_playlists(self.config)), 1)
+
 
 class GoalTests(FileChoiceCase):
     """The marked FLAC is song 1, and the Opus file is song 2. Both are in the playlist one."""
@@ -437,9 +453,6 @@ class DashboardTests(ChoiceCase):
             code, totals = status_api.playlist_totals_response(self.config, "one")
             self.assertEqual((code, totals["lossless"]), (200, {"files": 1, "size_bytes": 30_000_000}))
             self.assertEqual(totals["shared_with_lossless"], 1)
-        self.assertTrue(totals["has_lossy_source"])
-        self.connect(web=False)
-        self.assertFalse(status_api.playlist_totals_response(self.config, "one")[1]["has_lossy_source"])
         set_goal(self.config, "two")
         self.assertEqual(status_api.playlist_totals_response(self.config, "one")[1]["shared_with_lossless"], 0)
 

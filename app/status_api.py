@@ -303,8 +303,7 @@ def playlist_totals_response(config_file: Path, playlist_id: str) -> tuple[int, 
         return 200, {"songs": len(source) + max(len(own), len(playlist.get("local_entries", []))) if isinstance(source, list) else None, "with_file": len(paths), "files": len(sizes),
                      "size_bytes": sum(filter(None, sizes.values())), "unmeasured": sum(size is None for size in sizes.values()),
                      "lossless": {"files": len(lossless), "size_bytes": sum(sizes[path] or 0 for path in lossless)},
-                     "shared_with_lossless": sum(file_path(path) not in stays_lossy for path in sizes),
-                     "has_lossy_source": "web" in download_sources.usable(config_file, "missing")}
+                     "shared_with_lossless": sum(file_path(path) not in stays_lossy for path in sizes)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
         return 503, {"error": "The playlist's totals are unavailable"}
 

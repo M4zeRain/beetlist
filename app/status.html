@@ -357,7 +357,13 @@
     @media (max-width: 34rem) {
       .playlist-schedule-layout { grid-template-columns: minmax(0, 1fr); }
     }
-    #playlist-interval-form select, .interval-fields input, .playlist-alias-editor input {
+    .playlist-quality { display: flex; flex-wrap: wrap; gap: .4rem 1rem; inline-size: 100%; }
+    .playlist-quality > [hidden] { display: grid; visibility: hidden; }
+    /* Room for the usual text, so the fields below stay where they are. */
+    .playlist-quality > p { flex-basis: 100%; min-block-size: 3lh; }
+    #playlist-interval-form .playlist-quality > p { min-block-size: 4lh; }
+    @media (max-width: 34rem) { .playlist-quality > p, #playlist-interval-form .playlist-quality > p { min-block-size: 6lh; } }
+    #playlist-interval-form select, #add-playlist-form select, .interval-fields input, .playlist-alias-editor input {
       padding: .3rem .45rem;
       border: 1px solid var(--muted);
       border-radius: .4rem;
@@ -366,7 +372,7 @@
       font: inherit;
     }
     .interval-fields input { inline-size: 4.5rem; }
-    #playlist-interval-form select { max-inline-size: 100%; }
+    #playlist-interval-form select, #add-playlist-form select { max-inline-size: 100%; }
     .playlist-alias-row { display: flex; flex-wrap: wrap; align-items: end; gap: .4rem .6rem; inline-size: 100%; }
     .playlist-alias-editor { display: grid; gap: .2rem; flex: 0 1 20rem; min-inline-size: 0; }
     .playlist-alias-editor input { min-inline-size: 0; inline-size: 100%; }
@@ -1155,6 +1161,9 @@
     .playlist-settings-button { padding: .18rem .48rem; font-size: 1.05rem; line-height: 1.2; }
     .playlist-mode { display: flex; flex-wrap: wrap; column-gap: .4rem; }
     .playlist-mode > :nth-child(2)::before { content: "·"; margin-right: .4rem; }
+    /* The line is too long with the quality, so the check gets its own. */
+    .playlist-mode[data-lossy] { display: grid; }
+    .playlist-mode[data-lossy] > :nth-child(2)::before { content: none; }
   </style>
 </head>
 <body>
@@ -1721,6 +1730,7 @@
           <ul>
             <li><a href="#help-terms">Terms</a></li>
             <li><a href="#help-modes">Playlists and their modes</a></li>
+            <li><a href="#help-quality">Lossless and lossy playlists</a></li>
             <li><a href="#help-metadata">Checks for playlist changes</a></li>
             <li><a href="#help-tracks">Tracks</a></li>
             <li><a href="#help-edit">Edit, replace and delete songs</a></li>
@@ -1759,15 +1769,33 @@
 
         <section>
           <h3 id="help-modes" tabindex="-1">Playlists and their modes</h3>
-          <p>Select <strong>Add playlist</strong> on Playlists and paste a Spotify playlist link or ID. A new playlist starts in <strong>Library only</strong>. Its title appears after the first check. The pencil menu of a playlist changes its mode:</p>
+          <p>Select <strong>Add playlist</strong> on Playlists and paste a Spotify playlist link or ID. Choose its quality and its mode there, or later in the pencil menu of the playlist. The title appears after the first check. The modes are:</p>
           <ul>
             <li><strong>Sync enabled</strong> looks for playlist changes, matches your library, and downloads missing tracks.</li>
             <li><strong>Library only</strong> looks for changes and matches your library. Missing tracks and replacements wait. Lossless upgrades can still run.</li>
             <li><strong>Disabled</strong> stops all of this for the playlist. Its results and its export stay.</li>
           </ul>
+          <p>With <strong>Sync enabled</strong>, a new playlist is read within a minute, and its downloads start right after that, unless Spotify or the providers ask BeetList to wait.</p>
           <p>The export name and the CLI alias are the playlist ID unless you choose others. <strong>Generate from playlist name</strong> fills in an alias once the title is known. If an alias is taken, BeetList offers a free one.</p>
           <p><strong>Sort by</strong> changes the order of the list. With <strong>My order</strong>, select <strong>Change order</strong> to drag playlists or move them with the arrows, then <strong>Save order</strong>. Everyone who signs in sees the same order.</p>
           <p><strong>Recent changes</strong> in the pencil menu lists the latest downloads, upgrades, replacements and orphans of the playlist.</p>
+        </section>
+
+        <section>
+          <h3 id="help-quality" tabindex="-1">Lossless and lossy playlists</h3>
+          <p><strong>Quality</strong> in <strong>Add playlist</strong> and in a playlist’s pencil menu says which files a playlist should have:</p>
+          <ul>
+            <li><strong>Lossless</strong>: BeetList prefers FLACs, and upgrades lossy files if upgrades are on.</li>
+            <li><strong>Lossy</strong>: smaller files. BeetList leaves lossy files as they are.</li>
+          </ul>
+          <p>Many songs are only easy to find as a FLAC. <strong>Lossless downloads</strong> says what a lossy playlist does with those:</p>
+          <ul>
+            <li><strong>Convert to Opus</strong> turns the FLAC into an Opus file of about 160 kbps. It keeps the tags, the cover and the lyrics. If the conversion fails, the FLAC stays.</li>
+            <li><strong>Keep as FLAC</strong> asks YTPTube first, and keeps a FLAC if there is nothing.</li>
+            <li><strong>Don’t download</strong> only uses YTPTube. What it can’t find stays missing.</li>
+          </ul>
+          <p>A song that is also in a lossless playlist stays lossless, even if that playlist is in <strong>Library only</strong>. Disabled playlists don’t count. BeetList doesn’t convert or delete FLACs that you already have.</p>
+          <p>To get the songs of a lossless playlist quickly, select <strong>Quick copy first</strong> under <strong>Settings → Automation → Downloads</strong>. BeetList then takes lossy copies first and replaces them with FLACs over time.</p>
         </section>
 
         <section>
@@ -1793,7 +1821,7 @@
             <li><strong>Possible transcodes</strong> and <strong>Possible vinyl</strong>: the library check has a warning about the file.</li>
             <li><strong>Looking</strong>: files that you want a better copy of.</li>
             <li><strong>To review</strong>: a new file waits for your decision.</li>
-            <li><strong>Marked as fine</strong>: files that you keep as they are. <strong>What it is</strong> narrows them down to lossy files, possible transcodes or possible vinyl.</li>
+            <li><strong>Marked as fine</strong>: files that you keep as they are. <strong>What it is</strong> narrows them down to lossy files, possible transcodes or possible vinyl. <strong>Lossy because of a playlist</strong> lists the files that stay because their playlists are set to Lossy.</li>
             <li><strong>Added by you</strong>: songs that you put in a playlist yourself.</li>
             <li><strong>Not in a playlist</strong>: library songs that no playlist uses.</li>
             <li><strong>Leaving the library</strong>: songs that will move to the trash, with the day.</li>
@@ -1913,6 +1941,7 @@
             <li><strong>Search now</strong> doesn’t wait for the next round.</li>
           </ul>
           <p>Your choice belongs to the file, so it counts for every song that uses it. It ends when another file takes its place.</p>
+          <p>Files that are only in lossy playlists aren’t upgraded, unless you select <strong>Look for a better copy</strong> or <strong>Search now</strong> for them. A FLAC that you asked for like this stays a FLAC. See <a class="playlist-link" href="#help-quality">Lossless and lossy playlists</a>.</p>
           <p><strong>Possible transcodes and vinyl.</strong> Turn on <strong>Settings → Automation → Library check</strong> to measure your FLACs. Files with a warning are under <strong>Tracks → Possible transcodes</strong> and <strong>Possible vinyl</strong>:</p>
           <ul>
             <li><strong>Look for a better copy</strong> searches for another FLAC of the same recording.</li>
@@ -2161,7 +2190,29 @@
           </label>
           <button type="button" id="new-alias-from-name" disabled>Generate from export name</button>
         </div>
-        <p class="muted">New playlists use Library only and the default metadata refresh interval.</p>
+        <div class="playlist-quality">
+          <label class="muted playlist-schedule-picker">Quality
+            <select name="quality">
+              <option value="lossless">Lossless</option>
+              <option value="lossy">Lossy</option>
+            </select>
+          </label>
+          <label class="muted playlist-schedule-picker" hidden>Lossless downloads
+            <select name="lossless_downloads">
+              <option value="convert">Convert to Opus</option>
+              <option value="keep">Keep as FLAC</option>
+              <option value="skip">Don’t download</option>
+            </select>
+          </label>
+          <p class="muted" role="status"></p>
+        </div>
+        <label class="muted playlist-schedule-picker">Sync mode
+          <select name="sync_mode" aria-describedby="add-playlist-mode">
+            <option value="library">Library only</option>
+            <option value="sync">Sync enabled</option>
+          </select>
+        </label>
+        <p class="muted" id="add-playlist-mode" role="status"></p>
         <div class="playlist-actions"><button type="submit">Add playlist</button></div>
         <p class="muted" id="add-playlist-result" role="status" hidden></p>
         <button type="button" id="add-playlist-alias-suggestion" class="alias-suggestion" hidden>Use suggested alias</button>
@@ -2190,6 +2241,22 @@
             <button type="button" id="playlist-alias-from-id">Use playlist ID</button>
             <button type="button" id="playlist-alias-from-title">Generate from playlist name</button>
           </div>
+        </div>
+        <div class="playlist-quality">
+          <label class="muted playlist-schedule-picker">Quality
+            <select name="quality">
+              <option value="lossless">Lossless</option>
+              <option value="lossy">Lossy</option>
+            </select>
+          </label>
+          <label class="muted playlist-schedule-picker" hidden>Lossless downloads
+            <select name="lossless_downloads">
+              <option value="convert">Convert to Opus</option>
+              <option value="keep">Keep as FLAC</option>
+              <option value="skip">Don’t download</option>
+            </select>
+          </label>
+          <p class="muted" role="status"></p>
         </div>
         <label class="muted playlist-schedule-picker">Sync mode
           <select name="sync_mode">
@@ -2647,8 +2714,61 @@
       return [mode, days.value, hours.value, minutes.value].join("/");
     }
 
+    // Where BeetList downloads from decides what a lossy playlist can get.
+    let downloadSetup;
+    let playlistTotalsSaved;
+    async function loadDownloadSetup() {
+      try {
+        const response = await fetch("/api/settings/downloads", { signal: AbortSignal.timeout(6000) });
+        if (response.ok) downloadSetup = await response.json();
+      } catch {
+        // The choices work without it. Only the hints about YTPTube are missing.
+      }
+    }
+
+    function qualityHint(quality, downloads, shared) {
+      if (quality === "lossless") return "BeetList prefers lossless files. It keeps a lossy one until it finds a better copy, if lossless upgrades are on.";
+      const lossy = shared === 0 ? "Lossy files stay as they are." : shared > 0 ? `Lossy files stay as they are, except for ${fileCount(shared)} that a lossless playlist has too.` :
+        "Lossy files stay as they are, unless a lossless playlist has the song too.";
+      if (downloadSetup?.downloads === false) return lossy;
+      const web = downloadSetup?.steps.missing.some(step => step.source === "web" && step.enabled) && downloadSetup.connected.web !== false;
+      const noWeb = downloadSetup && !web;
+      const review = web && !downloadSetup.import_web ? " Files from YTPTube wait for your review." : "";
+      return [lossy, {
+        convert: "BeetList turns each FLAC that it downloads into an Opus file, which is much smaller.",
+        keep: noWeb ? "YTPTube isn’t in use for missing tracks, so BeetList can only find FLACs." :
+          "BeetList asks YTPTube first. If it finds nothing there, it downloads a FLAC and keeps it." + review,
+        skip: noWeb ? "YTPTube isn’t in use for missing tracks, so BeetList can’t download anything for this playlist." :
+          "BeetList only downloads from YTPTube. What it can’t find there stays missing." + review,
+      }[downloads]].join(" ");
+    }
+
+    function fileCount(count) {
+      return `${number.format(count)} ${count === 1 ? "file" : "files"}`;
+    }
+
+    function showQuality(form, totals) {
+      const { quality, lossless_downloads: downloads } = form.elements;
+      const label = downloads.closest("label");
+      label.hidden = quality.value !== "lossy" || downloadSetup?.downloads === false;
+      const line = form.querySelector(".playlist-quality > p");
+      const lossless = quality.value === "lossy" && totals?.lossless.files;
+      const text = qualityHint(quality.value, downloads.value, totals?.shared_with_lossless) + (lossless
+        ? ` ${fileCount(lossless)} that you already have ${lossless === 1 ? "is" : "are"} lossless (${byteSize(totals.lossless.size_bytes)}) and won’t be converted.` : "");
+      if (line.textContent !== text) line.textContent = text;
+    }
+
+    function playlistQualityChanges() {
+      const { quality, lossless_downloads: downloads } = playlistIntervalForm.elements;
+      return {
+        ...(quality.value !== (settingsPlaylist?.quality ?? "lossless") ? { quality: quality.value } : {}),
+        ...(quality.value === "lossy" && downloads.value !== (settingsPlaylist?.lossless_downloads ?? "convert") ? { lossless_downloads: downloads.value } : {}),
+      };
+    }
+
     function playlistDraftChanged() {
       return !playlistIntervalForm.hidden && (
+        Object.keys(playlistQualityChanges()).length > 0 ||
         playlistAliasInput.value.trim() !== settingsPlaylist?.name ||
         playlistSyncMode.value !== syncMode(settingsPlaylist) ||
         playlistScheduleDraft() !== initialPlaylistSchedule
@@ -2663,6 +2783,8 @@
       showAliasSuggestion(playlistAliasSuggestion);
       playlistAliasInput.value = settingsPlaylist.name;
       playlistSyncMode.value = syncMode(settingsPlaylist);
+      playlistIntervalForm.elements.quality.value = settingsPlaylist.quality ?? "lossless";
+      playlistIntervalForm.elements.lossless_downloads.value = settingsPlaylist.lossless_downloads ?? "convert";
       playlistScheduleSelect.value = override === 0 ? "manual" : override > 0 ? "custom" : "default";
       fillInterval(playlistIntervalForm, override > 0 ? override : activeInterval ?? 1800);
       initialPlaylistSchedule = playlistScheduleDraft();
@@ -2681,6 +2803,8 @@
         settingsPlaylist?.display_name === settingsPlaylist?.playlist_id || suggestedAlias === playlistAliasInput.value;
       playlistScheduleSelect.disabled = playlistIntervalSaving;
       playlistSyncMode.disabled = playlistIntervalSaving;
+      playlistIntervalForm.elements.quality.disabled = playlistIntervalForm.elements.lossless_downloads.disabled = playlistIntervalSaving;
+      showQuality(playlistIntervalForm, playlistTotalsSaved);
       playlistIntervalCancel.disabled = playlistIntervalSaving;
       browsePlaylistTracks.disabled = playlistIntervalSaving;
       playlistSettingsClose.disabled = playlistIntervalSaving;
@@ -2740,6 +2864,7 @@
     const addPlaylistAliasSuggestion = bindAliasSuggestion("#add-playlist-alias-suggestion", addPlaylistForm.elements.alias, addPlaylistResult);
     const newExportName = addPlaylistForm.elements.export_name;
     let addingPlaylist = false;
+    let newModeChosen = false;
 
     function newPlaylistAlias() {
       return aliasFromName(newExportName.value.replace(/\.m3u8$/i, ""));
@@ -2749,16 +2874,34 @@
       addPlaylistSave.disabled = addingPlaylist;
       addPlaylistClose.disabled = addingPlaylist;
       for (const input of addPlaylistForm.querySelectorAll("input")) input.readOnly = addingPlaylist;
+      const { quality, lossless_downloads: downloads, sync_mode: mode } = addPlaylistForm.elements;
+      for (const select of [quality, downloads, mode]) select.disabled = addingPlaylist;
+      const organizesOnly = downloadSetup?.downloads === false;
+      // A lossy playlist is for having the songs quickly, so its downloads start by themselves.
+      if (!newModeChosen) mode.value = quality.value === "lossy" && !organizesOnly ? "sync" : "library";
+      mode.closest("label").hidden = organizesOnly;
+      showQuality(addPlaylistForm);
+      const text = organizesOnly ? "BeetList reads the playlist and matches the music that you have." :
+        mode.value === "sync" ? "BeetList reads the playlist, matches the music that you have, and starts to download the rest right away." :
+        "BeetList reads the playlist and matches the music that you have. It downloads nothing until you select Sync enabled.";
+      const line = document.querySelector("#add-playlist-mode");
+      if (line.textContent !== text) line.textContent = text;
       newAliasFromName.disabled = addingPlaylist || !newExportName.value.trim();
     }
 
     addPlaylistButton.addEventListener("click", () => {
       addPlaylistForm.reset();
+      newModeChosen = false;
       showAliasSuggestion(addPlaylistAliasSuggestion);
       addPlaylistResult.hidden = true;
       addPlaylistFeedback.textContent = "";
       updateAddPlaylistFields();
       addPlaylistDialog.showModal();
+      loadDownloadSetup().then(updateAddPlaylistFields);
+    });
+    addPlaylistForm.addEventListener("change", event => {
+      if (event.target.name === "sync_mode") newModeChosen = true;
+      updateAddPlaylistFields();
     });
     addPlaylistClose.addEventListener("click", () => addPlaylistDialog.close());
     addPlaylistDialog.addEventListener("cancel", event => {
@@ -2774,6 +2917,9 @@
     addPlaylistForm.addEventListener("submit", async event => {
       event.preventDefault();
       if (addingPlaylist) return;
+      const { source, export_name: exportName, alias, quality, lossless_downloads: downloads, sync_mode: mode } = addPlaylistForm.elements;
+      const playlist = { source: source.value, export_name: exportName.value, alias: alias.value, library_only: mode.value !== "sync",
+        quality: quality.value, ...(quality.value === "lossy" ? { lossless_downloads: downloads.value } : {}) };
       addingPlaylist = true;
       updateAddPlaylistFields();
       addPlaylistResult.hidden = false;
@@ -2783,7 +2929,7 @@
         const response = await fetch("/api/playlists", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfInput.value },
-          body: JSON.stringify(Object.fromEntries(new FormData(addPlaylistForm))),
+          body: JSON.stringify(playlist),
           signal: AbortSignal.timeout(6000),
         });
         if (response.status === 401) {
@@ -2796,7 +2942,7 @@
           throw new Error(outcome.error);
         }
         addPlaylistDialog.close();
-        addPlaylistFeedback.textContent = "Playlist added.";
+        addPlaylistFeedback.textContent = playlist.library_only ? "Playlist added." : "Playlist added. Downloads start once BeetList has read it.";
       } catch (error) {
         addPlaylistResult.textContent = error.name === "Error" && error.message
           ? error.message : "Could not add the playlist. Try again.";
@@ -2847,6 +2993,7 @@
       const seconds = mode === "custom" ? intervalSeconds(playlistIntervalForm) : mode === "manual" ? 0 : null;
       const alias = playlistAliasInput.value.trim();
       const syncModeDraft = playlistSyncMode.value;
+      const qualityChanges = playlistQualityChanges();
       const scheduleChanged = playlistScheduleDraft() !== initialPlaylistSchedule;
       playlistIntervalResult.hidden = false;
       if (!alias) {
@@ -2863,7 +3010,7 @@
       showAliasSuggestion(playlistAliasSuggestion);
       playlistIntervalResult.textContent = "Saving…";
       try {
-        const changes = {};
+        const changes = { ...qualityChanges };
         if (alias !== playlist.name) changes.alias = alias;
         if (scheduleChanged) changes.interval_seconds = seconds;
         if (syncModeDraft !== syncMode(playlist)) {
@@ -2872,6 +3019,7 @@
         }
         await saveSettings("/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/settings", changes);
         if (changes.alias !== undefined) playlist.name = alias;
+        Object.assign(playlist, qualityChanges);
         if (changes.enabled !== undefined) playlist.enabled = changes.enabled;
         if (changes.library_only !== undefined) playlist.library_only = changes.library_only;
         if (scheduleChanged) playlist.poll_interval_seconds = seconds;
@@ -3502,23 +3650,28 @@
       showSavedPlaylistSettings(playlist);
       coverResult.textContent = "";
       showPlaylistCoverActions(playlist.local_cover);
+      playlistTotalsSaved = undefined;
       resetPlaylistDraft();
       settingsDialog.showModal();
       showPlaylistTotals(settingsPlaylist);
+      loadDownloadSetup().then(updatePlaylistIntervalFields);
     }
 
     async function showPlaylistTotals(playlist) {
       const line = document.querySelector("#settings-totals");
       line.textContent = "Counting songs…";
-      let text = "The number of songs is unavailable at the moment.";
+      let text = "The number of songs is unavailable at the moment.", totals;
       try {
         const response = await fetch(`/api/playlists/${encodeURIComponent(playlist.playlist_id)}/totals`, { signal: AbortSignal.timeout(10000) });
         if (response.status === 401) { signInAgain(); return; }
-        if (response.ok) text = playlistTotals(await response.json());
+        if (response.ok) text = playlistTotals(totals = await response.json());
       } catch {
         // The line says so.
       }
-      if (settingsPlaylist === playlist) line.textContent = text;
+      if (settingsPlaylist !== playlist) return;
+      line.textContent = text;
+      playlistTotalsSaved = totals;
+      updatePlaylistIntervalFields();
     }
 
     function playlistTotals({ songs, with_file: withFile, files, size_bytes: size, unmeasured }) {
@@ -4261,7 +4414,7 @@
       ["retry_wait", "Waiting to retry"],
       ["requires_sync", "Waiting for Sync enabled"],
       ["disabled", "Playlist disabled"],
-      ["no_source", "No download source is turned on"],
+      ["no_source", "No download source can be used for it"],
       ["staged", "Ready for review"],
       ["approved", "Approved · waiting to apply"],
       ["apply_wait", "Approved · short cooldown"],
@@ -4920,6 +5073,7 @@
       const details = [];
       if (track.offered_because) details.push(offeredNote(track));
       else if (track.waits_because) details.push(element("p", `BeetList left this file for your review: ${track.waits_because}.`, "notice"));
+      if (track.converts) details.push(element("p", "BeetList turns this file into Opus after you approve it, because no lossless playlist has the song.", "muted"));
       if (track.scopes) details.push(reviewScopes(track));
       // The comparison lists the library path when it has a column for the current copy.
       if (track.file && !track.comparison.current) details.push(element("p", "Current file: " + track.file, "muted orphan-file"));
@@ -5990,7 +6144,7 @@
     const trashChoices = new Map([
       ["", "Any reason"], ["orphan", "Removed from playlists"], ["deleted", "Deleted by you"], ["replaced", "Replaced"], ["upgraded", "Upgraded"], ["unknown", "Unknown"],
     ]);
-    const fineChoices = new Map([["", "Any kind"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"], ["vinyl", "Possible vinyl"]]);
+    const fineChoices = new Map([["", "Any kind"], ["lossy", "Lossy"], ["transcode", "Possible transcodes"], ["vinyl", "Possible vinyl"], ["playlist", "Lossy because of a playlist"]]);
     // Two views have a second choice of their own.
     const reasonChoices = { trash: trashChoices, fine: fineChoices };
     // Filters about the content of the files. The trash has no such details.
@@ -6609,7 +6763,8 @@
       if (track.waiting) details.append(element("p", "Waits for its import. The song joins the playlist as soon as its file is in the library.", "muted"));
       if (track.own) details.append(element("p", track.own.upgrades === null ? "Your own file. BeetList can only look for a lossless version of a song from a streaming playlist." : track.own.upgrades ? "Your own file. BeetList may look for a lossless version." : "Your own file. BeetList leaves it alone unless you select Look for a better copy.", "muted"));
       const reason = track.status === "library" && track.playlists.length && track.reason === "no_playlist" ? "" : trackReasons[track.reason];
-      const state = [fine ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
+      if (track.stays_lossy) details.append(element("p", `Stays lossy, because ${track.stays_lossy.length === 1 ? "this playlist is" : "these playlists are"} set to Lossy: ${track.stays_lossy.join(", ")}`, "muted"));
+      const state = [fine && !track.stays_lossy ? "Marked as fine" : "", trackWork(track)].filter(Boolean).join(" · ");
       if (state) details.append(element("p", state, "muted track-work"));
       if (reason) details.append(element("p", reason, "muted"));
       if (track.edit) details.append(element("p", track.edit === "editing" ? "Changing the metadata…" : editProblem(track.edit), "muted"));
@@ -10718,7 +10873,8 @@
       }
       const mode = element("div", "", "playlist-mode muted");
       const enabled = playlist.enabled !== false;
-      mode.append(element("span", enabled ? (playlist.library_only ? "Library only" : "Sync enabled") : "Disabled"));
+      mode.append(element("span", [enabled ? (playlist.library_only ? "Library only" : "Sync enabled") : "Disabled", playlist.quality === "lossy" ? "Lossy" : ""].filter(Boolean).join(" · ")));
+      if (playlist.quality === "lossy") mode.dataset.lossy = "";
       const checkLabel = enabled ? spotifyCheckLabel(playlist.spotify_check) : null;
       if (checkLabel) mode.append(checkLabel);
       name.append(mode);

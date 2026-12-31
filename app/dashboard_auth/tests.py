@@ -305,6 +305,11 @@ class DashboardAuthTests(TestCase):
             self.assertEqual((added["name"], added["m3u_name"]), ("new-mix", "New Mix.m3u8"))
             status = self.client.get("/api/status", secure=True)
             self.assertEqual(status.json()["playlists"][1]["display_name"], "New Mix")
+            self.assertEqual(add(token, source="2N7PZuc9c9b0ScwAFUoJEK", quality="best").status_code, 400)
+            lossy = add(token, source="2N7PZuc9c9b0ScwAFUoJEK", quality="lossy", library_only=False)
+            self.assertEqual(lossy.status_code, 201)
+            entry = self.client.get("/api/status", secure=True).json()["playlists"][2]
+            self.assertEqual((entry["quality"], entry["lossless_downloads"], entry["library_only"]), ("lossy", "convert", False))
 
     def test_delete_cover_queues_both_jpegs_without_changing_the_playlist(self):
         from playlist_cover_cache import cache_record_path, process_cover_deletions

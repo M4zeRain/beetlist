@@ -29,7 +29,7 @@ Open **Settings → Automation → Downloads** in the dashboard. Changing these 
 - **Incorrect tracks.** BeetList asks the ticked sources in your order, as for missing tracks. A new file always waits for your review. A link that you saved takes the place of the YTPTube search and doesn’t wait for Soulseek.
 - **Review.** Clear **Review YTPTube files before importing them** to import those files right away. Soulseek has [its own boxes](#use-soulseek-files-without-review).
 
-A source that isn’t connected says **Not connected**. You can tick it anyway, and BeetList uses it once it is connected. If nothing is ticked or connected for missing tracks, they say **No download source is turned on**. Links that you add still work if YTPTube is connected.
+A source that isn’t connected says **Not connected**. You can tick it anyway, and BeetList uses it once it is connected. If nothing is ticked or connected for missing tracks, they say **No download source can be used for it**. So do tracks of a lossy playlist that only takes files from YTPTube, while YTPTube isn't in use. Links that you add still work if YTPTube is connected.
 
 Until you save this form, `BEETLIST_STAGE_LOSSLESS_UPGRADES=1` on the monitor means **Automatically**, and without it BeetList looks for upgrades only when you ask.
 
@@ -269,6 +269,8 @@ Files under **Tracks → Lossy** have the same choices as possible transcodes:
 | None | Follows **Lossless upgrades** under **Settings → Automation → Downloads**. It leaves files that you imported alone, unless you allowed upgrades for them during the import. |
 | **Look for a better copy** | Looks for a FLAC before it turns to your other lossy files, also with **Only when I ask** and for files that you imported. With **Never**, you can’t select it, and files that you already chose wait until you turn upgrades on. |
 | **This copy is fine** | Keeps the file and never looks for a better one. The file moves from **Lossy** to **Marked as fine**, and a running search ends. |
+
+Files that are only in [lossy playlists](playlists-and-library.md#choose-lossless-or-lossy-files) aren't upgraded either. They are under **Marked as fine**, where **What it is → Lossy because of a playlist** shows only them. **Look for a better copy** and **Search now** still work for each of them.
 
 **More → Look in the usual order** takes back a request while automatic upgrades go on. **Stop looking** and **Undo** also return a file to the setting. **Search now** starts a search at once, but not for a file that you marked as fine.
 

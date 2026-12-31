@@ -293,7 +293,7 @@ class PlaylistTotalTests(FileCase):
     def totals(self, playlist="one"):
         code, totals = status_api.playlist_totals_response(self.config, playlist)
         # What these say about a lossy playlist has its own tests.
-        return code, {name: value for name, value in totals.items() if name not in ("lossless", "shared_with_lossless", "has_lossy_source")}
+        return code, {name: value for name, value in totals.items() if name not in ("lossless", "shared_with_lossless")}
 
     def test_a_shared_file_takes_its_space_once(self):
         self.save("one", self.track("A", "A.flac"), self.track("B", "B.flac"), self.track("E", "B.flac"), missing=[self.track("M")],
