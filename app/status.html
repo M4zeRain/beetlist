@@ -2049,7 +2049,7 @@
           <p><strong>Tracks → In the trash</strong> lists the files that left your library, and why:</p>
           <ul>
             <li><strong>Restore</strong> puts a song back with its lyrics and metadata, and keeps it there without a playlist. Nothing is overwritten.</li>
-            <li><strong>Restore</strong> for a FLAC that was converted to Opus swaps it back. The Opus file is deleted.</li>
+            <li><strong>Restore</strong> for a FLAC that was converted to Opus swaps it back. The Opus file is deleted. If another recording has replaced it, the FLAC goes to <strong>Add music</strong> to compare.</li>
             <li><strong>Restore</strong> for another copy that a file replaced puts it into <strong>Add music</strong>, where you compare both. This needs the import folder.</li>
             <li><strong>Delete now</strong> deletes a file for good after you confirm it.</li>
           </ul>
@@ -2295,7 +2295,7 @@
           <p class="muted" id="quality-hint"></p>
         </div>
         <div class="playlist-convert" id="playlist-convert" hidden>
-          <p class="muted" id="playlist-convert-status" role="status"></p>
+          <p class="muted" id="playlist-convert-status" role="status" tabindex="-1"></p>
           <div class="playlist-actions">
             <button type="button" id="playlist-convert-all" aria-describedby="playlist-convert-status">Convert to Opus</button>
             <button type="button" id="playlist-convert-choose" aria-describedby="playlist-convert-status">Choose files</button>
@@ -2817,16 +2817,20 @@
       const text = [convertMessage, converting ? `Converting ${fileCount(converting)} to Opus…` : "", convertMessage && !convertible?.files ? "" : !convertible ? (playlistTotalsSaved === null ? "The number of lossless files is unavailable at the moment." : "Counting lossless files…")
         : convertible.files ? `${fileCount(convertible.files)} ${convertible.files === 1 ? "is" : "are"} lossless (${byteSize(convertible.size_bytes)}).` : converting ? "" : "No lossless files to convert."].filter(Boolean).join(" ");
       if (convertStatus.textContent !== text) convertStatus.textContent = text;
-      convertAll.disabled = convertChoose.disabled = convertAsking || playlistIntervalSaving || !convertible?.files;
+      // A disabled button loses the focus, so while the question is open the button only ignores clicks.
+      const focused = [convertAll, convertChoose].includes(document.activeElement);
+      convertAll.disabled = convertChoose.disabled = playlistIntervalSaving || !convertible?.files;
+      if (focused && convertAll.disabled) convertStatus.focus();
     }
 
     convertChoose.addEventListener("click", () => {
-      if (playlistIntervalSaving) return;
+      if (playlistIntervalSaving || convertAsking) return;
       browseAfterSettings = tracksAddress({ show: "convertible", playlist: settingsPlaylist.playlist_id });
       requestPlaylistSettingsClose();
     });
 
     convertAll.addEventListener("click", async () => {
+      if (convertAsking) return;
       const playlist = settingsPlaylist;
       convertAsking = true;
       convertMessage = "";
@@ -2835,13 +2839,13 @@
         const view = { show: "convertible", playlist: playlist.playlist_id };
         const report = await fetchTracks(view, { ids_only: 1 }, AbortSignal.timeout(10000));
         if (!report || report.gone || settingsPlaylist !== playlist || !settingsDialog.open) return;
-        const own = new Set(report.own);
+        const own = new Set(report.own), ownFiles = report.own_files;
         const ids = Object.keys(report.actions).filter(id => report.actions[id].includes("convert") && !own.has(id));
         if (!ids.length) {
-          convertMessage = own.size ? "You added these files yourself. Use Choose files if you want to convert them." : "Nothing can be converted right now, because BeetList still works on these files.";
+          convertMessage = ownFiles ? "You added these files yourself. Use Choose files if you want to convert them." : "Nothing can be converted right now, because BeetList still works on these files.";
           return;
         }
-        const result = await saveTrackAction({ action: "convert", ids, playlist: playlist.playlist_id }, {}, own.size);
+        const result = await saveTrackAction({ action: "convert", ids, playlist: playlist.playlist_id }, {}, ownFiles);
         showTrackMessage("");
         convertMessage = result.error ?? "";
       } catch {
@@ -6363,7 +6367,6 @@
     };
     // Why a FLAC stayed as it is after it was meant to become an Opus file.
     const conversionProblems = {
-      playlist: "Not converted, because no lossy playlist uses this file anymore or a lossless one needs it.",
       busy: "Not converted, because BeetList still works on this file. Try again after that.",
       name: "Not converted, because the folder has an Opus file with the same name.",
       no_space: "Not converted, because there is too little free space. The original needs its space until it leaves the trash.",

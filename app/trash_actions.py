@@ -30,7 +30,7 @@ from orphan_status import forget_trash
 from own_music_import import run_beets
 from own_music_intake import building_folder, incoming_folder
 from own_music_library import delete_rows, rows_of
-from replacement_apply import apply_candidate, audio_digest, copy_audio, open_library
+from replacement_apply import COPY_PREFIX, apply_candidate, audio_digest, copy_audio, open_library
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _write_json, reconciliation_lock
 from track_ids import read_ids
@@ -154,10 +154,18 @@ def restore_song(key: str, request: dict, row: dict | None, archive: Path) -> bo
     if not request.get("restored"):
         if any(job["path"] == original and not job.get("failed") for job in song_deletion.saved_requests().values()):
             raise NotYet("The deletion of this song isn't finished")
-        swaps = record.get("reason") == CONVERTED and (staged_copy(key).exists() or (MEDIA_DIR / record["replacement_file"]).is_file())
-        (swap_back if swaps else put_back)(key, request, archive, record)
+        request = (swap_back if record.get("reason") == CONVERTED and can_swap(key, record) else put_back)(key, request, archive, record)
     staged_copy(key).unlink(missing_ok=True)
-    discard(archive, "deleted_by_user" if row is None else row["archive_reason"], record=record)
+    try:
+        discard(archive, "deleted_by_user" if row is None else row["archive_reason"], record=record)
+    except FAILED as error:
+        if record.get("reason") != CONVERTED:
+            raise
+        # The library has the same file now, so there is nothing to compare or to try again.
+        if not request.get("leftover"):
+            LOG.warning("Restored %s, but its copy in the trash has to wait (%s)", archive.name, type(error).__name__)
+            update(key, request, leftover=True)
+        raise NotYet("The copy in the trash couldn't be deleted") from error
     return True
 
 
@@ -168,19 +176,60 @@ def staged_copy(key: str) -> Path:
     return state_store.STATE_DIR.parent / "conversions" / f"restore-{key}.opus"
 
 
+def in_library(path: Path) -> bool:
+    with closing(open_library()) as db:
+        return bool(rows_of(db, path))
+
+
+def is_swapped(key: str, record: dict) -> bool:
+    """Whether the library has the original again, so that only the rest of the swap is left."""
+    copy = MEDIA_DIR / record["replacement_file"]
+    return staged_copy(key).exists() and in_library(copy.with_suffix(Path(record["original_file"]).suffix)) and not in_library(copy)
+
+
+def can_swap(key: str, record: dict) -> bool:
+    copy = MEDIA_DIR / record["replacement_file"]
+    if is_swapped(key, record) or copy.is_file() and in_library(copy):
+        return True
+    staged_copy(key).unlink(missing_ok=True)
+    return False
+
+
+def undo_swap(key: str, archive: Path, record: dict) -> None:
+    """Remove what a swap left that didn't reach the library. The original is still in the trash."""
+    staged, copy = staged_copy(key), MEDIA_DIR / record["replacement_file"]
+    song = copy.with_suffix(archive.suffix)
+    if staged.exists() and copy.is_file() and is_same_file(song, record["files"][archive.name]):
+        song.unlink()
+    staged.unlink(missing_ok=True)
+    for unfinished in staged.parent.glob(COPY_PREFIX + "*"):
+        unfinished.unlink(missing_ok=True)
+
+
 def swap_back(key: str, request: dict, archive: Path, record: dict) -> dict:
-    """Put the lossless original into the place of its Opus copy, which isn't kept. Safe to repeat after an interruption."""
+    """Put the lossless original into the place of its Opus copy, which isn't kept. If one step fails, the copy stays or the next pass goes on."""
     copy, staged = MEDIA_DIR / record["replacement_file"], staged_copy(key)
-    if not staged.exists():
+    song = copy.with_suffix(archive.suffix)
+    if not is_swapped(key, record):
+        undo_swap(key, archive, record)
         if not is_same_file(archive, record["files"][archive.name]):
             raise Refused("changed", "The file in the trash changed")
-        if copy.with_suffix(archive.suffix).exists():
-            raise Refused("taken", "Another file has its name")
+        if song.exists() or song.is_symlink() or not orphan_status.is_converted_copy(record, copy):
+            raise Refused("taken", "Another file has its place")
         if has_pending_replacement(copy) or copy in song_deletion.files_of_unfinished_changes() or copy in own_music.files_of_unfinished_imports():
             raise Refused("busy", "Another file is about to replace its copy")
     staged.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    song = apply_candidate(archive, copy, staged, "", record["files"][archive.name], own_copy=True)
-    orphan_status.follow_replacement(copy, song)
+    try:
+        apply_candidate(archive, copy, staged, "", record["files"][archive.name], own_copy=True)
+        orphan_status.follow_replacement(copy, song)
+    except FAILED as error:
+        if not is_swapped(key, record):
+            undo_swap(key, archive, record)
+            raise
+        if not request.get("unfinished"):
+            LOG.warning("Restored %s from the trash, but the rest has to wait (%s)", song.name, type(error).__name__, exc_info=True)
+            update(key, request, unfinished=True)
+        raise NotYet("The library has the song again, but not every playlist and record") from error
     request = update(key, request, restored=True)
     staged.unlink()
     return request
@@ -200,7 +249,10 @@ def hand_over(key: str, request: dict, row: dict, archive: Path) -> bool:
         try:
             (building / "files").mkdir(parents=True)
             copy_audio(archive, building / "files" / archive.name, mode=0o644)
-            track_ids = read_ids(MEDIA_DIR / row["replacement_file"])[0]
+            # A converted original can have a newer file under its own name.
+            names = [row["replacement_file"], *([row["original_file"]] if row.get("original_file") else [])]
+            current = next((MEDIA_DIR / name for name in names if (MEDIA_DIR / name).is_file()), None)
+            track_ids = read_ids(current)[0] if current else []
             _write_json(building / "goal.json", {"goal": {"track": track_ids[0]} if track_ids else None})
         except OSError:
             shutil.rmtree(building, ignore_errors=True)
@@ -233,6 +285,9 @@ def carry_out(key: str, request: dict, row: dict | None, config_file: Path) -> b
         return False
     if request["action"] == "erase":
         return bool(row.get("erasable")) and erase(row, archive, config_file)
+    if request["action"] == "restore" and row["archive_reason"] == CONVERTED and (request.get("restored") or staged_copy(key).exists()):
+        # The swap was interrupted, so the report shows only half of it.
+        return restore_song(key, request, row, archive)
     if row.get("restore") == "import" or request.get("handed_over"):
         return hand_over(key, request, row, archive)
     return row.get("restore") in ("library", "taken") and restore_song(key, request, row, archive)

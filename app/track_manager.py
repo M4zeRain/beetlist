@@ -494,6 +494,9 @@ class Library:
         if row["converts"]:
             row["flags"].add("convertible")
             actions.add("convert")
+        elif row.get("conversion") != "waiting":
+            # A failure only matters where the user can try again.
+            row.pop("conversion", None)
 
     def judge_deletion(self, row: dict, actions: set[str]) -> None:
         """Only a song that no playlist uses can leave the library, and nothing may wait for its file."""
@@ -690,7 +693,7 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
             offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
             return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows),
                          "songs": {row["id"]: row["song_id"] for row in rows if {"add", "edit"} & row["actions"]},
-                         **({"own": [row["id"] for row in rows if has_own_file(row, library)]} if show == "convertible" else {})}
+                         **({"own": [row["id"] for row in rows if has_own_file(row, library)], "own_files": own_file_count(rows, library)} if show == "convertible" else {})}
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
@@ -734,6 +737,10 @@ def has_own_file(row: dict, library: Library) -> bool:
     return any("own" in library.songs[beets_id] for beets_id in row["converts"])
 
 
+def own_file_count(rows: list[dict], library: Library) -> int:
+    return sum("own" in library.songs[beets_id] for beets_id in {beets_id for row in rows for beets_id in row["converts"]})
+
+
 def about_conversion(config_file: Path, rows: list[dict], library: Library) -> dict:
     """Return what the page tells the operator before FLACs become Opus files. A file that several songs share counts once."""
     files = {path for row in rows for path in row["converts"].values()}
@@ -742,7 +749,7 @@ def about_conversion(config_file: Path, rows: list[dict], library: Library) -> d
     return {
         "count": len(files), "songs": [{name: row[name] for name in ("title", "artists", "album")} for row in list(shown.values())[::-1][:SHOWN_DELETIONS]],
         "size_bytes": None if None in sizes else sum(sizes), "copy_bytes": None if None in lengths else round(sum(lengths) * conversions.BITS_PER_SECOND / 8),
-        "own": sum("own" in library.songs[beets_id] for beets_id in {beets_id for row in rows for beets_id in row["converts"]}),
+        "own": own_file_count(rows, library),
         "trash_days": load_trash_retention(config_file)["superseded_copy_days"],
     }
 

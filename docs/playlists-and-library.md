@@ -179,7 +179,7 @@ On **Tracks**, **Leaving the library** lists the songs that were removed from th
 Select **Restore** or **Delete now** beside a file, or select several files and use the bar at the bottom.
 
 - **An orphan or a song you deleted** goes back to its old place with its lyrics and metadata. It stays in the library without a playlist. BeetList checks the restored file before it removes the copy in the trash, and never overwrites a file that has the old name by now. If the library already has other lyrics under that name, those stay and the ones in the trash are deleted.
-- **A FLAC that you converted to Opus** takes the place of its Opus file again, which is deleted. The song keeps what you changed in its metadata since.
+- **A FLAC that you converted to Opus** takes the place of its Opus file again, which is deleted. The song keeps what you changed in its metadata since. If you replaced the Opus file with another recording, or the library has a newer FLAC, the original goes to **Add music** instead, like the copies below.
 - **Another copy that a file replaced** can't go straight back, because the newer file is in its place. BeetList puts a copy into [**Add music**](#import-your-own-music), where you compare both files and choose. The file you replace then goes to the trash. This needs the import folder.
 - **Delete now** deletes the file for good after you confirm it.
 

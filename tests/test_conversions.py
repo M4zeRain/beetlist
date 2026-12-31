@@ -1,9 +1,11 @@
 """Turn FLACs that only lossy playlists use into Opus files, and back."""
 
+import errno
 import importlib
 import os
 import shutil
 import sqlite3
+import subprocess
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -18,6 +20,7 @@ from test_playlist_quality import set_goal
 from test_trash_actions import Stop, TrashCase
 from song_deletion_case import track_id
 import file_choices
+import library_checks
 import local_playlist_tracks
 import lossless_upgrades
 import quality_goals
@@ -159,7 +162,8 @@ class ConvertTests(ConversionCase):
         set_goal(self.config, "one", "lossless")
         self.assertEqual(self.work(), 0)
         self.assert_lossless(song)
-        self.assertEqual(conversions.saved_requests()[1]["failed"], "playlist")
+        # The user changed the goal, so there is nothing to tell or to try again.
+        self.assertEqual((self.requests_left(), "conversion" in self.row()), ([], False))
 
     def test_nothing_is_converted_while_something_else_needs_the_file(self):
         for name, patched in (("report", ("has_pending_replacement", lambda path: True)), ("review", ("files_in_review", lambda config: {self.media / "Song.flac": {"x"}})),
@@ -287,6 +291,105 @@ class ConvertTests(ConversionCase):
                         self.assertGreater(step, 1, f"{name} was never reached")
                         break
 
+    def cut_off(self, *names):
+        """Stop while the original is copied to the trash, as a power cut does, so that nothing cleans up."""
+        songs = self.lossy(*names)
+        self.convert(*(song.stem for song in songs))
+
+        def cut(source, destination, **options):
+            (destination.parent / ".beetlist-replacement-cut").write_bytes(b"half")
+            (destination.parent / "tmpcut").write_bytes(b"half")
+            raise Stop
+
+        with patch.object(replacement_apply, "copy_audio", cut), self.assertRaises(Stop):
+            self.work()
+        return songs
+
+    def archived(self):
+        return sorted(path.name for path in (self.trash / "orphaned").glob("*/*"))
+
+    def test_an_error_after_a_cut_off_copy_loses_nothing(self):
+        first, second = self.cut_off("First.flac", "Second.flac")
+        with patch.object(conversion_worker, "apply_candidate", side_effect=sqlite3.OperationalError("database is locked")), self.assertLogs("conversion_worker", "WARNING"):
+            self.assertEqual(self.work(), 0)
+        self.assertEqual((first.is_file(), second.is_file(), self.archived()), (True, True, []))
+        self.assertEqual({request["failed"] for request in conversions.saved_requests().values()}, {"failed"})
+        self.convert("First", "Second")
+        self.assertEqual((self.work(), self.archived()), (2, ["First.flac", "Second.flac", "archive.json", "archive.json"]))
+
+    def test_nothing_of_a_cut_off_copy_stays_in_the_trash(self):
+        [song] = self.cut_off("Song.flac")
+        self.assertEqual((self.work(), self.archived()), (1, ["Song.flac", "archive.json"]))
+        self.assert_converted(song)
+
+    def test_a_song_that_cannot_be_taken_back_does_not_block_the_others(self):
+        first, second = self.lossy("First.flac", "Second.flac")
+        self.convert("First", "Second")
+        real = conversion_worker.apply_candidate
+
+        def broken(copy, original, *args, **options):
+            if original == first:
+                raise OSError
+            return real(copy, original, *args, **options)
+
+        with patch.object(conversion_worker, "apply_candidate", broken), patch.object(conversion_worker, "take_back", side_effect=OSError), self.assertLogs("conversion_worker", "WARNING"):
+            self.assertEqual(self.work(), 1)
+        self.assertEqual((first.is_file(), second.exists(), self.requests_left()), (True, False, ["convert-song-1.json"]))
+        self.assertEqual((self.work(), first.exists(), self.requests_left()), (1, False, []))
+
+    def test_a_lost_record_is_written_again(self):
+        """Wherever the swap stopped, the original never stays in the trash without a record."""
+        for when in ("before", "after"):
+            with self.subTest(when):
+                self.setUp()
+                [song] = self.lossy()
+                before = song.read_bytes()
+                self.convert()
+                with patch.object(*((conversion_worker, "apply_candidate") if when == "before" else (conversion_worker, "follow_replacement")), side_effect=Stop), self.assertRaises(Stop):
+                    self.work()
+                [receipt] = (self.trash / "orphaned").glob("*/archive.json")
+                receipt.write_text("")
+                self.assertEqual(self.work(), 1)
+                self.assert_converted(song)
+                row = self.report()["Song.flac"]
+                self.assertEqual((row["archive_reason"], row["restore"], (self.trash / row["file"]).read_bytes()), ("converted_to_lossy", "library", before))
+
+    def test_a_goal_that_changed_during_an_interruption_leaves_no_folder(self):
+        [song] = self.lossy()
+        self.convert()
+        real = conversion_worker.update
+
+        def stop(*args, **notes):
+            answer = real(*args, **notes)
+            if "started" in notes:
+                raise Stop
+            return answer
+
+        with patch.object(conversion_worker, "update", stop), self.assertRaises(Stop):
+            self.work()
+        set_goal(self.config, "one", "lossless")
+        self.assertEqual(self.work(), 0)
+        self.assert_lossless(song)
+        self.assertEqual(([path for path in (self.trash / "orphaned").glob("*") if path.is_dir()], self.requests_left()), ([], []))
+
+    def test_songs_before_a_busy_library_are_published(self):
+        first, second = self.lossy("First.flac", "Second.flac")
+        self.convert("First", "Second")
+        real = conversion_worker.make_copy
+
+        def broken(source, copy):
+            if source == second:
+                raise OSError
+            real(source, copy)
+
+        library_checks.rescan.clear()
+        locks = [importlib.import_module("contextlib").nullcontext(), state_store.ReconciliationBusy()]
+        with patch.object(conversion_worker, "make_copy", broken), patch.object(conversion_worker, "reconciliation_lock", side_effect=locks):
+            self.assertEqual(self.work(), 1)
+        self.assertTrue(library_checks.rescan.is_set())
+        self.assertEqual(state_store.load_library_songs()[1]["path"], str(first.with_suffix(".opus")))
+        self.assertNotIn("failed", conversions.saved_requests()[2])
+
     def test_earlier_copies_in_the_trash_know_the_new_file(self):
         [song] = self.lossy()
         archive = self.trash / "upgraded-lossy" / "Song.mp3"
@@ -362,7 +465,82 @@ class RestoreTests(ConversionCase):
         song = self.converted()
         song.write_bytes(b"another file")
         self.report()
+        # The user compares both in Add music.
+        self.assertEqual((self.trash_row()["trash"]["restores"], "restore" in self.trash_row()["actions"]), ("import", True))
+        self.restore(shared=True)
+        self.restored()
+        self.assertEqual((song.read_bytes(), song.with_suffix(".opus").is_file(), self.trashed()), (b"another file", True, ["Song.flac"]))
+        os.environ.pop("BEETLIST_OWN_MUSIC_DIR")
+        self.report()
         self.assertEqual((self.trash_row()["trash"]["restores"], "restore" in self.trash_row()["actions"]), ("taken", False))
+
+    def test_a_file_that_replaced_the_copy_is_never_deleted(self):
+        song = self.converted()
+        opus = song.with_suffix(".opus")
+        other = self.root / "other.flac"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=990:duration=2", str(other)], check=True)
+        conversion_worker.make_copy(other, opus)
+        newer = opus.read_bytes()
+        self.report()
+        self.assertEqual(self.trash_row()["trash"]["restores"], "import")
+        self.restore(shared=True)
+        self.restored()
+        self.assertEqual((opus.read_bytes(), song.exists(), self.trashed()), (newer, False, ["Song.flac"]))
+
+    def test_new_metadata_does_not_make_the_copy_another_file(self):
+        song = self.converted()
+        audio = OggOpus(song.with_suffix(".opus"))
+        audio["genre"] = ["New"] * 500
+        audio.save()
+        self.report()
+        self.assertEqual(self.trash_row()["trash"]["restores"], "library")
+        self.restore()
+        self.assertEqual(self.restored(), 1)
+        self.assert_lossless(song)
+
+    def test_an_error_at_any_point_of_a_restoration_can_be_tried_again(self):
+        actions = importlib.import_module("trash_actions")
+        for module, name in ((replacement_apply, "copy_audio"), (replacement_apply, "save_playlists"), (importlib.import_module("orphan_status"), "follow_replacement"), (actions, "discard")):
+            for step in (1, 2, 3):
+                with self.subTest(name=name, step=step):
+                    self.setUp()
+                    song = self.converted()
+                    opus = song.with_suffix(".opus")
+                    self.restore()
+                    real, calls = getattr(module, name), 0
+
+                    def full(*args, **kwargs):
+                        nonlocal calls
+                        calls += 1
+                        if calls == step:
+                            raise OSError(errno.ENOSPC, "full")
+                        return real(*args, **kwargs)
+
+                    with patch.object(module, name, full), self.assertLogs("trash_actions"):
+                        self.restored()
+                    if calls < step:
+                        self.assertGreater(step, 1, f"{name} was never reached")
+                        break
+                    failed = any(request.get("failed") for request in importlib.import_module("trash_requests").saved_requests().values())
+                    if failed and opus.is_file():
+                        # The library is as it was, so the user can edit the copy before they try again.
+                        self.assertEqual((song.exists(), self.saved_paths(), self.in_beets()[0]), (False, [str(opus)], "Song.opus"))
+                        audio = OggOpus(opus)
+                        audio["genre"] = ["New"]
+                        audio.save()
+                    if failed:
+                        self.report()
+                        self.restore()
+                    self.restored()
+                    self.assert_lossless(song)
+                    self.assertEqual((song.read_bytes(), self.trashed(), list((self.root / "state" / "conversions").glob("*"))), (self.before, [], []))
+
+    def test_the_original_stays_when_it_is_the_last_copy(self):
+        song = self.converted()
+        song.with_suffix(".opus").unlink()
+        self.expire_at_once()
+        row = self.report()["Song.flac"]
+        self.assertEqual((self.trashed(), row["deletion_blocked"]), (["Song.flac"], "replacement_unavailable"))
 
     def test_a_copy_that_is_being_replaced_stays(self):
         song = self.converted()
@@ -458,6 +636,17 @@ class PageTests(ConversionCase):
         code, report = track_manager.manager_response(self.config, {"show": "convertible", "ids_only": "1"})
         self.assertEqual((code, report["own"]), (200, [self.row("First")["id"]]))
         self.assertEqual(self.convert("First", "Second", code=409, shared=False)["conversion"]["own"], 1)
+        self.save(self.media / "First.flac", self.media / "First.flac")
+        report = track_manager.manager_response(self.config, {"show": "convertible", "ids_only": "1"})[1]
+        self.assertEqual((len(report["own"]), report["own_files"]), (2, 1))
+
+    def test_a_failure_is_only_told_where_the_user_can_try_again(self):
+        self.lossy()
+        self.convert()
+        conversion_worker.give_up(1, conversions.saved_requests()[1], "busy")
+        self.assertEqual(self.row()["conversion"], "busy")
+        set_goal(self.config, "one", "lossless")
+        self.assertNotIn("conversion", self.row())
 
     def test_a_file_with_other_work_is_not_offered(self):
         [song] = self.lossy()

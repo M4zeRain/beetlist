@@ -24,6 +24,7 @@ from own_music import files_of_unfinished_imports
 from own_music_archive import free_bytes
 from own_music_library import rows_of
 from quality_goals import load_goals
+from rejected_audio import content_digest
 from replacement_apply import apply_candidate, audio_digest, file_users, open_library
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from song_deletion import files_of_unfinished_changes, is_library_song, library_entry, library_is_there
@@ -90,33 +91,77 @@ def prepare(beets_id: int, request: dict, path: Path) -> dict:
     copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     original = signature(path)
     make_copy(path, copy)
-    return update(beets_id, request, copy={"sha256": audio_digest(copy), "original": original})
+    return update(beets_id, request, copy={"sha256": audio_digest(copy), "audio": content_digest(copy), "original": original})
+
+
+def archive_folder(request: dict, path: Path) -> Path:
+    """Only this conversion uses the folder."""
+    return orphan_archive_root(TRASH_DIR) / sha256(f"{path}\0{request['requested_at']}".encode()).hexdigest()
+
+
+def clear(folder: Path, *keep: str) -> None:
+    """Remove what an interrupted write left. It would keep the folder from being deleted later."""
+    for item in folder.iterdir():
+        if item.name not in keep:
+            item.unlink()
+
+
+def saved_record(folder: Path) -> dict | None:
+    try:
+        record = _read_json(folder / "archive.json")
+        return record if isinstance(record, dict) and record.get("files") else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_record(folder: Path, record: dict) -> None:
+    """The original must never be in the trash without its record, not even after a power cut."""
+    receipt = folder / "archive.json"
+    _write_json(receipt, record)
+    with receipt.open("rb") as written:
+        os.fsync(written.fileno())
+
+
+def is_started(request: dict, path: Path) -> bool:
+    """Whether a swap has written anything that counts. If not, it can start from the beginning, with all checks."""
+    folder = archive_folder(request, path)
+    return bool(request.get("started")) and (saved_record(folder) is not None or (folder / path.name).exists())
+
+
+def describe_original(request: dict, path: Path, archive: Path) -> dict:
+    target = path.with_suffix(".opus")
+    with closing(open_library()) as db:
+        current = path if rows_of(db, path) else target
+        [(item_id, _)] = rows_of(db, current)
+        names = db.execute("SELECT title, artist, album FROM items WHERE id = ?", (item_id,)).fetchone()
+    # Earlier versions of BeetList expect the time that every orphan has.
+    return {"original_file": path.relative_to(MEDIA_DIR).as_posix(), "reason": conversions.REASON, "orphaned_at": request["requested_at"],
+            **dict(zip(("title", "artist", "album"), names)), "replacement_file": target.relative_to(MEDIA_DIR).as_posix(),
+            "library_entry": library_entry(current), "files": {path.name: audio_digest(archive if archive.exists() else path)}}
 
 
 def swap(beets_id: int, request: dict, path: Path) -> None:
     """Put the copy into the place of the original, which goes to the trash. Safe to repeat after an interruption."""
-    copy, digest, target = copy_file(beets_id), request["copy"]["sha256"], path.with_suffix(".opus")
-    folder = orphan_archive_root(TRASH_DIR) / sha256(f"{path}\0{request['requested_at']}".encode()).hexdigest()
-    archive, receipt = folder / path.name, folder / "archive.json"
-    if not request.get("started"):
+    copy, target, folder = copy_file(beets_id), path.with_suffix(".opus"), archive_folder(request, path)
+    archive = folder / path.name
+    if not is_started(request, path):
         prepare_orphan_trash(TRASH_DIR)
-        with closing(open_library()) as db:
-            [(item_id, _)] = rows_of(db, path)
-            names = db.execute("SELECT title, artist, album FROM items WHERE id = ?", (item_id,)).fetchone()
-        folder.mkdir(mode=0o700, exist_ok=True)
-        # Earlier versions of BeetList expect the time that every orphan has.
-        _write_json(receipt, {
-            "original_file": path.relative_to(MEDIA_DIR).as_posix(), "reason": conversions.REASON, "orphaned_at": request["requested_at"],
-            **dict(zip(("title", "artist", "album"), names)), "replacement_file": target.relative_to(MEDIA_DIR).as_posix(),
-            "library_entry": library_entry(path), "files": {path.name: audio_digest(path)}})
         request = update(beets_id, request, started=True)
-    record = _read_json(receipt)
-    apply_candidate(copy, path, archive, "", digest, own_copy=True)
+        folder.mkdir(mode=0o700, exist_ok=True)
+        clear(folder)
+    if (record := saved_record(folder)) is None:
+        record = describe_original(request, path, archive)
+        save_record(folder, record)
+    apply_candidate(copy, path, archive, "", request["copy"]["sha256"], own_copy=True)
+    clear(folder, archive.name, "archive.json")
     follow_replacement(path, target)
     for track_id in file_users(target)[0]:
         # If the goal changes back, an upgrade from the past doesn't count for this file.
         keep_applied_record(upgrade_folder(track_id))
-    _write_json(receipt, {**record, "archived_at": record.get("archived_at") or now_utc().isoformat()})
+    info = target.stat()
+    # The original only goes straight back while this copy is still in its place.
+    save_record(folder, {**record, "replacement_audio": request["copy"]["audio"], "replacement_signature": [info.st_size, info.st_mtime_ns],
+                         "archived_at": record.get("archived_at") or now_utc().isoformat()})
 
 
 def take_back(beets_id: int, request: dict, path: Path) -> bool:
@@ -124,20 +169,26 @@ def take_back(beets_id: int, request: dict, path: Path) -> bool:
     with closing(open_library()) as db:
         if not path.is_file() or not rows_of(db, path):
             return False
-    target, digest = path.with_suffix(".opus"), (request.get("copy") or {}).get("sha256")
+    target, digest, folder = path.with_suffix(".opus"), (request.get("copy") or {}).get("sha256"), archive_folder(request, path)
     if request.get("started") and target.is_file() and audio_digest(target) == digest:
         target.unlink()
-    folder = orphan_archive_root(TRASH_DIR) / sha256(f"{path}\0{request['requested_at']}".encode()).hexdigest()
     if folder.is_dir():
-        for name in (path.name, "archive.json"):
-            (folder / name).unlink(missing_ok=True)
+        # The record goes last, so an interruption never leaves audio without it.
+        (folder / path.name).unlink(missing_ok=True)
+        clear(folder, "archive.json")
+        clear(folder)
         folder.rmdir()
     return True
 
 
 def convert_song(config_file: Path, beets_id: int, request: dict) -> bool:
     path = Path(request["path"])
-    if not request.get("started"):
+    started = is_started(request, path)
+    if request.get("started") and not started:
+        # Its own mark would look like other work on the file.
+        request = {name: value for name, value in request.items() if name != "started"}
+        _write_json(conversions.request_file(beets_id), request)
+    if not started:
         if not path.is_relative_to(MEDIA_DIR) or ".." in path.parts or path.suffix != ".flac" or not library_is_there():
             raise NotConvertible("failed", "the file isn't a FLAC in the library")
         if not is_library_song(beets_id, path) or not exportable_file(path, {}):
@@ -147,7 +198,7 @@ def convert_song(config_file: Path, beets_id: int, request: dict) -> bool:
         check(config_file, beets_id, path)
         request = prepare(beets_id, request, path)
     with reconciliation_lock():
-        if not request.get("started"):
+        if not started:
             # Converting takes a while, and anything can have changed since.
             check(config_file, beets_id, path)
             if not is_library_song(beets_id, path) or signature(path) != request["copy"]["original"]:
@@ -182,7 +233,14 @@ def process_requests(config_file: Path) -> int:
             busy = error
             break
         except FAILED as error:
-            fail(beets_id, conversions.saved_request(conversions.request_file(beets_id)) or request, error)
+            try:
+                fail(beets_id, conversions.saved_request(conversions.request_file(beets_id)) or request, error)
+            except ReconciliationBusy as blocked:
+                busy = blocked
+                break
+            except FAILED:
+                # The request stays, so the next pass finishes or takes back this song. The others go on.
+                LOG.warning("Could not take back the conversion of %s yet", Path(request["path"]).name, exc_info=True)
     if done:
         library_checks.rescan.set()
         publish_library_songs()
@@ -192,6 +250,14 @@ def process_requests(config_file: Path) -> int:
 
 
 def give_up(beets_id: int, request: dict, code: str) -> None:
+    folder = archive_folder(request, Path(request["path"]))
+    if folder.is_dir() and saved_record(folder) is None and not (folder / Path(request["path"]).name).exists():
+        clear(folder)
+        folder.rmdir()
+    if code == "playlist":
+        # The user changed the goal, so there is nothing to try again.
+        finish(beets_id)
+        return
     copy_file(beets_id).unlink(missing_ok=True)
     _write_json(conversions.request_file(beets_id), {"path": request["path"], "requested_at": request["requested_at"], "failed": code})
 

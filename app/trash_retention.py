@@ -51,6 +51,11 @@ def orphan_archive_root(trash_dir: Path) -> Path:
     return trash_dir / "orphaned"
 
 
+def has_successor(row: dict) -> bool:
+    """Whether the library still has the song of a converted original, as its copy or as a newer file."""
+    return any(safe_path(MEDIA_DIR / row[name], MEDIA_DIR) and (MEDIA_DIR / row[name]).is_file() for name in ("replacement_file", "original_file"))
+
+
 def configured_expiry(row: dict, retention: dict) -> datetime | None:
     days = retention.get(RETENTION_BY_REASON.get(row.get("archive_reason")))
     if days is None or not row.get("archived_at"):
@@ -327,7 +332,7 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
             if reason == "orphan_trash" or reason in CHOSEN_BY_USER:
                 record = managed_orphan(archive, trash_dir)
                 # If the track has been restored to the library, keep its recoverable copy.
-                if record is None:
+                if record is None or reason == CONVERTED and not has_successor(record):
                     continue
                 # A deleted song has left the library for good, but an orphan can still return to a playlist.
                 original = MEDIA_DIR / record["original_file"]
