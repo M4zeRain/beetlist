@@ -177,14 +177,18 @@ def due_next_turns(config_file: Path) -> set[str]:
     turns = soulseek_queue.next_turns()
     if not turns:
         return turns
-    before, after = download_sources.around_soulseek(config_file)
-    if not after and (before or not download_sources.plan(config_file, "missing")):
-        # The round's failure is saved already, and nobody is left to ask.
+    sources, over = download_sources.MissingSources(config_file), set()
+    for track_id in turns:
+        before, after = sources.around_soulseek(track_id)
+        if not after and (before or not sources.plan(track_id)):
+            # The round's failure is saved already, and nobody is left to ask.
+            over.add(track_id)
+    if turns == over:
         soulseek_queue.end_next_turns(turns)
         return set()
     ready = soulseek_queue.next_turns(due_only=True)
-    memberships, due, over = missing_playlists(config_file), set(), set()
-    for track_id in turns:
+    memberships, due = missing_playlists(config_file), set()
+    for track_id in turns - over:
         try:
             reviewed, linked = review_candidate(track_id) is not None, link_queued(track_id)
         except ValueError:
@@ -427,8 +431,9 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
 
 def ask_soulseek_next(config_file: Path, track_id: str) -> None:
     """Go on with the round after a rejected YTPTube file, if YTPTube comes before Soulseek. The file's review held that up."""
-    before, _ = download_sources.around_soulseek(config_file)
-    if "web" in before and "soulseek" in download_sources.plan(config_file, "missing") and (track := needs_soulseek(config_file, track_id)):
+    sources = download_sources.MissingSources(config_file)
+    before, _ = sources.around_soulseek(track_id)
+    if "web" in before and "soulseek" in sources.plan(track_id) and (track := needs_soulseek(config_file, track_id)):
         soulseek_queue.takes_turn(track, audio_settings_for_history(config_file).retry_limit)
 
 

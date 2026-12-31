@@ -162,6 +162,12 @@ def waiting_tracks() -> set[str]:
     return {entry["track_id"] for entry in (*state["queue"], *([state["job"]] if state["job"] else [])) if is_missing(entry)}
 
 
+def waiting_upgrades() -> set[tuple[str, str]]:
+    """Return the tracks and copies that Soulseek still looks for a better file for."""
+    state = load()
+    return {(entry["track_id"], entry["copy_id"]) for entry in (*state["queue"], *([state["job"]] if state["job"] else [])) if is_upgrade(entry)}
+
+
 def waits(track_id: str) -> bool:
     return track_id in waiting_tracks()
 

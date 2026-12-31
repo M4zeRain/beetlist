@@ -19,10 +19,12 @@ from fallback_reviews import (
 )
 from local_playlist_tracks import configured_local_entries, export_with_own_songs
 from lossless_upgrades import queue_upgrade
+from lossy_copy import replace_with_lossy
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
 from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
 from playlist_cover_cache import refresh_spotify_cover
 from playlist_writer import write_m3u8
+from quality_goals import converts
 from service_logs import show_on_console
 import soulseek_queue
 import state_store
@@ -441,15 +443,11 @@ def _reconcile_playlist(
 
     download_candidates = []
     skipped_due_to_backoff = []
-    settings, sources = download_sources.load_settings(config_file), download_sources.plan(config_file, "missing")
-    before_soulseek, after_soulseek = download_sources.around_soulseek(config_file)
-    upgrade_sources = download_sources.plan(config_file, "upgrade")
-    if not cached_only:
-        # Only the monitor's downloads have a worker that asks Soulseek.
-        sources = tuple(source for source in sources if source != "soulseek")
-    askable = askable_tracks(config_file, missing, sources, continued_ids)
-    # A manual retry of the playlist skips Soulseek's own wait only if there is nobody else to ask.
-    retried_at = now_utc() if bypass_retry and download_ids is None and sources == ("soulseek",) else None
+    settings, upgrade_sources = download_sources.load_settings(config_file), download_sources.plan(config_file, "upgrade")
+    # Only the monitor's downloads have a worker that asks Soulseek.
+    missing_sources = download_sources.MissingSources(
+        config_file, soulseek=cached_only, current={playlist_id: state_store.playlist_track_ids(playlist_tracks)})
+    askable = askable_tracks(config_file, missing, missing_sources, continued_ids)
 
     approved_reviews = set()
     awaiting_review = set()
@@ -494,10 +492,12 @@ def _reconcile_playlist(
         track_id = track["spotify_track_id"]
         requested = bypass_retry or track_id in queued_ids
         queued_ids.discard(track_id)
+        handling = missing_sources.handling(track_id)
         if track_id in approved_reviews:
             try:
                 staged = review_record(track_id)
-                ready_for_import.append(approved_import(track_id))
+                approved = approved_import(track_id)
+                ready_for_import.append(replace_with_lossy(approved) if converts(handling) else approved)
             except (OSError, ValueError) as error:
                 defer_approval(track_id, "validation")
                 LOG.warning("Could not use the approved file for %s: %s", track_label(track), error)
@@ -505,7 +505,7 @@ def _reconcile_playlist(
             prepared_reviews.add(track_id)
             if decision_for(track_id).get("automatic"):
                 without_review.add(track_id)
-            if staged.get("queue_upgrade"):
+            if staged.get("queue_upgrade") and handling is None:
                 wants_upgrade.add(track_id)
             imported_attempts[track_id] = (track, {
                 "finished_at": staged["staged_at"],
@@ -521,7 +521,10 @@ def _reconcile_playlist(
             "index": index,
             "count": len(download_candidates),
         }
-        continues = track_id in continued_ids
+        continues, sources = track_id in continued_ids, missing_sources.plan(track_id)
+        before_soulseek, after_soulseek = missing_sources.around_soulseek(track_id)
+        # A manual retry of the playlist skips Soulseek's own wait only if there is nobody else to ask.
+        retried_at = now_utc() if bypass_retry and download_ids is None and sources == ("soulseek",) else None
         current = Round(failures.get(track_id) or {}, retry_limit, before=before_soulseek if continues else (), continues=continues,
                         in_review=track_id in awaiting_review, waiting=soulseek_queue.waits(track_id), requested=requested)
 
@@ -559,7 +562,7 @@ def _reconcile_playlist(
                 if source == "web":
                     audio, link = found
                     # The best upgrade source had no chance yet, so it goes ahead of the others.
-                    upgrade_early = settings.upgrades == "automatic" and bool(upgrade_sources) and current.missed(upgrade_sources[0])
+                    upgrade_early = handling is None and settings.upgrades == "automatic" and bool(upgrade_sources) and current.missed(upgrade_sources[0])
                     if not settings.import_web:
                         stage_review(track, audio, link, queue_upgrade=upgrade_early)
                         attempt["status"] = "staged"
@@ -576,6 +579,8 @@ def _reconcile_playlist(
                             write_source(new_file, delivered_by(outcomes) or "Lossless")
                         except Exception as tag_exc:
                             raise RuntimeError(f"Could not retag {new_file.name}: {tag_exc}") from tag_exc
+                    if converts(handling):
+                        new_files = [replace_with_lossy(new_file) for new_file in new_files]
 
                 ready_for_import.extend(new_files)
                 attempt["status"] = "downloaded"

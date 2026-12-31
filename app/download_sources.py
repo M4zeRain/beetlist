@@ -10,6 +10,7 @@ import slskd_client
 import ytptube_fallback
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from playlist_config import is_settings_database, open_settings
+from quality_goals import load_goals
 
 
 # Both upgrade sources have lossless files, but Soulseek can take hours, so that order is fixed.
@@ -145,18 +146,53 @@ def connected() -> frozenset[str]:
     return frozenset(source for source, available in found.items() if available)
 
 
-def plan(config_file: Path, kind: str) -> tuple[str, ...]:
+def in_order(sources: tuple[str, ...], handling: str | None) -> tuple[str, ...]:
+    """Return the sources for a song that can stay lossy. Only YTPTube has lossy files.
+
+    A song that gets converted keeps the usual order, because the lossless providers find it by its exact ID.
+    """
+    if handling == "skip":
+        return tuple(source for source in sources if source == "web")
+    return tuple(sorted(sources, key=lambda source: source != "web")) if handling == "keep" else tuple(sources)
+
+
+def plan(config_file: Path, kind: str, handling: str | None = None) -> tuple[str, ...]:
     """Return the sources to ask, the first one first."""
     available = connected()
-    return tuple(source for source in load_settings(config_file).enabled(kind) if source in available)
+    return in_order(tuple(source for source in load_settings(config_file).enabled(kind) if source in available), handling)
 
 
-def around_soulseek(config_file: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def around_soulseek(config_file: Path, handling: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return a missing track's sources before and after Soulseek, even if that was turned off in the meantime."""
-    order = [source for source, _ in load_settings(config_file).steps["missing"]]
-    sources, place = plan(config_file, "missing"), order.index("soulseek")
+    order, sources = in_order(tuple(source for source, _ in load_settings(config_file).steps["missing"]), handling), plan(config_file, "missing", handling)
+    if "soulseek" not in order:
+        return sources, ()
+    place = order.index("soulseek")
     return (tuple(source for source in sources if order.index(source) < place),
             tuple(source for source in sources if order.index(source) > place))
+
+
+class MissingSources:
+    """The sources for each missing track. The goals of its playlists can change them."""
+
+    def __init__(self, config_file: Path, *, soulseek: bool = True, current: dict[str, set[str]] | None = None):
+        self.config_file, self.soulseek, self.goals = config_file, soulseek, load_goals(config_file, current=current)
+        self.plans, self.parts = {}, {}
+
+    def handling(self, track_id: str) -> str | None:
+        return self.goals.for_track(track_id)
+
+    def plan(self, track_id: str) -> tuple[str, ...]:
+        handling = self.handling(track_id)
+        if handling not in self.plans:
+            self.plans[handling] = tuple(source for source in plan(self.config_file, "missing", handling) if self.soulseek or source != "soulseek")
+        return self.plans[handling]
+
+    def around_soulseek(self, track_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        handling = self.handling(track_id)
+        if handling not in self.parts:
+            self.parts[handling] = around_soulseek(self.config_file, handling)
+        return self.parts[handling]
 
 
 def library_only() -> bool:
@@ -169,12 +205,12 @@ def reported_settings(config_file: Path) -> DownloadSettings:
     return load_settings(config_file, automatic=download_order.load().get("automatic_upgrades", True))
 
 
-def usable(config_file: Path, kind: str) -> tuple[str, ...]:
+def usable(config_file: Path, kind: str, handling: str | None = None) -> tuple[str, ...]:
     """Return the plan in the dashboard. A source counts as connected until the monitor reports otherwise."""
     if library_only():
         return ()
     reported = download_order.load()
-    return tuple(source for source in reported_settings(config_file).enabled(kind) if reported.get(source) is not False)
+    return in_order(tuple(source for source in reported_settings(config_file).enabled(kind) if reported.get(source) is not False), handling)
 
 
 def refusal(config_file: Path, kind: str) -> str | None:

@@ -24,6 +24,7 @@ from lossless_upgrades import (
     lossy_choices, publish_upgrade_queue, require_better_copy, stage_arrived_upgrade, upgrade_candidates,
 )
 from provider_outcomes import REJECTED_REASONS
+from quality_goals import Goals, load_goals
 from rejected_audio import rejected_sources, remember_values
 from service_problems import failed, worked
 from slskd_client import (
@@ -123,20 +124,24 @@ def end_unwanted(config_file: Path, state: dict) -> None:
     """Drop the work for which Soulseek was turned off. This must work while slskd is offline."""
     settings = download_sources.load_settings(config_file)
     only_requests = settings.upgrades == "ask"
-    marks = better_copies.saved_marks(config_file) if only_requests else {}
     entries = (*state["queue"], *([state["job"]] if state["job"] else []))
-    choices = {library_copy_id(path): choice for path, choice in lossy_choices().items()} if any(map(queue.is_upgrade, entries)) else {}
+    choices = {library_copy_id(path): choice for path, choice in lossy_choices(config_file).items()} if any(map(queue.is_upgrade, entries)) else {}
+    marks = better_copies.saved_marks(config_file) if only_requests or "playlist" in choices.values() else {}
+    goals = load_goals(config_file) if any(queue.is_missing(entry) or queue.is_incorrect(entry) for entry in entries) else Goals()
+    skipped = {library_copy_id(path) for path, handling in goals.lossy_files.items() if handling == "skip"}
 
     def wanted(entry: dict) -> bool:
         if not queue.is_upgrade(entry):
-            return "soulseek" in settings.enabled("incorrect" if queue.is_incorrect(entry) else "missing")
+            # Soulseek only has lossless files so far.
+            skips = entry["replace_id"] in skipped if queue.is_incorrect(entry) else queue.is_missing(entry) and goals.for_track(entry["track_id"]) == "skip"
+            return not skips and "soulseek" in settings.enabled("incorrect" if queue.is_incorrect(entry) else "missing")
         # A search from an earlier version doesn't say whether it was requested, so it may finish.
         requested = entry.get("on_request", entry is state["job"]) or entry.get("requested")
         choice = choices.get(entry["copy_id"])
         # One tick on Look for a better copy also requests a search, and that one ends with the choice.
         requested = requested and not entry.get("chosen")
         return "soulseek" in settings.enabled("upgrade") and (
-            choice == "look" or requested or entry["track_id"] in marks or not only_requests and not (entry.get("chosen") and choice == "own"))
+            choice == "look" or requested or entry["track_id"] in marks or not only_requests and choice != "playlist" and not (entry.get("chosen") and choice == "own"))
 
     ended = [entry for entry in state["queue"] if not wanted(entry)]
     if ended:

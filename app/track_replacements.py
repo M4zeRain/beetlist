@@ -22,6 +22,7 @@ from failure_backoff import now_utc, record_search, saved_time, search_due
 import download_sources
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import ProvidersPaused, every_provider_paused
+from quality_goals import converts, load_goals
 from rejected_audio import remember_or_warn
 import release_details
 from runtime_paths import MEDIA_DIR, STATE_ROOT
@@ -424,8 +425,9 @@ def clean_applied_replacement(request: Path, job: dict) -> None:
 
 def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
     from lossless_upgrades import queue_upgrade
+    from lossy_copy import PROBLEMS, make_copy
     from replacement_apply import (
-        ReplacementIndexError, apply_candidate, apply_shared_candidate, other_tracks, shared_copy_path,
+        ReplacementIndexError, audio_digest, apply_candidate, apply_shared_candidate, other_tracks, shared_copy_path,
     )
 
     queue = replacement_queue()
@@ -454,7 +456,10 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 archive = folder / original.name
                 if folder.resolve() != folder:
                     raise ValueError("The original backup directory is a symbolic link.")
-                separate = shared_copy_path(original, track_id, candidate.suffix).exists()
+                # An interrupted change has to continue with the same file.
+                converted = candidate.with_name("converted.opus")
+                ready = converted if job.get("converted_sha256") else candidate
+                separate = shared_copy_path(original, track_id, ready.suffix).exists()
                 shared = not archive.exists() and (separate or bool(other_tracks(original, track_id)))
                 # Once the archive or separate file exists, finish any interrupted file and database updates.
                 started = archive.exists() or separate
@@ -467,12 +472,27 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                     current = original.stat()
                     if [current.st_ino, current.st_size, current.st_mtime_ns] != expected:
                         raise ValueError("The original changed since the candidate was staged.")
+                goal = load_goals(config).for_replacement(original, track_id, shared=shared)
                 with active_audio("applying", {"spotify_track_id": track_id, "title": job.get("title") or original.stem,
                                                "artists": job.get("artists")}):
+                    if not started:
+                        ready, was_converted = candidate, job.pop("converted_sha256", None)
+                        if candidate.suffix == ".flac" and converts(goal):
+                            if audio_digest(candidate) != job["approved_sha256"]:
+                                raise ValueError("The review candidate changed after approval.")
+                            try:
+                                make_copy(candidate, converted)
+                            except PROBLEMS as error:
+                                LOG.warning("Could not convert the replacement for %s to Opus, so it stays lossless (%s)", track_id, type(error).__name__)
+                            else:
+                                ready, job["converted_sha256"] = converted, audio_digest(converted)
+                        if job.get("converted_sha256") or was_converted:
+                            _write_json(request, job)
+                    digest = job.get("converted_sha256") or job["approved_sha256"]
                     if shared:
-                        target = apply_shared_candidate(candidate, original, track_id, job["approved_sha256"])
+                        target = apply_shared_candidate(ready, original, track_id, digest)
                     else:
-                        target = apply_candidate(candidate, original, archive, track_id, job["approved_sha256"])
+                        target = apply_candidate(ready, original, archive, track_id, digest)
                 applied_at = now_utc().isoformat()
                 if shared:
                     archive_id = f"separate_replacement:{job['approval_id']}"
@@ -494,7 +514,8 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 job.update(status="applied", applied_at=applied_at, replacement_path=str(target))
                 job.pop("apply_retry_at", None)
                 job.pop("apply_error", None)
-                if job.get("queue_upgrade") and download_sources.load_settings(config).upgrades == "automatic":
+                converted.unlink(missing_ok=True)
+                if job.get("queue_upgrade") and goal is None and download_sources.load_settings(config).upgrades == "automatic":
                     queue_upgrade(track_id)
                 LOG.info("Applied reviewed replacement for %s", track_id)
             except (OSError, ValueError, KeyError, TypeError, MutagenError, sqlite3.Error) as error:
@@ -731,10 +752,11 @@ def stage_soulseek_replacement(
         return candidate
 
 
-def sources_left(choices: download_sources.DownloadSettings, sources: tuple[str, ...], link: str | None, turn: dict) -> tuple[str, ...]:
+def sources_left(choices: download_sources.DownloadSettings, sources: tuple[str, ...], link: str | None, turn: dict,
+                 handling: str | None = None) -> tuple[str, ...]:
     """Return the sources to ask in this part of the round. Each one has its turn once."""
     # YTPTube keeps its place without the search, because it also downloads links.
-    order = [source for source, _ in choices.steps["incorrect"] if source in ("web", *sources)]
+    order = list(download_sources.in_order(tuple(source for source, _ in choices.steps["incorrect"] if source in ("web", *sources)), handling))
     asked = set(turn.get("asked", ()))
     if link:
         # Soulseek can take hours, so a link never waits for it.
@@ -746,6 +768,7 @@ def sources_left(choices: download_sources.DownloadSettings, sources: tuple[str,
 
 def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     from lossless_upgrades import SoulseekTurn, UpgradeCandidateError, stage_replacement_candidate
+    from replacement_apply import other_tracks
 
     copy_id = request.stem.removeprefix("replacement-")
     track_id = job.get("track_id")
@@ -770,8 +793,9 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     turn, link = job.pop("soulseek", None) or {}, job.get("source_url")
     settings = audio_settings_for_history(config)
     search_now = search_due(job, settings.retry_limit)
-    choices, sources = download_sources.load_settings(config), download_sources.plan(config, "incorrect")
-    order, paused_until = sources_left(choices, sources, link, turn), saved_time(turn.get("paused_until"))
+    choices, sources, handling = download_sources.load_settings(config), download_sources.plan(config, "incorrect"), load_goals(config).for_replacement(
+        original, track_id, shared=bool(other_tracks(original, track_id)))
+    order, paused_until = sources_left(choices, sources, link, turn, handling), saved_time(turn.get("paused_until"))
 
     def ask_soulseek() -> bool:
         return soulseek_queue.takes_turn(track, settings.retry_limit, replace_id=copy_id, reported_at=saved_time(job.get("queued_at")))
@@ -806,7 +830,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     attempt["failure_reason"] = error.reason
                     raise
                 attempt["status"] = "staged"
-                if candidate.suffix != ".flac" and choices.upgrades == "automatic" and no_upgrade_source_answered(
+                if candidate.suffix != ".flac" and handling is None and choices.upgrades == "automatic" and no_upgrade_source_answered(
                         config, attempt["providers"], turn):
                     job["queue_upgrade"] = True
         if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and link):

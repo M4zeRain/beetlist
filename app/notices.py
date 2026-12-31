@@ -16,6 +16,7 @@ from failure_backoff import now_utc
 from fallback_reviews import TRACK_ID, review_candidate
 from own_songs import without_file
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
+from quality_goals import load_goals
 from runtime_paths import MEDIA_DIR
 
 
@@ -77,8 +78,10 @@ class Sources:
             return []
         missing = [track_id for track_id in state_store.playlist_track_ids(state.get("missing", [])) if TRACK_ID.fullmatch(track_id)]
         self.known["track"].update(f"track:{track_id}" for track_id in missing)
-        if not playlist.get("enabled", True) or playlist_library_only(playlist) or not download_sources.usable(self.config_file, "missing"):
+        if not playlist.get("enabled", True) or playlist_library_only(playlist):
             return []
+        sources, goals = download_sources.usable(self.config_file, "missing"), load_goals(self.config_file)
+        missing = [track_id for track_id in missing if download_sources.in_order(sources, goals.for_track(track_id))]
         failures = state.get("failures", {})
         return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]
 

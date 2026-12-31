@@ -2059,7 +2059,14 @@ class DashboardAuthTests(TestCase):
 
             response = save({"alias": "Final", "interval_seconds": 0, "library_only": True}, **header)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(load_playlists(database)[0], dict(renamed, name="Final", poll_interval_seconds=0))
+            final = dict(renamed, name="Final", poll_interval_seconds=0)
+            self.assertEqual(load_playlists(database)[0], final)
+
+            for invalid in ({"quality": "best"}, {"quality": "lossy", "lossless_downloads": True}):
+                self.assertEqual(save(invalid, **header).status_code, 400)
+            self.assertEqual(load_playlists(database)[0], final)
+            self.assertEqual(save({"quality": "lossy", "lossless_downloads": "keep"}, **header).status_code, 200)
+            self.assertEqual(load_playlists(database)[0], dict(final, quality="lossy", lossless_downloads="keep"))
 
     def test_disabling_and_reenabling_playlist_pauses_actions_without_erasing_settings(self):
         from playlist_config import import_playlist_settings, load_enabled_playlists, load_playlists

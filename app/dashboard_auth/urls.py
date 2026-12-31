@@ -1131,7 +1131,7 @@ def update_playlist_settings(request, playlist_id):
     except PlaylistAliasConflict as error:
         return JsonResponse({"error": str(error), "suggested_alias": error.suggested_alias}, status=409)
     except (ValueError, RecursionError):
-        return JsonResponse({"error": "Enter a valid playlist alias, sync mode, or schedule"}, status=400)
+        return JsonResponse({"error": "Enter a valid playlist alias, sync mode, quality, or schedule"}, status=400)
     except OSError:
         return JsonResponse({"error": "Could not save the playlist settings"}, status=503)
     return JsonResponse({"saved": True})

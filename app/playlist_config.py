@@ -18,6 +18,9 @@ DEFAULT_POLL_INTERVAL = 1800
 SPOTIFY_PLAYLIST_PAGE_SIZE = 50
 IMPORTED_IDS = Lock()
 MANUAL_POLL_MIN_INTERVAL = 300
+QUALITIES = ("lossless", "lossy")
+# What a lossy playlist does with a lossless file: make it lossy, take it as it is, or not download it.
+LOSSLESS_DOWNLOADS = ("convert", "keep", "skip")
 
 
 def next_playlist_check(last_checked: float, interval: int, *, manual: bool = False) -> float | None:
@@ -48,6 +51,21 @@ def playlist_library_only(playlist_cfg: dict) -> bool:
     if not isinstance(library_only, bool):
         raise ValueError("library_only must be true or false")
     return library_only
+
+
+def playlist_quality(playlist_cfg: dict) -> str:
+    quality = playlist_cfg.get("quality", "lossless")
+    if quality not in QUALITIES:
+        raise ValueError("quality must be lossless or lossy")
+    return quality
+
+
+def lossless_downloads(playlist_cfg: dict) -> str | None:
+    """Return what a lossy playlist does with lossless files, or None for a lossless playlist."""
+    choice = playlist_cfg.get("lossless_downloads", "convert")
+    if choice not in LOSSLESS_DOWNLOADS:
+        raise ValueError("lossless_downloads must be convert, keep or skip")
+    return choice if playlist_quality(playlist_cfg) == "lossy" else None
 
 
 def configured_playlist_id(playlist_cfg: dict) -> str:
@@ -245,7 +263,8 @@ def register_playlist(path: Path, settings: dict, export_dir: Path) -> str:
 
 
 def save_playlist_settings(path: Path, playlist_id: str, changes: dict) -> bool:
-    if not isinstance(changes, dict) or not changes or changes.keys() - {"alias", "interval_seconds", "library_only", "enabled"}:
+    if not isinstance(changes, dict) or not changes or changes.keys() - {
+            "alias", "interval_seconds", "library_only", "enabled", "quality", "lossless_downloads"}:
         raise ValueError("Invalid playlist settings")
     alias = changes.get("alias")
     if "alias" in changes and (not isinstance(alias, str) or not alias.strip()):
@@ -256,6 +275,8 @@ def save_playlist_settings(path: Path, playlist_id: str, changes: dict) -> bool:
         raise ValueError("Invalid playlist sync mode")
     if "enabled" in changes and not isinstance(changes["enabled"], bool):
         raise ValueError("Invalid playlist enabled setting")
+    quality = {name: changes[name] for name in ("quality", "lossless_downloads") if name in changes}
+    lossless_downloads(quality)
     seconds = changes.get("interval_seconds")
     if seconds is not None and (type(seconds) is not int or not 0 <= seconds <= MAX_INTERVAL_SECONDS):
         raise ValueError("Invalid playlist Spotify interval")
@@ -285,6 +306,7 @@ def save_playlist_settings(path: Path, playlist_id: str, changes: dict) -> bool:
             config["enabled"] = changes["enabled"]
         if "library_only" in changes:
             config["library_only"] = changes["library_only"]
+        config.update(quality)
         interval = changes.get("interval_seconds", row[1])
         connection.execute(
             "UPDATE playlists SET config = ?, poll_interval_seconds = ? WHERE spotify_id = ?",
@@ -321,6 +343,7 @@ def _write_playlist_settings(playlists: list[dict], target: Path) -> int:
         if type(playlist.get("enabled", True)) is not bool:
             raise ValueError(f"{name} must set enabled to true or false")
         playlist_library_only(playlist)
+        lossless_downloads(playlist)
         interval = playlist_poll_interval(playlist)
         if interval is not None and interval > MAX_INTERVAL_SECONDS:
             raise ValueError(f"{name} has a polling interval outside the supported range")

@@ -15,6 +15,7 @@ from failure_backoff import failure_retry_time, now_utc, saved_time
 from fallback_reviews import TRACK_ID, decision_for, link_queued, missing_playlists, review_candidate, review_record
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import all_paused_until
+from quality_goals import load_goals
 from snapshot_requests import audio_request_file, missing_search_file, queued_upgrade_retries, request_pending
 from track_replacements import library_copy_id, saved_requests
 from upgrade_review import upgrade_approval_path
@@ -57,7 +58,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
     try:
         now = now_utc()
         all_paused = all_paused_until(now)
-        missing_sources = download_sources.usable(config, "missing")
+        missing_sources, goals = download_sources.usable(config, "missing"), load_goals(config)
         upgrade_sources = download_sources.usable(config, "upgrade")
         # Without them, an earlier pause of the lossless providers holds up nothing.
         providers_paused = all_paused.isoformat() if all_paused and any(
@@ -113,7 +114,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "disabled"
                 elif not synced:
                     status = "requires_sync"
-                elif not missing_sources and not (TRACK_ID.fullmatch(track_id) and link_queued(track_id)):
+                elif not download_sources.in_order(missing_sources, goals.for_track(track_id)) and not (TRACK_ID.fullmatch(track_id) and link_queued(track_id)):
                     status = "no_source"
                 elif queued or track_id in saved.get("new_missing_downloads", []) or (
                     TRACK_ID.fullmatch(track_id) and (link_queued(track_id) or request_pending(missing_search_file(track_id)))
