@@ -237,7 +237,7 @@ def start_next(config_file: Path, state: dict) -> None:
         return
     now, names = now_utc().isoformat(), without_blocked(state, track, search_names(track, load_names(config_file, track)))
     state["job"] = job = {
-        **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at", "chosen") if key in entry}, "title": track.get("title"),
+        **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at", "chosen", "asked") if key in entry}, "title": track.get("title"),
         "artists": track.get("artists") or [], "on_request": bool(entry.get("requested")), "started_at": now, "phase": "searching", "since": now,
         "search_id": str(uuid4()), "picks": [], "results": [], "names": names, "name": 0,
     }
@@ -554,7 +554,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                 "review": job["review"], "original_file": original_name(job["pick"]["filename"], job["pick"]["username"]), "found_as": found_as(job),
                 "results": [*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], "started_at": job["started_at"]}
             if queue.is_missing(job):
-                staged = stage_soulseek_review(config_file, job["track_id"], audio, key=job["pick"]["key"], **details)
+                staged = stage_soulseek_review(config_file, job["track_id"], audio, key=job["pick"]["key"], asked=job.get("asked"), **details)
             elif queue.is_wanted(job):
                 staged = wanted_rounds.take_soulseek_file(config_file, job["track_id"], audio, key=job["pick"]["key"],
                                                           results=details["results"], started_at=job["started_at"])

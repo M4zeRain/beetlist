@@ -24,7 +24,7 @@ class Round:
     before: tuple[str, ...] = ()  # The sources that had their turn before Soulseek, when this continues a round.
     continues: bool = False
     in_review: bool = False
-    waiting: bool = False  # Soulseek still has its turn from an earlier audio pass.
+    waiting: bool = False  # Soulseek still has its turn from an earlier audio pass, and YTPTube had its own before that.
     requested: bool = False
     asked: set[str] = field(default_factory=set)
     waits: bool = False
@@ -117,10 +117,15 @@ def askable_tracks(config_file: Path, missing: list[dict], sources: MissingSourc
     for track_id in playlist_track_ids(missing):
         plan = sources.plan(track_id)
         # The lossless providers can have a file any time, but YTPTube already had its turn before Soulseek.
-        waits = "soulseek" in plan and "lossless" not in plan[:plan.index("soulseek")]
+        before = plan[:plan.index("soulseek")] if "soulseek" in plan else ("lossless",)
+        waits = "lossless" not in before
         if waits:
             waiting = soulseek_queue.waiting_tracks() if waiting is None else waiting
             waits = track_id in waiting
+        if waits and before:
+            # Its goal, and with it the order, can have changed since it joined the queue.
+            asked = soulseek_queue.asked_before(track_id)
+            waits = asked is None or asked.issuperset(before)
         reviewed = TRACK_ID.fullmatch(track_id) is not None and review_candidate(track_id) is not None
         if (track_id in continued or reviewed and approved_for_import(track_id, config_file)
                 # While a file waits for review, only a lossless one is still worth looking for, unless a lossy one is wanted.

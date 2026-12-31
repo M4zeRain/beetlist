@@ -112,7 +112,7 @@ def save_review(track: dict, audio: Path, name: str, *, soulseek: dict | None = 
 
 def stage_soulseek_review(
     config_file: Path, track_id: str, audio: Path, *, key: str, original_file: str | None, found_as: str | None, results: list[dict],
-    started_at: str, review: dict | None = None,
+    started_at: str, review: dict | None = None, asked: list[str] | None = None,
 ) -> bool:
     """Stage a checked download for review, unless the track no longer needs it. The review can say that none is needed."""
     with state_store.reconciliation_lock():
@@ -130,7 +130,8 @@ def stage_soulseek_review(
             reuse_library_cover(tagged)
             artwork = embedded_artwork(tagged)
             save_review(track, tagged, "candidate.flac", source=None, duration_warning=None, queue_upgrade=False,
-                        soulseek={"key": key, "original_file": original_file, "found_as": found_as, "release": release, **(review or {})})
+                        soulseek={"key": key, "original_file": original_file, "found_as": found_as, "release": release, **(review or {}),
+                                  **({"asked": asked} if asked is not None else {})})
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         with download_attempt("missing", track, config_file=config_file) as attempt:
@@ -179,7 +180,7 @@ def due_next_turns(config_file: Path) -> set[str]:
         return turns
     sources, over = download_sources.MissingSources(config_file), set()
     for track_id in turns:
-        before, after = sources.around_soulseek(track_id)
+        before, after = sources.around_soulseek(track_id, soulseek_queue.asked_before(track_id))
         if not after and (before or not sources.plan(track_id)):
             # The round's failure is saved already, and nobody is left to ask.
             over.add(track_id)
@@ -407,7 +408,7 @@ def remove_review(track_id: str, *, reject: bool = False) -> None:
     soulseek = soulseek_details(record)
     if reject and soulseek:
         # Save the turn first. An interrupted rejection is repeated only while the record still has these details.
-        soulseek_queue.give_next_turn(track_id)
+        soulseek_queue.give_next_turn(track_id, soulseek.get("asked"))
         remember_or_warn(track_id, folder / "candidate.flac", sources={soulseek["key"]})
         state_store._write_json(folder / "record.json", {
             "rejected": record.get("rejected", []), "rejected_digest": record["sha256"],
@@ -434,7 +435,7 @@ def ask_soulseek_next(config_file: Path, track_id: str) -> None:
     sources = download_sources.MissingSources(config_file)
     before, _ = sources.around_soulseek(track_id)
     if "web" in before and "soulseek" in sources.plan(track_id) and (track := needs_soulseek(config_file, track_id)):
-        soulseek_queue.takes_turn(track, audio_settings_for_history(config_file).retry_limit)
+        soulseek_queue.takes_turn(track, audio_settings_for_history(config_file).retry_limit, asked=before)
 
 
 def pending_approvals(config_file: Path) -> dict[str, set[str]]:

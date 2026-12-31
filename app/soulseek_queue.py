@@ -2,6 +2,7 @@
 
 import logging
 import re
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -70,6 +71,7 @@ def load() -> dict:
     saved = saved if isinstance(saved, dict) else {}
     rows = {key: saved[key] if isinstance(saved.get(key), list) else [] for key in ("queue", "searches", "cleanup")}
     lossy = saved["lossy"] if isinstance(saved.get("lossy"), dict) else {}
+    asked = saved["asked"] if isinstance(saved.get("asked"), dict) else {}
     blocked = saved["blocked"] if isinstance(saved.get("blocked"), dict) else {}
     now = now_utc()
     return {
@@ -80,6 +82,8 @@ def load() -> dict:
         # Missing tracks that Soulseek had its turn for, so the sources after it are next. A time means not before then.
         # Older versions share this file, and there the lossy search was always next.
         "lossy": {track_id: after for track_id, after in lossy.items() if _valid_id(track_id)},
+        # The sources that had their turn before Soulseek in the same round. The goal of the track can change the order meanwhile.
+        "asked": {track_id: sources for track_id, sources in asked.items() if track_id in lossy and _valid_id(track_id) and isinstance(sources, list)},
         # Artists whose names get no answers, and since when.
         "blocked": {artist: since for artist, since in blocked.items() if (time := saved_time(since)) and now - time < BLOCKED_LIMIT},
     }
@@ -100,7 +104,8 @@ def attempt_due(track_id: str, limit: timedelta, requested_at: datetime | None) 
 
 
 def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: datetime | None = None,
-        replace_id: str | None = None, reported_at: datetime | None = None, chosen: bool = False) -> bool:
+        replace_id: str | None = None, reported_at: datetime | None = None, chosen: bool = False,
+        asked: Collection[str] | None = None) -> bool:
     """Let a library copy, a reported one, or a missing track without any wait for Soulseek.
 
     An operator's request goes first and skips one saved wait. A new report only skips the wait.
@@ -123,6 +128,10 @@ def add(track_id: str, copy_id: str | None, limit: timedelta, *, requested_at: d
             return False
         if not waiting and not repeat and not attempt_due(track_id, limit, requested_at or reported_at):
             return False
+        if asked is None:
+            asked = (waiting or (state["job"] if running else None) or {}).get("asked")
+        if asked is not None:
+            entry["asked"] = list(asked)
         others = [other for other in state["queue"] if other is not waiting]
         place = len(others)
         if chosen:
@@ -172,6 +181,25 @@ def waits(track_id: str) -> bool:
     return track_id in waiting_tracks()
 
 
+def asked_before(track_id: str) -> set[str] | None:
+    """Return the sources that had their turn before Soulseek in a missing track's round, or None if that wasn't saved."""
+    state = load()
+    entry = next((entry for entry in (*state["queue"], *([state["job"]] if state["job"] else []))
+                  if is_missing(entry) and entry["track_id"] == track_id), {})
+    sources = entry.get("asked", state["asked"].get(track_id))
+    return set(sources) if isinstance(sources, list) else None
+
+
+def note_asked(track_id: str, sources: Collection[str]) -> None:
+    """Add the sources that a round asked while the track already waits for Soulseek."""
+    state, changed = load(), False
+    for entry in (*state["queue"], *([state["job"]] if state["job"] else [])):
+        if is_missing(entry) and entry["track_id"] == track_id and (more := [*dict.fromkeys([*entry.get("asked", ()), *sources])]) != entry.get("asked"):
+            entry["asked"], changed = more, True
+    if changed:
+        save(state)
+
+
 def replacement_waits(track_id: str, replace_id: str) -> bool:
     """Return whether Soulseek still has its turn for a reported copy."""
     state = load()
@@ -180,36 +208,43 @@ def replacement_waits(track_id: str, replace_id: str) -> bool:
 
 
 def takes_turn(track: dict, limit: timedelta, *, requested_at: datetime | None = None,
-               replace_id: str | None = None, reported_at: datetime | None = None) -> bool:
-    """Return whether a missing track or a reported copy waits for Soulseek now, before the sources after it."""
+               replace_id: str | None = None, reported_at: datetime | None = None, asked: Collection[str] | None = None) -> bool:
+    """Return whether a missing track or a reported copy waits for Soulseek now, before the sources after it.
+
+    A missing track's queue entry remembers the sources that were asked before.
+    """
     track_id, duration = track.get("spotify_track_id"), track.get("duration_ms")
     if not configured() or not _valid_id(track_id):
         return False
     if waits(track_id) if replace_id is None else replacement_waits(track_id, replace_id):
+        if replace_id is None and asked is not None:
+            note_asked(track_id, asked)
         return True
     if replace_id is None and track_id in next_turns():
         return False
     # Without a length, a wrong file couldn't be recognized.
     return type(duration) is int and duration > 0 and add(
-        track_id, None, limit, requested_at=requested_at, replace_id=replace_id, reported_at=reported_at)
+        track_id, None, limit, requested_at=requested_at, replace_id=replace_id, reported_at=reported_at, asked=asked)
 
 
-def note_next_turn(state: dict, track_id: str) -> None:
+def note_next_turn(state: dict, track_id: str, asked: list[str] | None = None) -> None:
     """Let the sources after Soulseek go next, unless the operator asked for another search here."""
     queued = any(is_missing(entry) and entry["track_id"] == track_id for entry in state["queue"])
     if not queued:
         state["lossy"][track_id] = None
+        if asked is not None:
+            state["asked"][track_id] = asked
 
 
 def end_turn(state: dict, entry: dict) -> None:
     """Note a missing track's turn. A report goes on by itself once nothing waits for it here."""
     if is_missing(entry):
-        note_next_turn(state, entry["track_id"])
+        note_next_turn(state, entry["track_id"], entry.get("asked"))
 
 
-def give_next_turn(track_id: str) -> None:
+def give_next_turn(track_id: str, asked: list[str] | None = None) -> None:
     state = load()
-    note_next_turn(state, track_id)
+    note_next_turn(state, track_id, asked)
     save(state)
 
 

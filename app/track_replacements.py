@@ -396,14 +396,15 @@ def apply_rejected_replacements() -> bool:
                     continue
                 track_id = job["track_id"]
                 candidate = saved_candidate_path(job, track_id, request.stem.removeprefix("replacement-"))
-                found = job.pop("soulseek_file", None)
+                found, turn = job.pop("soulseek_file", None), job.pop("next_turn", None)
                 if candidate is not None:
                     remember_or_warn(track_id, candidate, sources=original_fallback_sources(candidate) | ({found["key"]} if found else set()))
                     candidate.unlink()
                 for key in ("review_file", "duration_warning"):
                     job.pop(key, None)
-                # The sources after Soulseek didn't have their turn yet.
-                rest = {"status": "queued", "soulseek": found["turn"]} if found else {"status": "failed"}
+                # The sources after this one didn't have their turn yet.
+                turn = found["turn"] if found else turn
+                rest = {"status": "queued", "soulseek": turn} if turn else {"status": "failed"}
                 _write_json(request, {**job, **rest, "rejected": True})
                 changed = True
                 LOG.info("Discarded the rejected replacement for %s", track_id)
@@ -841,6 +842,10 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                 if candidate.suffix != ".flac" and handling is None and choices.upgrades == "automatic" and no_upgrade_source_answered(
                         config, attempt["providers"], turn):
                     job["queue_upgrade"] = True
+                if candidate.suffix != ".flac" and not link and "web" in order and "soulseek" in order[order.index("web"):]:
+                    # If the user rejects the file, the round goes on with Soulseek.
+                    job["next_turn"] = {"asked": [*turn.get("asked", ()), *order[:order.index("web") + 1]], "source_url": None,
+                                        "lossless_answered": lossless_answered(attempt["providers"], turn), "paused_until": None}
         if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and link):
             try:
                 validate_audio(candidate, track["duration_ms"])

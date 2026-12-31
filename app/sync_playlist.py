@@ -526,11 +526,14 @@ def _reconcile_playlist(
             "count": len(download_candidates),
         }
         continues, sources = track_id in continued_ids, missing_sources.plan(track_id)
-        before_soulseek, after_soulseek = missing_sources.around_soulseek(track_id)
+        asked_before = soulseek_queue.asked_before(track_id)
+        before_soulseek, after_soulseek = missing_sources.around_soulseek(track_id, asked_before)
         # A manual retry of the playlist skips Soulseek's own wait only if there is nobody else to ask.
         retried_at = now_utc() if bypass_retry and download_ids is None and sources == ("soulseek",) else None
         current = Round(failures.get(track_id) or {}, retry_limit, before=before_soulseek if continues else (), continues=continues,
-                        in_review=track_id in awaiting_review, waiting=soulseek_queue.waits(track_id), requested=requested)
+                        in_review=track_id in awaiting_review, requested=requested,
+                        # If the goal changed since the track joined the queue, YTPTube may not have had its turn yet.
+                        waiting=soulseek_queue.waits(track_id) and ("soulseek" not in sources or asked_before is None or "web" in asked_before))
 
         def use_turn() -> None:
             """The saved turn leads here. Keep it until the outcome is saved."""
@@ -539,7 +542,7 @@ def _reconcile_playlist(
                 turns_used.add(track_id)
 
         def ask_soulseek() -> bool:
-            if soulseek_queue.takes_turn(track, retry_limit, requested_at=retried_at):
+            if soulseek_queue.takes_turn(track, retry_limit, requested_at=retried_at, asked=sources[:sources.index("soulseek")]):
                 LOG.info("%s waits for Soulseek", track_label(track))
                 return True
             use_turn()

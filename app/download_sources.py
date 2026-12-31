@@ -1,6 +1,7 @@
 """Save which download sources to use for what, in which order, and whether to look for upgrades."""
 
 import os
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -196,7 +197,13 @@ class MissingSources:
             self.plans[handling] = tuple(source for source in plan(self.config_file, "missing", handling) if self.soulseek or source != "soulseek")
         return self.plans[handling]
 
-    def around_soulseek(self, track_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    def around_soulseek(self, track_id: str, asked: Collection[str] | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the sources that had their turn before Soulseek, and those that are next.
+
+        Without a saved turn, the order decides. The goal can have changed since then, and with it the order.
+        """
+        if asked is not None:
+            return tuple(asked), tuple(source for source in self.plan(track_id) if source != "soulseek" and source not in asked)
         handling = self.handling(track_id)
         if handling not in self.parts:
             self.parts[handling] = around_soulseek(self.config_file, handling)

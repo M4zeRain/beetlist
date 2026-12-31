@@ -2048,6 +2048,12 @@ class DashboardAuthTests(TestCase):
                 response = self.client.post("/api/playlists/fixture/settings", changes, content_type="application/json", secure=True, **header)
                 self.assertEqual((response.status_code, response.json()), (200, {"saved": True, "downloads_start": starts}))
                 self.assertEqual(request_pending(marker), starts)
+        marker.unlink(missing_ok=True)
+        with patch("download_sources.download_order.load", return_value={"web": False}):
+            # Without YTPTube, a playlist that skips lossless files has nobody to ask.
+            response = self.client.post("/api/playlists/fixture/settings", {"library_only": False}, content_type="application/json", secure=True, **header)
+        self.assertEqual((response.json()["downloads_start"], request_pending(marker)), (False, False))
+        self.client.post("/api/playlists/fixture/settings", {"library_only": True}, content_type="application/json", secure=True, **header)
         with patch("dashboard_auth.urls.request_snapshot", side_effect=OSError):
             response = self.client.post("/api/playlists/fixture/settings", {"library_only": False}, content_type="application/json", secure=True, **header)
         # The settings are saved. The next audio check starts the downloads.

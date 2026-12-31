@@ -45,7 +45,7 @@ from orphan_settings import (
 )
 from state_store import load_audio_interval_default
 from playlist_config import (
-    CONFIG_FILE, configured_playlist_id, is_settings_database, load_playlists, playlist_library_only,
+    CONFIG_FILE, configured_playlist_id, is_settings_database, load_playlists, lossless_downloads, playlist_library_only,
     PlaylistAliasConflict, PlaylistRegistrationConflict, register_playlist, save_default_interval,
     save_playlist_interval, save_playlist_settings, starts_downloads,
 )
@@ -1126,7 +1126,8 @@ def request_downloads(playlist_id: str, before: dict) -> bool:
     try:
         after = configured_playlist(playlist_id)
         marker = audio_request_file("download", playlist_id)
-        if after is None or marker is None or not starts_downloads(before, after) or download_sources.refusal(CONFIG_FILE, "missing"):
+        if after is None or marker is None or not starts_downloads(before, after) or not download_sources.usable(
+                CONFIG_FILE, "missing", lossless_downloads(after)):
             return False
         request_snapshot(marker)
     except (OSError, ValueError, sqlite3.Error):

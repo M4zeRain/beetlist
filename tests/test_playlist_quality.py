@@ -5,6 +5,7 @@ import json
 import shutil
 import sys
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -372,6 +373,67 @@ class MissingTrackGoalTests(MissingTrackTests):
         self.upgrades.step(self.config, automatic_upgrades=False)
         self.assertEqual((self.queue.waiting_tracks(), self.queue.load()["job"]), (set(), None))
 
+    def finish_soulseek(self):
+        for _ in range(12):
+            self.upgrades.step(self.config, automatic_upgrades=False)
+            state = self.queue.load()
+            if not state["job"] and not state["queue"]:
+                return
+            self.now += timedelta(seconds=30)
+        self.fail("Soulseek didn't finish.")
+
+    def wait_for_soulseek(self, order="lossless soulseek web"):
+        """A song without a file joins Soulseek's queue while its playlist is lossless. It failed twice before."""
+        self.lossless.side_effect = self.answer("lossless", self.not_found)
+        self.lossy.side_effect = self.answer("web", self.lossy_file)
+        self.offer()
+        self.choose(order, import_web=True)
+        self.save("one", self.track, failures={TRACK_ID: {"count": 2}})
+        self.audio_pass(automatic=True)
+        self.assertEqual(self.queue.waiting_tracks(), {TRACK_ID})
+        self.asked.clear()
+
+    def test_ytptube_isnt_skipped_if_the_goal_changes_during_the_soulseek_turn(self):
+        self.wait_for_soulseek()
+        set_goal(self.config, "one")
+        self.finish_soulseek()
+        self.audio_pass()
+        self.assertEqual((self.asked, [name for name, _ in self.imported]), (["web"], [f"{TRACK_ID}.opus"]))
+        self.assertEqual(self.queue.next_turns(), set())
+
+    def test_ytptube_has_its_turn_after_a_rejected_soulseek_file_if_the_goal_changed(self):
+        self.wait_for_soulseek()
+        self.offer("one")
+        for _ in range(3):
+            self.now += timedelta(seconds=15)
+            self.upgrades.step(self.config, automatic_upgrades=False)
+        self.fake.deliver(SILENCE_FLAC)
+        self.finish_soulseek()
+        self.assertIsNotNone(self.fallback_reviews.review_candidate(TRACK_ID))
+        set_goal(self.config, "one")
+        self.decide("reject")
+        self.audio_pass()
+        self.assertEqual((self.asked, [name for name, _ in self.imported]), (["web"], [f"{TRACK_ID}.opus"]))
+
+    def test_a_waiting_song_is_asked_for_at_once_without_a_lossless_provider(self):
+        for found in (True, False):
+            with self.subTest(found=found):
+                self.imported.clear()
+                self.library["by_spotify_track_id"].clear()
+                self.queue.save({**self.queue.load(), "queue": []})
+                self.wait_for_soulseek("soulseek web -lossless")
+                if not found:
+                    self.lossy.side_effect = self.answer("web", self.nothing_lossy)
+                set_goal(self.config, "one")
+                self.snapshot_requests.request_snapshot(self.snapshot_requests.audio_request_file("download", "one"))
+                self.audio_pass()
+                self.assertEqual((self.asked, bool(self.imported)), (["web"], found))
+                # YTPTube had its turn now, so the wait for Soulseek doesn't repeat it.
+                self.now += timedelta(hours=1)
+                self.audio_pass(automatic=True)
+                self.assertEqual(self.asked, ["web"])
+                set_goal(self.config, "one", "lossless")
+
     def test_keep_asks_ytptube_first_and_then_takes_the_flac(self):
         set_goal(self.config, "one", downloads="keep")
         self.choose("lossless web -soulseek")
@@ -495,6 +557,23 @@ class IncorrectTrackGoalTests(IncorrectTrackTests):
             with self.subTest(handling):
                 self.assertEqual(sources.in_order(("lossless", "soulseek", "web"), handling), expected)
         self.assertEqual(sources.in_order(("soulseek", "lossless", "web"), "keep"), ("web", "lossless", "soulseek"))
+
+    def test_a_rejected_ytptube_file_leads_to_soulseek(self):
+        for goal, sources in ((("lossy", "convert"), ("lossless", "soulseek", "web")), (("lossless",), ("web", "soulseek"))):
+            with self.subTest(goal):
+                self.rejected.record_path(LOSSY_ID).unlink(missing_ok=True)
+                self.use(*sources)
+                set_goal(self.config, self.playlist, *goal)
+                self.now += timedelta(days=8)
+                self.assertEqual(self.replace("web")["status"], "staged")
+                self.assertEqual(self.queue.load()["queue"], [])
+                self.replacements.reject_replacement(self.config, LOSSY_ID, self.copy)
+                self.replacements.apply_rejected_replacements()
+                asked = list(self.order)
+                self.assertEqual(self.again()["status"], "queued")
+                self.assertEqual([entry["kind"] for entry in self.queue.load()["queue"]], ["incorrect"])
+                self.found = None
+                self.assertEqual((self.finish()["status"], self.order), ("failed", asked))
 
     def test_the_order_follows_the_goal(self):
         for downloads, expected in (("convert", ["lossless", "web"]), ("keep", ["web", "lossless"]), ("skip", ["web"])):
