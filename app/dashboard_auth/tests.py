@@ -305,6 +305,11 @@ class DashboardAuthTests(TestCase):
             self.assertEqual((added["name"], added["m3u_name"]), ("new-mix", "New Mix.m3u8"))
             status = self.client.get("/api/status", secure=True)
             self.assertEqual(status.json()["playlists"][1]["display_name"], "New Mix")
+            self.assertEqual(add(token, source="2N7PZuc9c9b0ScwAFUoJEK", quality="best").status_code, 400)
+            lossy = add(token, source="2N7PZuc9c9b0ScwAFUoJEK", quality="lossy", library_only=False)
+            self.assertEqual(lossy.status_code, 201)
+            entry = self.client.get("/api/status", secure=True).json()["playlists"][2]
+            self.assertEqual((entry["quality"], entry["lossless_downloads"], entry["library_only"]), ("lossy", "convert", False))
 
     def test_delete_cover_queues_both_jpegs_without_changing_the_playlist(self):
         from playlist_cover_cache import cache_record_path, process_cover_deletions
@@ -1296,8 +1301,8 @@ class DashboardAuthTests(TestCase):
         requests.mkdir()
         saved = {"title": "Incorrect audio", "spotify_track_id": source, "path": str(original), "duration_ms": 180000}
 
-        def stage(track, duration, directory, *, provider_outcomes, artwork_source):
-            self.assertEqual((track, duration), (saved, 180000))
+        def stage(track, duration, directory, *, provider_outcomes, artwork_source, was_reported):
+            self.assertEqual((track, duration, was_reported), (saved, 180000, True))
             self.assertEqual(artwork_source, original)
             if download.call_count == 1:
                 provider_outcomes.append({"provider": "ext:deezer", "outcome": "http_error", "http_status": 503})
@@ -2012,6 +2017,48 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(json.loads(global_log.read_text())["attempts"], attempts[:2])
             self.assertEqual(json.loads(report.read_text())["attempts"], attempts[:1])
 
+    def test_downloads_start_when_a_playlist_is_synced_or_becomes_lossy(self):
+        from playlist_config import import_playlist_settings
+        from snapshot_requests import audio_request_file, request_pending
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        source, database, requests = directory / "playlists.yaml", directory / "settings.sqlite3", directory / "requests"
+        source.write_text("playlists: [{name: Fixture, playlist_id: fixture, m3u_name: fixture.m3u8, library_only: true}]")
+        import_playlist_settings(source, database)
+        requests.mkdir()
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", database))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        header = {"HTTP_X_CSRFTOKEN": csrf_token(self.client.get("/", secure=True))}
+        marker = audio_request_file("download", "fixture")
+        for changes, starts in (
+            ({"quality": "lossy"}, False),  # It isn't synced yet.
+            ({"enabled": True, "library_only": False}, True),
+            ({"enabled": True, "library_only": False}, False),
+            ({"alias": "Other"}, False),
+            ({"quality": "lossless"}, False),
+            ({"quality": "lossy"}, True),
+            ({"lossless_downloads": "skip"}, True),
+            ({"enabled": False}, False),
+            ({"enabled": True}, True),
+            ({"enabled": True, "library_only": True}, False),
+        ):
+            with self.subTest(changes):
+                marker.unlink(missing_ok=True)
+                response = self.client.post("/api/playlists/fixture/settings", changes, content_type="application/json", secure=True, **header)
+                self.assertEqual((response.status_code, response.json()), (200, {"saved": True, "downloads_start": starts}))
+                self.assertEqual(request_pending(marker), starts)
+        marker.unlink(missing_ok=True)
+        with patch("download_sources.download_order.load", return_value={"web": False}):
+            # Without YTPTube, a playlist that skips lossless files has nobody to ask.
+            response = self.client.post("/api/playlists/fixture/settings", {"library_only": False}, content_type="application/json", secure=True, **header)
+        self.assertEqual((response.json()["downloads_start"], request_pending(marker)), (False, False))
+        self.client.post("/api/playlists/fixture/settings", {"library_only": True}, content_type="application/json", secure=True, **header)
+        with patch("dashboard_auth.urls.request_snapshot", side_effect=OSError):
+            response = self.client.post("/api/playlists/fixture/settings", {"library_only": False}, content_type="application/json", secure=True, **header)
+        # The settings are saved. The next audio check starts the downloads.
+        self.assertEqual((response.status_code, response.json()), (200, {"saved": True, "downloads_start": False}))
+
     def test_playlist_edit_preserves_identity_and_rejects_a_duplicate_alias(self):
         from playlist_config import configured_playlist_id, import_playlist_settings, load_playlists
 
@@ -2059,7 +2106,14 @@ class DashboardAuthTests(TestCase):
 
             response = save({"alias": "Final", "interval_seconds": 0, "library_only": True}, **header)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(load_playlists(database)[0], dict(renamed, name="Final", poll_interval_seconds=0))
+            final = dict(renamed, name="Final", poll_interval_seconds=0)
+            self.assertEqual(load_playlists(database)[0], final)
+
+            for invalid in ({"quality": "best"}, {"quality": "lossy", "lossless_downloads": True}):
+                self.assertEqual(save(invalid, **header).status_code, 400)
+            self.assertEqual(load_playlists(database)[0], final)
+            self.assertEqual(save({"quality": "lossy", "lossless_downloads": "keep"}, **header).status_code, 200)
+            self.assertEqual(load_playlists(database)[0], dict(final, quality="lossy", lossless_downloads="keep"))
 
     def test_disabling_and_reenabling_playlist_pauses_actions_without_erasing_settings(self):
         from playlist_config import import_playlist_settings, load_enabled_playlists, load_playlists

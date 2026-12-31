@@ -178,7 +178,7 @@ class FineFilterTests(ChoiceCase):
         for name in "bc":
             better_copies.accept(self.config, self.media / f"{name}.flac", f"flac:{name}.flac")
         report = self.ask(show="fine")
-        self.assertEqual(report["reasons"], {"all": 3, "lossy": 1, "transcode": 1, "vinyl": 1})
+        self.assertEqual(report["reasons"], {"all": 3, "lossy": 1, "transcode": 1, "vinyl": 1, "playlist": 0})
         for kind, title in (("lossy", "Song A"), ("transcode", "Song B"), ("vinyl", "Song C")):
             self.assertEqual(self.titles(show="fine", reason=kind), [title])
         self.assertEqual(self.titles(show="fine", sort="quality"), ["Song A", "Song B", "Song C"])
@@ -191,7 +191,7 @@ class FineFilterTests(ChoiceCase):
         self.song(1, "a.mp3")
         self.flag("a.flac")
         better_copies.accept(self.config, self.media / "a.flac", "flac:a.flac")
-        self.assertEqual(self.ask(show="fine")["reasons"], {"all": 1, "lossy": 0, "transcode": 1, "vinyl": 0})
+        self.assertEqual(self.ask(show="fine")["reasons"], {"all": 1, "lossy": 0, "transcode": 1, "vinyl": 0, "playlist": 0})
 
     def test_lossy_files_can_be_fine_without_a_library_check(self):
         self.save("one", self.track("A", "a.mp3"))
@@ -291,7 +291,9 @@ class KeepCopyTests(ChoiceCase):
 
 class PlaylistTotalTests(FileCase):
     def totals(self, playlist="one"):
-        return status_api.playlist_totals_response(self.config, playlist)
+        code, totals = status_api.playlist_totals_response(self.config, playlist)
+        # What these say about a lossy playlist has its own tests.
+        return code, {name: value for name, value in totals.items() if name not in ("lossless", "shared_with_lossless")}
 
     def test_a_shared_file_takes_its_space_once(self):
         self.save("one", self.track("A", "A.flac"), self.track("B", "B.flac"), self.track("E", "B.flac"), missing=[self.track("M")],

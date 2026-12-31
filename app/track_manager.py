@@ -31,6 +31,7 @@ from orphan_settings import load_trash_retention, protect_kept_songs, trash_is_m
 from own_songs import playlist_version
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from possible_transcodes import MAX_DECISIONS, decide, listed_findings, track_owners
+from quality_goals import Goals, load_goals
 from runtime_paths import MEDIA_DIR
 from snapshot_requests import request_pending, request_snapshot, snapshot_request_file, upgrade_retry_file
 from state_store import library_songs_file, load_library_songs, load_orphan_report, load_playlist_state, load_track_file_report
@@ -46,6 +47,8 @@ FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "re
 SORTS = ("title", "artist", "added", "quality", "largest", "smallest", "longest", "shortest", "playlist", "leaving")
 # What a file that is marked as fine can be otherwise.
 FINE_KINDS = ("lossy", "transcode", "vinyl")
+# A file can also stay because its playlists are lossy.
+KEPT_KINDS = (*FINE_KINDS, "playlist")
 # The tags that a file can lack. Any stands for the three that every song should have.
 TAG_FIELDS = ("title", "artist", "album", "albumartist", "year", "track", "genre")
 LACKS = {"any": TAG_FIELDS[:3], **{name: (name,) for name in TAG_FIELDS}}
@@ -241,6 +244,7 @@ class Library:
         self.choices = {beets_id: song["choice"] for beets_id, song in self.songs.items() if song.get("choice") in file_choices.CHOICES}
         # The monitor saves a choice a little later.
         self.choices.update({beets_id: choice for beets_id, (path, choice) in self.read(file_choices.requested, {}).items() if self.song_ids.get(path) == beets_id})
+        self.goals = self.read(lambda: load_goals(config_file), Goals())
         self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
         self.can_delete = self.can_delete and self.unfinished is not None
         # The folder of the accounts holds the dismissed notices.
@@ -313,6 +317,10 @@ class Library:
             "spectrum_url": f"/api/possible-transcodes/{key}/spectrum" if key and library_checks.spectrum_file(key) else None,
         }
 
+    def stays_lossy(self, path: Path, choice: str | None) -> bool:
+        """Return whether a lossy file stays because of its playlists. What the user chose for the file itself goes first."""
+        return choice is None and path in self.goals.lossy_files
+
     def judge_choice(self, row: dict, path: Path, choice: str | None) -> set[str]:
         """Return what the user can choose for a lossy file. A FLAC gets the same choices from the library check's finding."""
         track_id, beets_id = row["track_id"], self.song_ids.get(path)
@@ -327,10 +335,11 @@ class Library:
             return {"undo"}
         if choice == "look":
             own = self.songs[beets_id].get("own")
-            goes_on = self.automatic and (path, track_id) in self.upgradable and (own is None or own["upgrades"])
+            goes_on = self.automatic and path not in self.goals.lossy_files and (path, track_id) in self.upgradable and (own is None or own["upgrades"])
             return {"fine", "usual" if goes_on else "stop"}
         possible = self.can_look and (path, track_id) in self.upgradable and TRACK_ID.fullmatch(track_id or "") and not has_pending_replacement(path)
-        return {"look", "fine"} if possible else {"fine"}
+        offered = {"look", "fine"} if possible else {"fine"}
+        return offered - {"fine"} if self.stays_lossy(path, choice) else offered
 
     def judge(self, row: dict) -> None:
         """Add what is known about the row's files, and what can be done about them now."""
@@ -348,9 +357,14 @@ class Library:
             lossy = self.is_lossy(path)
             if lossy:
                 choice = self.choices.get(self.song_ids.get(path))
-                if choice == "fine":
-                    row["kinds"].add("lossy")
-                row["flags"].update({"fine": ("fine",), "look": ("lossy", "looking")}.get(choice, ("lossy",)))
+                if self.stays_lossy(path, choice):
+                    row["kinds"].add("playlist")
+                    row["flags"].add("fine")
+                    row["stays_lossy"] = sorted({*row.get("stays_lossy", ()), *self.goals.names[path]})
+                else:
+                    if choice == "fine":
+                        row["kinds"].add("lossy")
+                    row["flags"].update({"fine": ("fine",), "look": ("lossy", "looking")}.get(choice, ("lossy",)))
                 offered = self.judge_choice(row, path, choice)
                 for name in offered:
                     row["choices"][name][self.song_ids[path]] = path
@@ -431,7 +445,7 @@ class Library:
         for path in row["paths"]:
             beets_id = self.song_ids.get(path)
             own = self.songs[beets_id].get("own") if beets_id is not None else None
-            if own is not None and self.is_lossy(path) and self.choices.get(beets_id) is None:
+            if own is not None and self.is_lossy(path) and self.choices.get(beets_id) is None and "stays_lossy" not in row:
                 # Upgrades are found by the Spotify track, so BeetList can't look for other songs.
                 row["own"] = {"upgrades": own["upgrades"] if TRACK_ID.fullmatch(track_id or "") else None}
         self.judge_edit(row, actions)
@@ -537,7 +551,7 @@ def sort_key(sort: str, library: Library, *, fine: bool = False):
     def quality(row: dict) -> tuple:
         # Among the files that are fine, the kind still says which one is worst.
         flags = row["kinds"] if fine else row["flags"]
-        if "lossy" in flags:
+        if {"lossy", "playlist"} & flags:
             rates = [library.describe_file(path)["bitrate_bps"] for path in row["paths"] if library.is_lossy(path)]
             return 0, min(filter(None, rates), default=math.inf), title(row)
         if "transcode" in flags:
@@ -562,20 +576,20 @@ def next_try(missing: dict) -> tuple:
     return bool(missing["paused"]), (retry or {}).get("next_retry_after") or "", retry is None
 
 
-def add_missing_details(config_file: Path, rows: list[dict]) -> None:
+def add_missing_details(config_file: Path, rows: list[dict], goals: Goals) -> None:
     """Add failed attempts, the next retry and the fallback link to the missing tracks on a page."""
     reports = {}
     for row in rows:
         for playlist in row["missing_in"]:
             if playlist not in reports:
-                code, report = missing_tracks_response(config_file, playlist)
+                code, report = missing_tracks_response(config_file, playlist, goals=goals)
                 paused = next((name for name in ("disabled", "library_only", "no_source") if report.get(name)), None)
                 reports[playlist] = {track["track_id"]: (track, paused) for track in report.get("tracks", []) if "track_id" in track} \
                     if code == 200 else {}
             track, paused = reports[playlist].get(row["track_id"], (None, None))
             if track is None:
                 continue
-            missing = {"retry": track["retry"], "paused": paused, "download_attempt": track.get("download_attempt")}
+            missing = {"retry": track["retry"], "paused": paused or ("no_source" if track.get("no_source") else None), "download_attempt": track.get("download_attempt")}
             if "missing" not in row or next_try(missing) < next_try(row["missing"]):
                 row["missing"] = missing
             if "fallback_source" in track and "fallback_source" not in row:
@@ -587,7 +601,7 @@ def add_missing_details(config_file: Path, rows: list[dict]) -> None:
 
 
 def public_rows(rows: list[dict], library: Library) -> list[dict]:
-    add_missing_details(library.config_file, rows)
+    add_missing_details(library.config_file, rows, library.goals)
     return [{
         **{name: row[name] for name in ("id", "track_id", "title", "artists", "album", "position", "status", "playlists", "reported_in",
                                         "review_ids", "reason", "shared_with", "new")},
@@ -597,7 +611,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
         **({"song_id": row["song_id"]} if {"add", "edit"} & row["actions"] else {}),
-        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "edit", "leaves", "trash") if name in row},
+        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "stays_lossy", "edit", "leaves", "trash") if name in row},
     } for row in rows]
 
 
@@ -606,7 +620,7 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
     offset, limit, wanted = params.get("offset", "0"), params.get("limit", "50"), params.get("ids")
     texts = [params.get(name, "") for name in ("q", "artist", "album")]
     # Why a file is in the trash, or what a file is that was marked as fine.
-    reason, reasons = params.get("reason", ""), {"trash": track_trash.REASONS, "fine": FINE_KINDS}.get(show, ())
+    reason, reasons = params.get("reason", ""), {"trash": track_trash.REASONS, "fine": KEPT_KINDS}.get(show, ())
     about = {name: params[name] for name in FILE_FILTERS if params.get(name)}
     file_format = params.get("format", "").strip().removeprefix(".").casefold()
     ids = wanted.split(",") if wanted else []
@@ -642,7 +656,7 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
                      "size_bytes": None if None in sizes else sum(sizes)}
         rows = [row for row in rows if not show or show in row["flags"]]
         if show == "fine":
-            details["reasons"] = {"all": len(rows), **{name: sum(name in row["kinds"] for row in rows) for name in FINE_KINDS}}
+            details["reasons"] = {"all": len(rows), **{name: sum(name in row["kinds"] for row in rows) for name in KEPT_KINDS}}
             rows = [row for row in rows if not reason or reason in row["kinds"]]
         rows.sort(key=sort_key("title" if sort == "playlist" and not playlist else sort, library, fine=show == "fine"))
         if params.get("ids_only") == "1":

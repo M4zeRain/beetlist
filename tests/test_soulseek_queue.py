@@ -148,7 +148,7 @@ class SoulseekQueueTests(unittest.TestCase):
         for text in ("{", "[]", '{"queue": 3, "job": [], "searches": {}, "cleanup": null}', '{"queue": [{"track_id": 1}, null]}'):
             with self.subTest(text=text):
                 (self.state / ".soulseek.json").write_text(text)
-                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": {}, "blocked": {}})
+                self.assertEqual(self.queue.load(), {"queue": [], "job": None, "searches": [], "cleanup": [], "lossy": {}, "asked": {}, "blocked": {}})
 
     def test_blocked_artists_are_remembered_for_a_month(self):
         self.state.mkdir(parents=True)

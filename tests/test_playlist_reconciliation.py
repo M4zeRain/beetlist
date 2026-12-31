@@ -1028,6 +1028,12 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.assertEqual(state["failures"]["track-id"]["next_retry_after"], retry_at)
         self.assertNotIn("new_missing_downloads", state)
 
+    def test_the_first_check_of_a_synced_playlist_queues_everything_it_misses(self):
+        self.assertIsNone(self.state.load_playlist_state("playlist-id"))
+        self.sync.sync_playlist("playlist-id", "playlist.m3u8", snapshot_only=True, library_only=True)
+        self.download.assert_not_called()
+        self.assertEqual(self.state.load_playlist_state("playlist-id")["new_missing_downloads"], ["track-id"])
+
     def test_discovered_fallback_waits_for_review_and_imports_without_redownloading(self):
         reviews = importlib.import_module("fallback_reviews")
         track_id = "a" * 22

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from download_history import SourcesSkipped
+from download_sources import MissingSources
 from failure_backoff import record_search, search_due
 from fallback_reviews import TRACK_ID, approved_for_import, review_candidate
 from provider_cooldowns import ProvidersPaused, every_provider_paused
@@ -23,7 +24,7 @@ class Round:
     before: tuple[str, ...] = ()  # The sources that had their turn before Soulseek, when this continues a round.
     continues: bool = False
     in_review: bool = False
-    waiting: bool = False  # Soulseek still has its turn from an earlier audio pass.
+    waiting: bool = False  # Soulseek still has its turn from an earlier audio pass, and YTPTube had its own before that.
     requested: bool = False
     asked: set[str] = field(default_factory=set)
     waits: bool = False
@@ -110,16 +111,24 @@ class Round:
         return not self.before if self.continues else bool(self.asked)
 
 
-def askable_tracks(config_file: Path, missing: list[dict], sources: tuple[str, ...], continued: Collection[str] = ()) -> set[str]:
+def askable_tracks(config_file: Path, missing: list[dict], sources: MissingSources, continued: Collection[str] = ()) -> set[str]:
     """Return the tracks that a round can do something for now."""
-    # The lossless providers can have a file any time, but YTPTube already had its turn before Soulseek.
-    alone = "soulseek" in sources and "lossless" not in sources[:sources.index("soulseek")]
-    waiting = soulseek_queue.waiting_tracks() if alone else set()
-    found = set()
+    waiting, found = None, set()
     for track_id in playlist_track_ids(missing):
+        plan = sources.plan(track_id)
+        # The lossless providers can have a file any time, but YTPTube already had its turn before Soulseek.
+        before = plan[:plan.index("soulseek")] if "soulseek" in plan else ("lossless",)
+        waits = "lossless" not in before
+        if waits:
+            waiting = soulseek_queue.waiting_tracks() if waiting is None else waiting
+            waits = track_id in waiting
+        if waits and before:
+            # Its goal, and with it the order, can have changed since it joined the queue.
+            asked = sources.asked_before(track_id)
+            waits = asked is None or asked.issuperset(before)
         reviewed = TRACK_ID.fullmatch(track_id) is not None and review_candidate(track_id) is not None
         if (track_id in continued or reviewed and approved_for_import(track_id, config_file)
-                # While a file waits for review, only a lossless one is still worth looking for.
-                or ("lossless" in sources if reviewed else sources and track_id not in waiting)):
+                # While a file waits for review, only a lossless one is still worth looking for, unless a lossy one is wanted.
+                or ("lossless" in plan and sources.handling(track_id) != "keep" if reviewed else plan and not waits)):
             found.add(track_id)
     return found

@@ -26,9 +26,10 @@ from library_audio import can_play
 from playlist_config import (
     is_settings_database,
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
-    playlist_library_only, playlist_poll_interval,
+    playlist_library_only, playlist_poll_interval, playlist_quality,
 )
 from provider_cooldowns import public_pauses
+from quality_goals import Goals, converts, file_path, load_goals
 from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from replacement_apply import users_of_files
@@ -147,7 +148,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
     library_only = os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"
     quality, _ = lossy_inventory()
     if quality:
-        kept = files_marked_as_fine()
+        kept = files_to_keep(config_file)
         quality = {path: track for path, track in quality.items() if path not in kept}
     try:
         checked = load_playlist_checks()
@@ -207,6 +208,8 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             "local_cover": local_cover_status(playlist_id, playlist.get("m3u_name"), local_cover is not None),
             "display_name": title if isinstance(title, str) and title.strip() else alias,
             "library_only": playlist_is_library_only,
+            "quality": playlist_quality(playlist),
+            "lossless_downloads": playlist.get("lossless_downloads", "convert"),
             "missing_download_queued": request_pending(download_request),
             "enabled": enabled,
             "poll_interval_seconds": playlist_poll_interval(playlist),
@@ -270,8 +273,8 @@ def positive_int(value: object) -> int | None:
     return value if type(value) is int and value > 0 else None
 
 
-def files_marked_as_fine() -> set[str]:
-    """Return the lossy files that the user wants to keep, so that they no longer count as lossy."""
+def files_to_keep(config_file: Path) -> set[str]:
+    """Return the lossy files that the user wants to keep, for themselves or with their playlists, so that they no longer count as lossy."""
     try:
         songs = load_library_songs()
         waiting = file_choices.requested()
@@ -279,7 +282,8 @@ def files_marked_as_fine() -> set[str]:
         return set()
     chosen = {os.path.normpath(song["path"]): song.get("choice") for song in songs.values()}
     chosen.update({str(path): choice for path, choice in waiting.values()})
-    return {path for path, choice in chosen.items() if choice == "fine"}
+    goals = {str(path) for path in load_goals(config_file).lossy_files}
+    return {path for path, choice in chosen.items() if choice == "fine"} | {path for path in goals if chosen.get(path) != "look"}
 
 
 def playlist_totals_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
@@ -293,10 +297,21 @@ def playlist_totals_response(config_file: Path, playlist_id: str) -> tuple[int, 
         source, own = state.get("tracks"), state.get("local_tracks") or []
         paths = [track["path"] for track in (*(state.get("resolved") or ()), *own) if track.get("path")]
         sizes = {path: positive_int((report.get(path) or {}).get("size_bytes")) for path in paths}
+        lossless = {path for path in sizes if is_lossless(path, report.get(path))}
+        # What another playlist wants as lossless stays that way, whatever this one is set to. A disabled one has no say.
+        lossy = [file_path(path) for path in sizes if path not in lossless] if playlist.get("enabled", True) else []
+        stays_lossy = load_goals(config_file, as_lossy=playlist_id).lossy_files if lossy else {}
         return 200, {"songs": len(source) + max(len(own), len(playlist.get("local_entries", []))) if isinstance(source, list) else None, "with_file": len(paths), "files": len(sizes),
-                     "size_bytes": sum(filter(None, sizes.values())), "unmeasured": sum(size is None for size in sizes.values())}
+                     "size_bytes": sum(filter(None, sizes.values())), "unmeasured": sum(size is None for size in sizes.values()),
+                     "lossless": {"files": len(lossless), "size_bytes": sum(sizes[path] or 0 for path in lossless)},
+                     "shared_with_lossless": sum(path not in stays_lossy for path in lossy)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
         return 503, {"error": "The playlist's totals are unavailable"}
+
+
+def is_lossless(path: str, details: object) -> bool:
+    kind = saved_text(details.get("format")) if isinstance(details, dict) else ""
+    return (kind or Path(path).suffix.removeprefix(".")).strip().casefold() not in LOSSY_FORMATS
 
 
 def playlist_lossy_tracks(state: dict, inventory: dict[str, dict] | None) -> list[dict] | None:
@@ -382,6 +397,11 @@ def file_sources() -> dict[str, dict]:
             if (source := source_of(row)) and isinstance(row.get("library_path"), str)}
 
 
+def becomes_opus(candidate: Path | None, handling: str | None) -> dict:
+    """Say that the file is converted once it's approved, because its playlists are lossy."""
+    return {"converts": True} if candidate is not None and candidate.suffix == ".flac" and converts(handling) else {}
+
+
 def review_queue_response(config_file: Path) -> tuple[int, dict]:
     try:
         tracks = []
@@ -390,7 +410,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
         durations = {track_id: round(track["duration_ms"] / 1000, 1) for track_id, track in known.items()
                      if positive_int(track.get("duration_ms"))}
 
-        sources = file_sources()
+        sources, goals = file_sources(), load_goals(config_file)
 
         def add(candidate: Path | None, row: dict, release: dict | None = None) -> None:
             tracks.append({**row, "current_source": sources.get(row.get("file")),
@@ -415,6 +435,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 "source": review["source"], **{key: review[key] for key in ("provider", "original_file", "found_as", "waits_because") if key in review},
                 "reject_url": url if can_reject else None,
                 "rejection": {"decision": "reject"},
+                **becomes_opus(review_candidate(track_id), goals.for_track(track_id)),
             }, review.get("release", {}))
 
         staged = {}
@@ -432,7 +453,9 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 if job is None or not copy["review_available"]:
                     continue
                 url = f"/api/tracks/{track_id}/replacement"
-                add(review_candidate_path(job, track_id, copy_id), {
+                candidate = review_candidate_path(job, track_id, copy_id)
+                goal = goals.for_replacement(file_path(copy["file"]), track_id, shared=bool(copy["other_tracks"]))
+                add(candidate, {
                     "id": f"replacement:{track_id}:{copy_id}", "track_id": track_id, "kind": "replacement",
                     "title": job.get("title") or Path(copy["file"]).stem, "artists": job.get("artists") or [],
                     "playlists": copy["playlists"], "file": copy["file"], "other_tracks": copy["other_tracks"],
@@ -442,7 +465,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                     "provider": next((delivering_provider(attempt["providers"]) for attempt in copy["attempts"]
                                       if attempt["status"] == "staged"), None),
                     **{key: value for key, value in (job.get("soulseek_file") or {}).items() if key in ("original_file", "found_as")},
-                    "reject_url": url, "rejection": {"action": "reject", "copy_id": copy_id},
+                    "reject_url": url, "rejection": {"action": "reject", "copy_id": copy_id}, **becomes_opus(candidate, goal),
                 })
 
         inventory, _ = lossy_inventory()
@@ -484,7 +507,7 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
     sources = download_sources.usable(config_file, "upgrade")
     if snapshot_request_file() is None or not sources:
         return
-    fine = files_marked_as_fine()
+    fine = files_to_keep(config_file)
     for playlist in load_enabled_playlists(config_file):
         for track in optional_playlist_state(configured_playlist_id(playlist)).get("resolved", []):
             track_id, path = track.get("spotify_track_id"), track.get("path")
@@ -699,7 +722,7 @@ def missing_fallback_status(track_id: str) -> dict:
     return {"status": source.get("status"), "url": source.get("source")}
 
 
-def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, dict]:
+def missing_tracks_response(config_file: Path, playlist_id: str, *, goals: Goals | None = None) -> tuple[int, dict]:
     try:
         playlists = load_playlists(config_file)
         playlist = next((entry for entry in playlists if configured_playlist_id(entry) == playlist_id), None)
@@ -724,7 +747,8 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     tracks = []
     manual_fallback = snapshot_request_file() is not None and not library_only and playlist.get("enabled", True)
     retry_limit = audio_settings_for_history(config_file).retry_limit
-    sources = download_sources.usable(config_file, "missing")
+    usable, without_source = download_sources.usable(config_file, "missing"), []
+    goals = load_goals(config_file) if goals is None else goals
     for track in missing:
         if not isinstance(track, dict) or not isinstance(track.get("title"), str):
             continue
@@ -732,12 +756,15 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
         album = track.get("album")
         track_id = track.get("spotify_track_id")
         failure = failures.get(track_id) if isinstance(track_id, str) else None
+        sources = download_sources.in_order(usable, goals.for_track(track_id) if isinstance(track_id, str) else None)
         row = {
             "title": track["title"],
             "artists": [artist for artist in artists if isinstance(artist, str)] if isinstance(artists, list) else [],
             "album": album if isinstance(album, str) else None,
             "retry": public_retry(failure, retry_limit),
+            **({} if sources else {"no_source": True}),
         }
+        without_source.append(not sources)
         if isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", track_id):
             row["track_id"] = track_id
             if track_id in latest:
@@ -756,7 +783,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str) -> tuple[int, d
     result = {"library_only": library_only, "tracks": tracks}
     if not playlist.get("enabled", True):
         result["disabled"] = True
-    if not sources:
+    if all(without_source) if without_source else not usable:
         result["no_source"] = True
     return 200, result
 

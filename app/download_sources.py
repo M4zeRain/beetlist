@@ -1,15 +1,18 @@
 """Save which download sources to use for what, in which order, and whether to look for upgrades."""
 
 import os
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
 import download_order
 import mornye_version
 import slskd_client
+import soulseek_queue
 import ytptube_fallback
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from playlist_config import is_settings_database, open_settings
+from quality_goals import load_goals
 
 
 # Both upgrade sources have lossless files, but Soulseek can take hours, so that order is fixed.
@@ -145,18 +148,75 @@ def connected() -> frozenset[str]:
     return frozenset(source for source, available in found.items() if available)
 
 
-def plan(config_file: Path, kind: str) -> tuple[str, ...]:
+def in_order(sources: tuple[str, ...], handling: str | None) -> tuple[str, ...]:
+    """Return the sources for a song that can stay lossy. Only YTPTube has lossy files.
+
+    If its FLAC gets converted, the lossless providers keep their place, because they find it by its exact ID. Soulseek
+    can take hours, so it only gets the songs that nobody else has. A provider pause then leads straight to YTPTube.
+    """
+    if handling == "skip":
+        return tuple(source for source in sources if source == "web")
+    if handling == "keep":
+        return tuple(sorted(sources, key=("web", "lossless", "soulseek").index))
+    return tuple(sorted(sources, key="soulseek".__eq__)) if handling == "convert" else tuple(sources)
+
+
+def plan(config_file: Path, kind: str, handling: str | None = None) -> tuple[str, ...]:
     """Return the sources to ask, the first one first."""
     available = connected()
-    return tuple(source for source in load_settings(config_file).enabled(kind) if source in available)
+    return in_order(tuple(source for source in load_settings(config_file).enabled(kind) if source in available), handling)
 
 
-def around_soulseek(config_file: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def around_soulseek(config_file: Path, handling: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return a missing track's sources before and after Soulseek, even if that was turned off in the meantime."""
-    order = [source for source, _ in load_settings(config_file).steps["missing"]]
-    sources, place = plan(config_file, "missing"), order.index("soulseek")
+    order, sources = in_order(tuple(source for source, _ in load_settings(config_file).steps["missing"]), handling), plan(config_file, "missing", handling)
+    if "soulseek" not in order:
+        return sources, ()
+    place = order.index("soulseek")
     return (tuple(source for source in sources if order.index(source) < place),
             tuple(source for source in sources if order.index(source) > place))
+
+
+class MissingSources:
+    """The sources for each missing track. The goals of its playlists can change them."""
+
+    def __init__(self, config_file: Path, *, soulseek: bool = True, current: dict[str, list[dict]] | None = None):
+        self.config_file, self.soulseek, self.current = config_file, soulseek, current
+        self.plans, self.parts = {}, {}
+        self.read_goals()
+
+    def read_goals(self) -> None:
+        """Follow what someone changed since then. A round can take hours."""
+        self.goals = load_goals(self.config_file, current=self.current)
+
+    def handling(self, track_id: str) -> str | None:
+        return self.goals.for_track(track_id)
+
+    def plan(self, track_id: str) -> tuple[str, ...]:
+        handling = self.handling(track_id)
+        if handling not in self.plans:
+            self.plans[handling] = tuple(source for source in plan(self.config_file, "missing", handling) if self.soulseek or source != "soulseek")
+        return self.plans[handling]
+
+    def asked_before(self, track_id: str) -> set[str] | None:
+        """Return the sources that had their turn before Soulseek in this song's round, or None if the order tells."""
+        asked = soulseek_queue.asked_before(track_id)
+        if asked is None and self.handling(track_id) == "convert":
+            # A version that didn't save this kept the usual order for these songs.
+            return set(around_soulseek(self.config_file)[0])
+        return asked
+
+    def around_soulseek(self, track_id: str, asked: Collection[str] | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the sources that had their turn before Soulseek, and those that are next.
+
+        Without a saved turn, the order decides. The goal can have changed since then, and with it the order.
+        """
+        if asked is not None:
+            return tuple(asked), tuple(source for source in self.plan(track_id) if source != "soulseek" and source not in asked)
+        handling = self.handling(track_id)
+        if handling not in self.parts:
+            self.parts[handling] = around_soulseek(self.config_file, handling)
+        return self.parts[handling]
 
 
 def library_only() -> bool:
@@ -169,12 +229,12 @@ def reported_settings(config_file: Path) -> DownloadSettings:
     return load_settings(config_file, automatic=download_order.load().get("automatic_upgrades", True))
 
 
-def usable(config_file: Path, kind: str) -> tuple[str, ...]:
+def usable(config_file: Path, kind: str, handling: str | None = None) -> tuple[str, ...]:
     """Return the plan in the dashboard. A source counts as connected until the monitor reports otherwise."""
     if library_only():
         return ()
     reported = download_order.load()
-    return tuple(source for source in reported_settings(config_file).enabled(kind) if reported.get(source) is not False)
+    return in_order(tuple(source for source in reported_settings(config_file).enabled(kind) if reported.get(source) is not False), handling)
 
 
 def refusal(config_file: Path, kind: str) -> str | None:

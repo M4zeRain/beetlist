@@ -836,6 +836,31 @@ class MonitorTests(unittest.TestCase):
         self.lookup_snapshot.assert_not_called()
         audio.assert_called_once_with(self.config, automatic=True, stage_upgrades=True)
 
+    def test_a_new_playlist_is_downloaded_right_after_its_first_check(self):
+        order = []
+
+        def check(*args, **options):
+            order.append("check")
+            options["checked"]("new")
+            self.read_state.return_value = {"new_missing_downloads": ["track"]}
+            return True
+
+        def audio(config, *, automatic, stage_upgrades):
+            order.append("scheduled downloads" if automatic else "downloads")
+            if not automatic:
+                raise KeyboardInterrupt
+            self.config.write_text("playlists: [{name: New, playlist_id: new, m3u_name: New.m3u8}]")
+
+        self.config.write_text("playlists: []")
+        with (
+            patch.object(self.monitor, "poll_once", side_effect=check), patch.object(self.monitor, "refresh_reports"),
+            patch.object(self.monitor, "run_audio_jobs", side_effect=audio),
+            patch.object(self.monitor.time, "sleep", side_effect=[None, KeyboardInterrupt]) as sleep,
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertEqual(order, ["scheduled downloads", "check", "downloads"])
+        self.assertEqual(sleep.call_count, 1)
+
     def test_audio_schedule_uses_the_saved_interval_during_metadata_backoff(self):
         audio_settings = importlib.import_module("audio_settings")
         config_module = importlib.import_module("playlist_config")

@@ -79,7 +79,7 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     state = load_playlist_state(playlist_id)
     retry_limit = audio_settings_for_history(config_file).retry_limit
-    askable = askable_tracks(config_file, (state or {}).get("missing", []), download_sources.plan(config_file, "missing"), continued_ids)
+    askable = askable_tracks(config_file, (state or {}).get("missing", []), download_sources.MissingSources(config_file), continued_ids)
     if not state or not any(
         track.get("spotify_track_id") in askable
         and (download_ids is None or track.get("spotify_track_id") in download_ids)
@@ -137,10 +137,13 @@ def apply_rejections() -> bool:
 
 def queue_missing_searches(config: Path) -> None:
     """Search Soulseek again for the missing tracks that got another name."""
-    wanted = "soulseek" in download_sources.plan(config, "missing")
+    sources = None
     for track_id, request in queued_missing_searches():
-        if wanted:
-            soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request))
+        sources = sources or download_sources.MissingSources(config)
+        if "soulseek" in sources.plan(track_id):
+            asked = soulseek_queue.asked_before(track_id)
+            soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request),
+                               asked=sources.around_soulseek(track_id)[0] if asked is None else asked)
         try:
             request.unlink(missing_ok=True)
         except OSError:
@@ -223,7 +226,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
             # The request keeps waiting for the providers, and Soulseek can already try.
             if "soulseek" in upgrade_sources:
                 soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker),
-                                   chosen=copy_id in chosen_copies())
+                                   chosen=copy_id in chosen_copies(config))
             continue
         try:
             with claim_audio_request(marker) as manual:

@@ -24,6 +24,7 @@ from lossless_upgrades import (
     lossy_choices, publish_upgrade_queue, require_better_copy, stage_arrived_upgrade, upgrade_candidates,
 )
 from provider_outcomes import REJECTED_REASONS
+from quality_goals import Goals, load_goals
 from rejected_audio import rejected_sources, remember_values
 from service_problems import failed, worked
 from slskd_client import (
@@ -123,20 +124,24 @@ def end_unwanted(config_file: Path, state: dict) -> None:
     """Drop the work for which Soulseek was turned off. This must work while slskd is offline."""
     settings = download_sources.load_settings(config_file)
     only_requests = settings.upgrades == "ask"
-    marks = better_copies.saved_marks(config_file) if only_requests else {}
     entries = (*state["queue"], *([state["job"]] if state["job"] else []))
-    choices = {library_copy_id(path): choice for path, choice in lossy_choices().items()} if any(map(queue.is_upgrade, entries)) else {}
+    choices = {library_copy_id(path): choice for path, choice in lossy_choices(config_file).items()} if any(map(queue.is_upgrade, entries)) else {}
+    marks = better_copies.saved_marks(config_file) if only_requests or "playlist" in choices.values() else {}
+    goals = load_goals(config_file) if any(queue.is_missing(entry) or queue.is_incorrect(entry) for entry in entries) else Goals()
+    skipped = {library_copy_id(path) for path, handling in goals.lossy_files.items() if handling == "skip"}
 
     def wanted(entry: dict) -> bool:
         if not queue.is_upgrade(entry):
-            return "soulseek" in settings.enabled("incorrect" if queue.is_incorrect(entry) else "missing")
+            # Soulseek only has lossless files so far.
+            skips = entry["replace_id"] in skipped if queue.is_incorrect(entry) else queue.is_missing(entry) and goals.for_track(entry["track_id"]) == "skip"
+            return not skips and "soulseek" in settings.enabled("incorrect" if queue.is_incorrect(entry) else "missing")
         # A search from an earlier version doesn't say whether it was requested, so it may finish.
         requested = entry.get("on_request", entry is state["job"]) or entry.get("requested")
         choice = choices.get(entry["copy_id"])
         # One tick on Look for a better copy also requests a search, and that one ends with the choice.
         requested = requested and not entry.get("chosen")
         return "soulseek" in settings.enabled("upgrade") and (
-            choice == "look" or requested or entry["track_id"] in marks or not only_requests and not (entry.get("chosen") and choice == "own"))
+            choice == "look" or requested or entry["track_id"] in marks or not only_requests and choice != "playlist" and not (entry.get("chosen") and choice == "own"))
 
     ended = [entry for entry in state["queue"] if not wanted(entry)]
     if ended:
@@ -232,7 +237,7 @@ def start_next(config_file: Path, state: dict) -> None:
         return
     now, names = now_utc().isoformat(), without_blocked(state, track, search_names(track, load_names(config_file, track)))
     state["job"] = job = {
-        **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at", "chosen") if key in entry}, "title": track.get("title"),
+        **{key: entry[key] for key in ("track_id", "copy_id", "replace_id", "kind", "queued_at", "chosen", "asked") if key in entry}, "title": track.get("title"),
         "artists": track.get("artists") or [], "on_request": bool(entry.get("requested")), "started_at": now, "phase": "searching", "since": now,
         "search_id": str(uuid4()), "picks": [], "results": [], "names": names, "name": 0,
     }
@@ -549,7 +554,7 @@ def use_file(config_file: Path, state: dict, track: dict, automatic_upgrades: bo
                 "review": job["review"], "original_file": original_name(job["pick"]["filename"], job["pick"]["username"]), "found_as": found_as(job),
                 "results": [*job["results"], {"provider": PROVIDER, "outcome": "downloaded"}], "started_at": job["started_at"]}
             if queue.is_missing(job):
-                staged = stage_soulseek_review(config_file, job["track_id"], audio, key=job["pick"]["key"], **details)
+                staged = stage_soulseek_review(config_file, job["track_id"], audio, key=job["pick"]["key"], asked=job.get("asked"), **details)
             elif queue.is_wanted(job):
                 staged = wanted_rounds.take_soulseek_file(config_file, job["track_id"], audio, key=job["pick"]["key"],
                                                           results=details["results"], started_at=job["started_at"])

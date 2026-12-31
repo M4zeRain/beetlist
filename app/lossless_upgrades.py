@@ -33,6 +33,7 @@ from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library
 from own_music_library import files_to_leave_alone
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
+from quality_goals import load_goals
 from rejected_audio import content_digest, is_rejected, remember_or_warn
 from runtime_paths import DOWNLOAD_DIR, MEDIA_DIR, STATE_ROOT, TRASH_DIR
 from song_source import delivered_by, write_source
@@ -92,24 +93,31 @@ def indexed_lossy_paths(*, strict: bool = False) -> set[Path]:
         return set()
 
 
-def lossy_choices() -> dict[Path, str]:
-    """Return what counts for lossy files: "look", "fine", or "own" for an imported file that only a request of the user may replace."""
+def lossy_choices(config_file: Path) -> dict[Path, str]:
+    """Return what counts for lossy files. The user chose "look" or "fine" for a file.
+
+    Only a request of the user may replace an imported file ("own") or one that is only in lossy playlists ("playlist").
+    """
     try:
-        return {**dict.fromkeys(files_to_leave_alone(), "own"), **file_choices.file_choices()}
+        own = {**dict.fromkeys(files_to_leave_alone(), "own"), **file_choices.file_choices()}
     except (OSError, sqlite3.Error):
         # Without the library no file counts as lossy either.
         LOG.debug("Could not read what the user chose for single files.")
-        return {}
+        own = {}
+    goals = dict.fromkeys(load_goals(config_file).lossy_files, "playlist")
+    return {**own, **goals, **{path: choice for path, choice in own.items() if choice != "own"}}
 
 
 def is_kept(config_file: Path, path: Path) -> bool:
-    """Return whether the user marked this file as fine, which also counts for a new file that would replace it without review."""
-    return lossy_choices().get(path) == "fine" or str(path) in better_copies.accepted_copies(config_file)
+    """Return whether this file should stay, so that a new one can't replace it without review."""
+    choice = lossy_choices(config_file).get(path)
+    return (choice == "fine" or choice == "playlist" and not is_better_copy_search(path)
+            or str(path) in better_copies.accepted_copies(config_file))
 
 
-def chosen_copies() -> set[str]:
+def chosen_copies(config_file: Path) -> set[str]:
     """Return the copy IDs of the lossy files that the user wants a better copy of."""
-    return {library_copy_id(path) for path, choice in lossy_choices().items() if choice == "look"}
+    return {library_copy_id(path) for path, choice in lossy_choices(config_file).items() if choice == "look"}
 
 
 def upgrade_reason(path: Path, track_id: str, lossy_paths: set[Path], marks: dict) -> str | None:
@@ -172,6 +180,7 @@ def stage_candidate(
     track: dict, duration: int, folder: Path, *, provider_outcomes: list[dict] | None = None,
     duration_warning: dict | None = None, artwork_source: Path | None = None, better_than: Path | None = None,
     leftover: dict | None = None, still_wanted: Callable[[], bool] = lambda: True,
+    was_reported: bool = False,
 ) -> Path:
     def check_wanted() -> None:
         if not still_wanted():
@@ -199,7 +208,8 @@ def stage_candidate(
         try:
             check_wanted()
             check_candidate(track, audio)
-            if better_than is None and artwork_source is not None and is_same_flac(artwork_source, audio):
+            if better_than is None and artwork_source is not None and (
+                    is_same_flac(artwork_source, audio) or was_reported and is_converted_from(artwork_source, audio)):
                 # The track was reported as incorrect, so this audio can't replace it.
                 raise RejectedAudioError
             if better_than is not None:
@@ -243,6 +253,20 @@ def is_same_flac(current: Path, audio: Path) -> bool:
     except (OSError, ValueError, MutagenError, subprocess.SubprocessError) as error:
         LOG.warning("Could not compare a new file with the current copy (%s)", type(error).__name__)
         return False
+
+
+def is_converted_from(current: Path, audio: Path) -> bool:
+    """Return whether BeetList made its copy for a lossy playlist from this recording."""
+    from lossy_copy import is_converted
+    from track_replacements import refuse_same_recording
+
+    if not is_converted(current):
+        return False
+    try:
+        refuse_same_recording(current, audio)
+    except UpgradeCandidateError:
+        return True
+    return False
 
 
 def refuse_rejected(track: dict, audio: Path) -> None:
@@ -357,7 +381,7 @@ def stage_replacement_candidate(
                     raise SoulseekTurn(order[:number + 1], paused, errors)
                 continue
             if source == "lossless":
-                return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes, artwork_source=original)
+                return stage_candidate(track, track["duration_ms"], folder, provider_outcomes=provider_outcomes, artwork_source=original, was_reported=True)
             waits = paused is not None or "lossless" in order[number + 1:]
             if waits and not source_url and not search_while_paused:
                 continue
@@ -688,6 +712,10 @@ def approval_waits(track_id: str, path: Path, folder: Path) -> bool:
     return record.get("status") == "staged" and record.get("current_path") == str(path)
 
 
+def upgrade_folder(track_id: str) -> Path:
+    return STATE_ROOT / "lossless-upgrades" / track_id
+
+
 def keep_applied_record(folder: Path) -> None:
     """Set an earlier upgrade's record aside before a new attempt, because the trash report needs it."""
     path = folder / "retry.json"
@@ -713,7 +741,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
     root = STATE_ROOT / "lossless-upgrades"
     with reconciliation_lock():
         lossy_paths, marks, reviewed = indexed_lossy_paths(), better_copies.saved_marks(config), files_in_review(config)
-        choices = lossy_choices()
+        choices, soulseek = lossy_choices(config), soulseek_queue.waiting_upgrades()
         for playlist in load_enabled_playlists(config):
             identifier = configured_playlist_id(playlist)
             saved = load_playlist_state(identifier) or {}
@@ -745,7 +773,8 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                     retry = {}
                 candidate = folder / "candidate.flac"
                 # A new file that already waits for review stays there.
-                if candidate.is_symlink() or choice == "fine" and not candidate.is_file():
+                if candidate.is_symlink() or not candidate.is_file() and (
+                        choice == "fine" or choice == "playlist" and (track_id, library_copy_id(Path(path))) not in soulseek):
                     continue
                 if not sources and not candidate.is_file():
                     continue
@@ -755,7 +784,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 status = (
                     "staged" if candidate.is_file()
                     else "replacement_pending" if has_pending_replacement(Path(path))
-                    else "manual_only" if reason != "marked" and choice != "look" and (settings.upgrades == "ask" or choice == "own")
+                    else "manual_only" if reason != "marked" and choice != "look" and (settings.upgrades == "ask" or choice in ("own", "playlist"))
                     else "retry_wait" if retry_at else "next_pass"
                 )
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
@@ -775,7 +804,7 @@ def upgrade_candidates(
     root = STATE_ROOT / "lossless-upgrades"
     limit = audio_settings_for_history(config_file).retry_limit
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
-    reviewed, choices = files_in_review(config_file), lossy_choices()
+    reviewed, choices = files_in_review(config_file), lossy_choices(config_file)
     # The saved wait is about them. Soulseek keeps its own.
     uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
     chosen, marked, others = [], [], []
@@ -814,7 +843,7 @@ def upgrade_candidates(
             marked.append((track, folder, retry))
         elif choice == "look":
             chosen.append((track, folder, retry))
-        elif not applied and not marked_only and choice != "fine" and (choice != "own" or target is not None):
+        elif not applied and not marked_only and choice != "fine" and (choice not in ("own", "playlist") or target is not None):
             others.append((track, folder, retry))
     yield from (*chosen, *others, *marked)
 
@@ -828,7 +857,7 @@ def due_upgrades(
     if bypass_retry:
         # Give untried and least recently tried tracks a turn on repeated manual checks.
         return sorted(matches, key=lambda match: match[2].get("attempted_at") or "")
-    chosen = {path for path, choice in lossy_choices().items() if choice == "look"}
+    chosen = {path for path, choice in lossy_choices(config_file).items() if choice == "look"}
     # Sorting keeps the order of the tracks that the user chose, and of those that aren't queued.
     return sorted(matches, key=lambda match: (0, "", "") if Path(match[0]["path"]) in chosen
                   else (1, match[2].get("attempted_at") or "", match[2].get("queued_at") or "") if match[2].get("status") == "queued" else (2, "", ""))
@@ -845,7 +874,7 @@ def queue_soulseek_upgrade(
     matches = due_upgrades(config_file, playlist_id, now, bypass_retry, target, marked_only)
     if bypass_retry:
         matches.sort(key=lambda match: soulseek_queue.last_search(match[0]["spotify_track_id"]))
-    chosen = chosen_copies()
+    chosen = chosen_copies(config_file)
     return any(soulseek_queue.add(track["spotify_track_id"], copy_id := library_copy_id(Path(track["path"])), limit,
                                   requested_at=now if bypass_retry else None, chosen=copy_id in chosen) for track, _, _ in matches)
 
@@ -924,14 +953,15 @@ def stage_due_upgrade(
                 return better_copies.is_marked(original_path, better_copies.saved_marks(config_file).get(track_id))
 
             started_marked = marked()  # A lossy file is looked for without a mark.
-            started_choice = lossy_choices().get(original_path)
+            started_choice = lossy_choices(config_file).get(original_path)
 
             def still_wanted() -> bool:
                 if started_marked:
                     return marked()
-                choice = lossy_choices().get(original_path)
+                choice = lossy_choices(config_file).get(original_path)
                 if started_choice != "look" or choice == "look":
-                    return choice != "fine"
+                    # The user can also have made its playlist lossy during the search.
+                    return choice != "fine" and (choice != "playlist" or started_choice == "playlist")
                 # Without its choice, the file is only looked for if the settings say so.
                 return choice is None and download_sources.load_settings(config_file).upgrades == "automatic"
 
