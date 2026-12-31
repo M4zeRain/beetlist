@@ -1776,7 +1776,7 @@
             <li><strong>Library only</strong> looks for changes and matches your library. Missing tracks and replacements wait. Lossless upgrades can still run.</li>
             <li><strong>Disabled</strong> stops all of this for the playlist. Its results and its export stay.</li>
           </ul>
-          <p>With <strong>Sync enabled</strong>, a new playlist is read within a minute, and its downloads start right after that, unless Spotify or the providers ask BeetList to wait.</p>
+          <p>With <strong>Sync enabled</strong>, a new playlist is read within a minute, and its downloads start right after that, unless Spotify or the providers ask BeetList to wait. They also start when you switch a playlist to <strong>Sync enabled</strong>, or change a synced one to <strong>Lossy</strong>.</p>
           <p>The export name and the CLI alias are the playlist ID unless you choose others. <strong>Generate from playlist name</strong> fills in an alias once the title is known. If an alias is taken, BeetList offers a free one.</p>
           <p><strong>Sort by</strong> changes the order of the list. With <strong>My order</strong>, select <strong>Change order</strong> to drag playlists or move them with the arrows, then <strong>Save order</strong>. Everyone who signs in sees the same order.</p>
           <p><strong>Recent changes</strong> in the pencil menu lists the latest downloads, upgrades, replacements and orphans of the playlist.</p>
@@ -1791,10 +1791,11 @@
           </ul>
           <p>Many songs are only easy to find as a FLAC. <strong>Lossless downloads</strong> says what a lossy playlist does with those:</p>
           <ul>
-            <li><strong>Convert to Opus</strong> turns the FLAC into an Opus file of about 160 kbps. It keeps the tags, the cover and the lyrics. If the conversion fails, the FLAC stays.</li>
+            <li><strong>Convert to Opus</strong> turns the FLAC into an Opus file of about 160 kbps. It keeps the tags, the cover and the lyrics. If the conversion fails, the FLAC stays. If the lossless providers have nothing or are paused, BeetList asks YTPTube right away.</li>
             <li><strong>Keep as FLAC</strong> asks YTPTube first, and keeps a FLAC if there is nothing.</li>
             <li><strong>Don’t download</strong> only uses YTPTube. What it can’t find stays missing.</li>
           </ul>
+          <p>A lossy playlist asks Soulseek last, because a search there can take hours.</p>
           <p>A song that is also in a lossless playlist stays lossless, even if that playlist is in <strong>Library only</strong>. Disabled playlists don’t count. BeetList doesn’t convert or delete FLACs that you already have.</p>
           <p>To get the songs of a lossless playlist quickly, select <strong>Quick copy first</strong> under <strong>Settings → Automation → Downloads</strong>. BeetList then takes lossy copies first and replaces them with FLACs over time.</p>
         </section>
@@ -2736,7 +2737,8 @@
       const noWeb = downloadSetup && !web;
       const review = web && !downloadSetup.import_web ? " Files from YTPTube wait for your review." : "";
       return [lossy, {
-        convert: "BeetList turns each FLAC that it downloads into an Opus file, which is much smaller.",
+        convert: "BeetList turns each FLAC that it downloads into an Opus file, which is much smaller." +
+          (noWeb ? "" : " If the lossless providers have nothing or are paused, it asks YTPTube." + review),
         keep: noWeb ? "YTPTube isn’t in use for missing tracks, so BeetList can only find FLACs." :
           "BeetList asks YTPTube first. If it finds nothing there, it downloads a FLAC and keeps it." + review,
         skip: noWeb ? "YTPTube isn’t in use for missing tracks, so BeetList can’t download anything for this playlist." :
@@ -2825,6 +2827,7 @@
         throw Object.assign(new Error(outcome.error || "Could not save changes. Try again."),
           { suggestedAlias: outcome.suggested_alias });
       }
+      return response.json();
     }
 
     function aliasFromName(name = "") {
@@ -3018,7 +3021,7 @@
           changes.enabled = syncModeDraft !== "disabled";
           if (changes.enabled) changes.library_only = syncModeDraft === "library";
         }
-        await saveSettings("/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/settings", changes);
+        const saved = await saveSettings("/api/playlists/" + encodeURIComponent(playlist.playlist_id) + "/settings", changes);
         if (changes.alias !== undefined) playlist.name = alias;
         Object.assign(playlist, qualityChanges);
         if (changes.enabled !== undefined) playlist.enabled = changes.enabled;
@@ -3028,7 +3031,7 @@
           showSavedPlaylistSettings(playlist);
           resetPlaylistDraft();
           playlistIntervalResult.hidden = false;
-          playlistIntervalResult.textContent = "Changes saved.";
+          playlistIntervalResult.textContent = saved.downloads_start ? "Changes saved. BeetList now looks for the missing tracks." : "Changes saved.";
         }
       } catch (error) {
         if (settingsPlaylist === playlist) {

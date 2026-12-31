@@ -30,11 +30,13 @@ docker compose --env-file deploy.env -f compose.deploy.yaml exec -T beetlist pyt
 
 | Lossless downloads | What BeetList does |
 | --- | --- |
-| **Convert to Opus** (default) | Uses your sources in their usual order and turns a FLAC into an Opus file of about 160 kbps during the import. Tags, cover and lyrics stay. If the conversion fails, BeetList keeps the FLAC and logs a warning. |
+| **Convert to Opus** (default) | Asks the lossless providers and YTPTube in your order, then Soulseek, and turns a FLAC into an Opus file of about 160 kbps during the import. Tags, cover and lyrics stay. If the conversion fails, BeetList keeps the FLAC and logs a warning. |
 | **Keep as FLAC** | Asks YTPTube first. If it finds nothing, BeetList downloads a FLAC and keeps it. |
 | **Don't download** | Only uses YTPTube. Tracks that it can't find stay missing. |
 
 - A song that is also in a lossless playlist, or the same recording by its ISRC, stays lossless, also if that playlist is in **Library only**. Disabled playlists don't count. If BeetList can't read a saved playlist, it treats every song as lossless.
+- A lossy playlist asks Soulseek last, because a search there can take hours. If the lossless providers are paused, YTPTube has its turn right away.
+- Downloads start when you switch a playlist to **Sync enabled**, or change a synced one to **Lossy** or its **Lossless downloads**.
 - If several lossy playlists have a song and disagree, **Keep as FLAC** goes before **Convert to Opus**, and that before **Don't download**.
 - FLACs that you already have aren't converted or deleted.
 - A change counts at once, also for a download round that is running. FLACs from that round are converted at its end, if the playlist is still lossy then.

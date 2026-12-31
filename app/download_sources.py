@@ -149,11 +149,14 @@ def connected() -> frozenset[str]:
 def in_order(sources: tuple[str, ...], handling: str | None) -> tuple[str, ...]:
     """Return the sources for a song that can stay lossy. Only YTPTube has lossy files.
 
-    A song that gets converted keeps the usual order, because the lossless providers find it by its exact ID.
+    If its FLAC gets converted, the lossless providers keep their place, because they find it by its exact ID. Soulseek
+    can take hours, so it only gets the songs that nobody else has. A provider pause then leads straight to YTPTube.
     """
     if handling == "skip":
         return tuple(source for source in sources if source == "web")
-    return tuple(sorted(sources, key=lambda source: source != "web")) if handling == "keep" else tuple(sources)
+    if handling == "keep":
+        return tuple(sorted(sources, key=("web", "lossless", "soulseek").index))
+    return tuple(sorted(sources, key="soulseek".__eq__)) if handling == "convert" else tuple(sources)
 
 
 def plan(config_file: Path, kind: str, handling: str | None = None) -> tuple[str, ...]:

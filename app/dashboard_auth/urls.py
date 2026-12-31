@@ -1,6 +1,7 @@
 """Protect the dashboard and its JSON endpoint with BeetList sessions."""
 
 import json
+import logging
 import os
 import sqlite3
 from contextlib import suppress
@@ -46,7 +47,7 @@ from state_store import load_audio_interval_default
 from playlist_config import (
     CONFIG_FILE, configured_playlist_id, is_settings_database, load_playlists, playlist_library_only,
     PlaylistAliasConflict, PlaylistRegistrationConflict, register_playlist, save_default_interval,
-    save_playlist_interval, save_playlist_settings,
+    save_playlist_interval, save_playlist_settings, starts_downloads,
 )
 from possible_transcodes import MAX_DECISIONS, decide, possible_transcodes_response
 from playlist_activity import recent_playlist_changes
@@ -541,6 +542,10 @@ def track_names(request, track_id, copy_id=None):
         return JsonResponse({"error": "Could not read or save the names."}, status=503)
 
 
+def configured_playlist(playlist_id: str) -> dict | None:
+    return next((playlist for playlist in load_playlists(CONFIG_FILE) if configured_playlist_id(playlist) == playlist_id), None)
+
+
 @never_cache
 @require_POST
 def queue_playlist_action(request, playlist_id=None, action=None):
@@ -548,8 +553,7 @@ def queue_playlist_action(request, playlist_id=None, action=None):
         return JsonResponse({"error": "Sign in required"}, status=401)
     if playlist_id is not None:
         try:
-            playlist = next((row for row in load_playlists(CONFIG_FILE)
-                             if configured_playlist_id(row) == playlist_id), None)
+            playlist = configured_playlist(playlist_id)
             if playlist is None:
                 return JsonResponse({"error": "Playlist is unavailable"}, status=404)
             if action != "delete-cover" and not playlist.get("enabled", True):
@@ -1117,6 +1121,20 @@ def order_playlists(request):
     return authenticated_json(request, change_order, CONFIG_FILE, body)
 
 
+def request_downloads(playlist_id: str, before: dict) -> bool:
+    """Start the downloads that the saved settings allow now. Without this, they wait for the next audio check."""
+    try:
+        after = configured_playlist(playlist_id)
+        marker = audio_request_file("download", playlist_id)
+        if after is None or marker is None or not starts_downloads(before, after) or download_sources.refusal(CONFIG_FILE, "missing"):
+            return False
+        request_snapshot(marker)
+    except (OSError, ValueError, sqlite3.Error):
+        logging.getLogger(__name__).warning("Could not start the downloads for %s. They start with the next audio check.", playlist_id, exc_info=True)
+        return False
+    return True
+
+
 @never_cache
 @require_POST
 def update_playlist_settings(request, playlist_id):
@@ -1126,7 +1144,8 @@ def update_playlist_settings(request, playlist_id):
         return JsonResponse({"error": "Playlist editing requires SQLite settings"}, status=503)
     try:
         changes = json.loads(request.body)
-        if not save_playlist_settings(CONFIG_FILE, playlist_id, changes):
+        before = configured_playlist(playlist_id)
+        if before is None or not save_playlist_settings(CONFIG_FILE, playlist_id, changes):
             return JsonResponse({"error": "Playlist is unavailable"}, status=404)
     except PlaylistAliasConflict as error:
         return JsonResponse({"error": str(error), "suggested_alias": error.suggested_alias}, status=409)
@@ -1134,7 +1153,7 @@ def update_playlist_settings(request, playlist_id):
         return JsonResponse({"error": "Enter a valid playlist alias, sync mode, quality, or schedule"}, status=400)
     except OSError:
         return JsonResponse({"error": "Could not save the playlist settings"}, status=503)
-    return JsonResponse({"saved": True})
+    return JsonResponse({"saved": True, "downloads_start": request_downloads(playlist_id, before)})
 
 
 @require_safe

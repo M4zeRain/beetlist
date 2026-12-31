@@ -2017,6 +2017,42 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(json.loads(global_log.read_text())["attempts"], attempts[:2])
             self.assertEqual(json.loads(report.read_text())["attempts"], attempts[:1])
 
+    def test_downloads_start_when_a_playlist_is_synced_or_becomes_lossy(self):
+        from playlist_config import import_playlist_settings
+        from snapshot_requests import audio_request_file, request_pending
+
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        source, database, requests = directory / "playlists.yaml", directory / "settings.sqlite3", directory / "requests"
+        source.write_text("playlists: [{name: Fixture, playlist_id: fixture, m3u_name: fixture.m3u8, library_only: true}]")
+        import_playlist_settings(source, database)
+        requests.mkdir()
+        self.enterContext(patch("dashboard_auth.urls.CONFIG_FILE", database))
+        self.enterContext(patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}))
+        self.assertEqual(self.post_login(self.password).status_code, 302)
+        header = {"HTTP_X_CSRFTOKEN": csrf_token(self.client.get("/", secure=True))}
+        marker = audio_request_file("download", "fixture")
+        for changes, starts in (
+            ({"quality": "lossy"}, False),  # It isn't synced yet.
+            ({"enabled": True, "library_only": False}, True),
+            ({"enabled": True, "library_only": False}, False),
+            ({"alias": "Other"}, False),
+            ({"quality": "lossless"}, False),
+            ({"quality": "lossy"}, True),
+            ({"lossless_downloads": "skip"}, True),
+            ({"enabled": False}, False),
+            ({"enabled": True}, True),
+            ({"enabled": True, "library_only": True}, False),
+        ):
+            with self.subTest(changes):
+                marker.unlink(missing_ok=True)
+                response = self.client.post("/api/playlists/fixture/settings", changes, content_type="application/json", secure=True, **header)
+                self.assertEqual((response.status_code, response.json()), (200, {"saved": True, "downloads_start": starts}))
+                self.assertEqual(request_pending(marker), starts)
+        with patch("dashboard_auth.urls.request_snapshot", side_effect=OSError):
+            response = self.client.post("/api/playlists/fixture/settings", {"library_only": False}, content_type="application/json", secure=True, **header)
+        # The settings are saved. The next audio check starts the downloads.
+        self.assertEqual((response.status_code, response.json()), (200, {"saved": True, "downloads_start": False}))
+
     def test_playlist_edit_preserves_identity_and_rejects_a_duplicate_alias(self):
         from playlist_config import configured_playlist_id, import_playlist_settings, load_playlists
 

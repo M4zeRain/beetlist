@@ -317,7 +317,7 @@ class MissingTrackGoalTests(MissingTrackTests):
     def files(self):
         return [(name, data[:4].decode()) for name, data in self.imported]
 
-    def test_a_lossless_download_is_converted_in_the_usual_order(self):
+    def test_a_lossless_download_is_converted(self):
         set_goal(self.config, "one")
         self.audio_pass(automatic=True)
         self.assertEqual((self.asked, self.files()), (["lossless"], [(f"{TRACK_ID}.opus", OPUS)]))
@@ -331,6 +331,46 @@ class MissingTrackGoalTests(MissingTrackTests):
         self.save("two", self.track)
         self.audio_pass(automatic=True)
         self.assertEqual(self.files(), [(f"{TRACK_ID}.flac", "fLaC")])
+
+    def test_soulseek_comes_last_because_a_lossy_file_is_enough(self):
+        self.lossless.side_effect = self.answer("lossless", self.not_found)
+        for order in ("lossless soulseek web", "soulseek lossless web", "soulseek web lossless"):
+            with self.subTest(order):
+                self.asked.clear()
+                self.queue.save({**self.queue.load(), "queue": []})
+                self.save("one", self.track)
+                self.choose(order)
+                set_goal(self.config, "one")
+                self.audio_pass(automatic=True)
+                self.assertEqual(self.asked, [source for source in order.split() if source != "soulseek"])
+                self.assertEqual(self.queue.waiting_tracks(), {TRACK_ID})
+
+    def test_paused_providers_dont_hold_up_a_lossy_playlist(self):
+        self.lossless.side_effect = self.answer("lossless", self.paused)
+        self.lossy.side_effect = self.answer("web", self.lossy_file)
+        self.choose("lossless soulseek web", import_web=True)
+        for goal, asked, files in (("lossless", ["lossless"], []), ("lossy", ["lossless", "web"], [f"{TRACK_ID}.opus"])):
+            with self.subTest(goal):
+                self.asked.clear()
+                self.queue.save({**self.queue.load(), "queue": []})
+                self.save("one", self.track)
+                set_goal(self.config, "one", goal)
+                self.audio_pass(automatic=True)
+                self.assertEqual((self.asked, [name for name, _ in self.imported]), (asked, files))
+                self.assertEqual(self.queue.waiting_tracks(), set() if files else {TRACK_ID})
+
+    def test_a_song_that_already_waits_for_soulseek_is_asked_for_again_after_the_switch(self):
+        self.lossless.side_effect = self.answer("lossless", self.paused)
+        self.lossy.side_effect = self.answer("web", self.lossy_file)
+        self.choose("lossless soulseek web", import_web=True)
+        self.audio_pass(automatic=True)
+        self.assertEqual((self.asked, self.queue.waiting_tracks()), (["lossless"], {TRACK_ID}))
+        set_goal(self.config, "one")
+        self.snapshot_requests.request_snapshot(self.snapshot_requests.audio_request_file("download", "one"))
+        self.audio_pass()
+        self.assertEqual((self.asked, [name for name, _ in self.imported]), (["lossless", "lossless", "web"], [f"{TRACK_ID}.opus"]))
+        self.upgrades.step(self.config, automatic_upgrades=False)
+        self.assertEqual((self.queue.waiting_tracks(), self.queue.load()["job"]), (set(), None))
 
     def test_keep_asks_ytptube_first_and_then_takes_the_flac(self):
         set_goal(self.config, "one", downloads="keep")
@@ -447,6 +487,14 @@ class IncorrectTrackGoalTests(IncorrectTrackTests):
         self.enterContext(patch.object(importlib.import_module("quality_goals"), "MEDIA_DIR", self.media))
         [playlist] = importlib.import_module("playlist_config").load_playlists(self.config)
         self.playlist = importlib.import_module("playlist_config").configured_playlist_id(playlist)
+
+    def test_soulseek_comes_last_for_a_reported_file_too(self):
+        sources = importlib.import_module("download_sources")
+        for handling, expected in ((None, ("lossless", "soulseek", "web")), ("convert", ("lossless", "web", "soulseek")),
+                                   ("keep", ("web", "lossless", "soulseek")), ("skip", ("web",))):
+            with self.subTest(handling):
+                self.assertEqual(sources.in_order(("lossless", "soulseek", "web"), handling), expected)
+        self.assertEqual(sources.in_order(("soulseek", "lossless", "web"), "keep"), ("web", "lossless", "soulseek"))
 
     def test_the_order_follows_the_goal(self):
         for downloads, expected in (("convert", ["lossless", "web"]), ("keep", ["web", "lossless"]), ("skip", ["web"])):

@@ -68,6 +68,16 @@ def lossless_downloads(playlist_cfg: dict) -> str | None:
     return choice if playlist_quality(playlist_cfg) == "lossy" else None
 
 
+def starts_downloads(before: dict, after: dict) -> bool:
+    """Return whether changed settings let BeetList download something that it wouldn't have looked for yet."""
+    def synced(playlist: dict) -> bool:
+        return playlist.get("enabled", True) and not playlist_library_only(playlist)
+
+    if not synced(after):
+        return False
+    return not synced(before) or lossless_downloads(after) not in (None, lossless_downloads(before))
+
+
 def configured_playlist_id(playlist_cfg: dict) -> str:
     playlist_id = playlist_cfg.get("playlist_id")
     if playlist_id:
