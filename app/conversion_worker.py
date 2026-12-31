@@ -229,7 +229,9 @@ def process_requests(config_file: Path) -> int:
         try:
             done += convert_song(config_file, beets_id, request)
         except NotYet as error:
+            # It is the same for every other song. Started swaps come first, so they had their turn.
             LOG.debug("%s waits to be converted: %s", Path(request["path"]).name, error)
+            break
         except NotConvertible as error:
             LOG.info("Did not convert %s, because %s", Path(request["path"]).name, error)
             give_up(beets_id, request, error.code)

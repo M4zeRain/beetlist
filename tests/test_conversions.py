@@ -2,6 +2,7 @@
 
 import errno
 import importlib
+import json
 import os
 import shutil
 import sqlite3
@@ -382,13 +383,13 @@ class ConvertTests(ConversionCase):
         self.assertEqual((self.archived(), self.requests_left()), ([], []))
 
     def test_a_playlist_that_cannot_be_read_only_delays_the_conversion(self):
-        [song] = self.lossy()
-        self.convert()
-        with patch.object(quality_goals, "saved_songs", side_effect=OSError), self.assertLogs("quality_goals", "WARNING"):
+        first, second = self.lossy("First.flac", "Second.flac")
+        self.convert("First", "Second")
+        with patch.object(quality_goals, "saved_songs", side_effect=OSError), self.assertLogs("quality_goals", "WARNING") as logs:
             self.assertEqual(self.work(), 0)
-        self.assert_lossless(song)
-        self.assertEqual((self.row()["conversion"], self.work()), ("waiting", 1))
-        self.assert_converted(song)
+        # The answer is the same for every song, so it is only said once.
+        self.assertEqual((len(logs.records), first.is_file(), second.is_file()), (1, True, True))
+        self.assertEqual((self.row("First")["conversion"], self.work()), ("waiting", 2))
 
     def test_songs_before_a_busy_library_are_published(self):
         first, second = self.lossy("First.flac", "Second.flac")
@@ -557,6 +558,39 @@ class RestoreTests(ConversionCase):
                     self.restored()
                     self.assert_lossless(song)
                     self.assertEqual((song.read_bytes(), self.trashed(), list((self.root / "state" / "conversions").glob("*"))), (self.before, [], []))
+
+    def stop_half_way(self):
+        """Stop a restoration when beets has the original again, but the playlist doesn't."""
+        song = self.converted()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO item_attributes (entity_id, key, value) VALUES (1, ?, ?)", (replacement_apply.EDITS, json.dumps({"tags": {"genre": "Mine"}})))
+        self.restore()
+        with patch.object(replacement_apply, "save_playlists", side_effect=Stop), self.assertRaises(Stop):
+            self.restored()
+        self.assertEqual((self.in_beets()[0], self.saved_paths()), ("Song.flac", [str(song.with_suffix(".opus"))]))
+        return song
+
+    def test_the_users_metadata_waits_for_an_interrupted_restoration(self):
+        song = self.stop_half_way()
+        edits = importlib.import_module("song_edit_worker")
+        self.enterContext(patch.object(edits, "MEDIA_DIR", self.media))
+        edits.edits_due.set()
+        edits.process_edits(self.config)
+        self.assertEqual(song.read_bytes(), self.before)
+        self.assertEqual(self.restored(), 1)
+        self.assert_lossless(song)
+        self.assertEqual(self.trashed(), [])
+        with patch.object(edits, "due_again", 0):
+            edits.edits_due.set()
+            edits.process_edits(self.config)
+        self.assertEqual(FLAC(song)["genre"], ["Mine"])
+
+    def test_a_locked_database_only_delays_an_interrupted_restoration(self):
+        song = self.stop_half_way()
+        with patch.object(importlib.import_module("trash_actions"), "in_library", side_effect=sqlite3.OperationalError("database is locked")), self.assertLogs("trash_actions", "WARNING"):
+            self.assertEqual(self.restored(), 0)
+        self.assertEqual(self.restored(), 1)
+        self.assert_lossless(song)
 
     def test_an_interrupted_return_without_a_copy_goes_on(self):
         actions = importlib.import_module("trash_actions")

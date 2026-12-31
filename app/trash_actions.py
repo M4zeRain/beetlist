@@ -154,7 +154,11 @@ def restore_song(key: str, request: dict, row: dict | None, archive: Path) -> bo
     if not request.get("restored"):
         if any(job["path"] == original and not job.get("failed") for job in song_deletion.saved_requests().values()):
             raise NotYet("The deletion of this song isn't finished")
-        request = settle_swap(key, request, archive, record)
+        try:
+            request = settle_swap(key, request, archive, record)
+        except FAILED as error:
+            note(key, request, "unfinished", "The interrupted restoration of %s has to wait (%s)", archive.name, type(error).__name__)
+            raise NotYet("Nobody can say now how far the restoration got") from error
         request = (swap_back if record.get("reason") == CONVERTED and can_swap(request, record) else put_back)(key, request, archive, record)
     remove_staged(key)
     try:

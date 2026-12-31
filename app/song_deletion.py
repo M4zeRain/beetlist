@@ -13,6 +13,7 @@ from yaml import YAMLError
 
 import conversions
 import library_checks
+import trash_requests
 from failure_backoff import now_utc
 from local_playlist_tracks import exportable_file, library_database, local_library_paths, open_library, playable_path, publish_library_songs
 from lossless_upgrades import files_in_review
@@ -89,7 +90,9 @@ def files_of_unfinished_changes() -> set[Path]:
             original = Path(job["original_path"])
             for suffix in (".flac", ".opus"):
                 files |= {original.with_suffix(suffix), shared_copy_path(original, job["track_id"], suffix)}
-    return files | conversions.unfinished_files()
+    # A file that changes before a restoration is finished would no longer be the original.
+    restoring = {MEDIA_DIR / name for request in trash_requests.saved_requests().values() if not request.get("restored") for name in request.get("swap", ())}
+    return files | restoring | conversions.unfinished_files()
 
 
 def reason_to_keep(config_file: Path, beets_id: int, path: Path) -> str | None:
