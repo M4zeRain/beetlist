@@ -124,7 +124,7 @@ def askable_tracks(config_file: Path, missing: list[dict], sources: MissingSourc
             waits = track_id in waiting
         if waits and before:
             # Its goal, and with it the order, can have changed since it joined the queue.
-            asked = soulseek_queue.asked_before(track_id)
+            asked = sources.asked_before(track_id)
             waits = asked is None or asked.issuperset(before)
         reviewed = TRACK_ID.fullmatch(track_id) is not None and review_candidate(track_id) is not None
         if (track_id in continued or reviewed and approved_for_import(track_id, config_file)

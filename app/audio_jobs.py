@@ -141,7 +141,9 @@ def queue_missing_searches(config: Path) -> None:
     for track_id, request in queued_missing_searches():
         sources = sources or download_sources.MissingSources(config)
         if "soulseek" in sources.plan(track_id):
-            soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request))
+            asked = soulseek_queue.asked_before(track_id)
+            soulseek_queue.add(track_id, None, audio_settings_for_history(config).retry_limit, requested_at=requested_at(request),
+                               asked=sources.around_soulseek(track_id)[0] if asked is None else asked)
         try:
             request.unlink(missing_ok=True)
         except OSError:

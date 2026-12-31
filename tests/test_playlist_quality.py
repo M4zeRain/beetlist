@@ -415,6 +415,34 @@ class MissingTrackGoalTests(MissingTrackTests):
         self.audio_pass()
         self.assertEqual((self.asked, [name for name, _ in self.imported]), (["web"], [f"{TRACK_ID}.opus"]))
 
+    def test_ytptube_isnt_skipped_for_songs_that_an_older_version_queued(self):
+        self.wait_for_soulseek()
+        set_goal(self.config, "one")
+        state = self.queue.load()
+        for entry in state["queue"]:
+            del entry["asked"]
+        self.queue.save(state)
+        self.finish_soulseek()
+        self.audio_pass()
+        self.assertEqual((self.asked, [name for name, _ in self.imported]), (["web"], [f"{TRACK_ID}.opus"]))
+
+    def test_a_search_by_another_name_remembers_who_was_asked(self):
+        for order, asked in (("lossless soulseek web", ["lossless"]), ("web soulseek lossless", ["web"])):
+            with self.subTest(order):
+                self.queue.save({**self.queue.load(), "queue": []})
+                self.choose(order)
+                self.save("one", self.track)
+                self.snapshot_requests.missing_search_file(TRACK_ID).touch()
+                self.audio_jobs.queue_missing_searches(self.config)
+                [entry] = self.queue.load()["queue"]
+                self.assertEqual(entry["asked"], asked)
+                # Another name doesn't change who had a turn in this round.
+                self.choose("soulseek lossless web")
+                self.snapshot_requests.missing_search_file(TRACK_ID).touch()
+                self.now += timedelta(minutes=1)
+                self.audio_jobs.queue_missing_searches(self.config)
+                self.assertEqual([entry["asked"] for entry in self.queue.load()["queue"]], [asked])
+
     def test_a_waiting_song_is_asked_for_at_once_without_a_lossless_provider(self):
         for found in (True, False):
             with self.subTest(found=found):
@@ -574,6 +602,26 @@ class IncorrectTrackGoalTests(IncorrectTrackTests):
                 self.assertEqual([entry["kind"] for entry in self.queue.load()["queue"]], ["incorrect"])
                 self.found = None
                 self.assertEqual((self.finish()["status"], self.order), ("failed", asked))
+
+    def test_a_rejected_ytptube_file_keeps_the_provider_pause_and_drops_the_early_upgrade(self):
+        self.use("web", "lossless", "soulseek")
+        self.replace("web")
+        path = self.requests_folder / f"replacement-{self.copy}.json"
+        path.write_text(json.dumps({**self.job(), "queue_upgrade": True}))
+        self.replacements.reject_replacement(self.config, LOSSY_ID, self.copy)
+        self.replacements.apply_rejected_replacements()
+        self.assertEqual((self.job()["status"], "queue_upgrade" in self.job()), ("queued", False))
+
+        self.rejected.record_path(LOSSY_ID).unlink(missing_ok=True)
+        self.use("lossless", "soulseek", "web")
+        set_goal(self.config, self.playlist)
+        until = self.now + timedelta(hours=1)
+        for paused, expected in ((until, until.isoformat()), (None, None)):
+            with self.subTest(paused=bool(paused)), patch.object(self.replacements, "all_paused_until", return_value=paused), \
+                    patch.object(self.replacements, "lossless_answered", return_value=not paused):
+                self.rejected.record_path(LOSSY_ID).unlink(missing_ok=True)
+                self.now += timedelta(days=8)
+                self.assertEqual(self.replace("web")["next_turn"]["paused_until"], expected)
 
     def test_the_order_follows_the_goal(self):
         for downloads, expected in (("convert", ["lossless", "web"]), ("keep", ["web", "lossless"]), ("skip", ["web"])):

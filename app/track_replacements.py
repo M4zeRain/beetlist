@@ -21,7 +21,7 @@ from download_history import (
 from failure_backoff import now_utc, record_search, saved_time, search_due
 import download_sources
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
-from provider_cooldowns import ProvidersPaused, every_provider_paused
+from provider_cooldowns import ProvidersPaused, all_paused_until, every_provider_paused
 from quality_goals import converts, load_goals
 from rejected_audio import remember_or_warn
 import release_details
@@ -404,6 +404,9 @@ def apply_rejected_replacements() -> bool:
                     job.pop(key, None)
                 # The sources after this one didn't have their turn yet.
                 turn = found["turn"] if found else turn
+                if turn:
+                    # Another file can still come, and whether that needs an upgrade is decided then.
+                    job.pop("queue_upgrade", None)
                 rest = {"status": "queued", "soulseek": turn} if turn else {"status": "failed"}
                 _write_json(request, {**job, **rest, "rejected": True})
                 changed = True
@@ -844,8 +847,10 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     job["queue_upgrade"] = True
                 if candidate.suffix != ".flac" and not link and "web" in order and "soulseek" in order[order.index("web"):]:
                     # If the user rejects the file, the round goes on with Soulseek.
-                    job["next_turn"] = {"asked": [*turn.get("asked", ()), *order[:order.index("web") + 1]], "source_url": None,
-                                        "lossless_answered": lossless_answered(attempt["providers"], turn), "paused_until": None}
+                    asked, answered = [*turn.get("asked", ()), *order[:order.index("web") + 1]], lossless_answered(attempt["providers"], turn)
+                    paused = all_paused_until(now_utc()) if "lossless" in asked and not answered else None
+                    job["next_turn"] = {"asked": asked, "source_url": None, "lossless_answered": answered,
+                                        "paused_until": paused.isoformat() if paused else None}
         if candidate.suffix == ".flac" or (candidate.suffix == ".opus" and link):
             try:
                 validate_audio(candidate, track["duration_ms"])

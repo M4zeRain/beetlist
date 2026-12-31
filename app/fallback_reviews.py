@@ -180,7 +180,7 @@ def due_next_turns(config_file: Path) -> set[str]:
         return turns
     sources, over = download_sources.MissingSources(config_file), set()
     for track_id in turns:
-        before, after = sources.around_soulseek(track_id, soulseek_queue.asked_before(track_id))
+        before, after = sources.around_soulseek(track_id, sources.asked_before(track_id))
         if not after and (before or not sources.plan(track_id)):
             # The round's failure is saved already, and nobody is left to ask.
             over.add(track_id)

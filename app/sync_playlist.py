@@ -526,7 +526,7 @@ def _reconcile_playlist(
             "count": len(download_candidates),
         }
         continues, sources = track_id in continued_ids, missing_sources.plan(track_id)
-        asked_before = soulseek_queue.asked_before(track_id)
+        asked_before = missing_sources.asked_before(track_id)
         before_soulseek, after_soulseek = missing_sources.around_soulseek(track_id, asked_before)
         # A manual retry of the playlist skips Soulseek's own wait only if there is nobody else to ask.
         retried_at = now_utc() if bypass_retry and download_ids is None and sources == ("soulseek",) else None

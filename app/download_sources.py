@@ -8,6 +8,7 @@ from pathlib import Path
 import download_order
 import mornye_version
 import slskd_client
+import soulseek_queue
 import ytptube_fallback
 from fallback_settings import load_fallback_settings, save_fallback_settings
 from playlist_config import is_settings_database, open_settings
@@ -196,6 +197,14 @@ class MissingSources:
         if handling not in self.plans:
             self.plans[handling] = tuple(source for source in plan(self.config_file, "missing", handling) if self.soulseek or source != "soulseek")
         return self.plans[handling]
+
+    def asked_before(self, track_id: str) -> set[str] | None:
+        """Return the sources that had their turn before Soulseek in this song's round, or None if the order tells."""
+        asked = soulseek_queue.asked_before(track_id)
+        if asked is None and self.handling(track_id) == "convert":
+            # A version that didn't save this kept the usual order for these songs.
+            return set(around_soulseek(self.config_file)[0])
+        return asked
 
     def around_soulseek(self, track_id: str, asked: Collection[str] | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """Return the sources that had their turn before Soulseek, and those that are next.
