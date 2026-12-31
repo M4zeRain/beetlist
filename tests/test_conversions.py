@@ -372,6 +372,22 @@ class ConvertTests(ConversionCase):
         self.assert_lossless(song)
         self.assertEqual(([path for path in (self.trash / "orphaned").glob("*") if path.is_dir()], self.requests_left()), ([], []))
 
+    def test_a_goal_that_changed_while_the_original_was_copied_counts(self):
+        [song] = self.cut_off("Song.flac")
+        set_goal(self.config, "one", "lossless")
+        self.assertEqual(self.work(), 0)
+        self.assert_lossless(song)
+        self.assertEqual((self.archived(), self.requests_left()), ([], []))
+
+    def test_a_playlist_that_cannot_be_read_only_delays_the_conversion(self):
+        [song] = self.lossy()
+        self.convert()
+        with patch.object(quality_goals, "saved_songs", side_effect=OSError), self.assertLogs("quality_goals", "WARNING"):
+            self.assertEqual(self.work(), 0)
+        self.assert_lossless(song)
+        self.assertEqual((self.row()["conversion"], self.work()), ("waiting", 1))
+        self.assert_converted(song)
+
     def test_songs_before_a_busy_library_are_published(self):
         first, second = self.lossy("First.flac", "Second.flac")
         self.convert("First", "Second")
@@ -500,9 +516,9 @@ class RestoreTests(ConversionCase):
 
     def test_an_error_at_any_point_of_a_restoration_can_be_tried_again(self):
         actions = importlib.import_module("trash_actions")
-        for module, name in ((replacement_apply, "copy_audio"), (replacement_apply, "save_playlists"), (importlib.import_module("orphan_status"), "follow_replacement"), (actions, "discard")):
-            for step in (1, 2, 3):
-                with self.subTest(name=name, step=step):
+        for module, name in ((replacement_apply, "copy_audio"), (replacement_apply, "save_playlists"), (importlib.import_module("orphan_status"), "follow_replacement"), (actions, "update"), (actions, "discard")):
+            for step, when in ((step, when) for step in (1, 2, 3) for when in ("before", "after")):
+                with self.subTest(name=name, step=step, when=when):
                     self.setUp()
                     song = self.converted()
                     opus = song.with_suffix(".opus")
@@ -512,12 +528,17 @@ class RestoreTests(ConversionCase):
                     def full(*args, **kwargs):
                         nonlocal calls
                         calls += 1
+                        if calls == step and when == "before":
+                            raise OSError(errno.ENOSPC, "full")
+                        answer = real(*args, **kwargs)
                         if calls == step:
                             raise OSError(errno.ENOSPC, "full")
-                        return real(*args, **kwargs)
+                        return answer
 
                     with patch.object(module, name, full), self.assertLogs("trash_actions"):
                         self.restored()
+                    # The song is always in the library as one of the two, under the name that beets has.
+                    self.assertTrue((self.media / self.in_beets()[0]).is_file())
                     if calls < step:
                         self.assertGreater(step, 1, f"{name} was never reached")
                         break
@@ -534,6 +555,30 @@ class RestoreTests(ConversionCase):
                     self.restored()
                     self.assert_lossless(song)
                     self.assertEqual((song.read_bytes(), self.trashed(), list((self.root / "state" / "conversions").glob("*"))), (self.before, [], []))
+
+    def test_an_interrupted_return_without_a_copy_goes_on(self):
+        actions = importlib.import_module("trash_actions")
+        for name, when in (("copy_audio", "after"), ("run_beets", "before"), ("run_beets", "after")):
+            with self.subTest(name=name, when=when):
+                self.setUp()
+                song = self.converted()
+                song.with_suffix(".opus").unlink()
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute("DELETE FROM items")
+                self.save()
+                self.report()
+                self.restore()
+                real = getattr(actions, name)
+
+                def interrupted(*args, **options):
+                    if when == "after":
+                        real(*args, **options)
+                    raise Stop
+
+                with patch.object(actions, name, interrupted), self.assertRaises(Stop):
+                    self.restored()
+                self.assertEqual(self.restored(), 1)
+                self.assertEqual((song.read_bytes(), self.trashed(), [path for path in self.own.rglob("*") if path.is_file()]), (self.before, [], []))
 
     def test_the_original_stays_when_it_is_the_last_copy(self):
         song = self.converted()
@@ -552,8 +597,9 @@ class RestoreTests(ConversionCase):
         self.assertEqual(self.trash_row()["trash"]["failed"], {"action": "restore", "reason": "busy"})
 
     def test_an_interrupted_restoration_goes_on(self):
-        for module, name in ((replacement_apply, "copy_audio"), (replacement_apply, "save_playlists"), (importlib.import_module("trash_actions"), "discard")):
-            for step in (1, 2):
+        actions, status = importlib.import_module("trash_actions"), importlib.import_module("orphan_status")
+        for module, name in ((replacement_apply, "copy_audio"), (replacement_apply, "save_playlists"), (status, "follow_replacement"), (actions, "update"), (actions, "discard")):
+            for step in (1, 2, 3):
                 for when in ("before", "after"):
                     with self.subTest(name=name, step=step, when=when):
                         self.setUp()

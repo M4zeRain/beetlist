@@ -23,6 +23,8 @@ class Goals:
     tracks: dict[str, str] = field(default_factory=dict)
     lossy_files: dict[Path, str] = field(default_factory=dict)
     names: dict[Path, list[str]] = field(default_factory=dict)
+    # Whether every playlist could be read.
+    known: bool = True
 
     def for_track(self, track_id: str | None) -> str | None:
         return self.tracks.get(track_id)
@@ -120,7 +122,7 @@ def load_goals(config_file: Path, *, current: dict[str, list[dict]] | None = Non
                      {path: names[path] for path in files})
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         LOG.warning("Every song counts as lossless for now, because a playlist can't be read (%s)", type(error).__name__)
-        return Goals()
+        return Goals(known=False)
 
 
 def strongest(*choices: str | None) -> str:

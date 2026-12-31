@@ -49,6 +49,10 @@ class NotConvertible(ValueError):
         super().__init__(message)
 
 
+class NotYet(Exception):
+    """Nobody can say now whether the file may be converted."""
+
+
 def copy_file(beets_id: int) -> Path:
     return state_store.STATE_DIR.parent / "conversions" / f"{beets_id}.opus"
 
@@ -62,7 +66,10 @@ def check(config_file: Path, beets_id: int, path: Path) -> None:
     """Make sure that nothing else needs this file as it is."""
     if os.environ.get("BEETLIST_MANAGE_TRASH") != "1":
         raise NotConvertible("no_trash", "the trash isn't set up, so there is no place for the original")
-    if load_goals(config_file).for_file(path) is None:
+    goals = load_goals(config_file)
+    if not goals.known:
+        raise NotYet("a playlist can't be read at the moment")
+    if goals.for_file(path) is None:
         raise NotConvertible("playlist", "no lossy playlist has it anymore, or a lossless one needs it")
     edit = song_edits.saved_requests().get(beets_id)
     if (has_pending_replacement(path) or path in files_in_review(config_file) or path in files_of_unfinished_changes() or path in files_of_unfinished_imports()
@@ -122,12 +129,6 @@ def save_record(folder: Path, record: dict) -> None:
         os.fsync(written.fileno())
 
 
-def is_started(request: dict, path: Path) -> bool:
-    """Whether a swap has written anything that counts. If not, it can start from the beginning, with all checks."""
-    folder = archive_folder(request, path)
-    return bool(request.get("started")) and (saved_record(folder) is not None or (folder / path.name).exists())
-
-
 def describe_original(request: dict, path: Path, archive: Path) -> dict:
     target = path.with_suffix(".opus")
     with closing(open_library()) as db:
@@ -144,7 +145,7 @@ def swap(beets_id: int, request: dict, path: Path) -> None:
     """Put the copy into the place of the original, which goes to the trash. Safe to repeat after an interruption."""
     copy, target, folder = copy_file(beets_id), path.with_suffix(".opus"), archive_folder(request, path)
     archive = folder / path.name
-    if not is_started(request, path):
+    if not request.get("started"):
         prepare_orphan_trash(TRASH_DIR)
         request = update(beets_id, request, started=True)
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -183,12 +184,13 @@ def take_back(beets_id: int, request: dict, path: Path) -> bool:
 
 def convert_song(config_file: Path, beets_id: int, request: dict) -> bool:
     path = Path(request["path"])
-    started = is_started(request, path)
-    if request.get("started") and not started:
-        # Its own mark would look like other work on the file.
-        request = {name: value for name, value in request.items() if name != "started"}
-        _write_json(conversions.request_file(beets_id), request)
-    if not started:
+    if request.get("started"):
+        with reconciliation_lock():
+            if take_back(beets_id, request, path):
+                # The library hadn't changed yet, and what the user wants can have changed since. So it starts again with all checks.
+                request = {name: value for name, value in request.items() if name != "started"}
+                _write_json(conversions.request_file(beets_id), request)
+    if not request.get("started"):
         if not path.is_relative_to(MEDIA_DIR) or ".." in path.parts or path.suffix != ".flac" or not library_is_there():
             raise NotConvertible("failed", "the file isn't a FLAC in the library")
         if not is_library_song(beets_id, path) or not exportable_file(path, {}):
@@ -198,7 +200,7 @@ def convert_song(config_file: Path, beets_id: int, request: dict) -> bool:
         check(config_file, beets_id, path)
         request = prepare(beets_id, request, path)
     with reconciliation_lock():
-        if not started:
+        if not request.get("started"):
             # Converting takes a while, and anything can have changed since.
             check(config_file, beets_id, path)
             if not is_library_song(beets_id, path) or signature(path) != request["copy"]["original"]:
@@ -226,6 +228,8 @@ def process_requests(config_file: Path) -> int:
             break
         try:
             done += convert_song(config_file, beets_id, request)
+        except NotYet as error:
+            LOG.debug("%s waits to be converted: %s", Path(request["path"]).name, error)
         except NotConvertible as error:
             LOG.info("Did not convert %s, because %s", Path(request["path"]).name, error)
             give_up(beets_id, request, error.code)
