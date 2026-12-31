@@ -11,6 +11,7 @@ from pathlib import Path
 
 from yaml import YAMLError
 
+import conversions
 import library_checks
 from failure_backoff import now_utc
 from local_playlist_tracks import exportable_file, library_database, local_library_paths, open_library, playable_path, publish_library_songs
@@ -88,7 +89,7 @@ def files_of_unfinished_changes() -> set[Path]:
             original = Path(job["original_path"])
             for suffix in (".flac", ".opus"):
                 files |= {original.with_suffix(suffix), shared_copy_path(original, job["track_id"], suffix)}
-    return files
+    return files | conversions.unfinished_files()
 
 
 def reason_to_keep(config_file: Path, beets_id: int, path: Path) -> str | None:

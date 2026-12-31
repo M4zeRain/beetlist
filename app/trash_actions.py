@@ -19,8 +19,10 @@ import orphan_status
 import own_music
 import own_music_archive
 import song_deletion
+import state_store
 import trash_requests
 from audio_formats import lyrics_sidecar_paths
+from conversions import REASON as CONVERTED
 from kept_songs import KEPT, mark_kept
 from local_playlist_tracks import publish_library_songs
 from orphan_maintenance import orphan_candidates
@@ -28,10 +30,11 @@ from orphan_status import forget_trash
 from own_music_import import run_beets
 from own_music_intake import building_folder, incoming_folder
 from own_music_library import delete_rows, rows_of
-from replacement_apply import audio_digest, copy_audio, open_library
+from replacement_apply import apply_candidate, audio_digest, copy_audio, open_library
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _write_json, reconciliation_lock
 from track_ids import read_ids
+from track_replacements import has_pending_replacement
 from track_trash import iso
 from trash_retention import delete_archive, managed_orphan
 
@@ -151,9 +154,36 @@ def restore_song(key: str, request: dict, row: dict | None, archive: Path) -> bo
     if not request.get("restored"):
         if any(job["path"] == original and not job.get("failed") for job in song_deletion.saved_requests().values()):
             raise NotYet("The deletion of this song isn't finished")
-        put_back(key, request, archive, record)
+        swaps = record.get("reason") == CONVERTED and (staged_copy(key).exists() or (MEDIA_DIR / record["replacement_file"]).is_file())
+        (swap_back if swaps else put_back)(key, request, archive, record)
+    staged_copy(key).unlink(missing_ok=True)
     discard(archive, "deleted_by_user" if row is None else row["archive_reason"], record=record)
     return True
+
+
+# A converted file changes places with its copy
+
+
+def staged_copy(key: str) -> Path:
+    return state_store.STATE_DIR.parent / "conversions" / f"restore-{key}.opus"
+
+
+def swap_back(key: str, request: dict, archive: Path, record: dict) -> dict:
+    """Put the lossless original into the place of its Opus copy, which isn't kept. Safe to repeat after an interruption."""
+    copy, staged = MEDIA_DIR / record["replacement_file"], staged_copy(key)
+    if not staged.exists():
+        if not is_same_file(archive, record["files"][archive.name]):
+            raise Refused("changed", "The file in the trash changed")
+        if copy.with_suffix(archive.suffix).exists():
+            raise Refused("taken", "Another file has its name")
+        if has_pending_replacement(copy) or copy in song_deletion.files_of_unfinished_changes() or copy in own_music.files_of_unfinished_imports():
+            raise Refused("busy", "Another file is about to replace its copy")
+    staged.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    song = apply_candidate(archive, copy, staged, "", record["files"][archive.name], own_copy=True)
+    orphan_status.follow_replacement(copy, song)
+    request = update(key, request, restored=True)
+    staged.unlink()
+    return request
 
 
 # Back to the user, who compares it with the file in its place

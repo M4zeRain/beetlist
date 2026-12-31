@@ -11,6 +11,7 @@ from stat import S_ISREG
 
 import own_music
 from audio_formats import AUDIO_EXTS
+from conversions import REASON as CONVERTED
 from orphan_maintenance import candidate_audio, leaving_rule, leaving_songs, now_utc, orphan_candidates, playlist_states
 from orphan_settings import load_trash_retention
 from playlist_config import CONFIG_FILE
@@ -81,7 +82,7 @@ def upgrade_archives(history: dict) -> dict[Path, dict]:
         if (
             not archived.is_relative_to(upgraded) or ".." in archived.parts
             or not replacement.is_relative_to(MEDIA_DIR) or ".." in replacement.parts
-            or archived.suffix.lower() not in AUDIO_EXTS or replacement.suffix.lower() != ".flac"
+            or archived.suffix.lower() not in AUDIO_EXTS or replacement.suffix.lower() not in (".flac", ".opus")
             or moved_at.utcoffset() is None
         ):
             continue
@@ -132,6 +133,18 @@ def forget_trash(files: set[tuple[str, str]]) -> None:
 
 def is_writable(folder: Path) -> bool:
     return os.access(folder, os.W_OK | os.X_OK)
+
+
+def place_to_return(record: dict | None) -> Path | None:
+    """Return where a file can go back to directly, or None if the user has to compare it with the one that replaced it."""
+    if not record:
+        return None
+    original, replacement = MEDIA_DIR / record["original_file"], record.get("replacement_file")
+    if record.get("reason") == CONVERTED:
+        # It is the same recording, so it takes the place of its copy.
+        copy = MEDIA_DIR / replacement
+        return copy.with_suffix(original.suffix) if copy.is_file() else original
+    return None if replacement else original
 
 
 def describe_choices(row: dict, archive: Path, original: Path | None = None) -> dict:
@@ -284,7 +297,7 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
             "eligible_at": None,
         })
         if record or audio in upgrades:
-            tracks[-1] |= describe_choices(tracks[-1], audio, MEDIA_DIR / original if record and not record.get("replacement_file") else None)
+            tracks[-1] |= describe_choices(tracks[-1], audio, place_to_return(record))
     tracks.extend(replacement_archives(history))
     for row in tracks:
         if expiry := configured_expiry(row, retention):

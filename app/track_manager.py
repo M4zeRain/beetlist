@@ -13,6 +13,7 @@ from pathlib import Path
 from yaml import YAMLError
 
 import better_copies
+import conversions
 import download_sources
 import file_choices
 import kept_songs
@@ -43,7 +44,7 @@ from track_replacements import has_pending_replacement, library_copy_id, reporte
 from upgrade_review import staged_lossless_reviews
 
 
-FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "added", "unused", "leaving", "trash")
+FILTERS = ("missing", "incorrect", "lossy", "transcode", "vinyl", "looking", "review", "fine", "convertible", "added", "unused", "leaving", "trash")
 SORTS = ("title", "artist", "added", "quality", "largest", "smallest", "longest", "shortest", "playlist", "leaving")
 # What a file that is marked as fine can be otherwise.
 FINE_KINDS = ("lossy", "transcode", "vinyl")
@@ -53,14 +54,14 @@ KEPT_KINDS = (*FINE_KINDS, "playlist")
 TAG_FIELDS = ("title", "artist", "album", "albumartist", "year", "track", "genre")
 LACKS = {"any": TAG_FIELDS[:3], **{name: (name,) for name in TAG_FIELDS}}
 FILE_FILTERS = {"lyrics": ("yes", "no"), "cover": ("missing", "thumbnail"), "lacks": tuple(LACKS)}
-ACTIONS = ("look", "fine", "stop", "usual", "undo", "search", "again", "names", "own_file", "report", "source", "add", "move", "remove", "keep", "restore", "erase",
+ACTIONS = ("look", "fine", "stop", "usual", "undo", "search", "again", "convert", "names", "own_file", "report", "source", "add", "move", "remove", "keep", "restore", "erase",
            "edit", "delete")
 DECISIONS = {"look": "look", "fine": "fine", "stop": "reset", "undo": "reset", "again": "again"}
 # The same for a lossy file. Usual ends a choice too, but BeetList goes on looking, because the settings say so.
 CHOICES = {"look": "look", "fine": "fine", "stop": None, "usual": None, "undo": None}
 SEARCHES = ("look", "search", "again")
 SHOWN_DELETIONS = 5
-BULK_ACTIONS = ("look", "fine", "stop", "search", "keep", "restore", "erase", "add", "edit", "delete")
+BULK_ACTIONS = ("look", "fine", "stop", "search", "convert", "keep", "restore", "erase", "add", "edit", "delete")
 # What can be done with the files in the trash.
 TRASH_ACTIONS = ("restore", "erase")
 # A file of the user can be better than what the library has for these tracks.
@@ -245,6 +246,7 @@ class Library:
         # The monitor saves a choice a little later.
         self.choices.update({beets_id: choice for beets_id, (path, choice) in self.read(file_choices.requested, {}).items() if self.song_ids.get(path) == beets_id})
         self.goals = self.read(lambda: load_goals(config_file), Goals())
+        self.conversions = self.read(conversions.saved_requests, {})
         self.unfinished = self.read(song_deletion.files_of_unfinished_changes, None)
         self.can_delete = self.can_delete and self.unfinished is not None
         # The folder of the accounts holds the dismissed notices.
@@ -449,6 +451,7 @@ class Library:
                 # Upgrades are found by the Spotify track, so BeetList can't look for other songs.
                 row["own"] = {"upgrades": own["upgrades"] if TRACK_ID.fullmatch(track_id or "") else None}
         self.judge_edit(row, actions)
+        self.judge_conversion(row, actions)
         if "leaving" in row["flags"] and row["song_id"] is not None and snapshot_request_file() is not None and row.get("edit") != "editing":
             actions.add("keep")
         self.judge_deletion(row, actions)
@@ -470,6 +473,27 @@ class Library:
                 row["edit"] = request.get("failed") or "editing"
         if len(row["paths"]) == 1 and row.get("edit") != "editing":
             actions.add("edit")
+
+    def judge_conversion(self, row: dict, actions: set[str]) -> None:
+        """Offer Opus for the FLACs that only lossy playlists use, unless something else needs such a file as it is."""
+        row["converts"] = {}
+        for path in row["paths"]:
+            beets_id = self.song_ids.get(path)
+            request = self.conversions.get(beets_id)
+            if request is not None and media_path(request["path"]) == path:
+                row["conversion"] = request.get("failed") or "waiting"
+                if not request.get("failed"):
+                    actions.discard("edit")
+                    continue
+            finding = self.found.get(path, (None, None))[1]
+            if (beets_id is None or path.suffix != ".flac" or self.is_lossy(path) or path not in self.goals.lossy_files or not self.known
+                    or self.unfinished is None or snapshot_request_file() is None or path in self.unfinished or path in self.reviewed
+                    or finding is not None and finding["status"] == "looking" or row.get("edit") == "editing" or has_pending_replacement(path)):
+                continue
+            row["converts"][beets_id] = path
+        if row["converts"]:
+            row["flags"].add("convertible")
+            actions.add("convert")
 
     def judge_deletion(self, row: dict, actions: set[str]) -> None:
         """Only a song that no playlist uses can leave the library, and nothing may wait for its file."""
@@ -611,7 +635,7 @@ def public_rows(rows: list[dict], library: Library) -> list[dict]:
         "work": library.current_work(row),
         "actions": [name for name in ACTIONS if name in row["actions"]],
         **({"song_id": row["song_id"]} if {"add", "edit"} & row["actions"] else {}),
-        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "stays_lossy", "edit", "leaves", "trash") if name in row},
+        **{name: row[name] for name in ("missing", "fallback_source", "fallback_playlist_id", "names_url", "entry_id", "file_missing", "waiting", "own", "stays_lossy", "edit", "conversion", "leaves", "trash") if name in row},
     } for row in rows]
 
 
@@ -649,6 +673,9 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
             counts["trash"] = len(trash)
         if library.trash_report is None and "trash" not in library.unavailable:
             del counts["leaving"], counts["trash"]
+        # Without a lossy playlist, nothing can ever be in this view.
+        if not library.goals.lossy_files and not library.goals.tracks:
+            del counts["convertible"]
         if show == "trash":
             rows = [row for row in trash if reason in ("", row["choice"])]
             sizes = [row["trash"]["size_bytes"] for row in rows]
@@ -662,7 +689,8 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         if params.get("ids_only") == "1":
             offered = {row["id"]: [name for name in BULK_ACTIONS if name in row["actions"]] for row in rows}
             return 200, {"actions": {key: names for key, names in offered.items() if names}, "total": len(rows),
-                         "songs": {row["id"]: row["song_id"] for row in rows if {"add", "edit"} & row["actions"]}}
+                         "songs": {row["id"]: row["song_id"] for row in rows if {"add", "edit"} & row["actions"]},
+                         **({"own": [row["id"] for row in rows if has_own_file(row, library)]} if show == "convertible" else {})}
         start = int(offset)
         # The page asks for the rows that it shows, even if they no longer fit the filter.
         listed = [known[key] for key in ids if key in known] if ids else rows[start:start + int(limit)]
@@ -699,6 +727,23 @@ def about_deletion(config_file: Path, rows: list[dict], library: Library) -> dic
         "count": len(rows), "songs": [{name: row[name] for name in ("title", "artists", "album")} for row in rows[:SHOWN_DELETIONS]],
         "size_bytes": sum(sizes) if all(positive_int(size) is not None for size in sizes) else None,
         "trash": trash_is_managed(), "trash_days": load_trash_retention(config_file)["orphan_trash_days"],
+    }
+
+
+def has_own_file(row: dict, library: Library) -> bool:
+    return any("own" in library.songs[beets_id] for beets_id in row["converts"])
+
+
+def about_conversion(config_file: Path, rows: list[dict], library: Library) -> dict:
+    """Return what the page tells the operator before FLACs become Opus files. A file that several songs share counts once."""
+    files = {path for row in rows for path in row["converts"].values()}
+    shown = {path: row for row in reversed(rows) for path in row["converts"].values()}
+    sizes, lengths = [library.size(path) for path in files], [library.seconds(path) for path in files]
+    return {
+        "count": len(files), "songs": [{name: row[name] for name in ("title", "artists", "album")} for row in list(shown.values())[::-1][:SHOWN_DELETIONS]],
+        "size_bytes": None if None in sizes else sum(sizes), "copy_bytes": None if None in lengths else round(sum(lengths) * conversions.BITS_PER_SECOND / 8),
+        "own": sum("own" in library.songs[beets_id] for beets_id in {beets_id for row in rows for beets_id in row["converts"]}),
+        "trash_days": load_trash_retention(config_file)["superseded_copy_days"],
     }
 
 
@@ -746,7 +791,7 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
     starts only once the operator knows about them, which the page says with shared. In the same way, songs are deleted only
     once the page says how with delete.
     """
-    if (not isinstance(action, str) or action not in ("search", "delete", "keep", "usual", *TRASH_ACTIONS) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
+    if (not isinstance(action, str) or action not in ("search", "delete", "keep", "usual", "convert", *TRASH_ACTIONS) and action not in DECISIONS or not isinstance(ids, list) or not 0 < len(ids) <= MAX_DECISIONS
             or any(not isinstance(key, str) for key in ids) or action == "search" and len(ids) > MAX_SEARCHES
             or not isinstance(playlist, str) or playlist and not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)
             or delete not in (None, "trash", "permanent")):
@@ -790,6 +835,13 @@ def manager_action(config_file: Path, action: object, ids: object, playlist: obj
             better_copies.forget_files(config_file, {path for row in fitting for path in row["paths"]})
             for row in fitting:
                 song_deletion.request_deletion(row["deletes"], library.songs[row["deletes"]], permanent=delete == "permanent")
+        elif action == "convert" and fitting:
+            if not trash_is_managed():
+                return 409, {"error": "The trash isn't set up, so BeetList has no place to keep the originals."}
+            if shared is not True:
+                return 409, {"error": "The originals go to the trash.", "conversion": about_conversion(config_file, fitting, library)}
+            for beets_id, path in {beets_id: path for row in fitting for beets_id, path in row["converts"].items()}.items():
+                conversions.request_conversion(beets_id, str(path))
         elif action == "search":
             for row in fitting:
                 for request in row["searches"]:
