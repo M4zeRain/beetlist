@@ -38,7 +38,7 @@ docker compose --env-file deploy.env -f compose.deploy.yaml exec -T beetlist pyt
 - A lossy playlist asks Soulseek last, because a search there can take hours. If the lossless providers are paused, YTPTube has its turn right away.
 - Downloads start when you switch a playlist to **Sync enabled**, or change a synced one to **Lossy** or its **Lossless downloads**.
 - If several lossy playlists have a song and disagree, **Keep as FLAC** goes before **Convert to Opus**, and that before **Don't download**.
-- FLACs that you already have aren't converted or deleted.
+- FLACs that you already have stay until you [convert them](#convert-flacs-that-you-already-have).
 - A change counts at once, also for a download round that is running. FLACs from that round are converted at its end, if the playlist is still lossy then.
 - A better copy that you ask for yourself stays a FLAC. Songs that you add from search results go through the import folder as before.
 - Files from YTPTube and Soulseek wait for your review if the [download settings](downloads-and-review.md#choose-your-sources) say so. A FLAC that waits is converted after you approve it.
@@ -46,6 +46,19 @@ docker compose --env-file deploy.env -f compose.deploy.yaml exec -T beetlist pyt
 To have the songs of a lossless playlist quickly, use **Quick copy first** in the download settings. BeetList then replaces the lossy copies with FLACs over time.
 
 In YAML, set `quality: lossy` and, if you want, `lossless_downloads: convert`, `keep` or `skip`.
+
+### Convert FLACs that you already have
+
+A FLAC that only lossy playlists use can become an Opus file of about 160 kbps. This needs [trash automation](deployment.md#enable-dashboard-actions), because the originals go to the trash.
+
+- **A whole playlist:** select **Convert to Opus** in the pencil menu of a playlist that is saved as **Lossy**. BeetList first says how many files it converts and about how much space they take afterwards. It leaves out songs that you added yourself.
+- **Single files:** select **Choose files** there, or open **Tracks → Can be converted**. Convert one file with its button, or tick several and use the bar at the bottom.
+
+BeetList leaves a file alone while a lossless playlist has the song, a new file waits for your review, the track is reported as incorrect, or a search for a better copy runs. It checks this again right before it converts each file. If something is in the way, the row on **Tracks** says what.
+
+The song keeps its metadata, cover, lyrics, beets entry and places in playlists. Only the file name's ending changes. The conversion runs in the monitor, one file after another, and goes on after a restart.
+
+The originals are under **Tracks → In the trash** with the reason **Converted to Opus**. The space is only free once they are deleted, either by you or after the period for superseded copies. Until then, **Restore** puts a FLAC back into the place of its Opus file.
 
 ## Metadata schedules and Spotify quota
 
@@ -75,7 +88,7 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 BeetList also looks for [lyrics](#lyrics). The **Tracks** page shows the file format of each copy, its lyrics sidecars, and whether it has embedded lyrics.
 
-The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Added by you**, **Not in a playlist**, **Leaving the library**, or **In the trash** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format, or to find files with or without lyrics, without a cover, with only a thumbnail as cover, or with missing metadata. These last three only cover files that BeetList has read, and the page says how many it hasn’t. **Marked as fine** and **In the trash** have a second choice beside **Sort by** that narrows them down. **Sort by** also has the file size and the length. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
+The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Can be converted**, **Added by you**, **Not in a playlist**, **Leaving the library**, or **In the trash** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format, or to find files with or without lyrics, without a cover, with only a thumbnail as cover, or with missing metadata. These last three only cover files that BeetList has read, and the page says how many it hasn’t. **Marked as fine** and **In the trash** have a second choice beside **Sort by** that narrows them down. **Sort by** also has the file size and the length. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
 
 Tick several tracks to look for better copies, mark files as fine, stop looking, or search now in one step. BeetList checks every track again before it acts, and says how many it skipped and why.
 
@@ -166,14 +179,15 @@ On **Tracks**, **Leaving the library** lists the songs that were removed from th
 Select **Restore** or **Delete now** beside a file, or select several files and use the bar at the bottom.
 
 - **An orphan or a song you deleted** goes back to its old place with its lyrics and metadata. It stays in the library without a playlist. BeetList checks the restored file before it removes the copy in the trash, and never overwrites a file that has the old name by now. If the library already has other lyrics under that name, those stay and the ones in the trash are deleted.
-- **A copy that another file replaced** can't go straight back, because the newer file is in its place. BeetList puts a copy into [**Add music**](#import-your-own-music), where you compare both files and choose. The file you replace then goes to the trash. This needs the import folder.
+- **A FLAC that you converted to Opus** takes the place of its Opus file again, which is deleted. The song keeps what you changed in its metadata since. If you replaced the Opus file with another recording, or the library has a newer FLAC, the original goes to **Add music** instead, like the copies below.
+- **Another copy that a file replaced** can't go straight back, because the newer file is in its place. BeetList puts a copy into [**Add music**](#import-your-own-music), where you compare both files and choose. The file you replace then goes to the trash. This needs the import folder.
 - **Delete now** deletes the file for good after you confirm it.
 
 A file has no buttons if BeetList has no record of it, or can't change that part of the trash. Songs that an older version of BeetList deleted come back without the mark for your own files.
 
 ### Permanent deletion
 
-Under **Days before permanent deletion**, set a period for orphans and deleted songs, for replaced incorrect copies, and for superseded copies from upgrades. Each group keeps its files until you set one. The time starts when the file moves to the trash. BeetList keeps an orphan that is back in the library or in a playlist, an archive with no history, and a superseded copy whose replacement is unavailable.
+Under **Days before permanent deletion**, set a period for orphans and deleted songs, for replaced incorrect copies, and for superseded copies from upgrades, imports and conversions to Opus. Each group keeps its files until you set one. The time starts when the file moves to the trash. BeetList keeps an orphan that is back in the library or in a playlist, an archive with no history, and a superseded copy whose replacement is unavailable.
 
 When an orphan expires, BeetList can also remove its exact standalone item and track attributes from the beets index. It keeps entries that point to restored files, belong to a beets album, or share an ambiguous path. If the beets database is temporarily unavailable, BeetList retries before it removes the archive's record.
 

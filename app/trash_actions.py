@@ -19,8 +19,10 @@ import orphan_status
 import own_music
 import own_music_archive
 import song_deletion
+import state_store
 import trash_requests
 from audio_formats import lyrics_sidecar_paths
+from conversions import REASON as CONVERTED
 from kept_songs import KEPT, mark_kept
 from local_playlist_tracks import publish_library_songs
 from orphan_maintenance import orphan_candidates
@@ -28,10 +30,11 @@ from orphan_status import forget_trash
 from own_music_import import run_beets
 from own_music_intake import building_folder, incoming_folder
 from own_music_library import delete_rows, rows_of
-from replacement_apply import audio_digest, copy_audio, open_library
+from replacement_apply import COPY_PREFIX, apply_candidate, audio_digest, copy_audio, open_library
 from runtime_paths import MEDIA_DIR, TRASH_DIR
 from state_store import _write_json, reconciliation_lock
 from track_ids import read_ids
+from track_replacements import has_pending_replacement
 from track_trash import iso
 from trash_retention import delete_archive, managed_orphan
 
@@ -151,9 +154,109 @@ def restore_song(key: str, request: dict, row: dict | None, archive: Path) -> bo
     if not request.get("restored"):
         if any(job["path"] == original and not job.get("failed") for job in song_deletion.saved_requests().values()):
             raise NotYet("The deletion of this song isn't finished")
-        put_back(key, request, archive, record)
-    discard(archive, "deleted_by_user" if row is None else row["archive_reason"], record=record)
+        try:
+            request = settle_swap(key, request, archive, record)
+        except FAILED as error:
+            note(key, request, "unfinished", "The interrupted restoration of %s has to wait (%s)", archive.name, type(error).__name__)
+            raise NotYet("Nobody can say now how far the restoration got") from error
+        request = (swap_back if record.get("reason") == CONVERTED and can_swap(request, record) else put_back)(key, request, archive, record)
+    remove_staged(key)
+    try:
+        discard(archive, "deleted_by_user" if row is None else row["archive_reason"], record=record)
+    except FAILED as error:
+        if record.get("reason") != CONVERTED:
+            raise
+        # The library has the same file now, so there is nothing to compare or to try again.
+        note(key, request, "leftover", "Restored %s, but its copy in the trash has to wait (%s)", archive.name, type(error).__name__)
+        raise NotYet("The copy in the trash couldn't be deleted") from error
     return True
+
+
+# A converted file changes places with its copy
+
+
+def staged_copy(key: str) -> Path:
+    return state_store.STATE_DIR.parent / "conversions" / f"restore-{key}.opus"
+
+
+def in_library(path: Path) -> bool:
+    with closing(open_library()) as db:
+        return bool(rows_of(db, path))
+
+
+def can_swap(request: dict, record: dict) -> bool:
+    copy = MEDIA_DIR / record["replacement_file"]
+    return "swap" in request or copy.suffix == ".opus" and copy.is_file() and in_library(copy)
+
+
+def note(key: str, request: dict, name: str, message: str, *details: str) -> None:
+    """Say once that the rest of a request has to wait. The next pass goes on, even if this can't be saved."""
+    if not request.get(name):
+        LOG.warning(message, *details, exc_info=True)
+        try:
+            update(key, request, **{name: True})
+        except OSError:
+            pass
+
+
+def settle_swap(key: str, request: dict, archive: Path, record: dict) -> dict:
+    """Take back a swap that was interrupted before the library changed, so that it starts again with all checks."""
+    if "swap" not in request or in_library(MEDIA_DIR / request["swap"][1]):
+        return request
+    song = MEDIA_DIR / request["swap"][1]
+    # The library doesn't know this file, and the original is still in the trash.
+    if is_same_file(song, record["files"][archive.name]) and is_same_file(archive, record["files"][archive.name]):
+        song.unlink()
+    remove_staged(key)
+    request = {name: value for name, value in request.items() if name != "swap"}
+    _write_json(trash_requests.request_file(key), request)
+    return request
+
+
+def was_taken_back(key: str, request: dict, archive: Path, record: dict) -> bool:
+    try:
+        return "swap" not in settle_swap(key, request, archive, record)
+    except FAILED:
+        # The next pass finds out how far it got.
+        return False
+
+
+def remove_staged(key: str) -> None:
+    staged = staged_copy(key)
+    staged.unlink(missing_ok=True)
+    for unfinished in staged.parent.glob(COPY_PREFIX + "*"):
+        unfinished.unlink(missing_ok=True)
+
+
+def swap_back(key: str, request: dict, archive: Path, record: dict) -> dict:
+    """Put the lossless original into the place of its Opus copy, which isn't kept.
+
+    Until the library changes, a failure leaves everything as it was. After that, the next pass does the rest.
+    """
+    staged, digest = staged_copy(key), record["files"][archive.name]
+    if "swap" not in request:
+        copy = MEDIA_DIR / record["replacement_file"]
+        song = copy.with_suffix(archive.suffix)
+        if not is_same_file(archive, digest):
+            raise Refused("changed", "The file in the trash changed")
+        if song.exists() or song.is_symlink() or in_library(song) or not orphan_status.is_converted_copy(record, copy):
+            raise Refused("taken", "Another file has its place")
+        if has_pending_replacement(copy) or copy in song_deletion.files_of_unfinished_changes() or copy in own_music.files_of_unfinished_imports():
+            raise Refused("busy", "Another file is about to replace its copy")
+        staged.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        remove_staged(key)
+        # The record gets the new name during the swap, so both are saved here.
+        request = update(key, request, swap=[path.relative_to(MEDIA_DIR).as_posix() for path in (copy, song)])
+    copy, song = (MEDIA_DIR / name for name in request["swap"])
+    try:
+        apply_candidate(archive, copy, staged, "", digest, own_copy=True)
+        orphan_status.follow_replacement(copy, song)
+        return update(key, request, restored=True)
+    except FAILED as error:
+        if was_taken_back(key, request, archive, record):
+            raise
+        note(key, request, "unfinished", "Restored %s from the trash, but the rest has to wait (%s)", song.name, type(error).__name__)
+        raise NotYet("The library has the song again, but not every playlist and record") from error
 
 
 # Back to the user, who compares it with the file in its place
@@ -170,7 +273,10 @@ def hand_over(key: str, request: dict, row: dict, archive: Path) -> bool:
         try:
             (building / "files").mkdir(parents=True)
             copy_audio(archive, building / "files" / archive.name, mode=0o644)
-            track_ids = read_ids(MEDIA_DIR / row["replacement_file"])[0]
+            # A converted original can have a newer file under its own name.
+            names = [row["replacement_file"], *([row["original_file"]] if row.get("original_file") else [])]
+            current = next((MEDIA_DIR / name for name in names if (MEDIA_DIR / name).is_file()), None)
+            track_ids = read_ids(current)[0] if current else []
             _write_json(building / "goal.json", {"goal": {"track": track_ids[0]} if track_ids else None})
         except OSError:
             shutil.rmtree(building, ignore_errors=True)
@@ -203,6 +309,9 @@ def carry_out(key: str, request: dict, row: dict | None, config_file: Path) -> b
         return False
     if request["action"] == "erase":
         return bool(row.get("erasable")) and erase(row, archive, config_file)
+    if request["action"] == "restore" and row["archive_reason"] == CONVERTED and any(name in request for name in ("swap", "copied", "restored")):
+        # The restoration was interrupted, so the report shows only half of it.
+        return restore_song(key, request, row, archive)
     if row.get("restore") == "import" or request.get("handed_over"):
         return hand_over(key, request, row, archive)
     return row.get("restore") in ("library", "taken") and restore_song(key, request, row, archive)

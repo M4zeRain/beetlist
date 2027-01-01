@@ -123,11 +123,11 @@ def playlist_updates(original: Path, target: Path, track_id: str, *, shared: boo
     return states, exports
 
 
-def audio_details(candidate: Path, track_id: str) -> dict:
-    """Return the beets fields that describe the audio of a candidate for this track."""
+def audio_details(candidate: Path, track_id: str | None) -> dict:
+    """Return the beets fields that describe the audio of a candidate for this track. Without one, the file isn't for a certain track."""
     lossless = candidate.suffix == ".flac"
     audio = FLAC(candidate) if lossless else OggOpus(candidate)
-    if track_id not in (audio.get("spotify_track_id") or []) or not audio.info.length > 0:
+    if track_id is not None and track_id not in (audio.get("spotify_track_id") or []) or not audio.info.length > 0:
         raise ValueError("The candidate does not match the reviewed track.")
     return {
         "format": "FLAC" if lossless else "Opus",
@@ -315,8 +315,11 @@ def apply_shared_candidate(candidate: Path, original: Path, track_id: str, appro
 
 
 def apply_candidate(candidate: Path, original: Path, archive: Path, track_id: str, approved_digest: str, *,
-                    shared_as: str | None = None) -> Path:
-    """Replace a library file. For a file of several songs, shared_as names the track in the new file's tags."""
+                    shared_as: str | None = None, own_copy: bool = False) -> Path:
+    """Replace a library file. For a file of several songs, shared_as names the track in the new file's tags.
+
+    An own copy is the same recording in another format, so it can take the place of the file for everyone who uses it.
+    """
     suffix = candidate.suffix
     target = original if suffix == original.suffix.lower() else original.with_suffix(suffix)
     for path in {original, target, archive}:
@@ -327,8 +330,8 @@ def apply_candidate(candidate: Path, original: Path, archive: Path, track_id: st
     if audio_digest(candidate) != approved_digest:
         raise ValueError("The review candidate changed after approval.")
 
-    details = audio_details(candidate, shared_as or track_id)
-    states, exports = playlist_updates(original, target, track_id, shared=shared_as is not None)
+    details = audio_details(candidate, None if own_copy else shared_as or track_id)
+    states, exports = playlist_updates(original, target, track_id, shared=own_copy or shared_as is not None, required=not own_copy)
     with closing(open_library()) as db:
         with db:
             db.execute("BEGIN IMMEDIATE")

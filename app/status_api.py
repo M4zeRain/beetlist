@@ -38,6 +38,7 @@ from song_source import read_source, source_of
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
 )
+import conversions
 import download_sources
 import file_choices
 import playlist_order
@@ -301,9 +302,15 @@ def playlist_totals_response(config_file: Path, playlist_id: str) -> tuple[int, 
         # What another playlist wants as lossless stays that way, whatever this one is set to. A disabled one has no say.
         lossy = [file_path(path) for path in sizes if path not in lossless] if playlist.get("enabled", True) else []
         stays_lossy = load_goals(config_file, as_lossy=playlist_id).lossy_files if lossy else {}
+        waiting = {request["path"] for request in conversions.saved_requests().values() if not request.get("failed")}
+        # Only what is saved counts here, and not what the open form would change.
+        goals = load_goals(config_file).lossy_files if lossless and playlist.get("quality") == "lossy" else {}
+        convertible = {path for path in lossless if path.endswith(".flac") and file_path(path) in goals and str(file_path(path)) not in waiting}
         return 200, {"songs": len(source) + max(len(own), len(playlist.get("local_entries", []))) if isinstance(source, list) else None, "with_file": len(paths), "files": len(sizes),
                      "size_bytes": sum(filter(None, sizes.values())), "unmeasured": sum(size is None for size in sizes.values()),
                      "lossless": {"files": len(lossless), "size_bytes": sum(sizes[path] or 0 for path in lossless)},
+                     "convertible": {"files": len(convertible), "size_bytes": sum(sizes[path] or 0 for path in convertible)},
+                     "converting": sum(str(file_path(path)) in waiting for path in sizes),
                      "shared_with_lossless": sum(path not in stays_lossy for path in lossy)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, YAMLError):
         return 503, {"error": "The playlist's totals are unavailable"}

@@ -49,6 +49,7 @@ import lyrics_worker
 import state_store
 from song_deletion import process_deletions
 from song_edit_worker import process_edits
+from conversion_worker import process_requests as process_conversions
 from trash_actions import process_requests as process_trash_requests
 from state_store import (
     ReconciliationBusy, extend_spotify_backoff, load_playlist_checks, load_playlist_state, load_spotify_backoff,
@@ -434,6 +435,13 @@ def run(args: argparse.Namespace) -> int:
                     pass
                 except (OSError, KeyError, ValueError, YAMLError):
                     LOG.exception("Could not process requests for playlist files")
+                try:
+                    if process_conversions(args.config):
+                        next_report = now
+                except ReconciliationBusy:
+                    pass
+                except (OSError, KeyError, TypeError, ValueError, sqlite3.Error, YAMLError):
+                    LOG.exception("Could not process requests to convert songs")
                 try:
                     if process_edits(args.config):
                         next_report = now

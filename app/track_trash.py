@@ -9,6 +9,7 @@ from trash_requests import trash_key
 # Every reason of the report belongs to one of the choices on the page.
 CHOICES = {
     "orphan": ("orphan_trash",), "deleted": ("deleted_by_user",), "upgraded": ("superseded_by_upgrade",),
+    "converted": ("converted_to_lossy",),
     "replaced": ("superseded_by_replacement", "superseded_by_own_music", "replacement_backup"),
 }
 UNKNOWN = "unknown"

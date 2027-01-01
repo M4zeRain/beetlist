@@ -27,6 +27,7 @@ import lyrics
 import state_store
 from lyrics_settings import load_settings as load_lyrics_settings
 from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
+import conversions
 import file_choices
 from kept_songs import follow_kept_song
 from library_artwork import read_separate_cover
@@ -576,6 +577,7 @@ def rename_file(config_file: Path, beets_id: int, request: dict, *, again: bool)
     follow_leaving_song(old, new)
     follow_kept_song(old, new)
     file_choices.follow_file(old, new)
+    conversions.follow_file(old, new)
     if "to" not in request:
         remember_name(beets_id, old)
     for member in files_of_song(old) if old.exists() else ():

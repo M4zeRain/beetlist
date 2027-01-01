@@ -63,7 +63,7 @@ class TrashFilterTests(TrackManagerCase):
         report = self.ask(show="trash", sort="leaving")
         self.assertEqual([row["title"] for row in report["tracks"]], ["deleted", "backup", "better", "loose", "mine", "orphan", "wrong"])
         self.assertEqual((report["counts"]["trash"], report["counts"]["all"], report["total"], report["size_bytes"]), (7, 4, 7, 6005))
-        self.assertEqual(report["reasons"], {"all": 7, "orphan": 1, "deleted": 1, "replaced": 3, "upgraded": 1, "unknown": 1})
+        self.assertEqual(report["reasons"], {"all": 7, "orphan": 1, "deleted": 1, "replaced": 3, "upgraded": 1, "converted": 0, "unknown": 1})
         rows = {row["title"]: row for row in report["tracks"]}
         self.assertEqual(rows["orphan"]["trash"], {
             "reason": "orphan_trash", "moved_at": "2026-12-01T00:00:00+00:00", "delete_at": "2027-02-03T00:00:00+00:00", "blocked": "orphan_restored_or_unconfirmed",

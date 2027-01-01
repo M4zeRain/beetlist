@@ -14,6 +14,7 @@ from yaml import YAMLError
 
 import trash_requests
 from audio_formats import lyrics_sidecar_paths
+from conversions import REASON as CONVERTED
 from failure_backoff import now_utc
 from local_playlist_tracks import configured_local_entries, local_library_paths
 from orphan_maintenance import candidate_audio, leaving_songs, orphan_candidates, sidecar_paths
@@ -36,9 +37,10 @@ RETENTION_BY_REASON = {
     "superseded_by_replacement": "incorrect_copy_days",
     "superseded_by_upgrade": "superseded_copy_days",
     "superseded_by_own_music": "superseded_copy_days",
+    CONVERTED: "superseded_copy_days",
 }
 # These left the library because the user said so, and won't return to a playlist by themselves.
-CHOSEN_BY_USER = ("deleted_by_user", "superseded_by_own_music")
+CHOSEN_BY_USER = ("deleted_by_user", "superseded_by_own_music", CONVERTED)
 
 
 def safe_path(path: Path, root: Path) -> bool:
@@ -47,6 +49,11 @@ def safe_path(path: Path, root: Path) -> bool:
 
 def orphan_archive_root(trash_dir: Path) -> Path:
     return trash_dir / "orphaned"
+
+
+def has_successor(row: dict) -> bool:
+    """Whether the library still has the song of a converted original, as its copy or as a newer file."""
+    return any(safe_path(MEDIA_DIR / row[name], MEDIA_DIR) and (MEDIA_DIR / row[name]).is_file() for name in ("replacement_file", "original_file"))
 
 
 def configured_expiry(row: dict, retention: dict) -> datetime | None:
@@ -315,6 +322,7 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
                 "orphan_trash": trash_dir / "orphaned",
                 "deleted_by_user": trash_dir / "orphaned",
                 "superseded_by_own_music": trash_dir / "orphaned",
+                CONVERTED: trash_dir / "orphaned",
                 "superseded_by_upgrade": trash_dir / "upgraded-lossy",
                 "superseded_by_replacement": state_root / "replacement-originals",
             }[reason]
@@ -324,7 +332,7 @@ def purge_expired_archives(report: dict, retention: dict, *, config_file: Path, 
             if reason == "orphan_trash" or reason in CHOSEN_BY_USER:
                 record = managed_orphan(archive, trash_dir)
                 # If the track has been restored to the library, keep its recoverable copy.
-                if record is None:
+                if record is None or reason == CONVERTED and not has_successor(record):
                     continue
                 # A deleted song has left the library for good, but an orphan can still return to a playlist.
                 original = MEDIA_DIR / record["original_file"]

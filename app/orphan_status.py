@@ -5,20 +5,24 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
 
 import own_music
 from audio_formats import AUDIO_EXTS
+from conversions import REASON as CONVERTED
 from orphan_maintenance import candidate_audio, leaving_rule, leaving_songs, now_utc, orphan_candidates, playlist_states
 from orphan_settings import load_trash_retention
 from playlist_config import CONFIG_FILE
+from rejected_audio import content_digest
 from runtime_paths import MEDIA_DIR, PLAYLIST_STATE_DIR, TRASH_DIR
 from state_store import _read_json, _write_json, load_orphan_report, save_orphan_report
 from track_replacements import replacement_queue, saved_requests
 from trash_retention import (
-    CHOSEN_BY_USER, RETENTION_BY_REASON, configured_expiry, managed_orphan, move_due_orphans, orphan_archive_root, purge_expired_archives, safe_path,
+    CHOSEN_BY_USER, RETENTION_BY_REASON, configured_expiry, has_successor, managed_orphan, move_due_orphans, orphan_archive_root, purge_expired_archives, safe_path,
 )
 
 
@@ -81,7 +85,7 @@ def upgrade_archives(history: dict) -> dict[Path, dict]:
         if (
             not archived.is_relative_to(upgraded) or ".." in archived.parts
             or not replacement.is_relative_to(MEDIA_DIR) or ".." in replacement.parts
-            or archived.suffix.lower() not in AUDIO_EXTS or replacement.suffix.lower() != ".flac"
+            or archived.suffix.lower() not in AUDIO_EXTS or replacement.suffix.lower() not in (".flac", ".opus")
             or moved_at.utcoffset() is None
         ):
             continue
@@ -134,14 +138,46 @@ def is_writable(folder: Path) -> bool:
     return os.access(folder, os.W_OK | os.X_OK)
 
 
+@lru_cache(maxsize=4096)
+def audio_of(path: Path, size: int, changed: int) -> str:
+    return content_digest(path)
+
+
+def is_converted_copy(record: dict, file: Path) -> bool:
+    """Whether a file still has the audio that was made from the original. New metadata doesn't matter."""
+    try:
+        info = file.stat()
+        return file.suffix == ".opus" and bool(record.get("replacement_audio")) and (
+            [info.st_size, info.st_mtime_ns] == record.get("replacement_signature") or audio_of(file, info.st_size, info.st_mtime_ns) == record["replacement_audio"])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def place_to_return(record: dict | None) -> Path | None:
+    """Return where a file can go back to directly, or None if the user has to compare it with the one that replaced it."""
+    if not record:
+        return None
+    original, replacement = MEDIA_DIR / record["original_file"], record.get("replacement_file")
+    if record.get("reason") == CONVERTED:
+        # It is the same recording, so it takes the place of its copy. The user compares it with any other file.
+        copy = MEDIA_DIR / replacement
+        if not copy.is_file():
+            return original
+        return copy.with_suffix(original.suffix) if is_converted_copy(record, copy) else None
+    return None if replacement else original
+
+
 def describe_choices(row: dict, archive: Path, original: Path | None = None) -> dict:
     """Say what the user can do with a file in the trash. A copy that another file replaced goes through the import folder."""
     if not is_writable(archive.parent) or row["archive_reason"] not in RETENTION_BY_REASON:
         return {}
-    if original is not None:
-        back = "taken" if original.exists() or original.is_symlink() else "library"
+    compare = "import" if own_music.root() is not None and archive.suffix.lower() in own_music.AUDIO else None
+    if original is None:
+        back = compare
+    elif original.exists() or original.is_symlink():
+        back = compare if compare and row["archive_reason"] == CONVERTED else "taken"
     else:
-        back = "import" if own_music.root() is not None and archive.suffix.lower() in own_music.AUDIO else None
+        back = "library"
     return {"erasable": True, **({"restore": back} if back else {})}
 
 
@@ -284,11 +320,13 @@ def build_report(grace_days: int | None = None, *, config_file: Path | None = No
             "eligible_at": None,
         })
         if record or audio in upgrades:
-            tracks[-1] |= describe_choices(tracks[-1], audio, MEDIA_DIR / original if record and not record.get("replacement_file") else None)
+            tracks[-1] |= describe_choices(tracks[-1], audio, place_to_return(record))
     tracks.extend(replacement_archives(history))
     for row in tracks:
         if expiry := configured_expiry(row, retention):
             row["delete_at"] = expiry.isoformat()
+            if row["archive_reason"] == CONVERTED and not has_successor(row):
+                row["deletion_blocked"] = "replacement_unavailable"
             if row["archive_reason"] in CHOSEN_BY_USER:
                 continue
             if row["archive_reason"] == "orphan_trash":

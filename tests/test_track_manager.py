@@ -267,8 +267,8 @@ class TrackManagerTests(TrackManagerCase):
         better_copies.accept(self.config, self.media / "D.flac", "flac:D.flac")
         for scope in ({}, {"q": "song c"}, {"playlist": "two"}, {"artist": "artist"}, {"format": "mp3"}):
             counts = self.ask(**scope)["counts"]
-            # Without a trash report, those two have nothing to count.
-            self.assertEqual(set(counts), {"all", *track_manager.FILTERS} - {"leaving", "trash"})
+            # Without a trash report and a lossy playlist, those have nothing to count.
+            self.assertEqual(set(counts), {"all", *track_manager.FILTERS} - {"leaving", "trash", "convertible"})
             for show, count in counts.items():
                 with self.subTest(scope=scope, show=show):
                     report = self.ask(**scope, show="" if show == "all" else show)
