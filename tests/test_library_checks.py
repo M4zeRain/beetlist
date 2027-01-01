@@ -27,7 +27,7 @@ import state_store
 from playlist_config import import_playlist_settings
 
 
-TRACKS = {"a.flac": "A" * 22, "b.flac": "B" * 22, "c.flac": "C" * 22}
+TRACKS = {"a.flac": "1" + "A" * 21, "b.flac": "1" + "B" * 21, "c.flac": "1" + "C" * 21}
 CLEAN = {"codec": "FLAC", "bands": {12000: -50.0, 12500: -51.5}, "cutoff_hz": None, "content_up_to_hz": 21000, "vinyl_tag": None}
 
 
@@ -413,7 +413,7 @@ class LibraryCheckTests(unittest.TestCase):
         self.run_all()
         ids = {name: row["id"] for name, row in self.rows().items()}
         self.assertEqual(self.decide("look", "a.flac"), {ids["a.flac"]: "looking"})
-        path, digest = better_copies.saved_marks(self.config)["A" * 22]
+        path, digest = better_copies.saved_marks(self.config)["1" + "A" * 21]
         self.assertEqual((path, digest), (self.media / "a.flac", f"flac:{1:032x}"))
         self.assertEqual(self.rows()["a.flac"]["status"], "looking")
         self.assertEqual(self.decide("reset", "a.flac"), {ids["a.flac"]: "open"})
@@ -446,7 +446,7 @@ class LibraryCheckTests(unittest.TestCase):
         self.flag("a.flac", "b.flac", "c.flac")
         self.run_all()
         self.save_playlist("one", "b.flac")
-        self.save_playlist("two", "b.flac", b="D" * 22)
+        self.save_playlist("two", "b.flac", b="1" + "D" * 21)
         self.save_playlist("paused", "c.flac")
         rows = self.rows()
         self.assertEqual({name: (row["status"], row["reason"]) for name, row in rows.items()}, {
@@ -494,7 +494,7 @@ class LibraryCheckTests(unittest.TestCase):
         for action in ("reset", "fine"):
             with self.subTest(action):
                 self.decide("look", "a.flac")
-                self.assertEqual(self.requested(), [f"retry-lossless-{'A' * 22}-{copy_id}"])
+                self.assertEqual(self.requested(), [f"retry-lossless-{'1' + 'A' * 21}-{copy_id}"])
                 self.assertTrue(self.rows()["a.flac"]["retry_queued"])
                 self.decide(action, "a.flac")
                 self.assertEqual(self.requested(), [])
@@ -511,7 +511,7 @@ class LibraryCheckTests(unittest.TestCase):
         with patch.dict(os.environ):
             del os.environ["BEETLIST_SNAPSHOT_REQUEST_DIR"]
             self.decide("look", "a.flac")
-        self.assertEqual(list(better_copies.saved_marks(self.config)), ["A" * 22])
+        self.assertEqual(list(better_copies.saved_marks(self.config)), ["1" + "A" * 21])
 
     def test_allowing_refused_files_again_also_starts_a_search(self):
         self.flag("a.flac", "b.flac")
@@ -521,11 +521,11 @@ class LibraryCheckTests(unittest.TestCase):
         self.assertTrue(self.listed()["review_refused"])
         self.decide("look", "a.flac", "b.flac")
         self.decide("again", "a.flac")
-        self.assertEqual([name[:37] for name in self.requested()], ["retry-lossless-" + "A" * 22])
-        self.assertTrue((self.requests / f"forget-refused-{'A' * 22}").is_file())
+        self.assertEqual([name[:37] for name in self.requested()], ["retry-lossless-" + "1" + "A" * 21])
+        self.assertTrue((self.requests / f"forget-refused-{'1' + 'A' * 21}").is_file())
         self.decide("reset", "b.flac")
         self.decide("again", "b.flac")
-        self.assertFalse((self.requests / f"forget-refused-{'B' * 22}").exists())
+        self.assertFalse((self.requests / f"forget-refused-{'1' + 'B' * 21}").exists())
 
     def audio_queue(self):
         code, report = importlib.import_module("audio_queue").audio_queue_response(self.config)
@@ -575,7 +575,7 @@ class LibraryCheckTests(unittest.TestCase):
         self.assertEqual(self.audio_queue(), {})
 
     def test_the_queue_keeps_a_review_whose_mark_ended(self):
-        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / ("A" * 22)
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / ("1" + "A" * 21)
         folder.mkdir(parents=True)
         self.queue("a.flac")
         path = state_store.STATE_DIR / ".audio-upgrade-queue.json"
@@ -590,7 +590,7 @@ class LibraryCheckTests(unittest.TestCase):
         self.save_playlist("two", "a.flac")
         self.run_all()
         self.decide("look", "a.flac")
-        self.assertEqual(list(better_copies.saved_marks(self.config)), ["A" * 22])
+        self.assertEqual(list(better_copies.saved_marks(self.config)), ["1" + "A" * 21])
 
     def test_a_file_reported_as_the_wrong_track_waits_for_its_replacement(self):
         self.flag("a.flac")
@@ -605,15 +605,15 @@ class LibraryCheckTests(unittest.TestCase):
         self.run_all()
         self.decide("look", "a.flac")
         row = self.rows()["a.flac"]
-        self.assertRegex(row["retry_url"], r"^/api/tracks/A{22}/upgrade-retry/[a-f0-9]{64}$")
-        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / ("A" * 22)
+        self.assertRegex(row["retry_url"], r"^/api/tracks/1A{21}/upgrade-retry/[a-f0-9]{64}$")
+        folder = state_store.STATE_DIR.parent / "lossless-upgrades" / ("1" + "A" * 21)
         folder.mkdir(parents=True)
         (folder / "candidate.flac").write_bytes(SILENCE_FLAC)
         (folder / "retry.json").write_text(json.dumps({
-            "status": "staged", "spotify_track_id": "A" * 22, "candidate": "candidate.flac", "current_path": str(self.media / "a.flac")}))
+            "status": "staged", "spotify_track_id": "1" + "A" * 21, "candidate": "candidate.flac", "current_path": str(self.media / "a.flac")}))
         row = self.rows()["a.flac"]
         self.assertEqual((row["status"], row["retry_url"]), ("review", None))
-        better_copies.unmark(self.config, "A" * 22)
+        better_copies.unmark(self.config, "1" + "A" * 21)
         self.assertEqual(self.rows()["a.flac"]["status"], "review")
 
 

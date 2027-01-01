@@ -188,7 +188,7 @@ class GoalTests(FileChoiceCase):
                 set_goal(self.config, "other1", downloads=other)
                 goals = self.goals.load_goals(self.config)
                 self.assertEqual((goals.for_track(LOSSY_ID), goals.for_file(self.lossy)), (expected, expected))
-        self.assertIsNone(goals.for_track("9" * 22))
+        self.assertIsNone(goals.for_track("1" + "9" * 21))
 
     def test_automatic_upgrades_leave_the_file_alone(self):
         self.choose()

@@ -7,7 +7,8 @@ from typing import Any
 
 import requests
 
-from playlist_config import SPOTIFY_PLAYLIST_PAGE_SIZE, extract_playlist_id
+from playlist_config import SPOTIFY_PLAYLIST_PAGE_SIZE
+from playlist_services import SignInNeeded
 from spotify_settings import load_spotify_settings
 from state_store import record_spotify_request
 
@@ -18,10 +19,6 @@ API_BASE = "https://api.spotify.com/v1"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 # Song searches run beside the playlist checks.
 TOKEN_LOCK = threading.Lock()
-
-
-class SignInNeeded(RuntimeError):
-    """Spotify can't be used until the operator signs in again."""
 
 
 def load_token() -> dict[str, Any]:

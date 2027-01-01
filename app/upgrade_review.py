@@ -2,12 +2,12 @@
 
 import fcntl
 import os
-import re
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
 import better_copies
+from music_services import TRACK_ID
 import state_store
 from beets_query import normalize
 from failure_backoff import now_utc
@@ -60,14 +60,14 @@ def staged_lossless_reviews(
     root = state_store.STATE_DIR.parent / "lossless-upgrades"
     if not root.is_dir() or root.is_symlink():
         return
-    if track_id is not None and not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+    if track_id is not None and not TRACK_ID.fullmatch(track_id):
         return
 
     reviews = {}
     folders = [root / track_id] if track_id is not None else root.iterdir()
     for folder in folders:
         identifier = folder.name
-        if not re.fullmatch(r"[A-Za-z0-9]{22}", identifier) or folder.is_symlink():
+        if not TRACK_ID.fullmatch(identifier) or folder.is_symlink():
             continue
         record_path = folder / "retry.json"
         candidate = folder / "candidate.flac"
@@ -108,7 +108,7 @@ def review_duration_warning(candidate: Path) -> dict | None:
 
 
 def upgrade_approval_path(track_id: str) -> Path | None:
-    if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+    if not TRACK_ID.fullmatch(track_id):
         return None
     marker = snapshot_request_file()
     if marker is not None:

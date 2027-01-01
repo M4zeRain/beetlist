@@ -4,9 +4,9 @@ from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from failure_backoff import parse_iso
+from music_services import SERVICES
 
 
-SPOTIFY_IMAGE_DOMAINS = (".scdn.co", ".spotifycdn.com", ".spotifycdn.net")
 SPOTIFY_IMAGE_MAX_AGE = timedelta(hours=12)
 
 
@@ -17,7 +17,7 @@ def spotify_artwork_url(value: object) -> str | None:
         url = urlsplit(value)
         if (
             url.scheme == "https"
-            and (url.hostname or "").endswith(SPOTIFY_IMAGE_DOMAINS)
+            and (url.hostname or "").endswith(tuple(domain for service in SERVICES.values() for domain in service.cover_domains))
             and url.username is None
             and url.password is None
             and url.port in (None, 443)

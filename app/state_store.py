@@ -301,27 +301,27 @@ def record_spotify_request(now: int, *, playlist_id: str | None = None) -> None:
         _write_json(path, updated)
 
 
-def load_spotify_backoff() -> dict[str, Any] | None:
-    return _read_json(STATE_DIR / ".spotify-backoff.json")
+def load_spotify_backoff(service: str = "spotify") -> dict[str, Any] | None:
+    return _read_json(STATE_DIR / f".{service}-backoff.json")
 
 
-def save_spotify_backoff(retry_until: datetime, reason: str) -> None:
-    _write_json(STATE_DIR / ".spotify-backoff.json", {
+def save_spotify_backoff(retry_until: datetime, reason: str, service: str = "spotify") -> None:
+    _write_json(STATE_DIR / f".{service}-backoff.json", {
         "retry_until": retry_until.isoformat(),
         "reason": reason,
     })
 
 
-def extend_spotify_backoff(retry_until: datetime, reason: str) -> datetime:
-    """Save how long to leave Spotify alone, unless a longer wait is already saved. Return the wait that counts."""
+def extend_spotify_backoff(retry_until: datetime, reason: str, service: str = "spotify") -> datetime:
+    """Save how long to leave Spotify, or another service, alone, unless a longer wait is already saved. Return the wait that counts."""
     with SPOTIFY_BACKOFF_LOCK:
         try:
-            saved = datetime.fromisoformat(load_spotify_backoff()["retry_until"])
+            saved = datetime.fromisoformat(load_spotify_backoff(service)["retry_until"])
             if saved >= retry_until:
                 return saved
         except (OSError, KeyError, TypeError, ValueError):
             pass
-        save_spotify_backoff(retry_until, reason)
+        save_spotify_backoff(retry_until, reason, service)
         return retry_until
 
 

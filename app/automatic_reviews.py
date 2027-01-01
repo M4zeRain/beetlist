@@ -13,6 +13,7 @@ from better_copies import UNREADABLE
 from fallback_reviews import (
     TRACK_ID, decision_for, queue_decision, review_candidate, review_root, soulseek_review, withdraw_automatic_approval,
 )
+from music_services import of_song
 from release_details import release_details
 from replacement_apply import other_tracks
 from soulseek_match import contains_name, is_plain, words
@@ -44,11 +45,11 @@ def needs_review(track: dict, audio: Path, *, plain_name: bool, found_as: str | 
     """Return the first doubt about a file, or None. The audio is measured as for the review, so both agree."""
     if found_as:
         return "BeetList found it under a name that you added"
-    release = release_details(track, audio)
+    release, service = release_details(track, audio), of_song(track.get("spotify_track_id")).name
     if "isrc" in release:
-        return "its recording code (ISRC) is another one than on Spotify"
+        return f"its recording code (ISRC) is another one than on {service}"
     if "album" in release:
-        return "it comes from another album than on Spotify"
+        return f"it comes from another album than on {service}"
     if not plain_name:
         return "its file name has other words beside the title, so it can be another version"
     if names_another_song(track, audio):

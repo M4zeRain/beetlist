@@ -8,6 +8,7 @@ from pathlib import Path
 from mutagen import MutagenError
 from mutagen.flac import FLAC
 
+from music_services import TRACK_ID
 import state_store
 from snapshot_requests import queued_forget_requests
 from state_store import _read_json, _write_json
@@ -39,7 +40,7 @@ def packet_digest(path: Path) -> str:
 
 
 def record_path(track_id: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+    if not TRACK_ID.fullmatch(track_id):
         raise ValueError("Invalid source track ID.")
     return state_store.STATE_DIR.parent / "rejected-audio" / f"{track_id}.json"
 

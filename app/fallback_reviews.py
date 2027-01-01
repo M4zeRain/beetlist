@@ -19,6 +19,7 @@ import download_sources
 from download_staging import new_staging_directory
 from failure_backoff import now_utc
 from library_artwork import embedded_artwork, reuse_library_cover
+from music_services import TRACK_ID
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from rejected_audio import remember_or_warn
 from release_details import release_details
@@ -37,7 +38,6 @@ from ytptube_fallback import (
 
 
 LOG = logging.getLogger(__name__)
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 CANDIDATES = ("candidate.flac", "candidate.opus")
 
 
@@ -121,7 +121,7 @@ def stage_soulseek_review(
             return False
         folder = new_staging_directory(DOWNLOAD_DIR, "reviewed-fallback-")
         try:
-            # The new tags name Spotify's release, so look at the file's own ones first.
+            # The new tags name the playlist's release, so look at the file's own ones first.
             release = release_details(track, audio)
             tagged = folder / f"{track_id}.flac"
             shutil.copyfile(audio, tagged)

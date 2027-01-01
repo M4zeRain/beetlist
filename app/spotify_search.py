@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import requests
 
 from failure_backoff import now_utc
+from music_services import TRACK_ID, TRACK_ID_FORM
 from playlist_artwork import spotify_artwork_url
 from search_service import Unavailable, found_song, name, rows
 from state_store import extend_spotify_backoff, load_spotify_backoff
@@ -18,13 +19,12 @@ LOG = logging.getLogger(__name__)
 KEY, NAME = "spotify", "Spotify"
 HOSTS = ("open.spotify.com",)
 RESULTS = 10
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 SHORTEST_WAIT, LONGEST_WAIT = timedelta(minutes=1), timedelta(days=7)
 
 
 def link_id(text: str) -> str | None:
     """Return the ID in a link to a song."""
-    if match := re.fullmatch(r"spotify:track:([A-Za-z0-9]{22})", text):
+    if match := re.fullmatch(rf"spotify:track:({TRACK_ID_FORM})", text):
         return match[1]
     try:
         url = urlsplit(text)
@@ -32,7 +32,7 @@ def link_id(text: str) -> str | None:
             return None
     except ValueError:
         return None
-    match = re.fullmatch(r"/(?:intl-[A-Za-z-]+/)?track/([A-Za-z0-9]{22})/?", url.path)
+    match = re.fullmatch(rf"/(?:intl-[A-Za-z-]+/)?track/({TRACK_ID_FORM})/?", url.path)
     return match and match[1]
 
 

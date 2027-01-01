@@ -53,7 +53,12 @@ with TemporaryDirectory() as temporary:
     from beets_query import build_library_index
     from playlist_config import configured_playlist_id
     from spotify_api import get_all_playlist_items, get_playlist_snapshot
-    from sync_playlist import resolve_and_missing, spotify_items_to_tracks
+    from sync_playlist import resolve_and_missing
+    try:
+        from spotify_playlists import spotify_items_to_tracks
+    except ImportError:
+        # The deployed version can be an older one.
+        from sync_playlist import spotify_items_to_tracks
 
     playlist_id = configured_playlist_id(source)
     snapshot = get_playlist_snapshot(playlist_id)

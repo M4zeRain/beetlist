@@ -4,7 +4,6 @@ import errno
 import json
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -24,6 +23,7 @@ from yaml import YAMLError
 import better_copies
 import library_checks
 import lyrics
+from music_services import TRACK_ID
 import song_links
 import state_store
 from lyrics_settings import load_settings as load_lyrics_settings
@@ -64,7 +64,6 @@ DUE_AGAIN = 600
 SPARE = 50 * 1024 ** 2
 # How long a cover waits for the request that names it.
 COVER_WAITS = 3600
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 FAILED = (OSError, sqlite3.Error, KeyError, TypeError, ValueError, RuntimeError, YAMLError, MutagenError, UnreadableFileError,
           subprocess.SubprocessError)
 # What the user chose for a song, and what a new file of it gets too. Lyrics are kept apart.
@@ -268,7 +267,7 @@ def change_file(path: Path, change) -> None:
 
 @cache
 def files_with_ids() -> dict[str, set[Path]]:
-    """Return which library files carry a Spotify track ID. This reads every file, so one pass does it once at most."""
+    """Return which library files carry a song ID. This reads every file, so one pass does it once at most."""
     found = {}
     with closing(open_library()) as db:
         paths = [playable_path(path) for path, in db.execute("SELECT path FROM items")]
@@ -279,7 +278,7 @@ def files_with_ids() -> dict[str, set[Path]]:
 
 
 def needed_ids(path: Path) -> list[str]:
-    """Return every Spotify track that uses this file. After a change, its names may no longer lead to it."""
+    """Return every playlist track that uses this file. After a change, its names may no longer lead to it."""
     known = read_ids(path)[0]
     missing = sorted(track_id for track_id in file_users(path)[0] if track_id not in known and TRACK_ID.fullmatch(track_id))
     # A track with its ID in two files has no file that is clearly its own.

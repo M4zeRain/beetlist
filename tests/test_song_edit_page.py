@@ -48,7 +48,7 @@ class PageTests(EditCase):
         state["resolved"][0].update(title="On Spotify", artists=["One", "Two"], year="2003", track_number=7, disc_number=1)
         state_store.save_playlist_state("road", state)
         self.assertEqual(self.details(1)[0]["spotify"], {"title": "On Spotify", "artist": "One, Two", "album": "Album", "year": 2003, "track": 7, "disc": 1,
-                                                         "link": f"https://open.spotify.com/track/{FIRST}"})
+                                                         "service": "Spotify", "link": f"https://open.spotify.com/track/{FIRST}"})
         self.assertEqual(song_search.linked_song(self.details(1)[0]["spotify"]["link"]), ("spotify", FIRST))
 
     def test_a_change_from_the_form_to_the_file_and_back(self):

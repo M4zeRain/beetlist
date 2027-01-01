@@ -345,7 +345,7 @@ class DownloadRoundTests(MissingTrackTests):
 
     def test_a_command_line_sync_uses_the_order_without_soulseek(self):
         self.order(("web", "soulseek", "lossless"))
-        with patch.object(self.sync, "get_playlist", return_value={"id": "one", "name": "One", "snapshot_id": "current"}), \
+        with patch.object(self.spotify_playlists, "get_playlist", return_value={"id": "one", "name": "One", "snapshot_id": "current"}), \
                 redirect_stdout(StringIO()):
             self.sync.sync_playlist("one", "One.m3u8", config_file=self.config)
         self.assertEqual(self.asked, ["web", "lossless"])

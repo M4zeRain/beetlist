@@ -56,7 +56,7 @@ class StatusApiTests(unittest.TestCase):
                                "{name: Other, playlist_id: other, library_only: true}]")
         missing = {"spotify_track_id": "missing", "title": "Missing song"}
         original = Path("/private/incorrect.flac")
-        wrong = {"spotify_track_id": "A" * 22, "title": "Wrong song", "path": str(original)}
+        wrong = {"spotify_track_id": "1" + "A" * 21, "title": "Wrong song", "path": str(original)}
         retry = "2099-01-01T00:00:00+00:00"
         self.state.save_playlist_state(PLAYLIST_ID, {
             "missing": [missing, missing], "resolved": [wrong],
@@ -104,7 +104,7 @@ class StatusApiTests(unittest.TestCase):
 
     def test_shared_fallback_approval_waits_only_when_no_missing_playlist_can_import(self):
         queue = importlib.import_module("audio_queue")
-        track_id = "A" * 22
+        track_id = "1" + "A" * 21
         track = {"spotify_track_id": track_id, "title": "Shared recording"}
         retry = "2099-01-01T00:00:00+00:00"
         decision = {"decision": "approve", "sha256": "digest", "retry_at": retry, "apply_error": "library_import"}
@@ -169,7 +169,7 @@ class StatusApiTests(unittest.TestCase):
 
     def test_audio_queue_reads_approval_retry_from_a_legacy_upgrade_report(self):
         queue = importlib.import_module("audio_queue")
-        track_id = "A" * 22
+        track_id = "1" + "A" * 21
         retry = "2099-01-01T00:00:00+00:00"
         self.state._write_json(self.state.STATE_DIR / ".audio-upgrade-queue.json", {"tracks": [{
             "track_id": track_id, "kind": "upgrade", "status": "staged", "playlists": ["Fixture"],
@@ -681,10 +681,10 @@ class StatusApiTests(unittest.TestCase):
         self.config.write_text("playlists: [{name: Fixture, playlist_id: fixture-playlist}, "
                                "{name: Other, playlist_id: other}]")
         directory = self.config.parent
-        source = "A" * 22
+        source = "1" + "A" * 21
         original = Path("/media/a.flac")
         song = {"spotify_track_id": source, "title": "Shared song", "path": str(original)}
-        different_id = {**song, "spotify_track_id": "B" * 22, "title": "Other recording"}
+        different_id = {**song, "spotify_track_id": "1" + "B" * 21, "title": "Other recording"}
         correct_copy = {**song, "path": "/media/b.flac"}
         self.state.save_playlist_state(PLAYLIST_ID, {
             "tracks": [song, different_id], "resolved": [song, different_id], "missing": [],
@@ -1188,7 +1188,7 @@ class StatusApiTests(unittest.TestCase):
         queue = importlib.import_module("audio_queue")
         copy_id = importlib.import_module("track_replacements").library_copy_id
         until = (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat()
-        tracks = {name: {"spotify_track_id": name[0].upper() * 22, "title": name, "path": f"/private/{name}.opus"}
+        tracks = {name: {"spotify_track_id": "1" + name[0].upper() * 21, "title": name, "path": f"/private/{name}.opus"}
                   for name in ("replacement", "linked", "upgrade", "manual", "staged")}
         missing = {"spotify_track_id": "missing", "title": "missing"}
         self.state.save_playlist_state(PLAYLIST_ID, {

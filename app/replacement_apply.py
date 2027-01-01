@@ -17,7 +17,7 @@ from mutagen.oggopus import OggOpus
 
 import state_store
 from runtime_paths import MEDIA_DIR, PLAYLIST_DIR
-from track_ids import read_ids, write_track_ids
+from track_ids import id_tags, read_ids, write_track_ids
 
 
 COPY_PREFIX = ".beetlist-replacement-"
@@ -192,7 +192,8 @@ def other_tracks(original: Path, track_id: str) -> set[str]:
 def keep_identity(candidate: Path, original: Path, prepared: Path) -> str:
     """Save a copy of the candidate that carries the old file's IDs, so that every song that uses the file still finds it."""
     track_ids, isrc = read_ids(original)
-    known = {name: values for name, values in (("SPOTIFY_TRACK_ID", track_ids), ("ISRC", [isrc] if isrc else [])) if values}
+    # A file without IDs leaves those of the candidate alone.
+    known = {**(id_tags(track_ids) if track_ids else {}), **({"ISRC": [isrc]} if isrc else {})}
     with TemporaryDirectory(dir=prepared.parent) as folder:
         tagged = Path(folder) / prepared.name
         shutil.copyfile(candidate, tagged)

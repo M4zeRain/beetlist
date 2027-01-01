@@ -1841,7 +1841,7 @@
             <li><strong>Library only</strong> looks for changes and matches your library. Missing tracks and replacements wait. Lossless upgrades can still run.</li>
             <li><strong>Disabled</strong> stops all of this for the playlist. Its results and its export stay.</li>
           </ul>
-          <p>With <strong>Sync enabled</strong>, a new playlist is read within a minute, and its downloads start right after that, unless Spotify or the providers ask BeetList to wait. They also start when you switch a playlist to <strong>Sync enabled</strong>, or change a synced one to <strong>Lossy</strong>.</p>
+          <p>With <strong>Sync enabled</strong>, a new playlist is read within a minute, and its downloads start right after that, unless the streaming service or the lossless providers ask BeetList to wait. They also start when you switch a playlist to <strong>Sync enabled</strong>, or change a synced one to <strong>Lossy</strong>.</p>
           <p>The export name and the CLI alias are the playlist ID unless you choose others. <strong>Generate from playlist name</strong> fills in an alias once the title is known. If an alias is taken, BeetList offers a free one.</p>
           <p><strong>Sort by</strong> changes the order of the list. With <strong>My order</strong>, select <strong>Change order</strong> to drag playlists or move them with the arrows, then <strong>Save order</strong>. Everyone who signs in sees the same order.</p>
           <p><strong>Recent changes</strong> in the pencil menu lists the latest downloads, upgrades, replacements and orphans of the playlist.</p>
@@ -1880,8 +1880,8 @@
             <li><strong>Refresh metadata</strong> reads all tracks and the cover again.</li>
             <li><strong>Refresh all playlists</strong> in Settings does this for every playlist that isn’t disabled, and first says about how many requests it needs.</li>
           </ul>
-          <p>If a check finds a new track that you don’t have, and the playlist has <strong>Sync enabled</strong>, the download is queued at once. When Spotify asks BeetList to wait, checks go on after that time.</p>
-          <p>BeetList saves the playlist’s cover beside the export, so your music player can show it. If you put your own JPEG there, it stays. <strong>Delete local playlist cover</strong> removes it, and <strong>Refresh metadata</strong> gets the one from Spotify again.</p>
+          <p>If a check finds a new track that you don’t have, and the playlist has <strong>Sync enabled</strong>, the download is queued at once. When the streaming service asks BeetList to wait, checks go on after that time.</p>
+          <p>BeetList saves the playlist’s cover beside the export, so your music player can show it. If you put your own JPEG there, it stays. <strong>Delete local playlist cover</strong> removes it, and <strong>Refresh metadata</strong> gets the one from the streaming service again.</p>
         </section>
 
         <section>
@@ -1955,7 +1955,7 @@
 
         <section>
           <h3 id="help-own-songs" tabindex="-1">Your own songs in playlists</h3>
-          <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on Spotify never changes.</p>
+          <p>You can put any song of your library at any place in BeetList’s version of a playlist. The playlist on the streaming service never changes.</p>
           <ul>
             <li>From a song: select <strong>More → Add to playlist</strong> on Tracks, or tick several songs first.</li>
             <li>From a playlist: select <strong>Compare with Spotify</strong> in its pencil menu, then <strong>Add songs</strong>.</li>
@@ -1964,7 +1964,7 @@
           <p><strong>Compare with Spotify</strong> shows both versions side by side, as of the last check. <strong>Only differences</strong> hides songs that are the same:</p>
           <ul>
             <li><strong>Added by you</strong>: only in BeetList’s version. <strong>Move</strong> and <strong>Remove</strong> are here. Removing a song leaves its file in your library.</li>
-            <li><strong>No file yet</strong>: on Spotify, but missing in your library or waiting for review.</li>
+            <li><strong>No file yet</strong>: on the streaming service, but missing in your library or waiting for review.</li>
             <li><strong>Other version</strong>: your file seems to hold another recording, for example a live version. What differs is underlined.</li>
             <li><strong>Same file twice</strong>: more than one song of the playlist uses this file.</li>
           </ul>
@@ -2124,7 +2124,7 @@
         <h2 id="bulk-refresh-heading">Refresh all playlists?</h2>
       </header>
       <p class="missing-policy" id="bulk-refresh-impact"></p>
-      <p class="notice">A full refresh can trigger a cooldown. If the provider rate limits the batch, BeetList will pause and resume after the cooldown.</p>
+      <p class="notice">A full refresh can need many requests. If a streaming service asks for a pause, BeetList waits and goes on after it.</p>
       <p class="muted missing-policy" id="bulk-refresh-cooldown" hidden></p>
       <form method="dialog" class="playlist-actions missing-policy">
         <button type="submit" class="cancel" value="cancel" autofocus>Cancel</button>
@@ -2252,7 +2252,7 @@
         <form method="dialog"><button>Close</button></form>
       </header>
       <form id="names-form">
-        <p id="names-help" class="muted">Soulseek searches use the names from Spotify first, then these. Add a romanized, translated or older name that people may use for their files.</p>
+        <p id="names-help" class="muted">Soulseek searches use the names from the playlist first, then these. Add a romanized, translated or older name that people may use for their files.</p>
         <label for="names-title">Title</label>
         <input id="names-title" type="text" autocomplete="off" maxlength="200" aria-describedby="names-help" autofocus>
         <label for="names-artist">Artist</label>
@@ -2677,7 +2677,7 @@
     const notice = document.querySelector("#notice");
     const updated = document.querySelector("#updated");
     const spotifyRequests = document.querySelector("#spotify-requests");
-    const spotifyCooldown = document.querySelector("#spotify-backoff");
+    const servicePauses = document.querySelector("#spotify-backoff");
     const actionsEnabled = Boolean(document.querySelector("#playlist-actions-enabled"));
     const uploadsEnabled = Boolean(document.querySelector("#music-uploads-enabled"));
     const linksEnabled = Boolean(document.querySelector("#music-links-enabled"));
@@ -2694,7 +2694,7 @@
     const bulkRefreshResult = document.querySelector("#bulk-refresh-result");
     let bulkRefreshPlaylists = [];
     let bulkRefreshPending = false;
-    let activeSpotifyCooldown;
+    let activeServicePauses = "";
     const providerPauses = document.querySelector("#provider-pauses");
     let providersPausedUntil = null;
     let upgradesWait = false;
@@ -2702,16 +2702,17 @@
 
     bulkRefreshButton.addEventListener("click", () => {
       const count = bulkRefreshPlaylists.length;
-      const estimates = bulkRefreshPlaylists.map(row => row.full_refresh_request_estimate);
+      const counted = bulkRefreshPlaylists.filter(row => row.requests_counted !== false);
+      const estimates = counted.map(row => row.full_refresh_request_estimate);
       const known = estimates.filter(Number.isSafeInteger);
       const requests = known.reduce((sum, estimate) => sum + estimate, 0);
       const scope = "Refresh cover art and track lists for " + number.format(count) +
         (count === 1 ? " enabled playlist" : " enabled playlists") + ", including manual-only playlists.";
-      bulkRefreshImpact.textContent = scope + (known.length === count
+      bulkRefreshImpact.textContent = scope + (!counted.length ? "" : known.length === counted.length
         ? " Estimated metadata API requests based on saved playlist sizes: " + number.format(requests) + "."
         : " The full request count is unknown because some playlist sizes are unavailable.");
-      bulkRefreshCooldown.hidden = !activeSpotifyCooldown;
-      bulkRefreshCooldown.textContent = activeSpotifyCooldown ?? "";
+      bulkRefreshCooldown.hidden = !activeServicePauses;
+      bulkRefreshCooldown.textContent = activeServicePauses;
       bulkRefreshDialog.returnValue = "";
       bulkRefreshDialog.showModal();
     });
@@ -3680,13 +3681,11 @@
       }
     }
 
-    function showSpotifyCooldown(backoff) {
-      const retryAt = new Date(backoff?.retry_until);
-      spotifyCooldown.hidden = !Number.isFinite(retryAt.getTime());
-      activeSpotifyCooldown = spotifyCooldown.hidden ? null : "Metadata API cooldown until " + shortTime.format(retryAt);
-      if (spotifyCooldown.hidden) return;
-      if (spotifyCooldown.textContent !== activeSpotifyCooldown) spotifyCooldown.textContent = activeSpotifyCooldown;
-      spotifyCooldown.title = backoff.reason === "unspecified" ? "" : backoff.reason;
+    function showServicePauses(pauses) {
+      activeServicePauses = pauses.map(pause => `${pause.name} asked for a pause until ${shortTime.format(new Date(pause.retry_until))}`).join(" · ");
+      servicePauses.hidden = !pauses.length;
+      if (servicePauses.textContent !== activeServicePauses) servicePauses.textContent = activeServicePauses;
+      servicePauses.title = pauses.filter(pause => pause.reason !== "unspecified").map(pause => `${pause.name}: ${pause.reason}`).join("\n");
     }
 
     function returnTime(value) {
@@ -3915,9 +3914,9 @@
         const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(nextAt));
         const minutes = Math.ceil(wait / 60000);
         const amount = minutes <= 15 ? ` (in ${minutes} min)` : "";
-        return `It starts at about ${time}${amount}, because BeetList spaces out its Spotify requests.`;
+        return `It starts at about ${time}${amount}, because BeetList spaces out its requests.`;
       } catch {
-        return "BeetList spaces out its Spotify requests, so it may not start right away.";
+        return "BeetList spaces out its requests, so it may not start right away.";
       }
     }
 
@@ -5157,7 +5156,7 @@
     }
 
     function otherAlbum(track) {
-      return `${track.other_album.received} (Spotify: ${track.other_album.expected})`;
+      return `${track.other_album.received} (${track.other_album.service ?? "Spotify"}: ${track.other_album.expected})`;
     }
 
     function reviewSubject(track) {
@@ -5413,6 +5412,7 @@
       const kinds = [row.transcodes && "transcode", row.vinyl && "vinyl recording"].filter(Boolean);
       return {
         spotify_sign_in: ["Spotify needs you to sign in again", "Playlist checks fail until you repeat the Spotify sign-in from the setup guide."],
+        sign_in: [`${row.service} needs you to sign in again`, "Playlist checks fail until you repeat the sign-in from the setup guide."],
         slskd: ["BeetList can’t reach slskd", "Soulseek searches wait."],
         library: ["BeetList can’t read the music library", "Soulseek searches wait."],
         downloader: ["The downloader isn’t working", "At least three downloads in a row got no answer from any provider."],
@@ -6166,7 +6166,7 @@
       updated.textContent = "";
       playlistEmpty.hidden = true;
       spotifyRequests.hidden = true;
-      spotifyCooldown.hidden = true;
+      servicePauses.hidden = true;
       if (replacementDialog.open) replacementDialog.close();
       if (reviewQueueDialog.open) reviewQueueDialog.close();
       recentlyApplied.hidden = true;
@@ -9590,7 +9590,7 @@
         label.append(select);
         fields.push(label);
       }
-      // Lossless upgrades are found by the Spotify track. A download from a link is always deleted after the import.
+      // Lossless upgrades are found by the playlist track. A download from a link is always deleted after the import.
       const upgradable = song => {
         const { match, tracks } = card.choices.get(song.id);
         return !song.lossless && (tracks.length || match.current.some(file => file.track_ids.length));
@@ -10030,6 +10030,7 @@
       const restorable = songs.filter(song => song.restorable).length;
       tagsFind.hidden = !single;
       tagsSpotify.hidden = !library || !single || !songs[0].spotify;
+      if (!tagsSpotify.hidden) tagsSpotify.textContent = `Use ${songs[0].spotify.service ?? "Spotify"}’s metadata`;
       tagsRestore.hidden = !library || !restorable;
       tagsRestore.textContent = "Restore earlier metadata" + (single ? "" : ` (${number.format(restorable)})`);
       tagsLibrary.hidden = [tagsFind, tagsSpotify, tagsRestore].every(button => button.hidden);
@@ -10167,7 +10168,7 @@
         return true;
       })();
     }
-    tagsSpotify.addEventListener("click", () => fillTags(tagging.songs[0].spotify, "Spotify"));
+    tagsSpotify.addEventListener("click", () => fillTags(tagging.songs[0].spotify, tagging.songs[0].spotify.service ?? "Spotify"));
 
     // Look for the metadata of one song
 
@@ -11176,7 +11177,8 @@
       const usage = element("p");
       showSpotifyUsage(usage, playlist.spotify_request_usage, { countOnly: true });
       requests.append(element("p", "Metadata API requests in the past 24 hours:", "playlist-detail-label"), usage);
-      details.append(spotifyCheckResult(check), requests);
+      details.append(spotifyCheckResult(check));
+      if (playlist.requests_counted !== false) details.append(requests);
       card.append(details);
       button.setAttribute("aria-controls", details.id);
 
@@ -11523,7 +11525,7 @@
         addPlaylistButton.hidden = !scheduleEditable;
         showDefaultInterval(payload.spotify_default_interval_seconds);
         showSpotifyUsage(spotifyRequests, spotifyUsage);
-        showSpotifyCooldown(spotifyBackoff);
+        showServicePauses([...(spotifyBackoff ? [{ name: "Spotify", ...spotifyBackoff }] : []), ...(payload.service_pauses ?? [])]);
         showProviderPauses(payload.provider_cooldowns);
         bulkRefreshPlaylists = playlists.filter(playlist => playlist.enabled !== false);
         bulkRefreshButton.disabled = bulkRefreshPending || bulkRefreshPlaylists.length === 0;

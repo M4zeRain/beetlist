@@ -126,17 +126,17 @@ def process_cover_deletions(config_file: Path, request_dir: Path) -> None:
 
 def download_cover(url: str) -> bytes:
     if spotify_artwork_url(url) is None:
-        raise ValueError("Invalid Spotify cover URL")
+        raise ValueError("Invalid cover URL")
     with requests.get(url, stream=True, allow_redirects=False, timeout=(3, 5)) as response:
         if response.status_code != 200 or response.headers.get("Content-Type", "").split(";")[0].strip().lower() != "image/jpeg":
-            raise ValueError("Spotify did not return a JPEG cover")
+            raise ValueError("The service did not return a JPEG cover")
         artwork = bytearray()
         for chunk in response.iter_content(chunk_size=16384):
             artwork.extend(chunk)
             if len(artwork) > MAX_COVER_BYTES:
-                raise ValueError("Spotify cover exceeds the size limit")
+                raise ValueError("The cover exceeds the size limit")
     if not artwork.startswith(b"\xff\xd8\xff"):
-        raise ValueError("Spotify cover is not a JPEG")
+        raise ValueError("The cover is not a JPEG")
     return bytes(artwork)
 
 

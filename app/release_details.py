@@ -1,4 +1,4 @@
-"""Remember which release a staged file came from, because staging gives it the tags from Spotify."""
+"""Remember which release a staged file came from, because staging gives it the tags from the playlist."""
 
 import re
 from pathlib import Path
@@ -30,10 +30,10 @@ def release_details(track: dict, audio: Path) -> dict:
     return found
 
 
-def isrc_warning(details: dict) -> str | None:
+def isrc_warning(details: dict, service: str) -> str | None:
     if not (isrc := details.get("isrc")):
         return None
-    return (f"Different recording code (ISRC): the file has {isrc['received']} and Spotify has {isrc['expected']}. "
+    return (f"Different recording code (ISRC): the file has {isrc['received']} and {service} has {isrc['expected']}. "
             "It can be another release of the same recording, or another recording.")
 
 

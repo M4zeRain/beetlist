@@ -341,7 +341,7 @@ class LosslessUpgradeTests(unittest.TestCase):
         [review] = response["tracks"]
         self.assertEqual(review["duration_warning"], warning)
         self.assertEqual(review["file"], "track.opus")
-        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Other release"})
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Other release", "service": "Spotify"})
         self.assertEqual(list(self.downloads.iterdir()), [])
 
     def test_another_recording_code_from_a_provider_is_a_warning(self):

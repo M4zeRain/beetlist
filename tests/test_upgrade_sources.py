@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from better_copy_case import LOSSY_ID, NOW, TRACK_ID, BetterCopyCase, ffmpeg
+from music_service_case import MADE_UP, with_made_up_service
 
 
 class UpgradeSourceCase(BetterCopyCase):
@@ -75,6 +76,53 @@ class UpgradeSourceCase(BetterCopyCase):
             [{"provider": "ext:tidal-web", "outcome": "verification_paused", "cooldown_seconds": 600}], {}, self.now)
         for module in (self.jobs, self.audio_queue):
             self.enterContext(patch.object(module, "all_paused_until", side_effect=lambda *_: paused(self.now)))
+
+
+class OtherServiceUpgradeTests(UpgradeSourceCase):
+    """The Opus file belongs to a song of a service that the lossless providers don't know."""
+
+    def setUp(self):
+        super().setUp()
+        with_made_up_service(self)
+        self.other = MADE_UP.saved_id("XZXLFaGcy-Y")
+        self.save_tracks(self.track(), self.track(self.other, self.lossy))
+        self.choose()
+
+    def test_its_songs_go_straight_to_soulseek_beside_the_others(self):
+        self.audio_pass()
+        self.assertEqual((self.waiting()[:1], self.asked()), ([self.other], [TRACK_ID]))
+
+    def test_a_request_does_not_wait_for_paused_providers(self):
+        self.pause_providers()
+        marker = self.request(self.other)
+        self.audio_pass(automatic=False)
+        self.assertEqual((self.waiting(), self.asked(), marker.exists()), ([self.other], [], False))
+
+    def test_a_request_for_the_playlist_tries_what_the_providers_know(self):
+        self.requests.audio_request_file("upgrade", "example").touch()
+        self.audio_pass(automatic=False)
+        self.assertEqual(self.asked(), [TRACK_ID])
+        # Without such a song, Soulseek gets the next one.
+        self.save_tracks(self.track(self.other, self.lossy))
+        self.queue.save({**self.queue.load(), "queue": []})
+        self.requests.audio_request_file("upgrade", "example").touch()
+        self.audio_pass(automatic=False)
+        self.assertEqual((self.asked(), self.waiting()), ([TRACK_ID], [self.other]))
+
+    def test_without_soulseek_nothing_looks_for_it(self):
+        self.choose(upgrade=("lossless",))
+        self.audio_pass()
+        self.assertEqual((self.asked(), self.waiting()), ([TRACK_ID], []))
+        self.assertNotIn(self.other, self.report())
+        rows = {str(self.lossy): {}}
+        importlib.import_module("status_api").add_upgrade_retries(self.config, rows, set())
+        self.assertEqual(rows, {str(self.lossy): {}})
+
+    def test_its_work_does_not_wait_for_paused_providers_in_the_dashboard(self):
+        self.audio_pass()
+        self.pause_providers()
+        rows = {row["track_id"]: row.get("waits_for_providers") for row in self.audio_queue.audio_queue_response(self.config)[1]["tracks"]}
+        self.assertIsNone(rows[self.other])
 
 
 class UpgradeSourceTests(UpgradeSourceCase):
@@ -299,6 +347,20 @@ class ReplacementSourceCase(UpgradeSourceCase):
     def again(self):
         self.replacements.stage_queued_replacement(self.config)
         return json.loads((self.requests_folder / f"replacement-{self.copy}.json").read_text())
+
+
+class OtherServiceReplacementTests(ReplacementSourceCase):
+    """The reported file belongs to a song of a service that the lossless providers don't know."""
+
+    def test_only_the_other_sources_are_asked_also_while_the_providers_are_paused(self):
+        with_made_up_service(self)
+        other = MADE_UP.saved_id("XZXLFaGcy-Y")
+        self.save_tracks(self.track(), self.track(other, self.lossy))
+        self.choose(incorrect=("lossless", "web"))
+        self.pause_providers()
+        self.found = "web"
+        self.replacements.queue_replacement(self.config, other, self.copy, None)
+        self.assertEqual((self.again()["status"], self.order), ("staged", ["web"]))
 
 
 class ReplacementSourceTests(ReplacementSourceCase):

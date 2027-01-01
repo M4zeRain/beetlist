@@ -20,6 +20,7 @@ from download_history import (
 )
 from failure_backoff import now_utc, record_search, saved_time, search_due
 import download_sources
+from music_services import TRACK_ID, of_song
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import ProvidersPaused, all_paused_until, every_provider_paused
 from quality_goals import converts, load_goals
@@ -212,8 +213,8 @@ def replacement_status(config: Path, track_id: str, playlist_id: str | None) -> 
             "waits_for_sync": waits_for_sync,
             "review_file": job.get("review_file") if status == "staged" else None,
             "review_available": candidate is not None,
-            "release_warning": release_details.isrc_warning(release),
-            "other_album": release.get("album"),
+            "release_warning": release_details.isrc_warning(release, of_song(track_id).name),
+            "other_album": {**release["album"], "service": of_song(track_id).name} if release.get("album") else None,
             "source_url": job.get("source_url"),
             "source_editable": source_editable(job),
             "provider_retry_at": provider_wait(job),
@@ -456,7 +457,7 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 original = Path(job["original_path"])
                 candidate = review_candidate_path(job, track_id, copy_id)
                 if (candidate is None or library_copy_id(original) != copy_id
-                        or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id)
+                        or not TRACK_ID.fullmatch(track_id)
                         or not re.fullmatch(r"[a-f0-9]{32}", job["approval_id"])):
                     raise ValueError("The reviewed replacement is unavailable.")
                 folder = STATE_ROOT / "replacement-originals" / copy_id / job["approval_id"]
@@ -592,7 +593,7 @@ def retry_playlist_replacements(config: Path, playlist_id: str) -> int | None:
     retried = set()
     for track in state.get("resolved", []):
         track_id, path = track.get("spotify_track_id"), track.get("path")
-        if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+        if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
             continue
         if not isinstance(path, str) or not path:
             continue
@@ -625,7 +626,7 @@ def stage_queued_replacement(config: Path) -> None:
             if in_soulseek_turn(job) and soulseek_queue.replacement_waits(job["track_id"], request.stem.removeprefix("replacement-")):
                 continue
             # A link is used right away, even while every lossless provider is paused.
-            if uses_providers and provider_wait(job):
+            if uses_providers and of_song(job.get("track_id")).lossless and provider_wait(job):
                 continue
             if finish_replacement(config, request, job):
                 return
@@ -650,9 +651,9 @@ def lossless_answered(outcomes: list[dict], turn: dict) -> bool:
     return bool(turn.get("lossless_answered")) or bool(lossless) and not every_provider_paused(lossless)
 
 
-def no_upgrade_source_answered(config: Path, outcomes: list[dict], turn: dict) -> bool:
+def no_upgrade_source_answered(config: Path, track_id: str, outcomes: list[dict], turn: dict) -> bool:
     """Return whether the best upgrade source had no chance yet, so that an upgrade goes ahead of the others."""
-    first = next(iter(download_sources.plan(config, "upgrade")), None)
+    first = next(iter(download_sources.plan(config, "upgrade", track_id=track_id)), None)
     return first == "soulseek" and not turn or first == "lossless" and not lossless_answered(outcomes, turn)
 
 
@@ -784,7 +785,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
 
     copy_id = request.stem.removeprefix("replacement-")
     track_id = job.get("track_id")
-    if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+    if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
         _write_json(request, {**job, "status": "stale"})
         return True
     copy = replacement_copies(config, track_id, require_sync=True).get(copy_id)
@@ -805,7 +806,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
     turn, link = job.pop("soulseek", None) or {}, job.get("source_url")
     settings = audio_settings_for_history(config)
     search_now = search_due(job, settings.retry_limit)
-    choices, sources, handling = download_sources.load_settings(config), download_sources.plan(config, "incorrect"), load_goals(config).for_replacement(
+    choices, sources, handling = download_sources.load_settings(config), download_sources.plan(config, "incorrect", track_id=track_id), load_goals(config).for_replacement(
         original, track_id, shared=bool(other_tracks(original, track_id)))
     order, paused_until = sources_left(choices, sources, link, turn, handling), saved_time(turn.get("paused_until"))
 
@@ -843,7 +844,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
                     raise
                 attempt["status"] = "staged"
                 if candidate.suffix != ".flac" and handling is None and choices.upgrades == "automatic" and no_upgrade_source_answered(
-                        config, attempt["providers"], turn):
+                        config, track_id, attempt["providers"], turn):
                     job["queue_upgrade"] = True
                 if candidate.suffix != ".flac" and not link and "web" in order and "soulseek" in order[order.index("web"):]:
                     # If the user rejects the file, the round goes on with Soulseek.

@@ -14,6 +14,7 @@ import service_problems
 import state_store
 from failure_backoff import now_utc
 from fallback_reviews import TRACK_ID, review_candidate
+from music_services import DEFAULT, SERVICES, of_playlist
 from own_songs import without_file
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from quality_goals import Goals, load_goals
@@ -36,7 +37,9 @@ class Sources:
         # What a dismissal can be about, also while it isn't shown.
         self.known = {"service": set(), "track": set(), "file": set(), "own": set(), "import": set()}
         self.problems = self.read("service", self.service_problems, {})
-        self.sign_in_needed = True
+        # Without the playlists, a service that refuses its sign-in counts as used.
+        self.sign_ins = {service_problems.sign_in(service): service for service in SERVICES.values()}
+        self.used_sign_ins = set(self.sign_ins)
         # Without a saved choice the notice is more useful than nothing.
         self.used_sources = self.read("service", lambda: {
             source for kind in download_sources.SOURCES for source in download_sources.usable(config_file, kind)}, {"lossless", "web"})
@@ -63,7 +66,7 @@ class Sources:
 
     def hard_tracks(self) -> list[str]:
         playlists = load_playlists(self.config_file)
-        self.sign_in_needed = any(playlist.get("enabled", True) for playlist in playlists)
+        self.used_sign_ins = {service_problems.sign_in(of_playlist(playlist)) for playlist in playlists if playlist.get("enabled", True)}
         found = set()
         sources, goals = download_sources.usable(self.config_file, "missing"), load_goals(self.config_file)
         for playlist in playlists:
@@ -81,7 +84,7 @@ class Sources:
         self.known["track"].update(f"track:{track_id}" for track_id in missing)
         if not playlist.get("enabled", True) or playlist_library_only(playlist):
             return []
-        missing = [track_id for track_id in missing if download_sources.in_order(sources, goals.for_track(track_id))]
+        missing = [track_id for track_id in missing if download_sources.in_order(sources, goals.for_track(track_id), track_id)]
         failures = state.get("failures", {})
         return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]
 
@@ -123,10 +126,12 @@ class Sources:
         rows = []
         for name, problem in self.problems.items():
             key = service_key(name, problem)
-            needed = {"spotify_sign_in": self.sign_in_needed, "downloader": "lossless" in self.used_sources,
+            needed = name in self.used_sign_ins if name in self.sign_ins else {"downloader": "lossless" in self.used_sources,
                       "ytptube": "web" in self.used_sources, "mornye_version": self.wants_lossless}.get(name, True)
             if key not in dismissed and needed:
-                rows.append({"id": key, "kind": name, "count": 1, "since": problem["since"], "keys": [key]})
+                other = name in self.sign_ins and self.sign_ins[name].key != DEFAULT
+                rows.append({"id": key, "kind": "sign_in" if other else name, "count": 1, "since": problem["since"], "keys": [key],
+                             **({"service": self.sign_ins[name].name} if other else {})})
         if tracks := [key for key in self.hard_to_find if key not in dismissed]:
             rows.append({"id": "hard_to_find", "kind": "hard_to_find", "count": len(tracks), "since": None, "keys": tracks})
         if own := sorted(self.songs_without_file.keys() - dismissed):

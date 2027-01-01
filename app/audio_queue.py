@@ -63,7 +63,10 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
         # Without them, an earlier pause of the lossless providers holds up nothing.
         providers_paused = all_paused.isoformat() if all_paused and any(
             "lossless" in download_sources.usable(config, kind) for kind in download_sources.SOURCES) else None
-        upgrades_paused = providers_paused if "lossless" in upgrade_sources else None
+
+        def upgrades_paused(track_id: str) -> str | None:
+            return providers_paused if "lossless" in download_sources.for_song(upgrade_sources, track_id) else None
+
         retry_limit = audio_settings_for_history(config).retry_limit
         soulseek = soulseek_queue.public_progress(soulseek_queue.load())
         tracks = []
@@ -114,7 +117,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                     status = "disabled"
                 elif not synced:
                     status = "requires_sync"
-                elif not download_sources.in_order(missing_sources, goals.for_track(track_id)) and not (TRACK_ID.fullmatch(track_id) and link_queued(track_id)):
+                elif not download_sources.in_order(missing_sources, goals.for_track(track_id), track_id) and not (TRACK_ID.fullmatch(track_id) and link_queued(track_id)):
                     status = "no_source"
                 elif queued or track_id in saved.get("new_missing_downloads", []) or (
                     TRACK_ID.fullmatch(track_id) and (link_queued(track_id) or request_pending(missing_search_file(track_id)))
@@ -188,7 +191,7 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             copy_id = row.get("copy_id") or (next(iter(copy_ids)) if len(copy_ids) == 1 else None)
             key = track_id, copy_id
             reported.add(key)
-            if status != "staged" and (stopped(key) or not upgrade_sources):
+            if status != "staged" and (stopped(key) or not download_sources.for_song(upgrade_sources, track_id)):
                 continue  # The search ended after the monitor's last report.
             if status in {"next_pass", "retry_wait", "manual_only"} and (
                 key in pending_upgrades or any(ref["id"] in playlist_upgrades for ref in row["playlist_refs"])
@@ -207,8 +210,8 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
                         status = "apply_wait" if retry else "approved"
                         if approval.get("apply_retry_at"):
                             approval_state.update(apply_failure(approval.get("apply_error")))
-            if status in ("queued", "next_pass") and upgrades_paused:
-                retry = upgrades_paused
+            if status in ("queued", "next_pass") and (paused := upgrades_paused(track_id)):
+                retry = paused
                 approval_state["waits_for_providers"] = True
             if key in soulseek and status in ("next_pass", "retry_wait", "manual_only", "queued"):
                 approval_state["soulseek"] = soulseek[key]
@@ -219,15 +222,18 @@ def audio_queue_response(config: Path) -> tuple[int, dict]:
             playlists = {identifier: name for _, identifier, name, _ in copies.get(key, ()) if identifier in enabled_playlists}
             if key in reported or key in pending_upgrades or not playlists or (reported_at and marked_at < reported_at):
                 continue
-            tracks.append({**describe_work(copies[key][0][0], "upgrade", playlists, "next_pass", upgrades_paused), "copy_id": key[1],
-                           **({"waits_for_providers": True} if upgrades_paused else {}),
+            if not download_sources.for_song(upgrade_sources, key[0]):
+                continue
+            paused = upgrades_paused(key[0])
+            tracks.append({**describe_work(copies[key][0][0], "upgrade", playlists, "next_pass", paused), "copy_id": key[1],
+                           **({"waits_for_providers": True} if paused else {}),
                            **({"soulseek": soulseek[key]} if key in soulseek else {})})
         for key in sorted(pending_upgrades) if upgrade_sources else ():
             matches = copies.get(key)
             if matches and not stopped(key):
-                playlists = {identifier: name for _, identifier, name, _ in matches}
-                tracks.append({**describe_work(matches[0][0], "upgrade", playlists, "queued", upgrades_paused),
-                               **({"waits_for_providers": True} if upgrades_paused else {})})
+                playlists, paused = {identifier: name for _, identifier, name, _ in matches}, upgrades_paused(key[0])
+                tracks.append({**describe_work(matches[0][0], "upgrade", playlists, "queued", paused),
+                               **({"waits_for_providers": True} if paused else {})})
         active = state_store.load_active_audio()
         if active is not None:
             active = {key: active[key] for key in ("kind", "track_id", "title", "artists", "started_at", "batch") if key in active}

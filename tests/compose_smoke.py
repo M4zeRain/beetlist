@@ -25,7 +25,7 @@ SPOTIFY_ITEMS = [
             "duration_ms": 50,
         },
     }
-    for track_id, title in (("ready-track", "First Track"), ("retry-track", "Second Track"))
+    for track_id, title in (("1ReadyTrackFixture0000", "First Track"), ("1RetryTrackFixture0000", "Second Track"))
 ]
 
 
@@ -95,8 +95,8 @@ def verify_sync(config: Path, database: Path, playlist: Path, retry_ready: Path)
         assert monitor.poll_once(config), "Initial monitor poll failed"
         partial = load_playlist_state(PLAYLIST_ID)
         assert database.is_file()
-        assert [track["spotify_track_id"] for track in partial["missing"]] == ["retry-track"]
-        assert partial["failures"]["retry-track"]["count"] == 1
+        assert [track["spotify_track_id"] for track in partial["missing"]] == ["1RetryTrackFixture0000"]
+        assert partial["failures"]["1RetryTrackFixture0000"]["count"] == 1
         assert partial["last_reconciled_snapshot_id"] is None
         assert playlist.read_text(encoding="utf-8").splitlines() == [
             *PLAYLIST_HEADER, "../media/Fixture Artist/First Track.flac",
@@ -133,7 +133,7 @@ def verify_sync(config: Path, database: Path, playlist: Path, retry_ready: Path)
         with patch.dict(os.environ, {"BEETLIST_EXCLUDED_PATHS_FILE": str(exclusions)}):
             assert monitor.poll_once(config, library_only=True), "Run with an excluded file failed"
         filtered = load_playlist_state(PLAYLIST_ID)
-        assert [track["spotify_track_id"] for track in filtered["missing"]] == ["ready-track"]
+        assert [track["spotify_track_id"] for track in filtered["missing"]] == ["1ReadyTrackFixture0000"]
         assert playlist.read_text(encoding="utf-8").splitlines() == [
             *PLAYLIST_HEADER, "../media/Fixture Artist/Second Track.flac",
         ]

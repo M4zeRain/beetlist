@@ -30,6 +30,7 @@ from download_history import (
     SourcesSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
 from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
+from music_services import TRACK_ID, TRACK_ID_FORM, of_song
 from own_music_library import files_to_leave_alone
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
@@ -330,7 +331,7 @@ def publish_candidate(
 ) -> Path:
     """Save a file for review. With a track, it gets the track's tags and the source that the outcomes name."""
     candidate = folder / f"candidate{audio.suffix.lower()}"
-    # The new tags name Spotify's release, so look at the file's own ones first.
+    # The new tags name the playlist's release, so look at the file's own ones first.
     details = release_details.release_details(track, audio) if track is not None and candidate.suffix == ".flac" else {}
     with TemporaryDirectory(dir=folder) as directory:
         staged = Path(directory) / candidate.name
@@ -436,7 +437,7 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
     with reconciliation_lock():
         for record_path in root.glob("*/retry.json"):
             folder = record_path.parent
-            if not re.fullmatch(r"[A-Za-z0-9]{22}", folder.name) or folder.resolve() != folder:
+            if not TRACK_ID.fullmatch(folder.name) or folder.resolve() != folder:
                 continue
             record = _read_json(record_path) or {}
             if record.get("status") != "applied" or record.get("archive_reason") != "superseded_by_upgrade":
@@ -502,7 +503,7 @@ def end_other_reviews(original: Path, track_id: str) -> None:
     """Drop the files that wait for the other songs of a replaced file, because they were compared with the old one."""
     for record_path in (STATE_ROOT / "lossless-upgrades").glob("*/retry.json"):
         folder = record_path.parent
-        if folder.name == track_id or folder.is_symlink() or not re.fullmatch(r"[A-Za-z0-9]{22}", folder.name):
+        if folder.name == track_id or folder.is_symlink() or not TRACK_ID.fullmatch(folder.name):
             continue
         record = _read_json(record_path) or {}
         if record.get("status") == "staged" and record.get("current_path") == str(original):
@@ -519,7 +520,7 @@ def apply_queued_upgrade(config_file: Path) -> bool:
     if marker is None:
         return False
     for request in sorted(marker.parent.glob("approve-upgrade-*.json")):
-        name = re.fullmatch(r"approve-upgrade-([A-Za-z0-9]{22})\.json", request.name)
+        name = re.fullmatch(rf"approve-upgrade-({TRACK_ID_FORM})\.json", request.name)
         if name is None or request.is_symlink():
             continue
         track_id = name[1]
@@ -643,7 +644,7 @@ def apply_rejected_upgrades() -> bool:
     marker = snapshot_request_file()
     changed = False
     for request in sorted(marker.parent.glob("reject-upgrade-*.json")) if marker is not None else ():
-        name = re.fullmatch(r"reject-upgrade-([A-Za-z0-9]{22})\.json", request.name)
+        name = re.fullmatch(rf"reject-upgrade-({TRACK_ID_FORM})\.json", request.name)
         if name is None or request.is_symlink():
             continue
         track_id = name[1]
@@ -673,7 +674,7 @@ def queue_upgrade(track_id: str) -> None:
     """Try this track before other automatic upgrades. The caller holds the reconciliation lock."""
     folder = STATE_ROOT / "lossless-upgrades" / track_id
     try:
-        if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or folder.is_symlink() or (folder / "candidate.flac").exists():
+        if not TRACK_ID.fullmatch(track_id) or folder.is_symlink() or (folder / "candidate.flac").exists():
             return
         if (_read_json(folder / "retry.json") or {}).get("status") == "applied":
             return
@@ -749,7 +750,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
             for track in saved.get("resolved", []):
                 track_id, path = track.get("spotify_track_id"), track.get("path")
                 duration = track.get("duration_ms")
-                if (not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id)
+                if (not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id)
                         or not isinstance(path, str) or not path or type(duration) is not int or duration < 1):
                     continue
                 key = (track_id, path)
@@ -776,10 +777,11 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 if candidate.is_symlink() or not candidate.is_file() and (
                         choice == "fine" or choice == "playlist" and (track_id, library_copy_id(Path(path))) not in soulseek):
                     continue
-                if not sources and not candidate.is_file():
+                own_sources = download_sources.for_song(sources, track_id)
+                if not own_sources and not candidate.is_file():
                     continue
                 # That record is about the lossless providers. Soulseek keeps its own.
-                retry_at = pending_retry(soulseek_queue.next_search(track_id, limit) if sources == ("soulseek",) else
+                retry_at = pending_retry(soulseek_queue.next_search(track_id, limit) if own_sources == ("soulseek",) else
                                          retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit), now)
                 status = (
                     "staged" if candidate.is_file()
@@ -790,7 +792,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
                 rows[key] = describe_work(track, "upgrade", {identifier: name}, status,
                                           retry_at if status == "retry_wait" else None)
                 rows[key]["copy_id"] = library_copy_id(Path(path))
-                if status == "retry_wait" and "lossless" in sources and retry.get("provider_failures"):
+                if status == "retry_wait" and "lossless" in own_sources and retry.get("provider_failures"):
                     rows[key]["provider_outage"] = True
         _write_json(state_store.STATE_DIR / ".audio-upgrade-queue.json", {"generated_at": now.isoformat(),
                                                                         "tracks": list(rows.values())})
@@ -806,12 +808,12 @@ def upgrade_candidates(
     lossy_paths, marks = indexed_lossy_paths(strict=strict), better_copies.saved_marks(config_file)
     reviewed, choices = files_in_review(config_file), lossy_choices(config_file)
     # The saved wait is about them. Soulseek keeps its own.
-    uses_lossless = "lossless" in download_sources.plan(config_file, "upgrade")
+    sources = download_sources.plan(config_file, "upgrade")
     chosen, marked, others = [], [], []
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
         duration = track.get("duration_ms")
-        if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+        if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
             continue
         if type(duration) is not int or duration < 1:
             continue
@@ -831,7 +833,7 @@ def upgrade_candidates(
                 continue
             retry = {}
         eligible = retry_time(retry.get("attempted_at"), retry.get("next_attempt_at"), limit)
-        if eligible and not bypass_retry and now < eligible and uses_lossless:
+        if eligible and not bypass_retry and now < eligible and "lossless" in download_sources.for_song(sources, track_id):
             continue
         if target is not None and target != (track_id, library_copy_id(path)):
             continue
@@ -870,10 +872,13 @@ def queue_soulseek_upgrade(
     """Send one due track to Soulseek when the lossless providers can't be asked."""
     if "soulseek" not in download_sources.plan(config_file, "upgrade"):
         return False
+    return send_to_soulseek(config_file, due_upgrades(config_file, playlist_id, now_utc(), bypass_retry, target, marked_only), bypass_retry)
+
+
+def send_to_soulseek(config_file: Path, matches: list[tuple[dict, Path, dict]], bypass_retry: bool) -> bool:
     now, limit = now_utc(), audio_settings_for_history(config_file).retry_limit
-    matches = due_upgrades(config_file, playlist_id, now, bypass_retry, target, marked_only)
     if bypass_retry:
-        matches.sort(key=lambda match: soulseek_queue.last_search(match[0]["spotify_track_id"]))
+        matches = sorted(matches, key=lambda match: soulseek_queue.last_search(match[0]["spotify_track_id"]))
     chosen = chosen_copies(config_file)
     return any(soulseek_queue.add(track["spotify_track_id"], copy_id := library_copy_id(Path(track["path"])), limit,
                                   requested_at=now if bypass_retry else None, chosen=copy_id in chosen) for track, _, _ in matches)
@@ -926,7 +931,13 @@ def stage_due_upgrade(
     started = clock()
     limit = audio_settings_for_history(config_file).retry_limit
     with reconciliation_lock():
-        for track, folder, previous in due_upgrades(config_file, playlist_id, started, bypass_retry, target, marked_only):
+        known, others = [], []
+        for match in due_upgrades(config_file, playlist_id, started, bypass_retry, target, marked_only):
+            (known if of_song(match[0]["spotify_track_id"]).lossless else others).append(match)
+        # The providers don't know these songs. A request by hand is for one song, so it prefers one that they know.
+        if others and "soulseek" in sources and not (bypass_retry and known):
+            send_to_soulseek(config_file, others, bypass_retry)
+        for track, folder, previous in known:
             track_id = track["spotify_track_id"]
             retry_file = folder / "retry.json"
             original_path = Path(track["path"])

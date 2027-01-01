@@ -20,6 +20,7 @@ from lossless_upgrades import (
     stage_due_upgrade,
 )
 import mornye_version
+from music_services import Service, of_playlist, of_song
 from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
@@ -32,7 +33,7 @@ from snapshot_requests import (
 )
 import soulseek_queue
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
-from sync_playlist import sync_playlist
+from sync_playlist import sync_options, sync_playlist
 from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, apply_rejected_replacements, stage_queued_replacement
 from wanted_rounds import search_wanted_songs
@@ -92,7 +93,8 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     LOG.debug("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
     sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
-                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"continued_ids": continued_ids} if continued_ids else {}))
+                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"continued_ids": continued_ids} if continued_ids else {}),
+                  **sync_options(playlist))
     updated = load_playlist_state(playlist_id) or state
     return len(updated.get("missing", state["missing"])) < len(state["missing"])
 
@@ -120,7 +122,7 @@ def reconcile_shared_missing(config: Path) -> bool:
                     continue
             LOG.debug("Rechecking shared missing tracks in %s against the local library", playlist["name"])
             sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config,
-                          library_only=True, configured_library_only=playlist_library_only(playlist))
+                          library_only=True, configured_library_only=playlist_library_only(playlist), **sync_options(playlist))
             reconciled = True
         except ReconciliationBusy:
             LOG.debug("Shared track check deferred for %s while another reconciliation is running", playlist["name"])
@@ -217,12 +219,12 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     upgrades = download_sources.load_settings(config, automatic=stage_upgrades).upgrades
     upgrade_sources = download_sources.plan(config, "upgrade")
 
-    def upgrades_paused() -> bool:
-        return "lossless" in upgrade_sources and all_paused_until() is not None
+    def upgrades_paused(service: Service | None = None) -> bool:
+        return (service is None or service.lossless) and "lossless" in upgrade_sources and all_paused_until() is not None
 
     requested_upgrade = False
     for track_id, copy_id, marker in queued_upgrade_retries():
-        if upgrades_paused():
+        if upgrades_paused(of_song(track_id)):
             # The request keeps waiting for the providers, and Soulseek can already try.
             if "soulseek" in upgrade_sources:
                 soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker),
@@ -249,7 +251,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set()) | turns
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
-            queued = request_pending(marker) and (action == "download" or not upgrades_paused())
+            queued = request_pending(marker) and (action == "download" or not upgrades_paused(of_playlist(playlist)))
             if not queued and (action != "download" or (not automatic and not priority)):
                 continue
             try:

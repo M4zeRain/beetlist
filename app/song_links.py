@@ -10,13 +10,15 @@ from pathlib import Path
 from mediafile import MediaFile
 from mutagen import File as MutagenFile
 
-from track_ids import NAME as TRACK_IDS, split_ids, tag_values, write_values
+import music_services
+from track_ids import ids_in, tag_values, write_values
 
 
 TAG = "BEETLIST_LINKS"
-NAMES = {"spotify": "Spotify", "musicbrainz": "MusicBrainz"}
-ADDRESSES = {"spotify": "https://open.spotify.com/track/", "musicbrainz": "https://musicbrainz.org/recording/"}
-IDS = {"spotify": re.compile(r"[A-Za-z0-9]{22}"), "musicbrainz": re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")}
+# The services that can be searched. A playlist's song also links to its own service, which needs no search.
+NAMES = {"spotify": music_services.SERVICES["spotify"].name, "musicbrainz": "MusicBrainz"}
+ADDRESSES = {"spotify": music_services.SERVICES["spotify"].song_address, "musicbrainz": "https://musicbrainz.org/recording/"}
+IDS = {"spotify": music_services.TRACK_ID, "musicbrainz": re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")}
 # A recording has its own place on a release, which another recording doesn't share.
 RECORDING_TAGS = ("mb_trackid", "mb_releasetrackid")
 
@@ -55,8 +57,8 @@ def links_in(tags) -> dict[str, str]:
 
 
 def in_file(tags) -> dict:
-    """Return what the page needs from the tags of a file: its playlist tracks on Spotify, and the entries that someone chose."""
-    return {"tracks": [] if tags is None else [entry for entry in split_ids(*tag_values(tags, TRACK_IDS)) if IDS["spotify"].fullmatch(entry)],
+    """Return what the page needs from the tags of a file: its playlist songs, and the entries that someone chose."""
+    return {"tracks": [] if tags is None else [entry for entry in ids_in(tags) if music_services.song_link(entry)],
             "chosen": links_in(tags)}
 
 
@@ -110,12 +112,16 @@ def shown(metadata: dict, tracks: dict[str, dict]) -> list[dict]:
         return of[name] if isinstance(of.get(name), kind) else kind()
 
     saved, tags = part(metadata, "links", dict), part(metadata, "tags", dict)
-    entries = [("spotify", track_id, False) for track_id in [*tracks, *part(saved, "tracks", list)]]
-    entries += [(service, entry, True) for service, entry in part(saved, "chosen", dict).items() if service in IDS and service != "musicbrainz"]
-    entries.append(("musicbrainz", str(tags.get("mb_trackid") or "").casefold(), False))
     found = {}
-    for service, entry, by_user in entries:
+
+    def add(name: str, url: str, album: object = "", by_user: bool = False) -> None:
+        found.setdefault(url, {"name": name, "url": url, "album": album if isinstance(album, str) else "", "chosen": by_user})
+
+    for track_id in [*tracks, *part(saved, "tracks", list)]:
+        if url := music_services.song_link(track_id):
+            add(music_services.of_song(track_id).name, url, tracks.get(track_id, {}).get("album"))
+    chosen_entries = [(service, entry, True) for service, entry in part(saved, "chosen", dict).items() if service in IDS and service != "musicbrainz"]
+    for service, entry, by_user in [*chosen_entries, ("musicbrainz", str(tags.get("mb_trackid") or "").casefold(), False)]:
         if isinstance(entry, str) and IDS[service].fullmatch(entry):
-            album = tracks.get(entry, {}).get("album") if service == "spotify" else ""
-            found.setdefault((service, entry), {"name": NAMES[service], "url": ADDRESSES[service] + entry, "album": album if isinstance(album, str) else "", "chosen": by_user})
+            add(NAMES[service], ADDRESSES[service] + entry, by_user=by_user)
     return list(found.values())

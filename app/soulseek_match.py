@@ -148,7 +148,7 @@ def album_words(text: str, artist: str) -> list[str]:
 
 
 def without_album(path: str, name: str, track: dict) -> str:
-    """Leave out the album before the title, as in "Artist - Album - 03 - Title". It can be another one than Spotify's."""
+    """Leave out the album before the title, as in "Artist - Album - 03 - Title". It can be another one than the playlist's."""
     artist = names(track)[0]
     folder = album_words(album_folder(path), artist)
     *parts, last = NAME_PARTS.split(name)

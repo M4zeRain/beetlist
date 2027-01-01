@@ -24,9 +24,9 @@ SILENCE_OPUS = base64.b64decode(
 def main() -> None:
     url, output_dir = sys.argv[1:]
     track_id = url.rsplit("/", 1)[-1]
-    if track_id not in {"ready-track", "retry-track"}:
+    if track_id not in {"1ReadyTrackFixture0000", "1RetryTrackFixture0000"}:
         raise ValueError(f"Unexpected fixture track {track_id}")
-    if track_id == "retry-track" and not Path(os.environ["BEETLIST_SMOKE_RETRY_READY"]).exists():
+    if track_id == "1RetryTrackFixture0000" and not Path(os.environ["BEETLIST_SMOKE_RETRY_READY"]).exists():
         print("Fixture downloader intentionally exited without audio")
         return
 

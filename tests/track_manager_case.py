@@ -20,7 +20,7 @@ from playlist_config import import_playlist_settings
 
 
 def track_id(letter):
-    return letter * 22
+    return "1" + letter * 21
 
 
 class TrackManagerCase(unittest.TestCase):

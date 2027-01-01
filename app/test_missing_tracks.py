@@ -3,7 +3,8 @@ from pathlib import Path
 import yaml
 
 from beets_query import build_library_index, find_track
-from spotify_api import extract_playlist_id, get_all_playlist_items, get_playlist
+from playlist_config import extract_playlist_id
+from spotify_api import get_all_playlist_items, get_playlist
 from state_store import load_playlist_state, save_playlist_state
 
 CONFIG_FILE = Path("/opt/appdata/music-sync/config/playlists.yaml")

@@ -3,7 +3,6 @@ import fcntl
 import logging
 import math
 import os
-import re
 import sqlite3
 import time
 from contextlib import contextmanager, nullcontext
@@ -11,7 +10,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from requests import HTTPError, Response
 from yaml import YAMLError
 
 from audio_check_worker import start as start_audio_checks
@@ -23,6 +21,7 @@ from download_history import (
 )
 from failure_backoff import RETRY_LIMIT, now_utc, should_retry
 from lossless_upgrades import publish_upgrade_queue
+from music_services import SERVICES, Service, of_playlist
 from local_playlist_tracks import process_export_requests, publish_library_songs, repair_exports
 from orphan_status import publish_report
 from own_music_import import import_next
@@ -34,9 +33,11 @@ from playlist_config import (
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, configured_playlist_id, load_default_interval, load_enabled_playlists, next_playlist_check,
     is_settings_database, load_enabled_sqlite_playlist, playlist_library_only, playlist_poll_interval,
 )
+import playlist_services
+from playlist_services import AskLater, SignInNeeded
 from provider_cooldowns import all_paused_until
 from service_logs import kept
-from service_problems import failed, worked
+from service_problems import failed, sign_in, worked
 from soulseek_upgrades import step as step_soulseek
 from snapshot_requests import (
     claim_request_file, full_refresh_request_file, request_pending, request_snapshot, snapshot_request_file,
@@ -94,8 +95,10 @@ def poll_once(
     full_refresh_ids: set[str] | None = None,
     finished: Callable[[str], None] | None = None,
     deferred: Callable[[str], None] | None = None,
-    told_to_wait: Callable[[], bool] = lambda: False,
+    told_to_wait: Callable[[Service], bool] = lambda service: False,
+    wait: Callable[[Service, str, AskLater], None] | None = None,
 ) -> bool:
+    """Check these playlists. When a service asks for a pause, `wait` learns about it and the playlists of the other services go on."""
     if playlists is None:
         try:
             playlists = load_enabled_playlists(config_file)
@@ -103,19 +106,32 @@ def poll_once(
             LOG.exception("Could not load playlists from %s", config_file)
             return False
 
-    # Load Spotify settings only when there are playlists to check.
+    # Load the settings of a service only when there are playlists to check.
     if not playlists:
         LOG.debug("No enabled playlists found.")
         return not library_only
 
-    from spotify_api import SignInNeeded, get_playlist_check
-    from sync_playlist import sync_playlist
+    services = {service.key: service for service in map(of_playlist, playlists) if service.key}
+    not_set_up = {}
+    for service in services.values():
+        try:
+            playlist_services.reader(service).load_settings()
+        except ValueError as error:
+            not_set_up[service.key] = error
+            if len(not_set_up) == len(services):
+                raise
+    from sync_playlist import sync_options, sync_playlist
 
     succeeded = True
+    waiting = set()
     for playlist in playlists:
-        if (not library_only or snapshot_only) and told_to_wait():
-            LOG.info("Spotify asked for a wait. The other playlists are checked after it.")
-            return False
+        service = of_playlist(playlist)
+        if service.key not in waiting and told_to_wait(service):
+            LOG.info("%s asked for a wait. Its other playlists are checked after it.", service.name)
+            waiting.add(service.key)
+        if service.key in waiting:
+            succeeded = False
+            continue
         name = playlist.get("name", "<unnamed>")
         attempted_metadata = False
         outcome = None
@@ -129,24 +145,29 @@ def poll_once(
                     continue
             # A scheduled library-only check applies the mode to every enabled playlist.
             configured_library_only = playlist_library_only(playlist) or (library_only and snapshot_only)
+            if service.key in not_set_up:
+                attempted_metadata = True
+                if checked is not None:
+                    checked(playlist_id)
+                raise not_set_up[service.key]
             if full_refresh_ids and playlist_id in full_refresh_ids:
                 attempted_metadata = True
                 if checked is not None:
                     checked(playlist_id)
-                LOG.info("Refreshing Spotify metadata and items for %s", name)
+                LOG.info("Refreshing %s metadata and items for %s", service.name, name)
                 sync_playlist(
                     playlist_id, playlist["m3u_name"], refresh=True, snapshot_only=True,
-                    library_only=True, configured_library_only=configured_library_only,
+                    library_only=True, configured_library_only=configured_library_only, **sync_options(playlist),
                 )
-                worked("spotify_sign_in")
+                worked(sign_in(service))
                 outcome = "succeeded"
                 continue
             if not library_only or snapshot_only:
                 attempted_metadata = True
                 if checked is not None:
                     checked(playlist_id)
-                metadata = get_playlist_check(playlist_id)
-                worked("spotify_sign_in")
+                metadata = playlist_services.reader(service).check(playlist_id)
+                worked(sign_in(service))
                 snapshot_id = metadata["snapshot_id"]
                 if not needs_reconciliation(
                     snapshot_id, load_playlist_state(playlist_id),
@@ -174,7 +195,7 @@ def poll_once(
             sync_playlist(
                 playlist_id, playlist["m3u_name"], library_only=library_only,
                 configured_library_only=configured_library_only,
-                **({"snapshot_only": True} if snapshot_only and not library_only else {}),
+                **({"snapshot_only": True} if snapshot_only and not library_only else {}), **sync_options(playlist),
             )
             outcome = "succeeded"
         except ReconciliationBusy:
@@ -183,11 +204,16 @@ def poll_once(
             if attempted_metadata and deferred is not None:
                 deferred(playlist_id)
         except Exception as error:
-            if is_rate_limited(error):
-                worked("spotify_sign_in")
-                raise
+            if pause := playlist_services.asked_to_wait(error):
+                worked(sign_in(service))
+                if wait is None:
+                    raise
+                wait(service, playlist_id, pause)
+                waiting.add(service.key)
+                succeeded = False
+                continue
             if isinstance(error, SignInNeeded):
-                failed("spotify_sign_in")
+                failed(sign_in(service))
             LOG.exception("Playlist %s failed", name)
             succeeded = False
             outcome = "failed"
@@ -199,23 +225,6 @@ def poll_once(
                     finished(playlist_id)
 
     return succeeded
-
-
-def is_rate_limited(error: Exception) -> bool:
-    return isinstance(error, HTTPError) and error.response is not None and error.response.status_code == 429
-
-
-def spotify_rate_limit_reason(response: Response) -> str:
-    try:
-        body = response.json()
-    except ValueError:
-        return "unspecified"
-
-    error = body.get("error") if isinstance(body, dict) else None
-    reason = error.get("reason") if isinstance(error, dict) else None
-    if isinstance(reason, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", reason):
-        return reason
-    return "unspecified"
 
 
 def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality: bool) -> None:
@@ -254,7 +263,9 @@ def refresh_reports(config_file: Path, orphan_config: Path | None, audio_quality
 def scheduled_playlists(
     config_file: Path, interval: int, last_checked: dict[str, float],
     now: float, global_request: Path | None, *, deferred_until: dict[str, float] | None = None,
+    resume: dict[str, float] | None = None,
 ) -> tuple[list[dict], float]:
+    """Return the playlists to check now, and when to look again. `resume` says until when each service wants to be left alone."""
     # Re-read config so changes take effect while the monitor is running.
     try:
         playlists = load_enabled_playlists(config_file)
@@ -293,7 +304,7 @@ def scheduled_playlists(
         manual = request_pending(marker) or request_pending(full_marker)
         next_check = next_playlist_check(last_checked.get(playlist_id, -math.inf), period, manual=manual)
         if next_check is not None:
-            next_check = max(next_check, deferred_until.get(playlist_id, next_check))
+            next_check = max(next_check, deferred_until.get(playlist_id, next_check), (resume or {}).get(of_playlist(playlist).key, next_check))
             deadline = min(deadline, next_check)
             if now >= next_check:
                 due.append(playlist)
@@ -306,7 +317,7 @@ def scheduled_playlists(
         try:
             full_group.unlink(missing_ok=True)
         except OSError:
-            LOG.exception("Could not clear the bulk Spotify refresh request")
+            LOG.exception("Could not clear the bulk refresh request")
     return due, deadline
 
 
@@ -320,24 +331,24 @@ def metadata_request_lock(directory: Path):
         yield
 
 
-def saved_retry_window() -> str | None:
+def saved_retry_window(service: Service) -> str | None:
     try:
-        return (load_spotify_backoff() or {}).get("retry_until")
+        return (load_spotify_backoff(service.key) or {}).get("retry_until")
     except (AttributeError, OSError, ValueError):
-        LOG.warning("Could not read the saved Spotify retry window.")
+        LOG.warning("Could not read the saved %s retry window.", service.name)
         return None
 
 
-def startup_backoff(retry_until: str | None) -> int:
+def startup_backoff(service: Service, retry_until: str | None) -> int:
     try:
         return max(0, math.ceil((datetime.fromisoformat(retry_until) - now_utc()).total_seconds())) if retry_until else 0
     except (TypeError, ValueError):
-        LOG.warning("Could not read the saved Spotify retry window.")
+        LOG.warning("Could not read the saved %s retry window.", service.name)
         return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check enabled Spotify playlists and reconcile when due.")
+    parser = argparse.ArgumentParser(description="Check enabled playlists and reconcile when due.")
     parser.add_argument("--config", type=Path, default=CONFIG_FILE, help="Path to playlists.yaml")
     parser.add_argument("--interval", type=int, default=DEFAULT_POLL_INTERVAL, help="Poll interval in seconds")
     parser.add_argument("--audio-interval", type=int, default=DEFAULT_AUDIO_INTERVAL,
@@ -371,13 +382,15 @@ def run(args: argparse.Namespace) -> int:
     try:
         interval = args.interval
         published_interval = None
-        retry_window = saved_retry_window()
-        remaining = startup_backoff(retry_window)
-        if remaining:
-            LOG.info("Spotify retry window is still active. Waiting %s seconds.", remaining)
-            if args.once:
-                refresh_reports(args.config, orphan_config, audio_quality)
-                return 1
+        services = tuple(SERVICES.values())
+        retry_windows = {service.key: saved_retry_window(service) for service in services}
+        remaining = {service.key: startup_backoff(service, retry_windows[service.key]) for service in services}
+        for service in services:
+            if remaining[service.key]:
+                LOG.info("%s retry window is still active. Waiting %s seconds.", service.name, remaining[service.key])
+        if args.once and all(remaining.values()):
+            refresh_reports(args.config, orphan_config, audio_quality)
+            return 1
 
         try:
             saved_checks = {} if args.once else load_playlist_checks()
@@ -387,7 +400,7 @@ def run(args: argparse.Namespace) -> int:
         try:
             saved_outcomes = {} if args.once else load_spotify_check_outcomes()
         except (OSError, ValueError):
-            LOG.warning("Could not read the saved Spotify check outcomes.")
+            LOG.warning("Could not read the saved playlist check outcomes.")
             saved_outcomes = {}
         now = time.monotonic()
         wall_now = now_utc().timestamp()
@@ -417,7 +430,7 @@ def run(args: argparse.Namespace) -> int:
                 save_audio_interval_default(args.audio_interval)
             except OSError:
                 LOG.warning("Could not publish the monitor's default audio interval.")
-        spotify_resume = now + remaining
+        resume = {key: now + seconds for key, seconds in remaining.items()}
         deferred_until = {}
         while True:
             now = time.monotonic()
@@ -498,26 +511,27 @@ def run(args: argparse.Namespace) -> int:
                 try:
                     interval = load_default_interval(args.config) or args.interval
                 except (OSError, ValueError):
-                    LOG.warning("Could not read the configured Spotify polling interval. Keeping %s seconds.", interval)
+                    LOG.warning("Could not read the configured polling interval. Keeping %s seconds.", interval)
                 if interval != published_interval:
                     try:
                         save_playlist_poll_default(interval)
                     except OSError:
-                        LOG.warning("Could not publish the default Spotify polling interval.")
+                        LOG.warning("Could not publish the default polling interval.")
                     else:
                         published_interval = interval
             # A song search can be told to wait too.
-            if not args.once and (saved_window := saved_retry_window()) != retry_window:
-                retry_window = saved_window
-                # The work before this can take a while.
-                spotify_resume = max(spotify_resume, time.monotonic() + startup_backoff(retry_window))
+            for service in () if args.once else services:
+                if (saved_window := saved_retry_window(service)) != retry_windows[service.key]:
+                    retry_windows[service.key] = saved_window
+                    # The work before this can take a while.
+                    resume[service.key] = max(resume[service.key], time.monotonic() + startup_backoff(service, saved_window))
             if args.once:
                 due, deadline = None, now
-            elif now < spotify_resume:
-                due, deadline = [], spotify_resume
+            elif now < min(resume.values()):
+                due, deadline = [], min(resume.values())
             else:
                 due, deadline = scheduled_playlists(
-                    args.config, interval, last_checked, now, request, deferred_until=deferred_until,
+                    args.config, interval, last_checked, now, request, deferred_until=deferred_until, resume=resume,
                 )
 
             if due == [] and audio_enabled:
@@ -602,12 +616,9 @@ def run(args: argparse.Namespace) -> int:
                     full_refreshes[playlist_id] = marker
             checked_at = {}
             outcomes = {}
-            current_id = None
             claimed_requests = {}
 
             def checked(playlist_id):
-                nonlocal current_id
-                current_id = playlist_id
                 deferred_until.pop(playlist_id, None)
                 checked_at[playlist_id] = time.monotonic(), now_utc().timestamp()
                 if request is None:
@@ -637,50 +648,39 @@ def run(args: argparse.Namespace) -> int:
                     except OSError:
                         LOG.exception("Could not update the metadata request for %s", playlist_id)
 
-            def told_to_wait() -> bool:
-                saved = saved_retry_window()
-                return saved != retry_window and startup_backoff(saved) > 0
+            def told_to_wait(service: Service) -> bool:
+                if service.key not in resume:
+                    return False
+                saved = saved_retry_window(service)
+                return time.monotonic() < resume[service.key] or saved != retry_windows[service.key] and startup_backoff(service, saved) > 0
 
             def record_outcome(playlist_id: str, outcome: str) -> None:
                 outcomes[playlist_id] = {"at": checked_at[playlist_id][1], "outcome": outcome}
 
+            def wait(service: Service, playlist_id: str, pause: AskLater) -> None:
+                # The limited playlist remains queued or due after the pause.
+                if playlist_id in checked_at:
+                    finished(playlist_id, requeue=True)
+                    record_outcome(playlist_id, "rate_limited")
+                    checked_at.pop(playlist_id)
+                delay = max(args.interval, pause.seconds or 0)
+                LOG.warning("%s asked for a pause (reason=%s). Wait at least %s seconds before retrying.", service.name, pause.reason, delay)
+                until = now_utc() + timedelta(seconds=delay)
+                try:
+                    until = extend_spotify_backoff(until, pause.reason, service.key)
+                except OSError:
+                    LOG.exception("Could not save the %s retry window.", service.name)
+                resume[service.key] = time.monotonic() + (until - now_utc()).total_seconds()
+
             try:
                 lock = metadata_request_lock(request.parent) if request is not None else nullcontext()
                 with lock:
-                    try:
-                        succeeded = poll_once(
-                            args.config, library_only=args.library_only, playlists=due, checked=checked,
-                            snapshot_only=not (args.once and args.library_only),
-                            check_outcome=record_outcome, finished=finished, deferred=deferred,
-                            full_refresh_ids=set(full_refreshes), told_to_wait=told_to_wait,
-                        )
-                    except HTTPError:
-                        if current_id is not None:
-                            finished(current_id, requeue=True)
-                        raise
-            except HTTPError as error:
-                # The limited playlist remains queued or due after the pause.
-                if current_id is not None:
-                    record_outcome(current_id, "rate_limited")
-                    checked_at.pop(current_id, None)
-                retry_after = error.response.headers.get("Retry-After", "")
-                try:
-                    delay = max(args.interval, int(retry_after))
-                except ValueError:
-                    delay = args.interval
-                reason = spotify_rate_limit_reason(error.response)
-                LOG.warning(
-                    "Spotify rate limited this check (reason=%s). Wait at least %s seconds before retrying.",
-                    reason,
-                    delay,
-                )
-                until = now_utc() + timedelta(seconds=delay)
-                try:
-                    until = extend_spotify_backoff(until, reason)
-                except OSError:
-                    LOG.exception("Could not save the Spotify retry window.")
-                spotify_resume = time.monotonic() + (until - now_utc()).total_seconds()
-                succeeded = False
+                    succeeded = poll_once(
+                        args.config, library_only=args.library_only, playlists=due, checked=checked,
+                        snapshot_only=not (args.once and args.library_only),
+                        check_outcome=record_outcome, finished=finished, deferred=deferred,
+                        full_refresh_ids=set(full_refreshes), told_to_wait=told_to_wait, wait=wait,
+                    )
             except (ReconciliationBusy, OSError) as error:
                 LOG.warning("Could not start metadata checks: %s", error)
                 if args.once:
@@ -710,7 +710,7 @@ def run(args: argparse.Namespace) -> int:
                 try:
                     save_spotify_check_outcomes(saved_outcomes)
                 except OSError:
-                    LOG.exception("Could not save Spotify check outcomes")
+                    LOG.exception("Could not save the playlist check outcomes")
 
             refresh_reports(args.config, orphan_config, audio_quality)
             next_report = time.monotonic() + min(args.interval, REPORT_INTERVAL)

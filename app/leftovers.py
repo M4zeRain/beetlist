@@ -1,13 +1,13 @@
 """Keep the best refused file of an attempt until every source had its turn."""
 
 import logging
-import re
 import shutil
 import subprocess
 from pathlib import Path
 
 from mutagen import MutagenError
 
+from music_services import TRACK_ID
 import state_store
 from rejected_audio import content_digest
 from state_store import _read_json, _write_json
@@ -58,4 +58,4 @@ def drop(track_id: str) -> None:
 def kept() -> list[str]:
     root = upgrades_root()
     return sorted({path.parent.name for path in root.glob("*/leftover.*")
-                   if re.fullmatch(r"[A-Za-z0-9]{22}", path.parent.name) and not path.parent.is_symlink()})
+                   if TRACK_ID.fullmatch(path.parent.name) and not path.parent.is_symlink()})

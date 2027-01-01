@@ -8,6 +8,7 @@ from pathlib import Path
 
 from audio_quality import LOSSY_FORMATS
 import download_sources
+from music_services import TRACK_ID
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from runtime_paths import MEDIA_DIR
 from song_source import source_of
@@ -22,7 +23,6 @@ CHOICES = ("use", "both", "skip")
 NEAR_TITLE, NEAR_FILES = 0.8, 3
 # What an import can edit.
 METADATA = ("title", "artist", "album", "albumartist", "track", "disc", "year")
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 LOSSLESS_SUFFIXES = {".flac", ".wav", ".aif", ".aiff"}
 GUEST = re.compile(r"\s*(?:[(\[](?:feat|ft|with)\b[^)\]]*[)\]]|\b(?:feat|ft|featuring)\.?\s.*$)", re.IGNORECASE)
 BRACKETS = re.compile(r"\s*(?:\([^)]*\)|\[[^\]]*\])")
@@ -120,7 +120,7 @@ class Catalog:
             for track in self.valid(state.get("resolved")):
                 if not text(track.get("path")):
                     continue
-                file = self.add_file(track["path"], report, {"title": track["title"], "artist": track["artists"][0]})
+                file = self.add_file(track["path"], report, {"title": track["title"], "artist": next(iter(track["artists"]), "")})
                 if track["spotify_track_id"] not in file["track_ids"]:
                     file["track_ids"].append(track["spotify_track_id"])
                 if name not in file["playlists"]:
@@ -139,7 +139,7 @@ class Catalog:
     def valid(tracks: object) -> list[dict]:
         return [track for track in (tracks if isinstance(tracks, list) else ())
                 if isinstance(track, dict) and isinstance(track.get("title"), str) and isinstance(track.get("spotify_track_id"), str)
-                and TRACK_ID.fullmatch(track["spotify_track_id"]) and isinstance(track.get("artists"), list) and track["artists"]
+                and TRACK_ID.fullmatch(track["spotify_track_id"]) and isinstance(track.get("artists"), list)
                 and all(isinstance(artist, str) for artist in track["artists"])]
 
     def add_file(self, saved: str, report: dict, names: dict) -> dict:
@@ -168,7 +168,7 @@ class Catalog:
     def matching_tracks(self, song: dict) -> list[dict]:
         found = []
         for track in self.tracks.values():
-            clear = compare(song, track["title"], track["artists"][0], track["length"], track["isrc"])
+            clear = compare(song, track["title"], next(iter(track["artists"]), ""), track["length"], track["isrc"])
             if clear is not None:
                 found.append({**track, "clear": clear})
         return sorted(found, key=lambda track: not track["clear"])
