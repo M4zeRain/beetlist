@@ -17,6 +17,7 @@ from mutagen import MutagenError
 
 import own_music
 import own_music_archive
+import song_links
 from failure_backoff import now_utc
 from own_music import (
     CHANGES, IMAGES, KEY, arrange, disc_parent, find_sources, imported_folder, inbox, load_import, load_imports, save_import, signature, song_path,
@@ -27,6 +28,7 @@ from own_music_match import CHOICES, TRACK_ID, Catalog
 from replacement_apply import write_file
 from snapshot_requests import snapshot_request_file
 from song_details import edit_tags, embed_cover, valid_tags
+from song_links import valid_links
 from state_store import ReconciliationBusy, _read_json, reconciliation_lock
 from song_source import OWN_FILE, read_source, write_source
 from track_ids import read_ids, write_track_ids
@@ -171,6 +173,8 @@ def handle(record: dict, request: dict) -> None:
             song.update(tags, edited={**song.get("edited", {}), **tags})
             song["problem"] = None if (song["title"] or "").strip() and (song["artist"] or "").strip() else "names"
             song.pop("same_audio", None)
+            if links := valid_links((request.get("links") or {}).get(number, {})):
+                song["links"] = {**song.get("links", {}), **links}
         arrange(songs)
         save_import({**record, "songs": songs, "error": None})
     elif action == "approve" and status == "waiting":
@@ -352,6 +356,7 @@ def prepare(record: dict, config_file: Path) -> None:
             shutil.copyfile(source, target)
             # Tags from anywhere else describe how somebody got the file, not how it came to this library.
             origin = read_source(target) if downloaded else None
+            links = {**(song_links.read(target) if downloaded else {}), **song.get("links", {})}
             if song.get("edited"):
                 edit_tags(target, song["edited"])
             if record["decision"]["convert"] and song["format"] in ("WAVE", "AIFF") and own_music.has_ffmpeg():
@@ -361,6 +366,9 @@ def prepare(record: dict, config_file: Path) -> None:
                 write_track_ids(target, plan["track_ids"])
             origin = origin or {"name": OWN_FILE}
             write_source(target, origin["name"], origin.get("url", ""), origin.get("date"))
+            if links:
+                song_links.write(target, links)
+                song["links"] = links
             song["ready"] = str(target.relative_to(ready))
             if song.get("cover"):
                 embed_cover(target, (work_folder(record["key"]) / "covers" / song["cover"]).read_bytes())

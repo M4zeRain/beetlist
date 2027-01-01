@@ -24,6 +24,7 @@ from yaml import YAMLError
 import better_copies
 import library_checks
 import lyrics
+import song_links
 import state_store
 from lyrics_settings import load_settings as load_lyrics_settings
 from audio_formats import AUDIO_EXTS, lyrics_sidecar_paths
@@ -66,6 +67,8 @@ COVER_WAITS = 3600
 TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 FAILED = (OSError, sqlite3.Error, KeyError, TypeError, ValueError, RuntimeError, YAMLError, MutagenError, UnreadableFileError,
           subprocess.SubprocessError)
+# What the user chose for a song, and what a new file of it gets too. Lyrics are kept apart.
+CHOSEN = ("tags", "cover", "links")
 due_again = 0.0
 
 
@@ -329,10 +332,12 @@ def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> di
         if not earlier:
             raise NotEditable("nothing")
         return {**earlier["edits"], **kept_lyrics(saved), "request": request["id"], "previous": saved, "restoring": {name: value for name, value in earlier.items() if name != "edits"}}
-    earlier = {"tags": earlier_tags(path, request["tags"]), "edits": {name: saved[name] for name in ("tags", "cover") if name in saved}}
+    earlier = {"tags": earlier_tags(path, request["tags"]), "edits": {name: saved[name] for name in CHOSEN if name in saved}}
     changed = {**kept_lyrics(saved), "request": request["id"], "previous": saved, "tags": {**saved.get("tags", {}), **request["tags"]}}
-    if "cover" in saved:
-        changed["cover"] = saved["cover"]
+    changed.update({name: saved[name] for name in ("cover", "links") if name in saved})
+    if request["links"]:
+        earlier["links"] = song_links.earlier(path)
+        changed["links"] = {**saved.get("links", {}), **request["links"]}
     if {"artist", "albumartist"} & request["tags"].keys() and not MediaFile(path).albumartist:
         earlier["library"] = album_artist
     if request["cover"]:
@@ -365,10 +370,14 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
             write_tags(copy, before["tags"])
             if "cover" in before:
                 embed_cover(copy, before["cover"]["file"] and kept_cover(before["cover"]["file"]), before["cover"]["source"])
+            if "links" in before:
+                song_links.restore(copy, before["links"])
         else:
             edit_tags(copy, request["tags"])
             if request["cover"]:
                 embed_cover(copy, kept_cover(saved["cover"]))
+            if request["links"]:
+                song_links.write(copy, saved["links"])
         if track_ids != read_ids(copy)[0]:
             write_track_ids(copy, track_ids)
             for track_id in track_ids:
@@ -382,7 +391,7 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
         raise
     kept = {name: value for name, value in saved.items() if value and name not in ("restoring", "previous")}
     # A tag that the file had already may be new to beets, if it missed an earlier change.
-    names = dict.fromkeys([*before["tags"], *("genres" if name == "genre" else name for name in request["tags"])])
+    names = dict.fromkeys([*before["tags"], *("genres" if name == "genre" else name for name in request["tags"]), *(song_links.RECORDING_TAGS if "links" in before else ())])
     try:
         update_library(beets_id, path, list(names), lambda db: save_edits(db, beets_id, kept), before.get("library") if "restoring" in saved else None)
     except (OSError, sqlite3.Error) as error:
@@ -432,7 +441,7 @@ def change_song(config_file: Path, beets_id: int, request: dict, file: Path) -> 
                     raise
                 LOG.warning("%s can't get its earlier file name back, because %s", request["title"], KEEPS_NAME[error.code])
                 keeps_name = True
-        if request["tags"] or request["cover"] or request["restore"]:
+        if request["tags"] or request["cover"] or request["links"] or request["restore"]:
             change_details(beets_id, path, request)
         if "lyrics" in request:
             change_lyrics(config_file, beets_id, path, request["lyrics"])
@@ -466,7 +475,7 @@ def remember_name(beets_id: int, old: Path) -> None:
     """Let the earlier metadata bring the file name back too. Of several names, the first one belongs to it."""
     with closing(open_library()) as db, db:
         saved = load_edits(db, beets_id)
-        earlier = saved.get("earlier") or {"tags": {}, "edits": {name: saved[name] for name in ("tags", "cover") if name in saved}}
+        earlier = saved.get("earlier") or {"tags": {}, "edits": {name: saved[name] for name in CHOSEN if name in saved}}
         save_edits(db, beets_id, {**saved, "earlier": {"path": old.relative_to(MEDIA_DIR).as_posix(), **earlier}})
 
 
@@ -631,14 +640,16 @@ def write_again(config_file: Path, beets_id: int) -> bool:
     if path is not None and (path in files_of_unfinished_changes() or path in files_of_unfinished_imports()):
         return False
     names = []
-    if path is not None and exportable_file(path, {}) and (saved.get("tags") or saved.get("cover") or kept_lyrics(saved)):
+    if path is not None and exportable_file(path, {}) and (any(saved.get(name) for name in CHOSEN) or kept_lyrics(saved)):
         tags, chosen, settings = saved.get("tags") or {}, kept_lyrics(saved).get("lyrics"), load_lyrics_settings(config_file)
-        names = [*earlier_tags(path, tags), *(["lyrics"] if chosen else [])]
+        names = [*earlier_tags(path, tags), *(["lyrics"] if chosen else []), *(song_links.RECORDING_TAGS if saved.get("links") else [])]
 
         def change(copy: Path) -> None:
             edit_tags(copy, tags)
             if saved.get("cover"):
                 embed_cover(copy, kept_cover(saved["cover"]))
+            if saved.get("links"):
+                song_links.write(copy, saved["links"])
             if chosen and (lyrics.has_any_inside(copy) or settings.inside):
                 lyrics.write_inside(copy, chosen["text"])
         if chosen and chosen["text"] and settings.beside:
