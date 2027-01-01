@@ -6,12 +6,14 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from music_services import TRACK_ID_FORM
 
-UPGRADE_RETRY_NAME = re.compile(r"retry-lossless-([A-Za-z0-9]{22})-([a-f0-9]{64})")
 
-MISSING_SEARCH_NAME = re.compile(r"search-missing-([A-Za-z0-9]{22})")
+UPGRADE_RETRY_NAME = re.compile(rf"retry-lossless-({TRACK_ID_FORM})-([a-f0-9]{{64}})")
 
-FORGET_REFUSED_NAME = re.compile(r"forget-refused-([A-Za-z0-9]{22})")
+MISSING_SEARCH_NAME = re.compile(rf"search-missing-({TRACK_ID_FORM})")
+
+FORGET_REFUSED_NAME = re.compile(rf"forget-refused-({TRACK_ID_FORM})")
 
 
 def _request_file(name: str, playlist_id: str | None) -> Path | None:

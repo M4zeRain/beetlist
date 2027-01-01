@@ -2,7 +2,8 @@ from pathlib import Path
 
 import yaml
 
-from spotify_api import extract_playlist_id, get_all_playlist_items, get_playlist
+from playlist_config import extract_playlist_id
+from spotify_api import get_all_playlist_items, get_playlist
 
 CONFIG_FILE = Path("/opt/appdata/music-sync/config/playlists.yaml")
 

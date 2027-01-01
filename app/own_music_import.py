@@ -31,7 +31,7 @@ from replacement_apply import EDITS, copy_audio, open_library, playlist_updates,
 from runtime_paths import BEET_CMD, BEETS_CONFIG, MEDIA_DIR, TRASH_DIR
 from song_deletion import files_of_unfinished_changes
 from state_store import ReconciliationBusy, reconciliation_lock
-from sync_playlist import sync_playlist
+from sync_playlist import sync_options, sync_playlist
 from track_replacements import library_copy_id, read_request, replacement_queue, saved_candidate_path
 from trash_retention import archive_song, prepare_orphan_trash
 
@@ -344,7 +344,7 @@ def update_playlists(record: dict, config_file: Path) -> dict:
         if playlist := enabled.get(playlist_id):
             try:
                 sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, library_only=True, config_file=config_file,
-                              configured_library_only=playlist_library_only(playlist))
+                              configured_library_only=playlist_library_only(playlist), **sync_options(playlist))
             except ReconciliationBusy:
                 raise
             except Exception:

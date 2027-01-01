@@ -8,7 +8,7 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, quote
+from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
 from yaml import YAMLError
@@ -17,12 +17,13 @@ from audio_check_worker import load_result, review_key, saved_check_file
 from audio_quality import LOSSY_FORMATS
 from download_history import audio_settings_for_history, download_history_response
 from failure_backoff import failure_retry_time, now_utc, parse_iso
-from fallback_reviews import TRACK_ID, list_reviews, requested_source, review_candidate
+from fallback_reviews import list_reviews, requested_source, review_candidate
 from own_songs import without_file
 from playlist_artwork import live_spotify_artwork
 from possible_transcodes import KeepableFiles
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
 from library_audio import can_play
+from music_services import SERVICES, TRACK_ID, of_playlist, of_song
 from playlist_config import (
     is_settings_database,
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
@@ -175,6 +176,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
         playlist_id = configured_playlist_id(playlist)
         if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
             raise ValueError("Invalid configured playlist ID")
+        service = of_playlist(playlist)
         enabled = playlist.get("enabled", True)
         playlist_is_library_only = library_only or playlist_library_only(playlist)
         download_request = audio_request_file("download", playlist_id) if enabled and not playlist_is_library_only else None
@@ -204,8 +206,8 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             track_counts = {**saved_counts, "resolved": saved_counts["resolved"] - incorrect, "incorrect": incorrect}
         entries.append({
             "playlist_id": playlist_id,
-            "source_name": "Spotify",
-            "source_url": "https://open.spotify.com/playlist/" + quote(playlist_id, safe=""),
+            "source_name": service.name,
+            "source_url": service.playlist_link(playlist_id),
             "name": alias,
             "local_cover": local_cover_status(playlist_id, playlist.get("m3u_name"), local_cover is not None),
             "display_name": title if isinstance(title, str) and title.strip() else alias,
@@ -452,7 +454,7 @@ def review_queue_response(config_file: Path) -> tuple[int, dict]:
                 continue
             copy_id = path.stem.removeprefix("replacement-")
             track_id = job.get("track_id")
-            if job.get("status") == "staged" and isinstance(track_id, str) and re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+            if job.get("status") == "staged" and isinstance(track_id, str) and TRACK_ID.fullmatch(track_id):
                 staged.setdefault(track_id, {})[copy_id] = job
         for track_id, jobs in staged.items():
             for copy in replacement_status(config_file, track_id, None) or []:
@@ -519,7 +521,7 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
     for playlist in load_enabled_playlists(config_file):
         for track in optional_playlist_state(configured_playlist_id(playlist)).get("resolved", []):
             track_id, path = track.get("spotify_track_id"), track.get("path")
-            if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or track_id in staged_ids:
+            if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id) or track_id in staged_ids:
                 continue
             if not positive_int(track.get("duration_ms")) or not isinstance(path, str) or not path:
                 continue

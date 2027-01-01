@@ -5,7 +5,10 @@ from pathlib import Path
 from requests import HTTPError, RequestException
 from yaml import YAMLError
 
+import playlist_services
+from music_services import of_playlist
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
+from playlist_services import AskLater, SignInNeeded
 
 
 LOG = logging.getLogger(__name__)
@@ -23,35 +26,31 @@ def check_access(config_file: Path) -> bool:
         return False
 
     try:
-        from spotify_api import SignInNeeded, get_playlist_items_page, get_playlist_snapshot
+        for service in {service.key: service for service in map(of_playlist, playlists) if service.key}.values():
+            playlist_services.reader(service).load_settings()
     except ValueError as error:
-        LOG.error("Could not load Spotify settings: %s", error)
+        LOG.error("Could not load %s settings: %s", service.name, error)
         return False
 
     succeeded = True
+    waiting = set()
     for playlist in playlists:
+        service = of_playlist(playlist)
+        if service.key in waiting:
+            continue
         name = playlist.get("name", "<unnamed>")
         step = "configuration"
         try:
-            playlist_id = configured_playlist_id(playlist)
-            step = "snapshot"
-            get_playlist_snapshot(playlist_id)
-            step = "items"
-            page = get_playlist_items_page(playlist_id, limit=1)
-            if not isinstance(page.get("items"), list):
-                raise ValueError("Expected a playlist items page")
-        except HTTPError as error:
-            response = error.response
-            if response is None:
-                LOG.error("%s: %s check failed (HTTP error)", name, step)
-            else:
-                LOG.error("%s: %s check failed (HTTP %s)", name, step, response.status_code)
-                if response.status_code == 429:
-                    retry_after = response.headers.get("Retry-After", "")
-                    if retry_after.isascii() and retry_after.isdecimal():
-                        LOG.error("Spotify rate limit. Retry-After is %s seconds.", retry_after)
-                    return False
+            for step in playlist_services.reader(service).probe(configured_playlist_id(playlist)):
+                pass
+        except (AskLater, HTTPError) as error:
             succeeded = False
+            response = getattr(error, "response", None)
+            LOG.error("%s: %s check failed (%s)", name, step, "HTTP error" if response is None else f"HTTP {response.status_code}")
+            if pause := playlist_services.asked_to_wait(error):
+                waiting.add(service.key)
+                if pause.seconds is not None:
+                    LOG.error("%s rate limit. Retry-After is %s seconds.", service.name, pause.seconds)
         except (KeyError, OSError, SignInNeeded, ValueError, RequestException) as error:
             LOG.error("%s: %s check failed (%s)", name, step, type(error).__name__)
             succeeded = False
@@ -62,7 +61,7 @@ def check_access(config_file: Path) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check Spotify access for enabled playlists.")
+    parser = argparse.ArgumentParser(description="Check access to the enabled playlists.")
     parser.add_argument("--config", type=Path, default=CONFIG_FILE, help="Path to playlists.yaml")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")

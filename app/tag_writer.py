@@ -5,6 +5,8 @@ from mutagen import File as MutagenFile
 
 import lyrics
 import lyrics_settings
+import music_services
+from track_ids import id_tags
 
 
 LOG = logging.getLogger(__name__)
@@ -39,8 +41,9 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
     track_number = str(track.get("track_number", "") or "")
     disc_number = str(track.get("disc_number", "") or "")
     isrc = track.get("isrc", "") or ""
-    spotify_track_id = track.get("spotify_track_id", "") or ""
-    spotify_url = f"https://open.spotify.com/track/{spotify_track_id}" if spotify_track_id else ""
+    track_id = track.get("spotify_track_id", "") or ""
+    ids = {name: values for name, values in id_tags([track_id]).items() if values}
+    link = music_services.song_link(track_id)
 
     tags = mf.tags
     if tags is None:
@@ -99,10 +102,10 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
             id3.add(TPOS(encoding=3, text=[disc_number]))
         if isrc:
             id3.add(TSRC(encoding=3, text=[isrc]))
-        if spotify_url:
-            id3.add(WXXX(encoding=3, desc="Spotify", url=spotify_url))
-        if spotify_track_id:
-            id3.add(TXXX(encoding=3, desc="SPOTIFY_TRACK_ID", text=[spotify_track_id]))
+        if link:
+            id3.add(WXXX(encoding=3, desc=music_services.of_song(track_id).name, url=link))
+        for name, values in ids.items():
+            id3.add(TXXX(encoding=3, desc=name, text=values))
         id3.add(COMM(encoding=3, lang="eng", desc="music-sync", text=["Tagged by music-sync"]))
 
         id3.save(path)
@@ -117,10 +120,9 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
         tags["DISCNUMBER"] = [disc_number] if disc_number else []
         if isrc:
             tags["ISRC"] = [isrc]
-        if spotify_track_id:
-            tags["SPOTIFY_TRACK_ID"] = [spotify_track_id]
-        if spotify_url:
-            tags["URL"] = [spotify_url]
+        tags.update(ids)
+        if link:
+            tags["URL"] = [link]
         mf.save()
 
     else:
@@ -138,10 +140,10 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
                 tags["discnumber"] = disc_number
             if isrc:
                 tags["isrc"] = isrc
-            if spotify_track_id:
-                tags["spotify_track_id"] = spotify_track_id
-            if spotify_url:
-                tags["url"] = spotify_url
+            for name, values in ids.items():
+                tags[name.casefold()] = values
+            if link:
+                tags["url"] = link
             mf.save()
         except Exception as exc:
             raise ValueError(f"Could not write tags for {path}: {exc}")

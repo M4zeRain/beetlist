@@ -31,6 +31,7 @@ class MissingTrackTests(unittest.TestCase):
         self.enterContext(patch.object(sys, "path", [str(APP_DIR), *sys.path]))
         with patch.dict(os.environ, {"SPOTIFY_CLIENT_ID": "fake", "SPOTIFY_CLIENT_SECRET": "fake"}):
             self.sync = importlib.import_module("sync_playlist")
+            self.spotify_playlists = importlib.import_module("spotify_playlists")
         for name in ("audio_jobs", "audio_queue", "download_history", "download_sources", "fallback_reviews", "rejected_audio", "snapshot_requests",
                      "soulseek_queue", "soulseek_upgrades", "state_store", "status_api", "track_names"):
             setattr(self, name.removeprefix("soulseek_"), importlib.import_module(name))
@@ -673,7 +674,7 @@ class DownloadOrderTests(MissingTrackTests):
         self.assertFalse(self.queue.waits(TRACK_ID))
 
     def test_a_command_line_sync_has_no_worker_to_wait_for(self):
-        with patch.object(self.sync, "get_playlist", return_value={"id": "one", "name": "One", "snapshot_id": "current"}), \
+        with patch.object(self.spotify_playlists, "get_playlist", return_value={"id": "one", "name": "One", "snapshot_id": "current"}), \
                 redirect_stdout(StringIO()):
             self.sync.sync_playlist("one", "One.m3u8", config_file=self.config)
         self.assertEqual(self.calls(), (1, 1))

@@ -1,6 +1,5 @@
 """Remember which FLACs should be replaced by a better copy, and compare the files that turn up."""
 
-import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import NamedTuple
 from mediafile import UnreadableFileError
 from mutagen import MutagenError
 
+from music_services import TRACK_ID
 import rejected_audio
 import state_store
 from audio_checks import fingerprint, measure, similarity, warnings
@@ -104,7 +104,7 @@ def require_settings_database(config_file: Path) -> None:
 
 def mark(config_file: Path, track_id: str, path: Path, digest: str) -> None:
     require_settings_database(config_file)
-    if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or path.suffix.casefold() != ".flac" or not digest:
+    if not TRACK_ID.fullmatch(track_id) or path.suffix.casefold() != ".flac" or not digest:
         raise ValueError("Only the FLAC of a saved track can be marked.")
     reset(config_file, path)
     with open_settings(config_file, mode="rw") as db, db:

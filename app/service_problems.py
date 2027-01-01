@@ -7,6 +7,7 @@ from pathlib import Path
 
 import state_store
 from failure_backoff import iso, now_utc, saved_time
+from music_services import SERVICES, Service
 
 
 FILE_NAME = ".service-problems.json"
@@ -16,6 +17,11 @@ DOWNLOADERS = ("downloader", "ytptube")
 DOWNLOADER_FAILURES = 3
 # Without another failure for this long, there is probably nothing left to download.
 DOWNLOADER_MEMORY = timedelta(days=8)
+
+
+def sign_in(service: Service) -> str:
+    """Return the name of the problem that a service refuses the saved sign-in."""
+    return f"{service.key}_sign_in"
 
 
 def problems_path() -> Path:
@@ -118,7 +124,7 @@ def current(now: datetime) -> dict[str, dict]:
         return lambda problem: problem["count"] >= DOWNLOADER_FAILURES and not is_over(name, problem, now)
 
     lasting = {
-        "spotify_sign_in": lambda problem: True,
+        **{sign_in(service): lambda problem: True for service in SERVICES.values()},
         "mornye_version": lambda problem: True,
         "slskd": lasting_outage,
         "library": lasting_outage,

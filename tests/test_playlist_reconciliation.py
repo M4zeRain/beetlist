@@ -46,6 +46,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
             settings = importlib.import_module("spotify_settings")
             with patch.object(settings, "SPOTIFY_ENV_FILE", root / "spotify.env"):
                 self.sync = importlib.import_module("sync_playlist")
+                self.spotify_playlists = importlib.import_module("spotify_playlists")
 
         self.state = importlib.import_module("state_store")
         writer = importlib.import_module("playlist_writer")
@@ -68,11 +69,11 @@ class PlaylistReconciliationTests(unittest.TestCase):
             return_value={"playlist_id": "playlist-id", "m3u_name": "playlist.m3u8"},
         ))
         stack.enter_context(patch.object(
-            self.sync, "get_playlist",
+            self.spotify_playlists, "get_playlist",
             return_value={"id": "playlist-id", "name": "Playlist", "snapshot_id": "current"},
         ))
         self.fetch = stack.enter_context(patch.object(
-            self.sync, "get_all_playlist_items", return_value=[SPOTIFY_ITEM],
+            self.spotify_playlists, "get_all_playlist_items", return_value=[SPOTIFY_ITEM],
         ))
         stack.enter_context(patch.object(self.sync, "build_library_index", return_value=self.library))
         query = importlib.import_module("beets_query")
@@ -302,7 +303,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         response.status_code = 429
         error = HTTPError("private request details", response=response)
 
-        with patch.object(self.sync, "get_playlist", side_effect=error):
+        with patch.object(self.spotify_playlists, "get_playlist", side_effect=error):
             with self.assertRaises(HTTPError) as raised:
                 self.run_sync()
 
@@ -341,7 +342,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         }
 
         with (
-            patch.object(self.sync, "get_playlist", return_value=metadata),
+            patch.object(self.spotify_playlists, "get_playlist", return_value=metadata),
             patch("playlist_cover_cache.download_cover", return_value=b"\xff\xd8\xfftest-cover") as download,
             redirect_stdout(StringIO()),
         ):
@@ -400,14 +401,14 @@ class PlaylistReconciliationTests(unittest.TestCase):
                 "images": [{"url": image}]}
         self.add_library_track()
         with (
-            patch.object(self.sync, "get_playlist", return_value=meta),
+            patch.object(self.spotify_playlists, "get_playlist", return_value=meta),
             patch("playlist_cover_cache.download_cover", return_value=b"\xff\xd8\xffmosaic"),
         ):
             saved = self.run_sync("--library-only")
         self.assertEqual(saved["spotify_artwork"]["url"], image)
         self.assertEqual((self.playlist_dir / "playlist.jpg").read_bytes(), b"\xff\xd8\xffmosaic")
 
-        with patch.object(self.sync, "get_playlist", side_effect=AssertionError("Unexpected Spotify call")):
+        with patch.object(self.spotify_playlists, "get_playlist", side_effect=AssertionError("Unexpected Spotify call")):
             with redirect_stdout(StringIO()):
                 self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True)
         self.assertEqual(self.state.load_playlist_state("playlist-id")["spotify_artwork"], saved["spotify_artwork"])
@@ -463,7 +464,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         marker = requests / "download-playlist-id"
         with (
             patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
-            patch.object(self.sync, "get_playlist", side_effect=AssertionError("unexpected Spotify request")),
+            patch.object(self.spotify_playlists, "get_playlist", side_effect=AssertionError("unexpected Spotify request")),
             redirect_stdout(StringIO()),
         ):
             jobs.run_audio_jobs(config, automatic=True, stage_upgrades=False)
@@ -518,7 +519,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
-            patch.object(self.sync, "get_playlist", side_effect=AssertionError("unexpected Spotify request")),
+            patch.object(self.spotify_playlists, "get_playlist", side_effect=AssertionError("unexpected Spotify request")),
             patch.object(jobs, "publish_audio_quality"),
             redirect_stdout(StringIO()),
         ):
@@ -591,7 +592,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
         self.download.return_value = [Path("downloaded.flac")]
         self.import_downloads.side_effect = lambda _files: self.add_library_track()
-        with patch.object(self.sync, "get_playlist", side_effect=AssertionError("unexpected Spotify request")):
+        with patch.object(self.spotify_playlists, "get_playlist", side_effect=AssertionError("unexpected Spotify request")):
             with redirect_stdout(StringIO()):
                 self.sync.sync_playlist("playlist-id", "playlist.m3u8", cached_only=True)
 
@@ -1010,7 +1011,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         self.state.save_playlist_state("playlist-id", old)
         new_track = {"item": {**SPOTIFY_ITEM["item"], "id": "new-track", "name": "New"}}
         self.fetch.return_value = [SPOTIFY_ITEM, new_track]
-        self.sync.get_playlist.return_value["snapshot_id"] = "changed"
+        self.spotify_playlists.get_playlist.return_value["snapshot_id"] = "changed"
         self.sync.sync_playlist("playlist-id", "playlist.m3u8", snapshot_only=True, library_only=True)
         self.download.assert_not_called()
         self.assertEqual(self.state.load_playlist_state("playlist-id")["new_missing_downloads"], ["new-track"])

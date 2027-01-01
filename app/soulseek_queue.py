@@ -1,11 +1,11 @@
 """Remember which tracks wait for Soulseek, the current download and the search limits."""
 
 import logging
-import re
 from collections.abc import Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from music_services import TRACK_ID
 import state_store
 from failure_backoff import PROVIDER_RETRY_START, now_utc, record_search, retry_time, saved_time, search_due
 from slskd_client import configured
@@ -13,7 +13,6 @@ from state_store import _read_json, _write_json
 
 
 LOG = logging.getLogger(__name__)
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 # The Soulseek server bans accounts that search too quickly.
 SEARCH_SPACING = timedelta(seconds=10)
 SEARCHES_PER_HOUR = 30

@@ -52,11 +52,12 @@ def reconcile(payload: dict, root: Path, *, existing_media: Path | None = None) 
     playlist_dir = existing_media.with_name("playlists") if library_only else root / "playlists"
     media = configure_library(root, media=existing_media, playlist_dir=playlist_dir)
     with patch.dict(os.environ, {"SPOTIFY_CLIENT_ID": "playlist-pilot", "SPOTIFY_CLIENT_SECRET": "playlist-pilot"}):
+        import spotify_playlists
         import sync_playlist
         from monitor import needs_reconciliation
         from state_store import load_playlist_state
 
-    tracks = sync_playlist.spotify_items_to_tracks(items)
+    tracks = spotify_playlists.spotify_items_to_tracks(items)
     if len(tracks) != len(items) or any(not track["spotify_track_id"] for track in tracks):
         raise RuntimeError("The playlist contains unavailable or local tracks")
 
@@ -68,8 +69,8 @@ def reconcile(payload: dict, root: Path, *, existing_media: Path | None = None) 
     state = load_playlist_state(playlist_id)
     if library_only or needs_reconciliation(metadata["snapshot_id"], state) or not playlist.is_file():
         with (
-            patch.object(sync_playlist, "get_playlist", return_value=metadata),
-            patch.object(sync_playlist, "get_all_playlist_items", return_value=items),
+            patch.object(spotify_playlists, "get_playlist", return_value=metadata),
+            patch.object(spotify_playlists, "get_all_playlist_items", return_value=items),
         ):
             sync_playlist.sync_playlist(
                 playlist_id, m3u_name, library_only=library_only,

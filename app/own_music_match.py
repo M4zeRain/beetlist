@@ -8,6 +8,7 @@ from pathlib import Path
 
 from audio_quality import LOSSY_FORMATS
 import download_sources
+from music_services import TRACK_ID
 from playlist_config import configured_playlist_id, load_playlists, playlist_library_only
 from runtime_paths import MEDIA_DIR
 from song_source import source_of
@@ -22,7 +23,6 @@ CHOICES = ("use", "both", "skip")
 NEAR_TITLE, NEAR_FILES = 0.8, 3
 # What an import can edit.
 METADATA = ("title", "artist", "album", "albumartist", "track", "disc", "year")
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 LOSSLESS_SUFFIXES = {".flac", ".wav", ".aif", ".aiff"}
 GUEST = re.compile(r"\s*(?:[(\[](?:feat|ft|with)\b[^)\]]*[)\]]|\b(?:feat|ft|featuring)\.?\s.*$)", re.IGNORECASE)
 BRACKETS = re.compile(r"\s*(?:\([^)]*\)|\[[^\]]*\])")

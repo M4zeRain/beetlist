@@ -40,6 +40,7 @@ import song_edit_page
 import lyrics_settings
 import song_search
 import wanted_songs
+from music_services import TRACK_ID_FORM
 from orphan_settings import (
     MAX_GRACE_DAYS, RETENTION_FIELDS, load_leaving_rule, load_trash_retention, next_rule, save_leaving_rule, songs_due_at_once, trash_is_managed,
 )
@@ -1162,6 +1163,8 @@ def favicon(request):
     return HttpResponse(FAVICON, content_type="image/svg+xml")
 
 
+TRACK = rf"(?P<track_id>{TRACK_ID_FORM})"
+
 urlpatterns = [
     path("", dashboard, name="dashboard"),
     path("favicon.svg", favicon, name="favicon"),
@@ -1222,7 +1225,7 @@ urlpatterns = [
     re_path(r"^api/reviews/(?P<key>[a-f0-9]{64})/(?P<copy>candidate|current)/(?P<kind>spectrum|audio)$",
             review_check_file, name="review-check-file"),
     path("api/fallback-reviews", fallback_reviews, name="fallback-reviews"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/fallback-review$", fallback_review, name="fallback-review"),
+    re_path(r"^api/tracks/" + TRACK + r"/fallback-review$", fallback_review, name="fallback-review"),
     path("api/download-history", download_history, name="download-history"),
     path("api/successful-audio", successful_audio, name="successful-audio"),
     path("api/audio-queue", audio_queue, name="audio-queue"),
@@ -1236,24 +1239,24 @@ urlpatterns = [
     path("api/track-audio", track_audio, name="track-audio"),
     path("api/track-cover", track_cover, name="track-cover"),
     re_path(r"^api/track-artwork/(?P<name>[a-f0-9]{64}\.jpg)$", track_artwork, name="track-artwork"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement$", replace_track, name="replace-track"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/replacement/(?P<copy_id>[a-f0-9]{64})/review$",
+    re_path(r"^api/tracks/" + TRACK + r"/replacement$", replace_track, name="replace-track"),
+    re_path(r"^api/tracks/" + TRACK + r"/replacement/(?P<copy_id>[a-f0-9]{64})/review$",
             download_replacement_review, name="replacement-review"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/tracks$", tracks, name="playlist-tracks"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-review$",
+    re_path(r"^api/tracks/" + TRACK + r"/upgrade-review$",
             download_upgrade_review, name="upgrade-review"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-approval$",
+    re_path(r"^api/tracks/" + TRACK + r"/upgrade-approval$",
             approve_upgrade, name="upgrade-approval"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-rejection$",
+    re_path(r"^api/tracks/" + TRACK + r"/upgrade-rejection$",
             reject_upgrade, name="upgrade-rejection"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/upgrade-retry/(?P<copy_id>[a-f0-9]{64})$",
+    re_path(r"^api/tracks/" + TRACK + r"/upgrade-retry/(?P<copy_id>[a-f0-9]{64})$",
             queue_upgrade_retry, name="upgrade-retry"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/names/(?P<copy_id>[a-f0-9]{64})$", track_names, name="track-names"),
-    re_path(r"^api/tracks/(?P<track_id>[A-Za-z0-9]{22})/names$", track_names, name="missing-track-names"),
+    re_path(r"^api/tracks/" + TRACK + r"/names/(?P<copy_id>[a-f0-9]{64})$", track_names, name="track-names"),
+    re_path(r"^api/tracks/" + TRACK + r"/names$", track_names, name="missing-track-names"),
     path("api/lossy", lossy_tracks, name="lossy-tracks"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/lossy$", lossy_tracks, name="playlist-lossy"),
     re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing$", missing_tracks, name="missing-tracks"),
-    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing/(?P<track_id>[A-Za-z0-9]{22})/fallback$",
+    re_path(r"^api/playlists/(?P<playlist_id>[A-Za-z0-9_-]+)/missing/" + TRACK + r"/fallback$",
             queue_missing_fallback, name="queue-missing-fallback"),
     path("login/", LoginView.as_view(template_name="login.html"), name="login"),
     path("logout/", LogoutView.as_view(), name="logout"),

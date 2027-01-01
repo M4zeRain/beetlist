@@ -32,7 +32,7 @@ from snapshot_requests import (
 )
 import soulseek_queue
 from state_store import ReconciliationBusy, load_playlist_state, playlist_track_ids, reconciliation_lock
-from sync_playlist import sync_playlist
+from sync_playlist import sync_options, sync_playlist
 from track_files import publish_track_files
 from track_replacements import apply_queued_replacement, apply_rejected_replacements, stage_queued_replacement
 from wanted_rounds import search_wanted_songs
@@ -92,7 +92,8 @@ def download_missing(playlist: dict, *, manual: bool = False, config_file: Path,
         return False
     LOG.debug("Attempting missing downloads for %s from its saved snapshot", playlist["name"])
     sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config_file, bypass_retry=manual,
-                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"continued_ids": continued_ids} if continued_ids else {}))
+                  **({"download_ids": download_ids} if download_ids is not None else {}), **({"continued_ids": continued_ids} if continued_ids else {}),
+                  **sync_options(playlist))
     updated = load_playlist_state(playlist_id) or state
     return len(updated.get("missing", state["missing"])) < len(state["missing"])
 
@@ -120,7 +121,7 @@ def reconcile_shared_missing(config: Path) -> bool:
                     continue
             LOG.debug("Rechecking shared missing tracks in %s against the local library", playlist["name"])
             sync_playlist(playlist_id, playlist["m3u_name"], cached_only=True, config_file=config,
-                          library_only=True, configured_library_only=playlist_library_only(playlist))
+                          library_only=True, configured_library_only=playlist_library_only(playlist), **sync_options(playlist))
             reconciled = True
         except ReconciliationBusy:
             LOG.debug("Shared track check deferred for %s while another reconciliation is running", playlist["name"])

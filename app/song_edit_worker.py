@@ -4,7 +4,6 @@ import errno
 import json
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -24,6 +23,7 @@ from yaml import YAMLError
 import better_copies
 import library_checks
 import lyrics
+from music_services import TRACK_ID
 import song_links
 import state_store
 from lyrics_settings import load_settings as load_lyrics_settings
@@ -64,7 +64,6 @@ DUE_AGAIN = 600
 SPARE = 50 * 1024 ** 2
 # How long a cover waits for the request that names it.
 COVER_WAITS = 3600
-TRACK_ID = re.compile(r"[A-Za-z0-9]{22}")
 FAILED = (OSError, sqlite3.Error, KeyError, TypeError, ValueError, RuntimeError, YAMLError, MutagenError, UnreadableFileError,
           subprocess.SubprocessError)
 # What the user chose for a song, and what a new file of it gets too. Lyrics are kept apart.

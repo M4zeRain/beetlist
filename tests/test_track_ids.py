@@ -17,10 +17,14 @@ from stub_downloader import SILENCE_FLAC
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import beets_query
+import lyrics_settings
 import replacement_apply
+import song_links
+import tag_writer
 import track_ids
 from audio_formats import AUDIO_EXTS
 from audio_quality import LOSSY_FORMATS
+from music_service_case import MADE_UP, with_made_up_service
 
 with patch.dict(os.environ, {"SPOTIFY_CLIENT_ID": "fake", "SPOTIFY_CLIENT_SECRET": "fake"}):
     import sync_playlist
@@ -143,6 +147,75 @@ class SharedIdentityTests(TrackFileCase):
         path = self.flac(spotify_track_id=[SECOND, FIRST])
         replacement_apply.assign_track(path, SECOND)
         self.assertEqual(track_ids.read_ids(path)[0], [SECOND])
+
+
+class OtherServiceTests(TrackFileCase):
+    """Programs that know SPOTIFY_TRACK_ID must only find IDs of Spotify in it."""
+
+    def setUp(self):
+        super().setUp()
+        with_made_up_service(self)
+        self.song, self.another = MADE_UP.saved_id("XZXLFaGcy-Y"), MADE_UP.saved_id("_second")
+
+    def test_their_ids_have_their_own_tag(self):
+        path = self.flac()
+        track_ids.write_track_ids(path, [self.song, FIRST, self.another, SECOND])
+        audio = FLAC(path)
+        self.assertEqual((audio["SPOTIFY_TRACK_ID"], audio["BEETLIST_TRACK_ID"]), ([FIRST, SECOND], [self.song, self.another]))
+        self.assertEqual(track_ids.read_ids(path)[0], [FIRST, SECOND, self.song, self.another])
+        track_ids.write_track_ids(path, [self.song])
+        self.assertNotIn("SPOTIFY_TRACK_ID", FLAC(path))
+        track_ids.write_track_ids(path, [FIRST])
+        self.assertNotIn("BEETLIST_TRACK_ID", FLAC(path))
+
+    @unittest.skipIf(shutil.which("ffmpeg") is None, "FFmpeg is not installed")
+    def test_every_format_keeps_them(self):
+        source = self.flac()
+        for suffix in ("mp3", "m4a", "opus", "ogg", "wav", "aiff"):
+            with self.subTest(suffix):
+                path = self.root / f"a.{suffix}"
+                subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", source, "-t", "1", path], check=True, timeout=30)
+                track_ids.write_track_ids(path, [FIRST, self.song])
+                self.assertEqual(track_ids.read_ids(path)[0], [FIRST, self.song])
+
+    def test_a_better_copy_keeps_both_kinds(self):
+        original = self.flac("old.flac", spotify_track_id=FIRST, beetlist_track_id=self.song, isrc="OLD")
+        candidate, prepared = self.flac("new.flac", spotify_track_id=THIRD, beetlist_track_id=self.another), self.root / "prepared.flac"
+        self.assertEqual(replacement_apply.keep_identity(candidate, original, prepared), FIRST)
+        self.assertEqual(track_ids.read_ids(prepared), ([FIRST, self.song], "OLD"))
+        only = self.flac("only.flac", beetlist_track_id=self.song)
+        self.assertEqual(replacement_apply.keep_identity(self.flac("new.flac", spotify_track_id=THIRD), only, prepared), self.song)
+        self.assertEqual(track_ids.read_ids(prepared)[0], [self.song])
+
+    def downloaded(self, name, track_id):
+        path = self.flac("download.flac") if name.endswith(".flac") else self.root / name
+        if name.endswith(".mp3"):
+            path.write_bytes((b"\xff\xfb\x90\x64" + bytes(413)) * 20)
+        with patch.object(lyrics_settings, "load_settings", side_effect=OSError), self.assertLogs(tag_writer.LOG, "WARNING"):
+            tag_writer.write_track_metadata(path, {"title": "Song", "artists": ["Artist"], "spotify_track_id": track_id})
+        return path
+
+    def test_a_download_is_tagged_for_its_service(self):
+        for name in ("a.flac", "a.mp3"):
+            with self.subTest(name):
+                path = self.downloaded(name, self.song)
+                tags = MutagenFile(path).tags
+                self.assertEqual((track_ids.tag_values(tags, "SPOTIFY_TRACK_ID"), track_ids.tag_values(tags, "BEETLIST_TRACK_ID")), ([], [self.song]))
+                address = tags["URL"][0] if name.endswith("flac") else tags["WXXX:Made-up Tunes"].url
+                self.assertEqual(address, "https://tunes.example/song/XZXLFaGcy-Y")
+                path = self.downloaded(name, FIRST)
+                tags = MutagenFile(path).tags
+                self.assertEqual((track_ids.tag_values(tags, "SPOTIFY_TRACK_ID"), track_ids.tag_values(tags, "BEETLIST_TRACK_ID")), ([FIRST], []))
+                address = tags["URL"][0] if name.endswith("flac") else tags["WXXX:Spotify"].url
+                self.assertEqual(address, "https://open.spotify.com/track/" + FIRST)
+
+    def test_a_song_links_to_its_service(self):
+        path = self.flac(spotify_track_id=FIRST, beetlist_track_id=[self.song, "../x"])
+        links = song_links.in_file(FLAC(path))
+        self.assertEqual(links, {"tracks": [FIRST, self.song], "chosen": {}})
+        self.assertEqual([(link["name"], link["url"], link["album"]) for link in song_links.shown({"links": links}, {self.another: {"album": "Album"}})],
+                         [("Made-up Tunes", "https://tunes.example/song/_second", "Album"), ("Spotify", "https://open.spotify.com/track/" + FIRST, ""),
+                          ("Made-up Tunes", "https://tunes.example/song/XZXLFaGcy-Y", "")])
 
 
 if __name__ == "__main__":

@@ -7,9 +7,11 @@ from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from requests import HTTPError, Response
+
+from music_service_case import with_made_up_service
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -61,6 +63,7 @@ class MonitorTests(unittest.TestCase):
 
         self.monitor = importlib.import_module("monitor")
         self.state = importlib.import_module("state_store")
+        self.services = importlib.import_module("playlist_services")
         self.start_checks = stack.enter_context(patch.object(self.monitor, "start_audio_checks"))
         self.start_own_music = stack.enter_context(patch.object(self.monitor, "start_own_music"))
         self.start_song_search = stack.enter_context(patch.object(self.monitor, "start_song_search"))
@@ -269,6 +272,89 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(HTTPError):
             self.monitor.poll_once(self.config, playlists=first, full_refresh_ids={"first"})
         self.assertFalse(self.sign_in_problem())
+
+    def add_made_up_service(self):
+        """Put a playlist of another service between those of Spotify."""
+        self.tunes = Mock(return_value={"snapshot_id": "current"})
+        with_made_up_service(self, {"load_settings": lambda: None, "check": self.tunes})
+        self.config.write_text(
+            "playlists: [{name: First, playlist_id: first, m3u_name: first.m3u8}, "
+            "{name: Tunes, playlist_id: tunes, m3u_name: tunes.m3u8, service: tunes}, "
+            "{name: Last, playlist_id: last, m3u_name: last.m3u8}]"
+        )
+
+    def test_a_pause_of_spotify_leaves_other_services_alone(self):
+        self.add_made_up_service()
+        self.lookup_snapshot.side_effect = rate_limit("7200")
+        with (
+            patch.object(self.monitor.time, "monotonic", return_value=0),
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt) as sleep, self.assertLogs(self.monitor.LOG, "WARNING"),
+        ):
+            self.assertEqual(self.monitor.main(["--interval", "1800", "--config", str(self.config)]), 0)
+        self.lookup_snapshot.assert_called_once_with("first")
+        self.tunes.assert_called_once_with("tunes")
+        # The next check is the one of the other service.
+        sleep.assert_called_once_with(1800)
+        self.assertEqual({key: row["outcome"] for key, row in self.state.load_spotify_check_outcomes().items()}, {"first": "rate_limited", "tunes": "succeeded"})
+        self.assertIsNone(self.state.load_spotify_backoff("tunes"))
+
+    def test_a_pause_of_another_service_leaves_spotify_alone(self):
+        self.add_made_up_service()
+        requests = self.config.parent / "requests"
+        requests.mkdir()
+        (requests / "check-spotify").touch()
+        self.tunes.side_effect = self.services.AskLater(7200, "TOO_MANY")
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt), self.assertLogs(self.monitor.LOG, "WARNING") as logs,
+        ):
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertIn("Made-up Tunes asked for a pause (reason=TOO_MANY). Wait at least 7200 seconds", logs.output[0])
+        self.assertEqual(self.lookup_snapshot.call_args_list, [call("first"), call("last")])
+        self.assertEqual(self.state.load_spotify_backoff("tunes"), {"retry_until": (self.now + timedelta(hours=2)).isoformat(), "reason": "TOO_MANY"})
+        self.assertIsNone(self.state.load_spotify_backoff())
+        self.assertEqual([path.name for path in requests.glob("check-spotify*")], ["check-spotify-tunes"])
+
+        # The pause outlives a restart, and nobody asks before it ends.
+        with (
+            patch.dict(os.environ, {"BEETLIST_SNAPSHOT_REQUEST_DIR": str(requests)}),
+            patch.object(self.monitor.time, "sleep", side_effect=KeyboardInterrupt),
+        ):
+            self.state.save_playlist_checks({})
+            self.assertEqual(self.monitor.main(["--config", str(self.config)]), 0)
+        self.assertEqual(self.tunes.call_count, 1)
+        self.assertEqual(self.lookup_snapshot.call_count, 4)
+        self.assertTrue((requests / "check-spotify-tunes").exists())
+
+    def test_a_single_check_skips_only_the_paused_service(self):
+        self.add_made_up_service()
+        self.state.save_spotify_backoff(self.now + timedelta(hours=1), "unspecified")
+        self.assertEqual(self.monitor.main(["--once", "--config", str(self.config)]), 1)
+        self.lookup_snapshot.assert_not_called()
+        self.tunes.assert_called_once_with("tunes")
+
+    def test_each_service_has_its_own_sign_in(self):
+        problems = importlib.import_module("service_problems")
+        self.add_made_up_service()
+        self.tunes.side_effect = self.services.SignInNeeded("Sign in again.")
+        self.assertFalse(self.monitor.poll_once(self.config))
+        self.assertEqual(set(problems.current(datetime.now(timezone.utc))), {"tunes_sign_in"})
+        self.assertEqual(self.lookup_snapshot.call_count, 2)
+        self.tunes.side_effect = None
+        self.assertTrue(self.monitor.poll_once(self.config))
+        self.assertEqual(problems.current(datetime.now(timezone.utc)), {})
+
+    def test_the_sync_learns_the_service_of_a_playlist(self):
+        self.add_made_up_service()
+        self.tunes.return_value = {"snapshot_id": "changed"}
+        self.assertTrue(self.monitor.poll_once(self.config))
+        self.sync.assert_called_once_with("tunes", "tunes.m3u8", library_only=False, configured_library_only=False, service="tunes")
+
+    def test_a_playlist_of_an_unknown_service_fails_alone(self):
+        self.config.write_text("playlists: [{name: Other, playlist_id: other, m3u_name: other.m3u8, service: other}, {name: Last, playlist_id: last, m3u_name: last.m3u8}]")
+        with self.assertLogs(self.monitor.LOG, "ERROR"):
+            self.assertFalse(self.monitor.poll_once(self.config))
+        self.lookup_snapshot.assert_called_once_with("last")
 
     def test_problems_of_downloads_end_when_the_monitor_no_longer_downloads(self):
         problems = importlib.import_module("service_problems")

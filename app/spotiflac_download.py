@@ -13,6 +13,7 @@ from audio_formats import AUDIO_EXTS
 import download_order
 from download_staging import STAGING_MARKER, clear_managed_staging
 from library_artwork import embed_provider_cover, embedded_artwork
+from music_services import song_link
 from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
 from provider_outcomes import PROVIDER_COVER_FILENAME, described, read_output, read_provider_outcomes, read_providers
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
@@ -75,7 +76,7 @@ def download_track(
     excluded_providers: Collection[str] = (),
 ) -> list[Path]:
     HOST_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    url = f"https://open.spotify.com/track/{spotify_track_id}"
+    url = song_link(spotify_track_id)
     LOG.debug("Asking the downloader for %s", spotify_track_id)
 
     with TemporaryDirectory(prefix="attempt-", dir=HOST_DOWNLOAD_DIR) as directory:

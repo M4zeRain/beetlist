@@ -30,6 +30,7 @@ from download_history import (
     SourcesSkipped, audio_settings_for_history, download_attempt, record_audio_successes, success_entry, success_playlists,
 )
 from library_artwork import embedded_artwork, has_ytptube_artwork, reuse_library_cover, set_artwork_source
+from music_services import TRACK_ID, TRACK_ID_FORM
 from own_music_library import files_to_leave_alone
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_enabled_playlists
 from provider_cooldowns import ProvidersPaused
@@ -436,7 +437,7 @@ def clean_applied_upgrades(config_file: Path = CONFIG_FILE) -> None:
     with reconciliation_lock():
         for record_path in root.glob("*/retry.json"):
             folder = record_path.parent
-            if not re.fullmatch(r"[A-Za-z0-9]{22}", folder.name) or folder.resolve() != folder:
+            if not TRACK_ID.fullmatch(folder.name) or folder.resolve() != folder:
                 continue
             record = _read_json(record_path) or {}
             if record.get("status") != "applied" or record.get("archive_reason") != "superseded_by_upgrade":
@@ -502,7 +503,7 @@ def end_other_reviews(original: Path, track_id: str) -> None:
     """Drop the files that wait for the other songs of a replaced file, because they were compared with the old one."""
     for record_path in (STATE_ROOT / "lossless-upgrades").glob("*/retry.json"):
         folder = record_path.parent
-        if folder.name == track_id or folder.is_symlink() or not re.fullmatch(r"[A-Za-z0-9]{22}", folder.name):
+        if folder.name == track_id or folder.is_symlink() or not TRACK_ID.fullmatch(folder.name):
             continue
         record = _read_json(record_path) or {}
         if record.get("status") == "staged" and record.get("current_path") == str(original):
@@ -519,7 +520,7 @@ def apply_queued_upgrade(config_file: Path) -> bool:
     if marker is None:
         return False
     for request in sorted(marker.parent.glob("approve-upgrade-*.json")):
-        name = re.fullmatch(r"approve-upgrade-([A-Za-z0-9]{22})\.json", request.name)
+        name = re.fullmatch(rf"approve-upgrade-({TRACK_ID_FORM})\.json", request.name)
         if name is None or request.is_symlink():
             continue
         track_id = name[1]
@@ -643,7 +644,7 @@ def apply_rejected_upgrades() -> bool:
     marker = snapshot_request_file()
     changed = False
     for request in sorted(marker.parent.glob("reject-upgrade-*.json")) if marker is not None else ():
-        name = re.fullmatch(r"reject-upgrade-([A-Za-z0-9]{22})\.json", request.name)
+        name = re.fullmatch(rf"reject-upgrade-({TRACK_ID_FORM})\.json", request.name)
         if name is None or request.is_symlink():
             continue
         track_id = name[1]
@@ -673,7 +674,7 @@ def queue_upgrade(track_id: str) -> None:
     """Try this track before other automatic upgrades. The caller holds the reconciliation lock."""
     folder = STATE_ROOT / "lossless-upgrades" / track_id
     try:
-        if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id) or folder.is_symlink() or (folder / "candidate.flac").exists():
+        if not TRACK_ID.fullmatch(track_id) or folder.is_symlink() or (folder / "candidate.flac").exists():
             return
         if (_read_json(folder / "retry.json") or {}).get("status") == "applied":
             return
@@ -749,7 +750,7 @@ def publish_upgrade_queue(config: Path, automatic_enabled: bool) -> None:
             for track in saved.get("resolved", []):
                 track_id, path = track.get("spotify_track_id"), track.get("path")
                 duration = track.get("duration_ms")
-                if (not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id)
+                if (not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id)
                         or not isinstance(path, str) or not path or type(duration) is not int or duration < 1):
                     continue
                 key = (track_id, path)
@@ -811,7 +812,7 @@ def upgrade_candidates(
     for track in resolved_tracks(config_file, playlist_id):
         track_id = track.get("spotify_track_id")
         duration = track.get("duration_ms")
-        if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+        if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
             continue
         if type(duration) is not int or duration < 1:
             continue

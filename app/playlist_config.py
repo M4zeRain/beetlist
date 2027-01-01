@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import yaml
 
+from music_services import DEFAULT, find_playlist
 from runtime_paths import PLAYLIST_CONFIG as CONFIG_FILE
 
 
@@ -209,30 +210,11 @@ class PlaylistRegistrationConflict(ValueError):
     """The source or export is already in use."""
 
 
-def parse_spotify_playlist_source(source: str) -> str:
-    if not isinstance(source, str):
-        raise ValueError("Enter a Spotify playlist link or ID.")
-    source = source.strip()
-    if source.startswith("spotify:playlist:"):
-        playlist_id = source.removeprefix("spotify:playlist:")
-    elif "://" in source:
-        url = urlparse(source)
-        match = re.fullmatch(r"/(?:intl-[A-Za-z-]+/)?playlist/([A-Za-z0-9]{22})/?", url.path)
-        if url.scheme != "https" or url.netloc.lower() != "open.spotify.com" or match is None:
-            raise ValueError("Enter a Spotify playlist link or ID.")
-        playlist_id = match[1]
-    else:
-        playlist_id = source
-    if not re.fullmatch(r"[A-Za-z0-9]{22}", playlist_id):
-        raise ValueError("Enter a Spotify playlist link or ID.")
-    return playlist_id
-
-
 def register_playlist(path: Path, settings: dict, export_dir: Path) -> str:
     if not isinstance(settings, dict) or settings.keys() - {
             "source", "alias", "export_name", "library_only", "quality", "lossless_downloads"}:
         raise ValueError("Enter a playlist source, export name, and optional CLI alias.")
-    playlist_id = parse_spotify_playlist_source(settings.get("source"))
+    service, playlist_id = find_playlist(settings.get("source"))
     alias = settings.get("alias", "")
     export_name = settings.get("export_name", "")
     if not isinstance(alias, str) or not isinstance(export_name, str):
@@ -254,7 +236,8 @@ def register_playlist(path: Path, settings: dict, export_dir: Path) -> str:
         raise ValueError("Enter an export name without path separators or reserved characters.")
     m3u_name = export_name + ".m3u8"
     playlist = {"playlist_id": playlist_id, "name": alias, "m3u_name": m3u_name,
-                "display_name": export_name, "library_only": library_only, **quality}
+                "display_name": export_name, "library_only": library_only, **quality,
+                **({} if service.key == DEFAULT else {"service": service.key})}
     with open_settings(path, mode="rw") as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         used_aliases = set()
@@ -295,7 +278,7 @@ def save_playlist_settings(path: Path, playlist_id: str, changes: dict) -> bool:
     lossless_downloads(quality)
     seconds = changes.get("interval_seconds")
     if seconds is not None and (type(seconds) is not int or not 0 <= seconds <= MAX_INTERVAL_SECONDS):
-        raise ValueError("Invalid playlist Spotify interval")
+        raise ValueError("Invalid playlist check interval")
 
     with open_settings(path, mode="rw") as connection, connection:
         connection.execute("BEGIN IMMEDIATE")

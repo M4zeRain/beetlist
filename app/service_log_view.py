@@ -11,6 +11,7 @@ from pathlib import Path
 
 from yaml import YAMLError
 
+from music_services import TRACK_ID_FORM
 import state_store
 from playlist_config import configured_playlist_id, load_playlists
 from service_logs import FILE_BYTES, LEVELS, LOG_FILE, OLDER_FILES, PARTS
@@ -20,7 +21,7 @@ PAGE = 200
 SEARCH_LIMIT = 200
 MAX_ID = 2**63
 # Not inside a path or a longer word.
-SAVED_ID = re.compile(r"(?<![\w/.-])[A-Za-z0-9]{22}(?![\w/-])")
+SAVED_ID = re.compile(rf"(?<![\w/.-]){TRACK_ID_FORM}(?![\w/-])")
 
 
 class InvalidFilter(ValueError):

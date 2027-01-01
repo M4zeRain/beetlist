@@ -17,6 +17,7 @@ from yaml import YAMLError
 from audio_formats import AUDIO_EXTS
 from playlist_config import configured_playlist_id, find_imported, is_settings_database, load_enabled_playlists, load_playlists, open_settings
 from file_choices import saved_choices
+from music_services import of_playlist
 from own_music_library import owned_songs
 from own_songs import current_places, is_exported, save_order
 from playlist_places import arranged, settle
@@ -250,7 +251,7 @@ def export_saved_playlist(playlist: dict, state: dict) -> None:
     """Write the export again from the saved source matches and the operator's present songs."""
     playlist_id = configured_playlist_id(playlist)
     export, local = export_with_own_songs(state, playlist.get("local_entries", []), state["tracks"], state["resolved"])
-    source_url = "https://open.spotify.com/playlist/" + playlist_id
+    source_url = of_playlist(playlist).playlist_link(playlist_id)
     path = write_m3u8(playlist["m3u_name"], export, source_id=playlist_id, source_url=source_url)
     save_playlist_state(playlist_id, {**state, "m3u_path": str(path), **local})
 

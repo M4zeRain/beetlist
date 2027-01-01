@@ -12,6 +12,7 @@ from audio_formats import lyrics_sidecar_paths
 import lyrics
 from library_audio import open_file
 from lossless_upgrades import files_in_review
+from music_services import song_link
 from library_artwork import usable_cover
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from replacement_apply import users_of_files, write_file
@@ -82,7 +83,7 @@ def from_spotify(track_id: str, track: dict) -> dict:
     artists = [name for name in track.get("artists") or () if isinstance(name, str)]
     return {"title": track.get("title") or "", "artist": ", ".join(artists), "album": track.get("album") or "",
             "year": number(track.get("year")), "track": number(track.get("track_number")), "disc": number(track.get("disc_number")),
-            "link": f"https://open.spotify.com/track/{track_id}"}
+            "link": song_link(track_id)}
 
 
 def edit_response(config_file: Path, ids: list[str]) -> tuple[int, dict]:

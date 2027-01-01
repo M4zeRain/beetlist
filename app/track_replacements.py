@@ -20,6 +20,7 @@ from download_history import (
 )
 from failure_backoff import now_utc, record_search, saved_time, search_due
 import download_sources
+from music_services import TRACK_ID
 from playlist_config import CONFIG_FILE, configured_playlist_id, load_playlists, playlist_library_only
 from provider_cooldowns import ProvidersPaused, all_paused_until, every_provider_paused
 from quality_goals import converts, load_goals
@@ -456,7 +457,7 @@ def apply_queued_replacement(config: Path = CONFIG_FILE) -> bool:
                 original = Path(job["original_path"])
                 candidate = review_candidate_path(job, track_id, copy_id)
                 if (candidate is None or library_copy_id(original) != copy_id
-                        or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id)
+                        or not TRACK_ID.fullmatch(track_id)
                         or not re.fullmatch(r"[a-f0-9]{32}", job["approval_id"])):
                     raise ValueError("The reviewed replacement is unavailable.")
                 folder = STATE_ROOT / "replacement-originals" / copy_id / job["approval_id"]
@@ -592,7 +593,7 @@ def retry_playlist_replacements(config: Path, playlist_id: str) -> int | None:
     retried = set()
     for track in state.get("resolved", []):
         track_id, path = track.get("spotify_track_id"), track.get("path")
-        if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+        if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
             continue
         if not isinstance(path, str) or not path:
             continue
@@ -784,7 +785,7 @@ def finish_replacement(config: Path, request: Path, job: dict) -> bool:
 
     copy_id = request.stem.removeprefix("replacement-")
     track_id = job.get("track_id")
-    if not isinstance(track_id, str) or not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
+    if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id):
         _write_json(request, {**job, "status": "stale"})
         return True
     copy = replacement_copies(config, track_id, require_sync=True).get(copy_id)

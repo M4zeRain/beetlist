@@ -3,7 +3,6 @@ import sys
 from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
-from urllib.parse import quote
 
 from requests import HTTPError
 
@@ -20,9 +19,11 @@ from fallback_reviews import (
 from local_playlist_tracks import configured_local_entries, export_with_own_songs
 from lossless_upgrades import keep_applied_record, queue_upgrade, upgrade_folder
 from lossy_copy import replace_with_lossy
+from music_services import DEFAULT, Service, by_key, of_playlist
 from playlist_artwork import live_spotify_artwork, spotify_artwork_reference
 from playlist_config import CONFIG_FILE, configured_playlist_id, is_settings_database, load_enabled_playlists, playlist_library_only
 from playlist_cover_cache import refresh_spotify_cover
+import playlist_services
 from playlist_writer import write_m3u8
 from quality_goals import converts
 from service_logs import show_on_console
@@ -47,24 +48,12 @@ LOG = logging.getLogger(__name__)
 MISSING_SHOWN = 20
 
 
-def get_playlist(playlist_id):
-    from spotify_api import get_playlist as fetch
-
-    return fetch(playlist_id)
-
-
-def get_all_playlist_items(playlist_id):
-    from spotify_api import get_all_playlist_items as fetch
-
-    return fetch(playlist_id)
-
-
 def track_label(track: dict) -> str:
     return f"{', '.join(track['artists'])} - {track['title']}"
 
 
 def log_matches(name: str, matches: list[int]) -> None:
-    LOG.debug("%s: matched %s tracks by Spotify ID, %s by ISRC, %s by album, %s by title, %s by a slow search, %s ambiguous", name, *matches)
+    LOG.debug("%s: matched %s tracks by ID, %s by ISRC, %s by album, %s by title, %s by a slow search, %s ambiguous", name, *matches)
 
 
 def log_result(name: str, resolved: list[dict], missing: list[dict], failures: dict, note: str = "", handled: set[str] = frozenset()) -> None:
@@ -89,31 +78,6 @@ def find_duplicate_resolved_paths(resolved_tracks):
         by_path[track["path"]].append(track)
 
     return {path: tracks for path, tracks in by_path.items() if len(tracks) > 1}
-
-def spotify_items_to_tracks(items):
-    tracks = []
-    for item in items:
-        track = item.get("item")
-        if not track or track.get("is_local"):
-            continue
-
-        album = track.get("album", {})
-        release_date = album.get("release_date", "") or ""
-        year = release_date[:4] if release_date else ""
-
-        tracks.append({
-            "spotify_track_id": track["id"],
-            "title": track["name"],
-            "artists": [a["name"] for a in track["artists"]],
-            "album": album.get("name", ""),
-            "isrc": (track.get("external_ids") or {}).get("isrc"),
-            "duration_ms": track.get("duration_ms"),
-            "date": release_date,
-            "year": year,
-            "track_number": track.get("track_number"),
-            "disc_number": track.get("disc_number"),
-        })
-    return tracks
 
 
 def get_configured_playlist(name: str):
@@ -236,6 +200,7 @@ def main() -> None:
             refresh=refresh,
             library_only="--library-only" in flags,
             configured_library_only=playlist_library_only(playlist_cfg),
+            **sync_options(playlist_cfg),
         )
     except ReconciliationBusy as error:
         raise SystemExit(str(error)) from None
@@ -247,6 +212,12 @@ def main() -> None:
             lyrics_worker.run_once(CONFIG_FILE, dry_run=lyrics_dry_run, playlist=configured_playlist_id(playlist_cfg))
         except Exception:
             LOG.exception("Could not look for lyrics")
+
+
+def sync_options(playlist_cfg: dict) -> dict:
+    """Return what `sync_playlist` must know about the service of a playlist. Spotify's need nothing."""
+    service = of_playlist(playlist_cfg).key
+    return {} if service == DEFAULT else {"service": service}
 
 
 def sync_playlist(
@@ -263,6 +234,7 @@ def sync_playlist(
     bypass_retry: bool = False,
     download_ids: set[str] | None = None,
     continued_ids: set[str] = frozenset(),
+    service: str | None = DEFAULT,
 ) -> None:
     library_only = library_only or configured_library_only
     if cached_only:
@@ -293,6 +265,7 @@ def sync_playlist(
                 bypass_retry=bypass_retry,
                 download_ids=download_ids,
                 continued_ids=continued_ids,
+                service=by_key(service),
                 audio_activity=audio_activity,
             )
         except KeyboardInterrupt:
@@ -356,17 +329,18 @@ def _reconcile_playlist(
     bypass_retry: bool,
     download_ids: set[str] | None,
     continued_ids: set[str],
+    service: Service,
     audio_activity: ExitStack,
 ) -> tuple[int, int]:
-    source_url = "https://open.spotify.com/playlist/" + quote(playlist_id, safe="")
+    source_url = service.playlist_link(playlist_id)
     old_state = load_playlist_state(playlist_id)
     if cached_only:
         if not old_state or not old_state.get("snapshot_id") or not isinstance(old_state.get("tracks"), list):
-            raise ValueError("Check Spotify for this playlist before attempting downloads.")
+            raise ValueError(f"Check {service.name} for this playlist before attempting downloads.")
         meta = {"id": playlist_id, "name": old_state.get("name") or m3u_name,
                 "snapshot_id": old_state["snapshot_id"]}
     else:
-        meta = get_playlist(playlist_id)
+        meta = playlist_services.reader(service).details(playlist_id)
     timestamp = now_utc()
     if "images" in meta:
         artwork = spotify_artwork_reference(meta["images"], timestamp)
@@ -375,8 +349,7 @@ def _reconcile_playlist(
         artwork = previous_artwork if live_spotify_artwork(previous_artwork, timestamp) else None
     artwork_state = {"spotify_artwork": artwork} if artwork else {}
     refresh_cover = not dry_run and "images" in meta and (artwork is not None or meta["images"] == [])
-    raw_tracks = meta.get("tracks")
-    total = raw_tracks.get("total") if isinstance(raw_tracks, dict) else None
+    total = meta.get("total")
     if type(total) is not int or total < 0:
         total = (old_state or {}).get("spotify_track_total") if cached_only else None
     total_state = {"spotify_track_total": total} if type(total) is int and total >= 0 else {}
@@ -388,9 +361,8 @@ def _reconcile_playlist(
     LOG.debug("%s: snapshot %s, previous snapshot %s", meta["name"], meta["snapshot_id"], old_snapshot)
 
     if not cached_only and (refresh or old_state is None or old_snapshot != meta["snapshot_id"] or not cached_tracks):
-        items = get_all_playlist_items(playlist_id)
-        playlist_tracks = spotify_items_to_tracks(items)
-        LOG.debug("%s: loaded %s tracks from Spotify", meta["name"], len(playlist_tracks))
+        playlist_tracks = playlist_services.reader(service).songs(playlist_id)
+        LOG.debug("%s: loaded %s tracks from %s", meta["name"], len(playlist_tracks), service.name)
     else:
         playlist_tracks = cached_tracks
 
