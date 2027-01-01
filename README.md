@@ -18,7 +18,7 @@ Spotify is the first supported playlist source. The optional downloader uses [Mo
 
 | Tracks, worst quality first | Find a song that no playlist has |
 | --- | --- |
-| [![The Tracks tab with filters such as Missing, Lossy and Possible transcodes above the list of songs](docs/images/tracks.png)](docs/images/tracks.png) | [![Search results for a song, each with a Download button](docs/images/find-a-song.png)](docs/images/find-a-song.png) |
+| [![The Tracks tab with filter panels such as Status, Quality and Playlist above the list of songs](docs/images/tracks.png)](docs/images/tracks.png) | [![Search results for a song, each with a Download button](docs/images/find-a-song.png)](docs/images/find-a-song.png) |
 | **A playlist beside your own version of it** | **A new file beside the current one** |
 | [![Spotify's list next to BeetList's, where two songs are marked as added by you](docs/images/compare.png)](docs/images/compare.png) | [![The review of a lossless upgrade: a switch to listen to both files, their format, bitrate and size, and buttons to reject or approve](docs/images/review.png)](docs/images/review.png) |
 

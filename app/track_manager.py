@@ -678,9 +678,9 @@ def public_numbers(numbers: dict[str, Counter], library: Library) -> dict[str, d
 
 
 def format_numbers(rows: list[dict], numbers: Counter, chosen: dict[str, set[str]]) -> dict[str, int]:
-    """Return the number of each format that these rows have, the most common first. A chosen format stays in the list."""
+    """Return the number of each format that these rows have. A chosen format stays in the list."""
     formats = {name for row in rows for facts in row["facts"] for name in facts.get("format") or ()} | chosen.get("format", set())
-    return {name: numbers[name] for name in sorted(formats, key=lambda name: (-numbers[name], name))}
+    return {name: numbers[name] for name in sorted(formats)}
 
 
 def manager_response(config_file: Path, params: Mapping[str, str], accounts: Path | None = None) -> tuple[int, dict]:
