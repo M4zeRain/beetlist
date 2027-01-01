@@ -1710,7 +1710,7 @@
               <div><label><input type="radio" name="choice" value="keep"> Keep it</label></div>
               <div><label><input type="radio" name="choice" value="days"> Move it to the trash after</label> <label><input type="number" name="days" min="1" required aria-label="Days until it moves to the trash"> days</label></div>
               <div><label><input type="radio" name="choice" value="now"> Move it to the trash right away</label></div>
-              <p id="orphan-settings-help" class="muted">This applies to songs that BeetList downloaded for a playlist. Songs that you added yourself always stay. For a single song, select <strong>Keep in library</strong> under <a class="playlist-link" href="#tracks?show=leaving">Tracks → Leaving the library</a>.</p>
+              <p id="orphan-settings-help" class="muted">This applies to songs that BeetList downloaded for a playlist. Songs that you added yourself always stay. For a single song, select <strong>Keep in library</strong> under <a class="playlist-link" href="#tracks?library=leaving">Tracks → Library → Leaving the library</a>.</p>
               <p id="leaving-manual" class="muted" hidden>Trash automation is off, so BeetList doesn’t move songs by itself. The deployment guide says how to turn it on.</p>
             </fieldset>
             <fieldset aria-describedby="trash-retention-help">
@@ -4247,7 +4247,7 @@
 
     function openReplacement(track) {
       const params = new URLSearchParams();
-      if (onePlaylist(trackView)) params.set("playlist", trackView.playlist);
+      if (trackView.playlist) params.set("playlist", trackView.playlist);
       replacementEndpoint = `/api/tracks/${encodeURIComponent(track.track_id)}/replacement?${params}`;
       document.querySelector("#replacement-title").textContent = [track.title, ...track.artists].join(" · ");
       replacementDialog.showModal();
@@ -6526,12 +6526,16 @@
       window.clearTimeout(trackSearchTimer);
       const view = cleanTrackView({ ...trackView, ...trackTexts(), page: 1, ...change });
       const address = tracksAddress(view);
+      if (!replace) delete trackPanels.dataset.changed;
       if (address !== window.location.hash) window.history[replace ? "replaceState" : "pushState"](null, "", address);
       showTracks(view, focusList);
     }
 
     function openTracksAddress() {
+      delete trackPanels.dataset.changed;
       if (tracksView.hidden) {
+        // The window belongs to this page, and would hold up the other one.
+        if (trackFilterDialog.open) trackFilterDialog.close();
         tracksRequest?.abort();
         trackRefreshRequest?.abort();
         window.clearTimeout(trackSearchTimer);
@@ -6638,7 +6642,7 @@
     // On a phone, the same panels are in a window.
     trackFiltersToggle.addEventListener("click", () => {
       document.querySelector("#track-filter-sheet").append(trackPanels);
-      for (const menu of trackPanels.children) menu.open = true;
+      for (const menu of trackPanels.children) menu.open = menu.firstElementChild.getAttribute("aria-disabled") !== "true";
       trackFilterDialog.showModal();
     });
     trackFilterDialog.addEventListener("close", () => {
@@ -6648,7 +6652,7 @@
     });
     for (const id of ["#track-filter-close", "#track-filter-show"]) document.querySelector(id).addEventListener("click", () => trackFilterDialog.close());
     trackFiltersClear.addEventListener("click", () => {
-      trackPanels.querySelector("summary").focus({ preventScroll: true });
+      trackPanels.querySelector(".track-filter:not([hidden]) > summary").focus({ preventScroll: true });
       clearTrackFilters();
     });
     document.querySelector("#track-filter-clear-all").addEventListener("click", () => {
@@ -6805,7 +6809,7 @@
       const ids = options.ids ? "&ids=" + options.ids.join(",") : "";
       const response = await fetch(`/api/manager/tracks?${params}${ids}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
       if (response.status === 401) { signInAgain(); return null; }
-      if (response.status === 404 && view.playlist) return { gone: true };
+      if (response.status === 404 && view.playlist) return { gone: (await response.json()).gone ?? chosenValues(view, "playlist") };
       if (!response.ok) throw new Error("Track request failed");
       return response.json();
     }
@@ -6878,7 +6882,7 @@
       try {
         const report = await fetchTracks(view, { offset: (view.page - 1) * size, limit: size }, signal);
         if (!report || signal.aborted) return;
-        if (report.gone) return goToTracks({ playlist: "" }, { replace: true });
+        if (report.gone) return goToTracks({ playlist: chosenValues(view, "playlist").filter(id => !report.gone.includes(id)).join(",") }, { replace: true });
         if (!report.tracks.length && report.total) return goToTracks({ page: Math.ceil(report.total / size) }, { replace: true });
         trackReport = report;
         listedView = view;

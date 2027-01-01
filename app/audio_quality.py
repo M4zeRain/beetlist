@@ -14,6 +14,8 @@ from state_store import save_audio_quality_report
 LOSSY_FORMATS = frozenset({
     "aac", "ac3", "eac3", "mp2", "mp3", "musepack", "ogg", "ogg opus", "ogg vorbis", "opus", "vorbis",
 })
+# What is in neither list, such as Windows Media, can be both.
+LOSSLESS_FORMATS = frozenset({"aif", "aiff", "alac", "ape", "dsd stream file", "flac", "wav", "wave", "wavpack", "wv"})
 
 
 def read_lossy_tracks(database: Path | None = None) -> list[dict]:

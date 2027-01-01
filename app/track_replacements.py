@@ -122,7 +122,7 @@ def replacement_copies(
     config: Path, track_id: str, playlist_id: str | None = None, *,
     include_disabled: bool = False, require_sync: bool = False,
 ) -> dict:
-    """Find exact current copies and every playlist that references them."""
+    """Find exact current copies and every playlist that references them. Commas separate several chosen playlists."""
     copies = {}
     memberships = {}
     for playlist in load_playlists(config):
@@ -142,7 +142,7 @@ def replacement_copies(
                 continue
             memberships.setdefault(path, {})[identifier] = title
             if (track.get("spotify_track_id") == track_id and enabled and can_stage
-                    and (playlist_id is None or identifier == playlist_id)
+                    and (playlist_id is None or identifier in playlist_id.split(","))
                     and type(track.get("duration_ms")) is int and track["duration_ms"] > 0):
                 copies.setdefault(path, track)
 

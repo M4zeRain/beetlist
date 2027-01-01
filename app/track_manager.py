@@ -25,7 +25,7 @@ import song_edits
 import soulseek_queue
 import track_trash
 import trash_requests
-from audio_quality import LOSSY_FORMATS
+from audio_quality import LOSSLESS_FORMATS, LOSSY_FORMATS
 from audio_queue import audio_queue_response
 from fallback_reviews import TRACK_ID
 from notices import unseen_tracks
@@ -156,6 +156,21 @@ def add_own_songs(rows: list[dict], own: list[dict]) -> None:
                 row["playlists"].append(playlist)
 
 
+def unlisted_own_songs(rows: list[dict], own: list[dict]) -> list[dict]:
+    """Return one row for each own song that no row shows, because its file is gone or not in the library yet."""
+    shown, songs = {path for row in rows for path in row["paths"]}, {}
+    for song in own:
+        if shown.issuperset(song["paths"]) and song["paths"]:
+            continue
+        key = tuple(song["paths"]) or (song["title"], tuple(song["artists"]), song["album"])
+        if key in songs:
+            songs[key]["playlists"].extend(song["playlists"])
+        else:
+            # The place belongs to one playlist, and here are several.
+            songs[key] = {**{name: value for name, value in song.items() if name != "entry_id"}, "position": None, "playlists": [*song["playlists"]]}
+    return list(songs.values())
+
+
 def file_rows(owned: set[Path], inventory: dict, found: dict, songs: dict, leaving: dict) -> list[dict]:
     """Return the library's files that no source playlist uses."""
     loose = {media_path(song["path"]): song for song in songs.values()}
@@ -275,8 +290,10 @@ class Library:
         kind = codec or details.get("format")
         return isinstance(kind, str) and kind.strip().casefold() in LOSSY_FORMATS
 
-    def knows_quality(self, path: Path) -> bool:
-        return self.inventory is not None or path in self.details
+    def is_lossless(self, path: Path) -> bool:
+        """Return whether the format is known to be lossless. Without any report about the files, that isn't known."""
+        kind = saved_text(self.metadata(path).get("codec")) or self.file_format(path)
+        return (self.inventory is not None or path in self.details) and not self.is_lossy(path) and kind.strip().casefold() in LOSSLESS_FORMATS
 
     def metadata(self, path: Path) -> dict:
         saved = self.details.get(path, {}).get("metadata")
@@ -366,7 +383,7 @@ class Library:
             left_over = searched and self.known and finding["track_id"] not in self.owners.get(path, ())
             lossy = self.is_lossy(path)
             # What the filters know about this file, whatever the other files of the row are.
-            judged = row["judged"][path] = {"status": set(), "quality": {"lossy"} if lossy else {"lossless"} if self.knows_quality(path) else set()}
+            judged = row["judged"][path] = {"status": set(), "quality": {"lossy"} if lossy else {"lossless"} if self.is_lossless(path) else set()}
             if lossy:
                 choice = self.choices.get(self.song_ids.get(path))
                 if self.stays_lossy(path, choice):
@@ -551,7 +568,7 @@ def track_rows(library: "Library", playlists: Sequence[str] = ()) -> tuple[list[
         rows.extend(file_rows({path for row in rows for path in row["paths"]}, library.inventory or {}, library.found, library.songs, library.leaving))
         add_own_songs(rows, own)
         if playlists:
-            rows = [row for row in rows if row["playlists"]]
+            rows = [row for row in rows if row["playlists"]] + unlisted_own_songs(rows, own)
         for row in rows:
             if not row["playlists"]:
                 row["flags"].add("unused")
@@ -696,8 +713,8 @@ def manager_response(config_file: Path, params: Mapping[str, str], accounts: Pat
         return 400, {"error": "Invalid track search"}
     try:
         configured = [configured_playlist_id(entry) for entry in load_playlists(config_file)]
-        if not set(playlists) <= set(configured):
-            return 404, {"error": "Playlist not found"}
+        if gone := [playlist for playlist in playlists if playlist not in configured]:
+            return 404, {"error": "Playlist not found", "gone": gone}
         terms, artist, album = (search_text(text).split() for text in texts)
 
         def is_wanted(row: dict) -> bool:

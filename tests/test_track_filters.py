@@ -9,6 +9,7 @@ import quality_goals
 import state_store
 import track_filters
 import track_manager
+import track_replacements
 from playlist_config import save_playlist_settings
 from track_manager_case import TrackManagerCase, track_id
 
@@ -54,6 +55,12 @@ class FilterGroupTest(TrackFilterCase):
         self.assertEqual(self.letters(quality="lossless"), "ACDE")
         self.assertEqual(self.letters(quality="lossless,transcode"), "ACDE")
         self.assertEqual(self.letters(quality="vinyl"), "E")
+
+    def test_a_format_that_beetlist_does_not_know_is_neither_lossless_nor_lossy(self):
+        self.save("one", *(self.track(letter, f"{letter}.{kind}") for letter, kind in (("A", "m4a"), ("B", "wma"), ("C", "m4a"), ("D", "wav"), ("E", "ape"))))
+        for file, kind in (("A.m4a", "ALAC"), ("B.wma", "Windows Media"), ("C.m4a", "AAC"), ("D.wav", "WAVE"), ("E.ape", "APE")):
+            self.details(file, kind)
+        self.assertEqual((self.letters(quality="lossless"), self.letters(quality="lossy"), self.letters()), ("ADE", "C", "ABCDE"))
 
     def test_the_quality_stays_after_a_file_is_marked_as_fine(self):
         self.library()
@@ -194,6 +201,33 @@ class SeveralPlaylistsTest(TrackFilterCase):
         # The order of one playlist makes no sense for two.
         self.assertEqual(self.titles(playlist="one,two", sort="playlist"), self.titles(playlist="one,two"))
         self.assertEqual(self.titles(playlist="one,one", sort="playlist"), ["Song A", "Song B", "Song M"])
+
+    def test_a_second_playlist_keeps_own_songs_without_a_file(self):
+        self.library()
+        songs = {number: {"path": str(self.media / f"{letter}.flac"), "title": f"Own {letter}", "artist": "Me", "album": "", "added": 1} for number, letter in ((1, "O"), (2, "P"))}
+        state_store.save_library_songs(songs)
+        for playlist in ("one", "two"):
+            code, answer = playlist_additions.change_additions(self.config, playlist, {"action": "add", "songs": [1, 2], "place": "end"})
+            self.assertEqual(code, 200, answer)
+        # P left the library, but both playlists keep its place.
+        state_store.save_library_songs({1: songs[1]})
+        self.assertEqual(self.letters(playlist="one", library="added"), "OP")
+        report = self.ask(playlist="one,two", library="added")
+        self.assertEqual([(row["title"], [playlist["id"] for playlist in row["playlists"]]) for row in report["tracks"]], [("Own O", ["one", "two"]), ("Own P", ["one", "two"])])
+        # A place belongs to one playlist, so nothing can be moved or removed here.
+        self.assertFalse(any({"move", "remove"} & set(row["actions"]) or "entry_id" in row for row in report["tracks"]))
+        alone = self.rows(playlist="one", library="added")["Own P"]
+        self.assertEqual([report["tracks"][1][name] for name in ("file_missing", "files", "status")], [alone[name] for name in ("file_missing", "files", "status")])
+
+    def test_a_report_of_an_incorrect_track_only_offers_the_files_of_the_chosen_playlists(self):
+        self.enterContext(patch.object(track_replacements, "MEDIA_DIR", self.media))
+        for playlist, file in (("one", "A.flac"), ("two", "B.flac")):
+            self.save(playlist, self.track("A", file))
+        files = lambda playlists: sorted(path.name for _, path, _ in track_replacements.replacement_copies(self.config, track_id("A"), playlists, include_disabled=True).values())
+        self.assertEqual((files("one,paused"), files("one,two"), files("two"), files(None)), (["A.flac"], ["A.flac", "B.flac"], ["B.flac"], ["A.flac", "B.flac"]))
+
+    def test_a_removed_playlist_is_named(self):
+        self.assertEqual(track_manager.manager_response(self.config, {"playlist": "one,gone"}), (404, {"error": "Playlist not found", "gone": ["gone"]}))
 
     def test_rows_only_have_the_files_of_the_chosen_playlists(self):
         self.save("one", self.track("A", "A.flac"))
