@@ -91,6 +91,62 @@ class OtherServiceTests(unittest.TestCase):
         self.assertNotIn("First", (self.playlist_dir / "Mine.m3u8").read_text())
         self.assertTrue(first.exists())
 
+    def source_lines(self):
+        return [line for line in (self.playlist_dir / "Mine.m3u8").read_text().splitlines() if line.startswith("# Source")]
+
+    def test_every_way_to_write_the_file_names_the_service(self):
+        expected = ["# Source playlist ID: PL_-1", "# Source playlist URL: https://tunes.example/list/PL_-1"]
+        self.add_playlist(library_only=False)
+        self.assertTrue(self.check())
+        [playlist] = self.config_module.load_playlists(self.config)
+        jobs, imports, own = (importlib.import_module(name) for name in ("audio_jobs", "own_music_import", "local_playlist_tracks"))
+        sync = importlib.import_module("sync_playlist")
+
+        def shared_missing():
+            # Another playlist found the file of a song that this one still misses.
+            self.config_module.register_playlist(self.config, {"source": "37i9dQZF1DXcBWIGoYBM5M", "export_name": "Other"}, self.playlist_dir)
+            self.state.save_playlist_state("37i9dQZF1DXcBWIGoYBM5M", {**self.saved(), "resolved": [{**self.songs[0], "path": str(self.media / "x.flac")}], "missing": []})
+            self.assertTrue(jobs.reconcile_shared_missing(self.config))
+
+        for name, write in {
+            "full refresh": lambda: self.monitor.poll_once(self.config, full_refresh_ids={"PL_-1"}),
+            "download": lambda: jobs.download_missing(playlist, manual=True, config_file=self.config),
+            "import": lambda: imports.update_playlists({"playlists_left": ["PL_-1"]}, self.config),
+            "own songs": lambda: own.export_saved_playlist(playlist, self.saved()),
+            "command line": lambda: sync.main(),
+            "shared track": shared_missing,
+        }.items():
+            with (self.subTest(name), patch.object(imports, "save_import", side_effect=lambda record: record), patch.object(sync, "get_configured_playlist", return_value=playlist),
+                  patch.object(sync.sys, "argv", ["sync_playlist.py", playlist["name"], "--library-only"]),
+                  patch.object(self.sources, "connected", return_value=frozenset({"web"}))):
+                (self.playlist_dir / "Mine.m3u8").unlink(missing_ok=True)
+                write()
+                self.assertEqual(self.source_lines(), expected)
+
+    def test_after_a_rollback_its_songs_are_not_taken_for_those_of_spotify(self):
+        self.add_playlist(library_only=False)
+        self.assertTrue(self.check())
+        [playlist] = self.config_module.load_playlists(self.config)
+        services = importlib.import_module("music_services")
+        del services.SERVICES[MADE_UP.key]
+        with patch.object(self.sources, "connected", return_value=frozenset({"lossless"})):
+            importlib.import_module("audio_jobs").download_missing(playlist, manual=True, config_file=self.config)
+        self.download.assert_not_called()
+        self.assertEqual(self.saved()["failures"], {})
+
+    def test_warnings_about_another_release_name_the_service(self):
+        track = {**self.songs[0], "album": "Album", "isrc": "AAA"}
+        reviews, api = importlib.import_module("automatic_reviews"), importlib.import_module("status_api")
+        for release, text in ({"isrc": {"expected": "AAA", "received": "BBB"}}, "recording code"), ({"album": {"expected": "Album", "received": "Other"}}, "another album"):
+            with patch.object(reviews, "release_details", return_value=release):
+                reason = reviews.needs_review(track, self.media / "a.flac", plain_name=True, found_as=None)
+            self.assertIn(text, reason)
+            self.assertIn("Made-up Tunes", reason)
+        row = {"track_id": track["spotify_track_id"], "comparison": {"warnings": []}}
+        api.add_release_details(row, {"isrc": {"expected": "AAA", "received": "BBB"}, "album": {"expected": "Album", "received": "Other"}})
+        self.assertIn("Made-up Tunes has AAA", row["comparison"]["warnings"][0]["text"])
+        self.assertEqual(row["other_album"]["service"], "Made-up Tunes")
+
     def test_a_song_without_an_artist_matches_no_song_by_its_title_alone(self):
         self.add_playlist()
         self.songs = [song("a", "Third", artist=None)]

@@ -919,7 +919,7 @@ class DashboardAuthTests(TestCase):
         import_playlist_settings(yaml_path, config)
         requests = root / "requests"
         requests.mkdir()
-        track_id = "T" * 22
+        track_id = "1" + "T" * 21
         track = {"spotify_track_id": track_id, "title": "Title", "artists": ["Artist"]}
         audio = b"opus fixture"
         source = "https://www.youtube.com/watch?v=abcdefghijk"
@@ -1017,7 +1017,7 @@ class DashboardAuthTests(TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         config = root / "playlists.yaml"
         config.write_text("playlists: [{name: Something, playlist_id: something}]")
-        track_id = "U" * 22
+        track_id = "1" + "U" * 21
         original = root / "What If.mp3"
         endpoint = f"/api/tracks/{track_id}/upgrade-review"
         approval_url = f"/api/tracks/{track_id}/upgrade-approval"
@@ -1063,7 +1063,7 @@ class DashboardAuthTests(TestCase):
             item, = pending["tracks"]
             self.assertEqual((item["kind"], item["download_url"], item["approve_url"]), ("upgrade", endpoint, approval_url))
             # Another song of the same file has to be decided about first.
-            songs = [{"spotify_track_id": key, "title": "What If?", "path": str(original)} for key in (track_id, "V" * 22)]
+            songs = [{"spotify_track_id": key, "title": "What If?", "path": str(original)} for key in (track_id, "1" + "V" * 21)]
             save_playlist_state("something", {"resolved": songs})
             [item] = self.client.get("/api/review-queue", secure=True).json()["tracks"]
             self.assertEqual((item["scopes"], [song["title"] for song in item["shared_with"]]), (["all", "one"], ["What If?"]))
@@ -1105,7 +1105,7 @@ class DashboardAuthTests(TestCase):
             folder.mkdir()
         config = root / "playlists.yaml"
         config.write_text("playlists: [{name: Something, playlist_id: something}]")
-        upgrade, replacement, fallback = "U" * 22, "R" * 22, "F" * 22
+        upgrade, replacement, fallback = "1" + "U" * 21, "1" + "R" * 21, "1" + "F" * 21
         originals = {upgrade: media / "What If.mp3", replacement: media / "Wrong.flac"}
         for context in (
             patch("dashboard_auth.urls.CONFIG_FILE", config),
@@ -1167,7 +1167,7 @@ class DashboardAuthTests(TestCase):
         self.assertEqual(set(self.review_queue()), {"upgrade", "replacement", "fallback"})
         for kind, (url, body) in rejections.items():
             with self.subTest(kind):
-                self.assertEqual(self.client.get("/api/tracks/" + "U" * 22 + "/upgrade-rejection", secure=True).status_code, 405)
+                self.assertEqual(self.client.get("/api/tracks/" + "1" + "U" * 21 + "/upgrade-rejection", secure=True).status_code, 405)
                 self.assertEqual(post(url, body).status_code, 403)
                 review = self.review_queue()[kind]
                 self.assertEqual((review["reject_url"], review["rejection"]), (url, body))
@@ -1199,7 +1199,7 @@ class DashboardAuthTests(TestCase):
             "bands": {"12000": -50.0},
         }
         warning = {"code": "different", "text": "Audio differs from your current copy (52% similar)."}
-        upgrade_id = "upgrade:" + "U" * 22
+        upgrade_id = "upgrade:" + "1" + "U" * 21
         folder = self.save_check(state, upgrade_id, candidates["upgrade"], candidate=measured,
                                  current={**measured, "codec": "MP3", "bit_depth": None}, similarity=0.52, warnings=[warning])
         for name in ("candidate.png", "current.png"):
@@ -1287,7 +1287,7 @@ class DashboardAuthTests(TestCase):
 
         root = Path(self.enterContext(TemporaryDirectory()))
         config = root / "playlists.yaml"
-        source = "A" * 22
+        source = "1" + "A" * 21
         endpoint = f"/api/tracks/{source}/replacement"
         config.write_text("playlists: [{name: First, playlist_id: first, library_only: true}, "
                           "{name: Second, playlist_id: second, enabled: false}]")
@@ -1325,7 +1325,7 @@ class DashboardAuthTests(TestCase):
             patch("ytptube_fallback.download_approved_fallback", side_effect=YTPTubeHTTPError(503)) as fallback,
         ):
             save_playlist_state("first", {"resolved": [saved]})
-            save_playlist_state("second", {"resolved": [{**saved, "spotify_track_id": "B" * 22}]})
+            save_playlist_state("second", {"resolved": [{**saved, "spotify_track_id": "1" + "B" * 21}]})
             self.assertEqual(self.client.get(endpoint, secure=True).status_code, 401)
             self.assertEqual(self.client.get(review_url, secure=True).status_code, 401)
             history_path = "/api/download-history"
@@ -1481,7 +1481,7 @@ class DashboardAuthTests(TestCase):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         requests = root / "requests"
         requests.mkdir()
-        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22
+        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "1" + "T" * 21
         yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
         import_playlist_settings(yaml, config)
         for context in (
@@ -1521,7 +1521,7 @@ class DashboardAuthTests(TestCase):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         media, requests = root / "media", root / "requests"
         requests.mkdir()
-        yaml, config, track_id, path = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22, media / "Song.opus"
+        yaml, config, track_id, path = root / "playlists.yaml", root / "settings.sqlite3", "1" + "T" * 21, media / "Song.opus"
         yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
         import_playlist_settings(yaml, config)
         for context in (
@@ -1569,7 +1569,7 @@ class DashboardAuthTests(TestCase):
         marker.unlink()
         self.assertEqual(post({"title": "", "artist": ""}, token).json(), {"queued": False})
         self.assertFalse(request_pending(marker))
-        for wrong in (url[:-1] + ("0" if url[-1] != "0" else "1"), url.replace(track_id, "U" * 22)):
+        for wrong in (url[:-1] + ("0" if url[-1] != "0" else "1"), url.replace(track_id, "1" + "U" * 21)):
             self.assertEqual(self.client.get(wrong, secure=True).status_code, 404)
             self.assertEqual(post({"title": "Name", "artist": ""}, token, wrong).status_code, 404)
         with patch("dashboard_auth.urls.CONFIG_FILE", yaml):
@@ -1585,7 +1585,7 @@ class DashboardAuthTests(TestCase):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         media, requests = root / "media", root / "requests"
         requests.mkdir()
-        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "T" * 22
+        yaml, config, track_id = root / "playlists.yaml", root / "settings.sqlite3", "1" + "T" * 21
         yaml.write_text("playlists: [{name: Something, playlist_id: something, m3u_name: Something.m3u8}]")
         import_playlist_settings(yaml, config)
         for context in (
@@ -1686,7 +1686,7 @@ class DashboardAuthTests(TestCase):
                 with patch("dashboard_auth.urls.CONFIG_FILE", settings), patch("status_api.load_result", return_value=result):
                     self.assertEqual({kind: row.get("can_keep_looking", False) for kind, row in self.review_queue().items()},
                                      {"upgrade": offered, "replacement": False, "fallback": False})
-        url = f"/api/tracks/{'U' * 22}/upgrade-approval"
+        url = f"/api/tracks/{'1' + 'U' * 21}/upgrade-approval"
         requests = root / "requests"
         with patch("dashboard_auth.urls.CONFIG_FILE", config):
             self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
@@ -1707,7 +1707,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(self.client.post(url, {"keep_looking": True}, content_type="application/json", secure=True,
                                               HTTP_X_CSRFTOKEN=token).status_code, 202)
         self.assertEqual(len(list(requests.glob("approve-upgrade-*.json"))), 1)
-        self.assertEqual(saved_marks(config), {"U" * 22: (root / "media" / "What If.flac", f"flac:{7:032x}")})
+        self.assertEqual(saved_marks(config), {"1" + "U" * 21: (root / "media" / "What If.flac", f"flac:{7:032x}")})
 
     def test_an_upgrade_can_be_rejected_while_the_current_file_is_marked_as_fine(self):
         from file_choices import requested

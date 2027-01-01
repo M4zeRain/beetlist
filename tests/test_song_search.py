@@ -412,7 +412,7 @@ class RequestTests(SearchCase):
 
     def test_a_link_to_another_site_is_told_apart_from_an_album(self):
         for text, code in (("https://soundcloud.com/a/b", "other_site"), ("HTTPS://artist.bandcamp.com/track/x", "other_site"),
-                           ("https://open.spotify.com/album/" + "a" * 22, None), ("spotify:album:" + "a" * 22, None),
+                           ("https://open.spotify.com/album/" + "1" + "a" * 21, None), ("spotify:album:" + "1" + "a" * 21, None),
                            ("https://musicbrainz.org/release/x", None), ("https://[bad", None), ("", None)):
             with self.subTest(text=text):
                 status, answer = song_search.start_search({"text": text})

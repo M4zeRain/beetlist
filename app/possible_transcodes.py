@@ -90,13 +90,13 @@ def possible_transcodes_response(config_file: Path) -> tuple[int, dict]:
     try:
         report = library_checks.load_report()
         waiting = {track_id for track_id, _, _ in staged_lossless_reviews(config_file)}
-        can_retry = snapshot_request_file() is not None and bool(download_sources.usable(config_file, "upgrade"))
+        sources = download_sources.usable(config_file, "upgrade") if snapshot_request_file() is not None else ()
         tracks = []
         for key, row in listed_findings(config_file).items():
             retry_url, retry_queued = None, False
             if row["status"] in ("looking", "open") and row["track_id"] in waiting:
                 row["status"] = "review"
-            elif row["status"] == "looking" and can_retry and row["reason"] is None:
+            elif row["status"] == "looking" and download_sources.for_song(sources, row["track_id"]) and row["reason"] is None:
                 copy_id = library_copy_id(row["path"])
                 retry_url = f"/api/tracks/{row['track_id']}/upgrade-retry/{copy_id}"
                 retry_queued = request_pending(upgrade_retry_file(row["track_id"], copy_id))

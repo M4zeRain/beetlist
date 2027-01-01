@@ -25,15 +25,16 @@ def check_access(config_file: Path) -> bool:
         LOG.error("No enabled playlists to check")
         return False
 
-    try:
-        for service in {service.key: service for service in map(of_playlist, playlists) if service.key}.values():
-            playlist_services.reader(service).load_settings()
-    except ValueError as error:
-        LOG.error("Could not load %s settings: %s", service.name, error)
-        return False
-
     succeeded = True
+    # The services whose other playlists need no try.
     waiting = set()
+    for service in {service.key: service for service in map(of_playlist, playlists) if service.key}.values():
+        try:
+            playlist_services.reader(service).load_settings()
+        except ValueError as error:
+            LOG.error("Could not load %s settings: %s", service.name, error)
+            succeeded = False
+            waiting.add(service.key)
     for playlist in playlists:
         service = of_playlist(playlist)
         if service.key in waiting:

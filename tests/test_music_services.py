@@ -46,6 +46,22 @@ class SpotifyTests(unittest.TestCase):
                 service = music_services.of_playlist({"playlist_id": PLAYLIST, "service": name})
                 self.assertEqual((service.key, service.lossless, service.playlist_link(PLAYLIST)), (None, False, None))
 
+    def test_songs_of_a_service_that_this_version_does_not_know_stay_apart(self):
+        # Spotify's IDs are 128-bit numbers, so none starts with more than 7.
+        for saved in ("t" + "0" * 20 + "a", "8" + "0" * 21, "Z" * 22):
+            with self.subTest(saved=saved):
+                service = music_services.of_song(saved)
+                self.assertEqual((service.key, service.lossless, music_services.song_link(saved)), (None, False, None))
+        for saved in ("0" * 22, "7n42nS8oMTNXSzCjJGnmi7", "7" + "z" * 21, "", None):
+            with self.subTest(saved=saved):
+                self.assertEqual(music_services.of_song(saved).key, "spotify")
+
+    def test_every_service_has_a_letter_that_no_other_id_starts_with(self):
+        letters = [service.letter for service in (*music_services.SERVICES.values(), MADE_UP) if service.key != "spotify"]
+        self.assertEqual(len(set(letters)), len(letters))
+        # Spotify's IDs start with a digit, and those of the songs that someone asked for with a digit or a letter up to f.
+        self.assertRegex("".join(letters), r"^[g-zA-Z]+$")
+
 
 class OtherServiceTests(unittest.TestCase):
     def setUp(self):

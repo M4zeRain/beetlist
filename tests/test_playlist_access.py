@@ -5,9 +5,11 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from requests import HTTPError, Response
+
+from music_service_case import with_made_up_service
 
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -79,6 +81,15 @@ class PlaylistAccessTests(unittest.TestCase):
         snapshot.assert_called_once_with("first")
         page.assert_not_called()
         self.assertIn("Retry-After is 23 seconds", logs.output[-1])
+
+    def test_a_service_that_is_not_set_up_does_not_hide_the_others(self):
+        with_made_up_service(self, {"load_settings": Mock(side_effect=ValueError("No sign-in"))})
+        self.config.write_text("playlists: [{name: Tunes, playlist_id: a, service: tunes}, {name: First, playlist_id: first}]")
+        with patch.object(self.spotify, "get_playlist_snapshot"), patch.object(self.spotify, "get_playlist_items_page", return_value={"items": []}):
+            with self.assertLogs(self.probe.LOG, "INFO") as logs:
+                self.assertFalse(self.probe.check_access(self.config))
+        self.assertEqual([line.split(":", 2)[2] for line in logs.output],
+                         ["Could not load Made-up Tunes settings: No sign-in", "First: snapshot and items accessible"])
 
     def test_spotify_request_count_includes_429_and_skips_failed_token_lookup(self):
         state_store = importlib.import_module("state_store")

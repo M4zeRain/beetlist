@@ -111,8 +111,15 @@ def poll_once(
         LOG.debug("No enabled playlists found.")
         return not library_only
 
-    for service in {service.key: service for service in map(of_playlist, playlists) if service.key}.values():
-        playlist_services.reader(service).load_settings()
+    services = {service.key: service for service in map(of_playlist, playlists) if service.key}
+    not_set_up = {}
+    for service in services.values():
+        try:
+            playlist_services.reader(service).load_settings()
+        except ValueError as error:
+            not_set_up[service.key] = error
+            if len(not_set_up) == len(services):
+                raise
     from sync_playlist import sync_options, sync_playlist
 
     succeeded = True
@@ -138,6 +145,11 @@ def poll_once(
                     continue
             # A scheduled library-only check applies the mode to every enabled playlist.
             configured_library_only = playlist_library_only(playlist) or (library_only and snapshot_only)
+            if service.key in not_set_up:
+                attempted_metadata = True
+                if checked is not None:
+                    checked(playlist_id)
+                raise not_set_up[service.key]
             if full_refresh_ids and playlist_id in full_refresh_ids:
                 attempted_metadata = True
                 if checked is not None:

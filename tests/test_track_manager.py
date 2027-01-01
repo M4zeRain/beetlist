@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
+from music_service_case import MADE_UP, with_made_up_service
 from track_manager_case import TrackManagerCase, track_id
 
 import better_copies
@@ -34,6 +35,18 @@ class TrackManagerTests(TrackManagerCase):
         self.save("one", self.track("A", "middle.flac"), missing=[self.track("B")])
         self.assertEqual(self.titles(sort="added"), ["new", "Song A", "old", "Song B", "undated", "wrong"])
         self.assertEqual(self.rows()["Song A"]["added"], "1970-01-01T00:33:20+00:00")
+
+    def test_a_song_that_no_source_can_look_for_has_no_search(self):
+        with_made_up_service(self)
+        other = MADE_UP.saved_id("abc")
+        self.save("one", self.track("A", "a.mp3"), self.track("B", "b.mp3", spotify_track_id=other),
+                  self.track("C", "c.flac"), self.track("D", "d.flac", spotify_track_id=MADE_UP.saved_id("d")))
+        self.lossy("a.mp3"), self.lossy("b.mp3"), self.flag("c.flac"), self.flag("d.flac")
+        for sources, offered in ((("lossless",), False), (("lossless", "soulseek"), True)):
+            with self.subTest(sources), patch.object(download_sources, "usable", return_value=sources):
+                rows = self.rows()
+                found = [action in rows[f"Song {letter}"]["actions"] for letter, action in (("A", "search"), ("B", "search"), ("C", "look"), ("D", "look"))]
+                self.assertEqual(found, [True, offered, True, offered])
 
     def test_new_findings_are_marked_until_their_notice_is_dismissed(self):
         accounts = self.root / "accounts"
@@ -442,7 +455,7 @@ class TrackManagerTests(TrackManagerCase):
         return report
 
     def queued(self):
-        return sorted(path.name[:16] for path in self.requests.glob("retry-lossless-*"))
+        return sorted(path.name[:15] + path.name[16] for path in self.requests.glob("retry-lossless-*"))
 
     def test_looking_for_one_track_starts_and_for_several_only_marks(self):
         self.save("one", *(self.track(letter, f"{letter}.flac") for letter in "ABC"))

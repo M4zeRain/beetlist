@@ -276,7 +276,7 @@ class MonitorTests(unittest.TestCase):
     def add_made_up_service(self):
         """Put a playlist of another service between those of Spotify."""
         self.tunes = Mock(return_value={"snapshot_id": "current"})
-        with_made_up_service(self, {"load_settings": lambda: None, "check": self.tunes})
+        self.reader = with_made_up_service(self, {"load_settings": lambda: None, "check": self.tunes})
         self.config.write_text(
             "playlists: [{name: First, playlist_id: first, m3u_name: first.m3u8}, "
             "{name: Tunes, playlist_id: tunes, m3u_name: tunes.m3u8, service: tunes}, "
@@ -343,6 +343,23 @@ class MonitorTests(unittest.TestCase):
         self.tunes.side_effect = None
         self.assertTrue(self.monitor.poll_once(self.config))
         self.assertEqual(problems.current(datetime.now(timezone.utc)), {})
+
+    def test_a_service_that_is_not_set_up_fails_alone(self):
+        self.add_made_up_service()
+        self.reader.load_settings = Mock(side_effect=ValueError("The sign-in file is missing."))
+        outcomes, checked = {}, []
+        with self.assertLogs(self.monitor.LOG, "ERROR") as logs:
+            self.assertFalse(self.monitor.poll_once(self.config, check_outcome=outcomes.__setitem__, checked=checked.append))
+        self.assertIn("The sign-in file is missing.", "".join(logs.output))
+        self.assertEqual((outcomes, checked), ({"first": "succeeded", "tunes": "failed", "last": "succeeded"}, ["first", "tunes", "last"]))
+        self.tunes.assert_not_called()
+
+    def test_nothing_runs_when_no_service_is_set_up(self):
+        self.config.write_text("playlists: [{name: First, playlist_id: first, m3u_name: first.m3u8}]")
+        with patch.object(self.services.reader(self.services.Service(key="spotify", name="Spotify")), "load_settings", side_effect=ValueError("No settings")):
+            with self.assertRaisesRegex(ValueError, "No settings"):
+                self.monitor.poll_once(self.config)
+        self.lookup_snapshot.assert_not_called()
 
     def test_the_sync_learns_the_service_of_a_playlist(self):
         self.add_made_up_service()

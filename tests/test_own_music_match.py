@@ -73,7 +73,7 @@ class MatchTests(unittest.TestCase):
         # The user can take the tick away, and set it again.
         found = catalog.propose(self.song(), [FIRST], wanted=SECOND)
         self.assertEqual((found["chosen"], len(found["tracks"])), ([FIRST], 2))
-        self.assertEqual(len(catalog.propose(self.song(), wanted="9" * 22)["tracks"]), 1)
+        self.assertEqual(len(catalog.propose(self.song(), wanted="1" + "9" * 21)["tracks"]), 1)
 
     def test_a_file_for_a_certain_track_replaces_its_file(self):
         path = self.library("Someone/Other.flac", title="Other", artist="Someone", codec="FLAC")

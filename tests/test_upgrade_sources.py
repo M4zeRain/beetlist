@@ -349,6 +349,20 @@ class ReplacementSourceCase(UpgradeSourceCase):
         return json.loads((self.requests_folder / f"replacement-{self.copy}.json").read_text())
 
 
+class OtherServiceReplacementTests(ReplacementSourceCase):
+    """The reported file belongs to a song of a service that the lossless providers don't know."""
+
+    def test_only_the_other_sources_are_asked_also_while_the_providers_are_paused(self):
+        with_made_up_service(self)
+        other = MADE_UP.saved_id("XZXLFaGcy-Y")
+        self.save_tracks(self.track(), self.track(other, self.lossy))
+        self.choose(incorrect=("lossless", "web"))
+        self.pause_providers()
+        self.found = "web"
+        self.replacements.queue_replacement(self.config, other, self.copy, None)
+        self.assertEqual((self.again()["status"], self.order), ("staged", ["web"]))
+
+
 class ReplacementSourceTests(ReplacementSourceCase):
     def test_replacements_follow_the_chosen_order(self):
         for sources, found, asked, status in (

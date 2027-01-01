@@ -245,7 +245,7 @@ class Library:
         self.staged = staged or {}
         self.reviewed = {path: track_id for track_id, path in self.staged.items()}
         upgrades = self.read(lambda: download_sources.usable(config_file, "upgrade"), ())
-        self.can_look = bool(upgrades)
+        self.upgrade_sources, self.can_look = upgrades, bool(upgrades)
         # Without a choice, BeetList then looks for a better copy of every lossy file.
         self.automatic = self.can_look and self.read(lambda: download_sources.reported_settings(config_file).upgrades, "ask") == "automatic"
         self.can_request = self.known and self.can_look and snapshot_request_file() is not None
@@ -364,9 +364,13 @@ class Library:
             own = self.songs[beets_id].get("own")
             goes_on = self.automatic and path not in self.goals.lossy_files and (path, track_id) in self.upgradable and (own is None or own["upgrades"])
             return {"fine", "usual" if goes_on else "stop"}
-        possible = self.can_look and (path, track_id) in self.upgradable and TRACK_ID.fullmatch(track_id or "") and not has_pending_replacement(path)
+        possible = self.can_look_for(track_id) and (path, track_id) in self.upgradable and TRACK_ID.fullmatch(track_id or "") and not has_pending_replacement(path)
         offered = {"look", "fine"} if possible else {"fine"}
         return offered - {"fine"} if self.stays_lossy(path, choice) else offered
+
+    def can_look_for(self, track_id: str | None) -> bool:
+        """Whether a source for upgrades can find this song."""
+        return bool(download_sources.for_song(self.upgrade_sources, track_id))
 
     def judge(self, row: dict) -> None:
         """Add what is known about the row's files, and what can be done about them now."""
@@ -421,7 +425,7 @@ class Library:
                     offered = {"open": {"look", "fine"}, "unavailable": {"fine"}, "fine": {"undo"}}.get(status, set())
                     if looking or left_over:
                         offered = {"stop", "fine"} if looking and finding["warnings"] else {"stop"}
-                    elif (not self.can_look or (path, track_id) not in self.upgradable or not TRACK_ID.fullmatch(track_id or "")
+                    elif (not self.can_look_for(track_id) or (path, track_id) not in self.upgradable or not TRACK_ID.fullmatch(track_id or "")
                           or elsewhere or row["findings"]["look"] or self.reviewed.get(path, track_id) != track_id):
                         offered = offered - {"look"}
                     for name in offered:
@@ -440,7 +444,7 @@ class Library:
                 reason = "no_playlist"
             elif has_pending_replacement(path):
                 reason = "replacement"
-            elif self.can_request and not (looking and finding["reason"]):
+            elif self.can_request and self.can_look_for(track_id) and not (looking and finding["reason"]):
                 request = upgrade_retry_file(track_id, library_copy_id(path))
                 if request is None:
                     continue
@@ -455,7 +459,7 @@ class Library:
                 if lossy and self.editable and self.has_soulseek:
                     actions.add("names")
                     row["names_url"] = f"/api/tracks/{track_id}/names/{library_copy_id(path)}"
-        if "looking" in row["flags"] and not self.can_look:
+        if "looking" in row["flags"] and not self.can_look_for(track_id):
             reason = reason or "no_source"
         row["added"] = max((added for path in row["paths"] if type(added := self.added.get(path)) is int), default=None)
         row["new"] = "missing" in row["flags"] and f"track:{track_id}" in self.unseen or any(

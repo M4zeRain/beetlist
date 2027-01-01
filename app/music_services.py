@@ -29,7 +29,8 @@ class Service:
     # In the settings and in file names. A service that this version doesn't know has none.
     key: str | None
     name: str
-    # The first letter of its song IDs. Spotify has none, because its IDs are saved as they are.
+    # The first letter of its song IDs, which no other service has, and not one from a to f: the IDs of songs that someone asked for can start
+    # with those. Spotify has none, because its IDs are saved as they are.
     letter: str | None = None
     playlist_address: str | None = None
     song_address: str | None = None
@@ -91,7 +92,7 @@ SERVICES = {
     ),
 }
 DEFAULT = "spotify"
-# After a rollback, a playlist can come from a service that this version doesn't know.
+# After a rollback, a playlist or a song can come from a service that this version doesn't know.
 UNKNOWN = Service(key=None, name="an unknown service")
 
 
@@ -105,11 +106,16 @@ def of_playlist(playlist: dict) -> Service:
 
 
 def of_song(saved: object) -> Service:
-    """Return the service that a song's ID belongs to. Every ID without the letter of another one counts as Spotify's."""
+    """Return the service that a song's ID belongs to.
+
+    Spotify's IDs are 128-bit numbers, so none starts with more than 7. Another one comes from a service that this version doesn't know.
+    """
     if isinstance(saved, str):
         for service in SERVICES.values():
             if service.letter and saved.startswith(service.letter):
                 return service
+        if is_song_id(saved) and saved[0] not in "01234567":
+            return UNKNOWN
     return SERVICES[DEFAULT]
 
 

@@ -42,7 +42,8 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
     disc_number = str(track.get("disc_number", "") or "")
     isrc = track.get("isrc", "") or ""
     track_id = track.get("spotify_track_id", "") or ""
-    ids = {name: values for name, values in id_tags([track_id]).items() if values}
+    # The file can have IDs that others gave it. A song without an ID leaves them alone.
+    ids = id_tags([track_id]) if track_id else {}
     link = music_services.song_link(track_id)
 
     tags = mf.tags
@@ -105,7 +106,8 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
         if link:
             id3.add(WXXX(encoding=3, desc=music_services.of_song(track_id).name, url=link))
         for name, values in ids.items():
-            id3.add(TXXX(encoding=3, desc=name, text=values))
+            if values:
+                id3.add(TXXX(encoding=3, desc=name, text=values))
         id3.add(COMM(encoding=3, lang="eng", desc="music-sync", text=["Tagged by music-sync"]))
 
         id3.save(path)
@@ -120,7 +122,8 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
         tags["DISCNUMBER"] = [disc_number] if disc_number else []
         if isrc:
             tags["ISRC"] = [isrc]
-        tags.update(ids)
+        for name, values in ids.items():
+            tags[name] = values
         if link:
             tags["URL"] = [link]
         mf.save()
@@ -141,7 +144,8 @@ def write_track_metadata(file_path: str | Path, track: dict) -> None:
             if isrc:
                 tags["isrc"] = isrc
             for name, values in ids.items():
-                tags[name.casefold()] = values
+                if values or name.casefold() in tags:
+                    tags[name.casefold()] = values
             if link:
                 tags["url"] = link
             mf.save()

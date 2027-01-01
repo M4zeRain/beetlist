@@ -376,12 +376,12 @@ class ReplacedCopyTests(TrashCase):
                 answer = self.act("restore", code=409)
                 self.assertEqual(answer["restoring"], {"count": 1, "imports": [{"title": "Song", "artists": row["artists"], "replacement_file": "Song.flac"}]})
                 self.assertEqual(self.act("restore", shared=True)["done"], 1)
-                with patch.object(trash_actions, "read_ids", return_value=(["T" * 22], "")):
+                with patch.object(trash_actions, "read_ids", return_value=(["1" + "T" * 21], "")):
                     self.assertEqual(self.work(), 1)
                 [folder] = self.arrived()
                 self.assertTrue(own_music.KEY.fullmatch(folder.name.removeprefix(own_music_intake.PREFIX)))
                 self.assertEqual([(path.name, path.read_bytes()) for path in (folder / "files").iterdir()], [(archive.name, archive.read_bytes())])
-                self.assertEqual(json.loads((folder / "goal.json").read_text()), {"goal": {"track": "T" * 22}})
+                self.assertEqual(json.loads((folder / "goal.json").read_text()), {"goal": {"track": "1" + "T" * 21}})
                 # The user hasn't decided yet, so both files stay where they are.
                 self.assertEqual((new.exists(), archive.exists(), self.waiting(), self.trash_row()["trash"]["pending"]), (True, True, [], None))
                 self.assertTrue(own_music_intake.take_next(own_music.Scanner()))

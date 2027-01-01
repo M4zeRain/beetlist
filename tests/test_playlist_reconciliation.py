@@ -826,7 +826,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         reviews = importlib.import_module("fallback_reviews")
         upgrades = importlib.import_module("lossless_upgrades")
         settings = importlib.import_module("fallback_settings").FallbackSettings
-        track_id = "a" * 22
+        track_id = "1" + "a" * 21
         root = self.playlist_dir.parent
         self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
         self.download.side_effect = self.all_paused(datetime.now(timezone.utc) + timedelta(minutes=10))
@@ -869,7 +869,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         upgrades = importlib.import_module("lossless_upgrades")
         settings = importlib.import_module("fallback_settings").FallbackSettings
         root = self.playlist_dir.parent
-        track_id = "a" * 22
+        track_id = "1" + "a" * 21
         self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}}]
 
         def unavailable(*_args, provider_outcomes, **_kwargs):
@@ -1037,7 +1037,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
     def test_discovered_fallback_waits_for_review_and_imports_without_redownloading(self):
         reviews = importlib.import_module("fallback_reviews")
-        track_id = "a" * 22
+        track_id = "1" + "a" * 21
         source = "https://artist.bandcamp.com/track/title"
         root = self.playlist_dir.parent
         audio = root / "incoming.opus"
@@ -1109,7 +1109,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
 
     def test_manual_missing_source_can_retry_and_stages_with_duration_warning(self):
         reviews = importlib.import_module("fallback_reviews")
-        track_id = "a" * 22
+        track_id = "1" + "a" * 21
         source = "https://artist.example.net/track/title?media=fixture"
         root = self.playlist_dir.parent
         audio = root / "incoming.opus"
@@ -1147,7 +1147,7 @@ class PlaylistReconciliationTests(unittest.TestCase):
         config.write_text("playlists: [{name: Playlist, playlist_id: playlist-id, m3u_name: playlist.m3u8}]")
         requests = root / "requests"
         requests.mkdir()
-        bad, good = ("a" * 22, "b" * 22)
+        bad, good = ("1" + "a" * 21, "1" + "b" * 21)
         self.fetch.return_value = [{"item": {**SPOTIFY_ITEM["item"], "id": track_id}} for track_id in (bad, good)]
         snapshot = self.run_sync("--library-only")
 

@@ -356,7 +356,7 @@ class UpgradeChoiceTests(PageCase):
         return row
 
     def test_a_lossless_version_of_an_own_file_can_be_asked_for_on_the_tracks_page(self):
-        track = {"spotify_track_id": "a" * 22, "title": "Song", "artists": ["Artist"], "album": "Album", "duration_ms": 1000}
+        track = {"spotify_track_id": "1" + "a" * 21, "title": "Song", "artists": ["Artist"], "album": "Album", "duration_ms": 1000}
         state_store.save_playlist_state("road", {"name": "Road trip", "tracks": [track], "resolved": [{**track, "path": str(self.path)}],
                                                  "missing": [], "m3u_path": "x"})
         row = self.row()

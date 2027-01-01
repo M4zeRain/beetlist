@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import beets_query
 import lyrics_settings
+import music_services
 import replacement_apply
 import song_links
 import tag_writer
@@ -187,8 +188,8 @@ class OtherServiceTests(TrackFileCase):
         self.assertEqual(replacement_apply.keep_identity(self.flac("new.flac", spotify_track_id=THIRD), only, prepared), self.song)
         self.assertEqual(track_ids.read_ids(prepared)[0], [self.song])
 
-    def downloaded(self, name, track_id):
-        path = self.flac("download.flac") if name.endswith(".flac") else self.root / name
+    def downloaded(self, name, track_id, **tags):
+        path = self.flac("download.flac", **tags) if name.endswith(".flac") else self.root / name
         if name.endswith(".mp3"):
             path.write_bytes((b"\xff\xfb\x90\x64" + bytes(413)) * 20)
         with patch.object(lyrics_settings, "load_settings", side_effect=OSError), self.assertLogs(tag_writer.LOG, "WARNING"):
@@ -208,6 +209,20 @@ class OtherServiceTests(TrackFileCase):
                 self.assertEqual((track_ids.tag_values(tags, "SPOTIFY_TRACK_ID"), track_ids.tag_values(tags, "BEETLIST_TRACK_ID")), ([FIRST], []))
                 address = tags["URL"][0] if name.endswith("flac") else tags["WXXX:Spotify"].url
                 self.assertEqual(address, "https://open.spotify.com/track/" + FIRST)
+
+    def test_a_download_loses_the_ids_that_others_gave_it(self):
+        found = {"spotify_track_id": THIRD, "beetlist_track_id": self.another}
+        self.assertEqual(track_ids.read_ids(self.downloaded("a.flac", self.song, **found))[0], [self.song])
+        self.assertEqual(track_ids.read_ids(self.downloaded("a.flac", FIRST, **found))[0], [FIRST])
+        # A song without an ID keeps what the file has.
+        self.assertEqual(track_ids.read_ids(self.downloaded("a.flac", "", **found))[0], [THIRD, self.another])
+
+    def test_after_a_rollback_their_ids_keep_their_tag(self):
+        del music_services.SERVICES[MADE_UP.key]
+        path = self.flac(spotify_track_id=FIRST, beetlist_track_id=self.song)
+        track_ids.write_track_ids(path, track_ids.read_ids(path)[0])
+        audio = FLAC(path)
+        self.assertEqual((audio["SPOTIFY_TRACK_ID"], audio["BEETLIST_TRACK_ID"]), ([FIRST], [self.song]))
 
     def test_a_song_links_to_its_service(self):
         path = self.flac(spotify_track_id=FIRST, beetlist_track_id=[self.song, "../x"])

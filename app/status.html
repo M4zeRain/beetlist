@@ -2124,7 +2124,7 @@
         <h2 id="bulk-refresh-heading">Refresh all playlists?</h2>
       </header>
       <p class="missing-policy" id="bulk-refresh-impact"></p>
-      <p class="notice">A full refresh can trigger a cooldown. If the provider rate limits the batch, BeetList will pause and resume after the cooldown.</p>
+      <p class="notice">A full refresh can need many requests. If a streaming service asks for a pause, BeetList waits and goes on after it.</p>
       <p class="muted missing-policy" id="bulk-refresh-cooldown" hidden></p>
       <form method="dialog" class="playlist-actions missing-policy">
         <button type="submit" class="cancel" value="cancel" autofocus>Cancel</button>
@@ -5156,7 +5156,7 @@
     }
 
     function otherAlbum(track) {
-      return `${track.other_album.received} (${track.other_album.service}: ${track.other_album.expected})`;
+      return `${track.other_album.received} (${track.other_album.service ?? "Spotify"}: ${track.other_album.expected})`;
     }
 
     function reviewSubject(track) {
@@ -10030,7 +10030,7 @@
       const restorable = songs.filter(song => song.restorable).length;
       tagsFind.hidden = !single;
       tagsSpotify.hidden = !library || !single || !songs[0].spotify;
-      if (!tagsSpotify.hidden) tagsSpotify.textContent = `Use ${songs[0].spotify.service}’s metadata`;
+      if (!tagsSpotify.hidden) tagsSpotify.textContent = `Use ${songs[0].spotify.service ?? "Spotify"}’s metadata`;
       tagsRestore.hidden = !library || !restorable;
       tagsRestore.textContent = "Restore earlier metadata" + (single ? "" : ` (${number.format(restorable)})`);
       tagsLibrary.hidden = [tagsFind, tagsSpotify, tagsRestore].every(button => button.hidden);
@@ -10168,7 +10168,7 @@
         return true;
       })();
     }
-    tagsSpotify.addEventListener("click", () => fillTags(tagging.songs[0].spotify, tagging.songs[0].spotify.service));
+    tagsSpotify.addEventListener("click", () => fillTags(tagging.songs[0].spotify, tagging.songs[0].spotify.service ?? "Spotify"));
 
     // Look for the metadata of one song
 
