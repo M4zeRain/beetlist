@@ -216,7 +216,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
                          [(1, "Title a"), (2, "Title b"), (3, "Own 1"), (4, "Title c"), (5, "Title d"), (6, "Title e")])
         row = report["tracks"][2]
         self.assertEqual((row["entry_id"], row["status"], row["flags"], row["actions"]), (self.entry(1), "added", ["added"], ["add", "move", "remove", "edit"]))
-        self.assertEqual(report["counts"]["added"], 1)
+        self.assertEqual(report["counts"]["library"]["added"], 1)
 
     def test_the_tracks_page_lists_the_whole_library(self):
         self.add(1, place="end")
@@ -225,10 +225,10 @@ class PlaylistAdditionsTests(unittest.TestCase):
         self.assertEqual(rows["Own 1"]["playlists"], [{"id": "playlist-id", "name": "Playlist", "added": True}])
         self.assertEqual((rows["Own 1"]["flags"], rows["Own 1"]["status"]), (["added"], "library"))
         self.assertEqual((rows["Own 2"]["playlists"], rows["Own 2"]["flags"], rows["Own 2"]["artists"]), ([], ["unused"], ["Me"]))
-        self.assertEqual(self.manager.manager_response(self.config, {"show": "unused"})[1]["total"], 2)
+        self.assertEqual(self.manager.manager_response(self.config, {"library": "unused"})[1]["total"], 2)
         unused = {row["id"]: row["song_id"] for row in rows.values() if not row["playlists"]}
         self.assertEqual(sorted(unused.values()), sorted(self.songs("Own 2", "Own 3")))
-        answer = self.manager.manager_response(self.config, {"ids_only": "1", "show": "unused"})[1]
+        answer = self.manager.manager_response(self.config, {"ids_only": "1", "library": "unused"})[1]
         self.assertEqual((answer["actions"], answer["songs"]), ({row_id: ["add", "edit", "delete"] for row_id in unused}, unused))
 
     def test_the_tracks_page_knows_when_beets_added_a_song(self):
@@ -238,7 +238,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
             db.execute("UPDATE items SET added = X'00' WHERE id = 3")
         db.close()
         self.local.publish_library_songs()
-        report = self.manager.manager_response(self.config, {"show": "unused", "sort": "added"})[1]
+        report = self.manager.manager_response(self.config, {"library": "unused", "sort": "added"})[1]
         self.assertEqual([(row["title"], row["added"]) for row in report["tracks"]],
                          [("Own 2", "2023-11-14T22:13:22+00:00"), ("Own 1", "2023-11-14T22:13:21+00:00"), ("Own 3", None)])
         # The date belongs to the library, so the playlist settings don't get it.
@@ -374,7 +374,7 @@ class PlaylistAdditionsTests(unittest.TestCase):
 
     def test_without_a_song_list_unused_songs_are_not_counted(self):
         (self.state.STATE_DIR / ".library-songs.json").unlink()
-        self.assertIsNone(self.manager.manager_response(self.config, {})[1]["counts"]["unused"])
+        self.assertIsNone(self.manager.manager_response(self.config, {})[1]["counts"]["library"]["unused"])
 
     def test_a_song_added_while_orphans_are_moved_stays(self):
         maintenance, trash = importlib.import_module("orphan_maintenance"), importlib.import_module("trash_retention")

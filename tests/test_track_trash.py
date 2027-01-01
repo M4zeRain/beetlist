@@ -29,21 +29,21 @@ class TrashFilterTests(TrackManagerCase):
     def test_songs_that_leave_the_library(self):
         # The song that is in a playlist again returned after the report was saved.
         self.publish(self.leaves("later", 10), self.leaves("due", 2, status="eligible"), self.leaves("kept", 1), self.leaves("unlisted", 20))
-        report = self.ask(show="leaving", sort="leaving")
+        report = self.ask(library="leaving", sort="leaving")
         self.assertEqual([row["title"] for row in report["tracks"]], ["due", "later", "Saved unlisted"])
         self.assertEqual(report["tracks"][0]["leaves"], {"at": "2027-01-02T00:00:00+00:00", "automatic": True})
         self.assertEqual(report["tracks"][0]["flags"], ["unused", "leaving"])
-        self.assertEqual((report["counts"]["leaving"], report["counts"]["unused"], report["counts"]["all"]), (3, 4, 5))
+        self.assertEqual((report["counts"]["library"]["leaving"], report["counts"]["library"]["unused"], self.ask()["total"]), (3, 4, 5))
         self.assertNotIn("leaves", self.rows()["own"])
-        self.assertEqual(self.titles(show="unused", sort="leaving"), ["due", "later", "Saved unlisted", "own"])
+        self.assertEqual(self.titles(library="unused", sort="leaving"), ["due", "later", "Saved unlisted", "own"])
         self.publish(self.leaves("due", 2), automatic=False)
-        self.assertEqual(self.rows(show="leaving")["due"]["leaves"]["automatic"], False)
+        self.assertEqual(self.rows(library="leaving")["due"]["leaves"]["automatic"], False)
 
     def test_nothing_is_said_to_leave_while_a_playlist_cannot_be_read(self):
         self.publish(self.leaves("kept", 1), self.leaves("due", 2), self.trashed("orphan", "orphan_trash"))
         (state_store.STATE_DIR / "one.json").write_text("damaged")
         report = self.ask()
-        self.assertEqual((report["counts"]["leaving"], report["counts"]["trash"]), (None, 1))
+        self.assertEqual((report["counts"]["library"]["leaving"], report["counts"]["trash"]), (None, 1))
         self.assertFalse(any("leaves" in row or "leaving" in row["flags"] for row in report["tracks"]))
 
     def test_files_that_stay_come_after_those_that_are_deleted(self):
@@ -62,8 +62,8 @@ class TrashFilterTests(TrackManagerCase):
         self.assertNotIn("orphan", self.rows())
         report = self.ask(show="trash", sort="leaving")
         self.assertEqual([row["title"] for row in report["tracks"]], ["deleted", "backup", "better", "loose", "mine", "orphan", "wrong"])
-        self.assertEqual((report["counts"]["trash"], report["counts"]["all"], report["total"], report["size_bytes"]), (7, 4, 7, 6005))
-        self.assertEqual(report["reasons"], {"all": 7, "orphan": 1, "deleted": 1, "replaced": 3, "upgraded": 1, "converted": 0, "unknown": 1})
+        self.assertEqual((report["counts"]["trash"], self.ask()["total"], report["total"], report["size_bytes"]), (7, 4, 7, 6005))
+        self.assertEqual(report["counts"]["reason"], {"orphan": 1, "deleted": 1, "replaced": 3, "upgraded": 1, "converted": 0, "unknown": 1})
         rows = {row["title"]: row for row in report["tracks"]}
         self.assertEqual(rows["orphan"]["trash"], {
             "reason": "orphan_trash", "moved_at": "2026-12-01T00:00:00+00:00", "delete_at": "2027-02-03T00:00:00+00:00", "blocked": "orphan_restored_or_unconfirmed",
@@ -80,13 +80,15 @@ class TrashFilterTests(TrackManagerCase):
         self.assertEqual(self.titles(show="trash", reason="upgraded"), ["better"])
         self.assertEqual(self.titles(show="trash", q="gone orphan"), ["orphan"])
         self.assertEqual(self.titles(show="trash", format="mp3"), ["better"])
+        self.assertEqual(self.titles(show="trash", reason="upgraded,orphan"), ["better", "orphan"])
+        self.assertEqual(self.ask(show="trash", reason="orphan")["counts"]["format"], {"FLAC": 1, "MP3": 0})
         self.assertEqual(self.titles(show="trash", artist="gone", offset="1"), ["mine", "orphan"])
         report = self.ask(show="trash", q="mine", reason="orphan")
         # The other reasons keep their numbers, so the choice says what each of them would show.
-        self.assertEqual((report["tracks"], report["counts"]["trash"], report["reasons"]["replaced"], report["size_bytes"]), ([], 1, 1, 0))
-        # A playlist and the new tracks only name songs of the library.
-        self.assertEqual(self.ask(show="trash", playlist="one")["counts"]["trash"], 0)
-        self.assertEqual(self.ask(show="trash", new="1")["counts"]["trash"], 0)
+        self.assertEqual((report["tracks"], report["counts"]["trash"], report["counts"]["reason"]["replaced"], report["size_bytes"]), ([], 1, 1, 0))
+        # The library's own filters end in the trash, so its number leaves them out too.
+        self.assertEqual(self.ask(playlist="one", status="missing", new="1")["counts"]["trash"], 3)
+        self.assertEqual(self.ask(format="mp3", q="better")["counts"]["trash"], 1)
         self.assertEqual(track_manager.manager_response(self.config, {"show": "trash", "reason": "other"})[0], 400)
 
     def test_rows_in_the_trash_are_refreshed_but_never_changed(self):
@@ -98,14 +100,15 @@ class TrashFilterTests(TrackManagerCase):
         self.assertEqual((code, result["done"], list(result["skipped"])), (200, 0, [row["id"]]))
 
     def test_without_a_usable_report(self):
-        self.assertFalse({"leaving", "trash"} & self.ask()["counts"].keys())
+        counts = self.ask()["counts"]
+        self.assertFalse("trash" in counts or "leaving" in counts["library"])
         state_store.save_orphan_report({"tracks": [None, 5, {"file": 5, "status": "in_trash"}, {"file": "a.flac", "status": "waiting"},
                                                    {"file": "b.flac", "status": "in_trash", "size_bytes": "x", "archived_at": 5, "artists": [5], "playlists": "x",
                                                     "archive_reason": ["x"]},
                                                    {"file": "../c.flac", "status": "waiting", "eligible_at": "2027-01-02T00:00:00+00:00"}]})
-        self.assertEqual((self.titles(show="trash"), self.titles(show="leaving")), (["b"], []))
+        self.assertEqual((self.titles(show="trash"), self.titles(library="leaving")), (["b"], []))
         self.assertIsNone(self.ask(show="trash")["size_bytes"])
         (state_store.STATE_DIR / ".orphan-report.json").write_text("damaged")
         counts = self.ask()["counts"]
-        self.assertEqual((counts["leaving"], counts["trash"], counts["all"]), (None, None, 4))
+        self.assertEqual((counts["library"]["leaving"], counts["trash"], self.ask()["total"]), (None, None, 4))
 
