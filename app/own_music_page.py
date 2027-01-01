@@ -26,6 +26,7 @@ from playlist_additions import UNREADABLE, change_additions
 from provider_outcomes import MAX_PROVIDER_COVER_BYTES
 from playlist_config import configured_playlist_id, is_settings_database, load_playlists
 from snapshot_requests import snapshot_request_file
+from song_links import chosen
 from state_store import _read_json, load_playlist_state
 from status_api import audio_comparison, search_text
 from track_manager import trash_is_managed
@@ -272,7 +273,10 @@ def checked_request(config_file: Path, record: dict, body: dict) -> dict:
         known = {str(song["id"]) for song in record["songs"] if song["problem"] in (None, "names")}
         if not isinstance(songs, dict) or not songs or not songs.keys() <= known:
             raise ValueError("Invalid names.")
-        return {"action": action, "songs": {number: valid_tags(tags) for number, tags in songs.items()}}
+        links = body.get("links", {})
+        if not isinstance(links, dict) or not links.keys() <= songs.keys():
+            raise ValueError("Invalid link.")
+        return {"action": action, "songs": {number: valid_tags(tags) for number, tags in songs.items()}, "links": {number: chosen(results) for number, results in links.items()}}
     if action == "approve":
         decision, catalog = valid_decision(record, body), Catalog(config_file)
         for number, choice in decision["songs"].items():

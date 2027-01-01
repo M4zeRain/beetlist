@@ -2,6 +2,7 @@
 
 import errno
 import fcntl
+import json
 import logging
 import os
 import shutil
@@ -26,7 +27,7 @@ from own_music import CHANGES, IMAGES, library_folder, load_import, load_imports
 from own_music_library import delete_rows, rows_of, undo_library
 from own_music_prepare import COVER_NAMES, Outdated, back_to_waiting, make_plans, request_file
 from playlist_config import configured_playlist_id, load_enabled_playlists, load_playlists, playlist_library_only
-from replacement_apply import copy_audio, open_library, playlist_updates, save_playlists
+from replacement_apply import EDITS, copy_audio, open_library, playlist_updates, save_playlists
 from runtime_paths import BEET_CMD, BEETS_CONFIG, MEDIA_DIR, TRASH_DIR
 from song_deletion import files_of_unfinished_changes
 from state_store import ReconciliationBusy, reconciliation_lock
@@ -91,7 +92,9 @@ def save_items(record: dict) -> dict:
                 if len(rows) != 1:
                     raise subprocess.CalledProcessError(0, "beet", f"{song['name']} has {len(rows)} library entries")
                 marks = {"own_music": record["key"], DECLINED: " ".join(song["plan"]["declined"]),
-                         "own_music_upgrade": "1" if record["decision"]["upgrade"] and not song["lossless"] else ""}
+                         "own_music_upgrade": "1" if record["decision"]["upgrade"] and not song["lossless"] else "",
+                         # A better copy gets the links too.
+                         EDITS: json.dumps({"links": song["links"]}) if song.get("links") else ""}
                 db.executemany("INSERT INTO item_attributes (entity_id, key, value) VALUES (?, ?, ?)",
                                [(rows[0][0], name, value) for name, value in marks.items() if value])
                 song = {**song, "item_id": rows[0][0]}

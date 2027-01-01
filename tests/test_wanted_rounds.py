@@ -27,6 +27,7 @@ import soulseek_upgrades
 import state_store
 import wanted_arrivals
 import wanted_rounds
+import song_links
 import wanted_songs
 import ytptube_fallback
 from download_history import download_history_response
@@ -435,6 +436,12 @@ class ArrivalTests(RoundCase):
         self.go_on()
         self.go_on()
         self.assertEqual((wanted_songs.load_songs(), list(wanted_songs.folder().iterdir())), ([], []))
+
+    def test_the_file_remembers_the_result_that_was_chosen(self):
+        [record] = self.imports()
+        entry = self.song()["song"]
+        self.assertEqual(song_links.read(self.inbox / record["source"]), song_links.of_result(entry))
+        self.assertTrue(song_links.of_result(entry))
 
     def test_a_removed_file_waits_for_a_decision_and_does_not_come_back(self):
         self.go_on()

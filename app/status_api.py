@@ -34,6 +34,7 @@ from release_details import isrc_warning, load as load_release_details
 from provider_outcomes import PROVIDER_ID, validated_outcomes
 from replacement_apply import users_of_files
 from runtime_paths import MEDIA_DIR
+from song_links import shown as shown_links
 from song_source import read_source, source_of
 from snapshot_requests import (
     audio_request_file, full_refresh_request_file, request_pending, snapshot_request_file, upgrade_retry_file,
@@ -1010,9 +1011,14 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
         report = load_track_file_report()
     except (OSError, ValueError):
         return 503, {"error": "Track file details are unavailable."}
-    for details in report.values():
+    for saved_path, details in report.items():
         if isinstance(details, dict) and details.get("library_path") == library_path:
             metadata = details.get("metadata")
+            try:
+                tracks = users_of_files().get(os.path.normpath(MEDIA_DIR / saved_path), ({}, False))[0]
+            except (OSError, AttributeError, KeyError, TypeError, ValueError):
+                # The file itself may still know its entries.
+                tracks = {}
             size = details.get("size_bytes")
             return 200, {
                 "library_path": library_path,
@@ -1021,6 +1027,7 @@ def track_file_details_response(library_path: str) -> tuple[int, dict]:
                 "lyrics": [kind for kind in ("lrc", "txt") if kind in (details.get("lyrics") or ())],
                 "metadata": {**metadata, "source": source_of(details)} if isinstance(metadata, dict) else None,
                 "audio": can_play(library_path),
+                "links": shown_links(metadata if isinstance(metadata, dict) else {}, tracks),
             }
     return 404, {"error": "This library copy is no longer in the saved file report."}
 

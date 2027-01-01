@@ -10,6 +10,7 @@ from mediafile import UnreadableFileError
 
 import own_music
 import own_music_archive
+import song_links
 from failure_backoff import iso, now_utc
 from own_music_details import file_name, replace_tags
 from own_music_intake import pending_copy, put_into_inbox, remove
@@ -67,6 +68,7 @@ def deliver(name: str, audio: Path, *, site: str, refuse: dict, link: str = "", 
         replace_tags(download, song)
         use_cover(download, song, replace=thumbnail)
         write_source(download, site, link)
+        song_links.write(download, song_links.of_result(song["id"]))
     except UnreadableFileError as error:
         # The caller knows what to do about a file that is no use.
         raise ValueError("The names can't be saved in this file") from error

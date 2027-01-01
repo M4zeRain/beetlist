@@ -425,7 +425,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(response.json(), {"library_path": "Artist/song.opus", "format": "OPUS", "size_bytes": 1000, "lyrics": [],
-                                               "metadata": {"codec": "Opus", "source": None}, "audio": None, "edit": None})
+                                               "metadata": {"codec": "Opus", "source": None}, "audio": None, "links": [], "edit": None})
             self.assertEqual(self.client.get(endpoint, {"path": "/private/song.opus"}, secure=True).status_code, 400)
             self.assertEqual(self.client.get(endpoint, {"path": "other.opus"}, secure=True).status_code, 404)
 

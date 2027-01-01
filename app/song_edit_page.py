@@ -19,6 +19,7 @@ from runtime_paths import MEDIA_DIR
 from snapshot_requests import snapshot_request_file
 from song_details import FIELDS, valid_tags
 from song_edits import COVER, reason_to_wait, request_edit, requested_cover, saved_requests
+from song_links import chosen
 from state_store import load_library_songs, load_track_file_report
 from track_manager import UNREADABLE, library_path, media_path
 
@@ -111,14 +112,15 @@ def save_edits(config_file: Path, body: object) -> tuple[int, dict]:
     """Ask the monitor for changes. A song that can't be changed now doesn't stop the others."""
     try:
         songs, cover, rename, restore = body["songs"], body.get("cover"), body.get("rename", False), body.get("restore", False)
+        links = chosen(body.get("links", []))
         if not isinstance(songs, dict) or not 0 < len(songs) <= MAX_SONGS or any(type(choice) is not bool for choice in (rename, restore)):
             raise ValueError("Choose what to change.")
         changes = {int(key): valid_tags(tags) for key, tags in songs.items() if key.isdecimal() and len(key) <= 18}
-        if len(changes) != len(songs) or cover is not None and not isinstance(cover, str) or restore and (cover or rename or any(changes.values())):
+        if len(changes) != len(songs) or cover is not None and not isinstance(cover, str) or restore and (cover or rename or links or any(changes.values())) or links and len(changes) != 1:
             raise ValueError("Choose what to change.")
         if any(tags.get(name) == "" for tags in changes.values() for name in ("title", "artist")):
             raise ValueError("A song needs a title and an artist.")
-        if not restore and not cover and not rename and not all(changes.values()):
+        if not restore and not cover and not rename and not links and not all(changes.values()):
             raise ValueError("Choose what to change.")
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         return 400, {"error": str(error) if type(error) is ValueError else "Invalid request."}
@@ -131,7 +133,7 @@ def save_edits(config_file: Path, body: object) -> tuple[int, dict]:
         for beets_id, tags in changes.items():
             song = library.songs.get(beets_id)
             reason = "gone" if song is None else library.reason(beets_id) or ("nothing" if restore and song.get("restorable") is not True else None)
-            if reason is None and not request_edit(beets_id, song, tags=tags, cover=cover, rename=rename, restore=restore):
+            if reason is None and not request_edit(beets_id, song, tags=tags, cover=cover, links=links, rename=rename, restore=restore):
                 reason = "editing"
             if reason:
                 skipped[beets_id] = reason

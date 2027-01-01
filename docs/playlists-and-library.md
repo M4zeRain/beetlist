@@ -119,6 +119,13 @@ Select **File details** on a row, or under **More**, to inspect a saved copy. Be
 
 **Source** says where the file came from and when: a provider such as TIDAL, Soulseek, a site with a link to the song, or **Your own file** for an import. BeetList saves this in every file that it adds, in the tags `BEETLIST_SOURCE`, `BEETLIST_SOURCE_DATE` and, if there is a link, `BEETLIST_SOURCE_URL`. It never saves the name of a Soulseek user. For files from before BeetList saved this, it uses the history of applied downloads if that still has the song. Otherwise the source is **Unknown**.
 
+**Links** opens the song’s entries on Spotify and MusicBrainz, as far as BeetList knows them:
+
+- **Spotify:** the playlist tracks that use the file, and the result that you chose for it. If there are several, the album or **the result you chose** is beside each one, as far as it is known.
+- **MusicBrainz:** the recording that the file names in its tags, or that you chose.
+- When you choose a result in [**Find metadata**](#edit-metadata) or [**Find a song**](#find-a-song), BeetList saves its entry. MusicBrainz recordings go into the usual tag, which beets and many music servers read. Spotify links go into the tag `BEETLIST_LINKS`. They never decide which playlist track a file belongs to, so you can also choose a result only for its names.
+- The links stay when you change names by hand, and an upgrade or a replacement gets them too. A file of your own that you import in its place keeps what you chose for it there.
+
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
 
 ## Edit metadata
@@ -130,12 +137,12 @@ The dashboard only leaves a request. Within about 15 seconds, the monitor change
 - **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
 - **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
 - **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
-- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields, and nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre.
+- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields. BeetList also saves the link to that result, unless you untick it. Each service has its own tick and can save one link. Nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre.
   - Spotify is asked first. **Search MusicBrainz too** adds results from [MusicBrainz](https://musicbrainz.org), a free music database that is often busy. BeetList asks it by itself if Spotify can't answer.
   - BeetList sends only your words or the ID in your link. Each Spotify search counts as one request in the header, and a wait that Spotify asks for holds searches and playlist checks alike.
 - **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
 - **Missing covers.** If the file has no cover, both buttons also fill in the album picture from Spotify. Your browser loads it from Spotify’s image server, and the file gets it when you select **Save**. A cover that is there stays. MusicBrainz results have no picture.
-- **Restore earlier metadata** takes back the last change, with the cover and the file name. BeetList keeps one earlier version for each song. If another file has the earlier name by now, the song keeps its present one.
+- **Restore earlier metadata** takes back the last change, with the cover, the links and the file name. BeetList keeps one earlier version for each song. If another file has the earlier name by now, the song keeps its present one.
 - **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
 
 A song has to wait while a new file for it needs your review, while it is reported as incorrect, or while BeetList replaces or imports it. If a change fails, the song’s row says why, and your file stays as it was. If only the new file name fails, the metadata is saved and the file keeps its old name. The monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
