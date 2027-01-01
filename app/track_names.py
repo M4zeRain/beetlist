@@ -59,7 +59,7 @@ def save_names(config_file: Path, track: dict, *, title: object, artist: object)
 
 
 def search_names(track: dict, added: dict[str, str | None]) -> list[dict]:
-    """Return the names to search for, the ones from Spotify first."""
+    """Return the names to search for, the ones from the playlist first."""
     title, artists = track.get("title") or "", track.get("artists") or []
     found, known = [], set()
     for new_title, new_artist in ((None, None), (added["title"], added["artist"]), (added["title"], None), (None, added["artist"])):

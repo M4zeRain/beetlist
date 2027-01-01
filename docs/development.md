@@ -18,6 +18,18 @@ The monitor and CLI write `runs/<playlist-id>.json` under the state directory. A
 
 For local development, `python app/status_api.py` serves the unauthenticated preview and `GET /api/status` on `127.0.0.1:8766`. Keep it on loopback. The deployment guide uses the authenticated WSGI server for shared access.
 
+## Add a streaming service
+
+BeetList reads playlists from Spotify only, but the rest of the code doesn’t depend on it. To add another service:
+
+1. Describe it in `SERVICES` in [music_services.py](../app/music_services.py): its name, its addresses, the form of its playlist links, and whether the lossless providers know its songs.
+2. Write a module that reads its playlists and name it in `READERS` in [playlist_services.py](../app/playlist_services.py), which lists the functions it needs. [spotify_playlists.py](../app/spotify_playlists.py) is the example. Raise `AskLater` when the service asks for a pause and `SignInNeeded` when it refuses the sign-in.
+3. Run the tests. [test_other_services.py](../tests/test_other_services.py) takes a made-up service through the whole program.
+
+**Song IDs.** Every song has an ID of 22 letters and digits. Spotify’s IDs are saved as they are. They start with a digit from 0 to 7. The IDs of another service become its letter and 21 characters that stand for the original ID, so the same checks, file names and addresses work for both. Check IDs with `TRACK_ID` or `is_song_id`, and don’t write the pattern again. In files, Spotify’s IDs are in the tag `SPOTIFY_TRACK_ID` and the others in `BEETLIST_TRACK_ID`.
+
+**Older names.** Some internal names still say Spotify but hold the data of every service: the column `spotify_id` in the settings, `spotify_track_id` in saved playlists, `spotify_url`, and addresses such as `/api/refresh-spotify`. They stay, so that saved data, older versions and a rollback keep working. In texts for users, write the name of the service a song or playlist belongs to, and “the streaming service” in general explanations.
+
 ## Rehearse a deployment
 
 | Recipe | Purpose |

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from yaml import YAMLError
 
+from music_services import of_playlist
 from own_music import waiting_songs
 from own_music_match import CLEAR_SECONDS, plain_title, same_artist, seconds
 from local_playlist_tracks import NotEditable, change_entries, entry_place, is_reconciled, next_change, source_files, with_songs
@@ -22,7 +23,6 @@ from status_api import epoch_timestamp, saved_text
 
 
 LOG = logging.getLogger(__name__)
-SERVICE = "Spotify"
 MAX_SONGS = 100
 UNREADABLE = (OSError, KeyError, TypeError, ValueError, AttributeError, sqlite3.Error, YAMLError)
 
@@ -94,7 +94,7 @@ def playlist_version_response(config_file: Path, playlist_id: str) -> tuple[int,
         checked = load_playlist_checks().get(playlist_id)
         last = load_spotify_check_outcomes().get(playlist_id)
         failed = isinstance(last, dict) and last.get("outcome") in ("failed", "rate_limited") and (checked is None or last["at"] >= checked)
-        view = {"name": state.get("name") or playlist["name"], "service": SERVICE, "saved": is_reconciled(state), "editable": False,
+        view = {"name": state.get("name") or playlist["name"], "service": of_playlist(playlist).name, "saved": is_reconciled(state), "editable": False,
                 "updating": False, "checked_at": epoch_timestamp(checked) if type(checked) in (int, float) else None, "check_failed": failed,
                 "rows": [], "counts": {}}
         if not view["saved"]:
@@ -177,7 +177,7 @@ def change_additions(config_file: Path, playlist_id: str, body: object) -> tuple
             return 404, {"error": "Playlist not found"}
         state = found[1]
         if not is_reconciled(state):
-            return 409, {"error": f"BeetList hasn't saved this playlist yet. Check {SERVICE} for it first."}
+            return 409, {"error": f"BeetList hasn't saved this playlist yet. Check {of_playlist(found[0]).name} for it first."}
         source = state["tracks"]
         if action == "add" and not songs:
             raise NotPossible("This song is no longer in the library." if len(names) == 1 else "These songs are no longer in the library.")

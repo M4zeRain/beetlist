@@ -363,7 +363,7 @@ class SoulseekTurnTests(MissingTrackTests):
         self.assertEqual(FLAC(self.fallback_reviews.review_candidate(TRACK_ID))["isrc"], ["USABC0100001"])
         [review] = self.status_api.review_queue_response(self.config)[1]["tracks"]
         self.assertEqual([warning["code"] for warning in review["comparison"]["warnings"]], ["isrc"])
-        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Greatest Hits"})
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Greatest Hits", "service": "Spotify"})
 
     def test_a_damaged_file_is_refused_and_the_next_peer_asked(self):
         self.start_download()

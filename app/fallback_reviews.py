@@ -121,7 +121,7 @@ def stage_soulseek_review(
             return False
         folder = new_staging_directory(DOWNLOAD_DIR, "reviewed-fallback-")
         try:
-            # The new tags name Spotify's release, so look at the file's own ones first.
+            # The new tags name the playlist's release, so look at the file's own ones first.
             release = release_details(track, audio)
             tagged = folder / f"{track_id}.flac"
             shutil.copyfile(audio, tagged)

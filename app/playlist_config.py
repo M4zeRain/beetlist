@@ -188,7 +188,7 @@ def load_default_interval(path: Path) -> int | None:
 
 def save_default_interval(path: Path, seconds: int) -> None:
     if type(seconds) is not int or not 1 <= seconds <= MAX_INTERVAL_SECONDS:
-        raise ValueError("Invalid default Spotify interval")
+        raise ValueError("Invalid default check interval")
     with open_settings(path, mode="rw") as connection, connection:
         connection.execute("UPDATE defaults SET spotify_interval_seconds = ? WHERE id = 1", (seconds,))
 
@@ -334,9 +334,9 @@ def _write_playlist_settings(playlists: list[dict], target: Path) -> int:
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Every playlist needs a name")
         if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
-            raise ValueError(f"{name} has an invalid Spotify playlist ID")
+            raise ValueError(f"{name} has an invalid playlist ID")
         if name in names or playlist_id in ids:
-            raise ValueError(f"Duplicate playlist name or Spotify ID for {name}")
+            raise ValueError(f"Duplicate playlist name or ID for {name}")
         names.add(name)
         ids.add(playlist_id)
         if type(playlist.get("enabled", True)) is not bool:

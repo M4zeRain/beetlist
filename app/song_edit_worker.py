@@ -267,7 +267,7 @@ def change_file(path: Path, change) -> None:
 
 @cache
 def files_with_ids() -> dict[str, set[Path]]:
-    """Return which library files carry a Spotify track ID. This reads every file, so one pass does it once at most."""
+    """Return which library files carry a song ID. This reads every file, so one pass does it once at most."""
     found = {}
     with closing(open_library()) as db:
         paths = [playable_path(path) for path, in db.execute("SELECT path FROM items")]
@@ -278,7 +278,7 @@ def files_with_ids() -> dict[str, set[Path]]:
 
 
 def needed_ids(path: Path) -> list[str]:
-    """Return every Spotify track that uses this file. After a change, its names may no longer lead to it."""
+    """Return every playlist track that uses this file. After a change, its names may no longer lead to it."""
     known = read_ids(path)[0]
     missing = sorted(track_id for track_id in file_users(path)[0] if track_id not in known and TRACK_ID.fullmatch(track_id))
     # A track with its ID in two files has no file that is clearly its own.

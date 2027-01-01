@@ -49,7 +49,7 @@ MISSING_SHOWN = 20
 
 
 def track_label(track: dict) -> str:
-    return f"{', '.join(track['artists'])} - {track['title']}"
+    return " - ".join(filter(None, (", ".join(track["artists"]), track["title"])))
 
 
 def log_matches(name: str, matches: list[int]) -> None:
@@ -100,7 +100,8 @@ def resolve_and_missing(playlist_tracks, library_index):
     from beets_query import normalize, slow_find_track, usable
 
     for track in playlist_tracks:
-        primary_artist = track["artists"][0]
+        # Not every service knows the artist, the album or the recording code of each song.
+        primary_artist = next(iter(track["artists"]), "")
 
         spotify_key = normalize(track.get("spotify_track_id"))
         isrc_key = normalize(track.get("isrc"))
@@ -108,7 +109,7 @@ def resolve_and_missing(playlist_tracks, library_index):
         title_norm = normalize(track["title"])
         album_norm = normalize(track["album"])
 
-        # 1. Spotify track ID
+        # 1. Track ID
         if spotify_key:
             matches = library_index["by_spotify_track_id"].get(spotify_key, [])
             if len(matches) == 1:
@@ -125,7 +126,7 @@ def resolve_and_missing(playlist_tracks, library_index):
                 continue
 
         # 3. artist + title + album
-        title_candidates = usable(library_index["by_artist_title"].get((artist_norm, title_norm), []), spotify_key)
+        title_candidates = usable(library_index["by_artist_title"].get((artist_norm, title_norm), []), spotify_key) if artist_norm else []
         album_title_matches = [
             item for item in title_candidates
             if normalize(item["album"]) == album_norm

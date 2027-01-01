@@ -1,4 +1,4 @@
-"""Queue a Spotify snapshot check for the monitor."""
+"""Queue a playlist check for the monitor."""
 
 import argparse
 import os
@@ -141,11 +141,11 @@ def main() -> None:
             parser.error("No enabled playlist with that alias")
         marker = snapshot_request_file(configured_playlist_id(playlist))
         if marker is None:
-            parser.error("Manual Spotify checks are disabled")
+            parser.error("Manual playlist checks are disabled")
         request_snapshot(marker)
     except (OSError, ValueError, YAMLError) as error:
         parser.error(str(error))
-    print(f"Spotify check queued for {args.playlist}.")
+    print(f"Playlist check queued for {args.playlist}.")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from lossless_upgrades import (
     stage_due_upgrade,
 )
 import mornye_version
+from music_services import Service, of_playlist, of_song
 from playlist_config import (
     configured_playlist_id, is_settings_database, load_enabled_playlists, load_enabled_sqlite_playlist,
     playlist_library_only,
@@ -218,12 +219,12 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
     upgrades = download_sources.load_settings(config, automatic=stage_upgrades).upgrades
     upgrade_sources = download_sources.plan(config, "upgrade")
 
-    def upgrades_paused() -> bool:
-        return "lossless" in upgrade_sources and all_paused_until() is not None
+    def upgrades_paused(service: Service | None = None) -> bool:
+        return (service is None or service.lossless) and "lossless" in upgrade_sources and all_paused_until() is not None
 
     requested_upgrade = False
     for track_id, copy_id, marker in queued_upgrade_retries():
-        if upgrades_paused():
+        if upgrades_paused(of_song(track_id)):
             # The request keeps waiting for the providers, and Soulseek can already try.
             if "soulseek" in upgrade_sources:
                 soulseek_queue.add(track_id, copy_id, audio_settings_for_history(config).retry_limit, requested_at=requested_at(marker),
@@ -250,7 +251,7 @@ def run_audio_jobs(config: Path, *, automatic: bool, stage_upgrades: bool) -> No
         priority = set(saved.get("new_missing_downloads", [])) | approvals.get(playlist_id, set()) | turns
         for action in ("download", "upgrade"):
             marker = audio_request_file(action, playlist_id)
-            queued = request_pending(marker) and (action == "download" or not upgrades_paused())
+            queued = request_pending(marker) and (action == "download" or not upgrades_paused(of_playlist(playlist)))
             if not queued and (action != "download" or (not automatic and not priority)):
                 continue
             try:

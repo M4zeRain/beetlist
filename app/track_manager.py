@@ -480,7 +480,7 @@ class Library:
             beets_id = self.song_ids.get(path)
             own = self.songs[beets_id].get("own") if beets_id is not None else None
             if own is not None and self.is_lossy(path) and self.choices.get(beets_id) is None and "stays_lossy" not in row:
-                # Upgrades are found by the Spotify track, so BeetList can't look for other songs.
+                # Upgrades are found by the playlist track, so BeetList can't look for other songs.
                 row["own"] = {"upgrades": own["upgrades"] if TRACK_ID.fullmatch(track_id or "") else None}
         self.judge_edit(row, actions)
         self.judge_conversion(row, actions)

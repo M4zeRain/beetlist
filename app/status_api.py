@@ -23,7 +23,7 @@ from playlist_artwork import live_spotify_artwork
 from possible_transcodes import KeepableFiles
 from playlist_cover_cache import cover_details, local_cover_status, read_playlist_cover
 from library_audio import can_play
-from music_services import SERVICES, TRACK_ID, of_playlist, of_song
+from music_services import DEFAULT, SERVICES, TRACK_ID, of_playlist, of_song
 from playlist_config import (
     is_settings_database,
     CONFIG_FILE, DEFAULT_POLL_INTERVAL, SPOTIFY_PLAYLIST_PAGE_SIZE, configured_playlist_id, load_enabled_playlists, load_playlists, next_playlist_check,
@@ -147,7 +147,7 @@ def epoch_timestamp(timestamp: float) -> str | None:
     return None
 
 
-def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
+def playlist_status(config_file: Path, pauses: dict[str, dict] | None = None) -> dict:
     library_only = os.environ.get("BEETLIST_LIBRARY_ONLY") == "1"
     quality, _ = lossy_inventory()
     if quality:
@@ -165,7 +165,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
         outcomes = load_spotify_check_outcomes()
     except (OSError, ValueError):
         outcomes = {}
-    pause_until = parse_iso(backoff["retry_until"]).timestamp() if backoff else -math.inf
+    pauses = pauses or {}
     group = snapshot_request_file()
     group_pending = group is not None and group.is_file()
     full_group = full_refresh_request_file()
@@ -177,6 +177,8 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
         if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist_id):
             raise ValueError("Invalid configured playlist ID")
         service = of_playlist(playlist)
+        pause = pauses.get(service.key)
+        counted = service.key == DEFAULT
         enabled = playlist.get("enabled", True)
         playlist_is_library_only = library_only or playlist_library_only(playlist)
         download_request = audio_request_file("download", playlist_id) if enabled and not playlist_is_library_only else None
@@ -187,7 +189,7 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
         if type(total) is not int or total < 0:
             cached = state.get("tracks")
             total = len(cached) if isinstance(cached, list) else None
-        estimate = 1 + max(1, math.ceil(total / SPOTIFY_PLAYLIST_PAGE_SIZE)) if total is not None else None
+        estimate = 1 + max(1, math.ceil(total / SPOTIFY_PLAYLIST_PAGE_SIZE)) if total is not None and counted else None
         alias = playlist["name"]
         title = state.get("name") or playlist.get("display_name")
         latest_run = public_run(load_run_status(playlist_id))
@@ -219,10 +221,12 @@ def playlist_status(config_file: Path, backoff: dict | None = None) -> dict:
             "poll_interval_seconds": playlist_poll_interval(playlist),
             "spotify_check": spotify_check_schedule(
                 playlist_id, playlist_poll_interval(playlist, default_interval),
-                checked.get(playlist_id), pause_until, group_pending=group_pending,
+                checked.get(playlist_id), parse_iso(pause["retry_until"]).timestamp() if pause else -math.inf, group_pending=group_pending,
                 outcome=outcomes.get(playlist_id), full_group_pending=full_group_pending, enabled=enabled,
             ),
             "full_refresh_request_estimate": estimate if enabled else None,
+            # Without this, the page would call the number unknown.
+            **({} if counted else {"requests_counted": False}),
             "lossy_tracks": len(lossy) if lossy is not None else None,
             "incorrect_tracks": incorrect,
             "track_counts": track_counts,
@@ -390,11 +394,11 @@ def audio_comparison(review_id: str, candidate: Path | None, audio_url: str, exp
 
 
 def add_release_details(row: dict, release: dict) -> None:
-    """Tell the operator when a file's own tags name another recording or album than Spotify."""
-    if warning := isrc_warning(release):
+    """Tell the operator when a file's own tags name another recording or album than the song's service."""
+    if warning := isrc_warning(release, of_song(row.get("track_id")).name):
         row["comparison"]["warnings"] = [*row["comparison"]["warnings"], {"code": "isrc", "text": warning}]
     if release.get("album"):
-        row["other_album"] = release["album"]
+        row["other_album"] = {**release["album"], "service": of_song(row.get("track_id")).name}
 
 
 def file_sources() -> dict[str, dict]:
@@ -521,7 +525,7 @@ def add_upgrade_retries(config_file: Path, inventory: dict[str, dict], staged_id
     for playlist in load_enabled_playlists(config_file):
         for track in optional_playlist_state(configured_playlist_id(playlist)).get("resolved", []):
             track_id, path = track.get("spotify_track_id"), track.get("path")
-            if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id) or track_id in staged_ids:
+            if not isinstance(track_id, str) or not TRACK_ID.fullmatch(track_id) or track_id in staged_ids or not download_sources.for_song(sources, track_id):
                 continue
             if not positive_int(track.get("duration_ms")) or not isinstance(path, str) or not path:
                 continue
@@ -613,18 +617,20 @@ def public_active_audio(active: dict) -> dict:
 
 def status_response(config_file: Path) -> tuple[int, dict]:
     try:
-        backoff = public_spotify_backoff()
-        payload = playlist_status(config_file, backoff)
+        pauses = service_pauses()
+        payload = playlist_status(config_file, pauses)
         active = load_active_audio()
         if isinstance(active, dict):
             payload["active_audio"] = public_active_audio(active)
         if soulseek := soulseek_queue.public_job(soulseek_queue.load()):
             payload["soulseek"] = soulseek
-        if backoff:
+        if backoff := pauses.pop(DEFAULT, None):
             payload["spotify_backoff"] = backoff
+        if pauses:
+            payload["service_pauses"] = [{"name": SERVICES[key].name, **pause} for key, pause in pauses.items()]
         lossless = {kind for kind in download_sources.SOURCES if "lossless" in download_sources.usable(config_file, kind)}
-        if lossless and (pauses := public_pauses()):
-            payload["provider_cooldowns"] = {**pauses, "upgrades_wait": "upgrade" in lossless}
+        if lossless and (cooldowns := public_pauses()):
+            payload["provider_cooldowns"] = {**cooldowns, "upgrades_wait": "upgrade" in lossless}
         usage = optional_spotify_request_usage()
         if usage is not None:
             started_at = epoch_timestamp(usage["started_at"])
@@ -635,6 +641,8 @@ def status_response(config_file: Path) -> tuple[int, dict]:
                 tracking_since = epoch_timestamp(usage["playlist_tracking_started_at"])
                 if tracking_since:
                     for playlist in payload["playlists"]:
+                        if playlist.get("requests_counted") is False:
+                            continue
                         playlist["spotify_request_usage"] = {
                             "count": counts.get(playlist["playlist_id"], 0),
                             "started_at": tracking_since,
@@ -670,9 +678,14 @@ def public_spotify_request_usage() -> dict | None:
     return {"count": usage["count"], "started_at": started_at} if started_at else None
 
 
-def public_spotify_backoff() -> dict | None:
+def service_pauses() -> dict[str, dict]:
+    """Return the services that want to be left alone now."""
+    return {key: pause for key in SERVICES if (pause := public_pause(key))}
+
+
+def public_pause(service: str) -> dict | None:
     try:
-        record = load_spotify_backoff()
+        record = load_spotify_backoff(service)
     except (OSError, ValueError):
         return None
     if not isinstance(record, dict):
@@ -766,7 +779,7 @@ def missing_tracks_response(config_file: Path, playlist_id: str, *, goals: Goals
         album = track.get("album")
         track_id = track.get("spotify_track_id")
         failure = failures.get(track_id) if isinstance(track_id, str) else None
-        sources = download_sources.in_order(usable, goals.for_track(track_id) if isinstance(track_id, str) else None)
+        sources = download_sources.in_order(usable, goals.for_track(track_id) if isinstance(track_id, str) else None, track_id)
         row = {
             "title": track["title"],
             "artists": [artist for artist in artists if isinstance(artist, str)] if isinstance(artists, list) else [],

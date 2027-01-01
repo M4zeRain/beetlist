@@ -1,6 +1,6 @@
 # Downloads and review
 
-BeetList can download missing tracks, look for lossless upgrades, and replace incorrect tracks. These jobs use saved playlists and run independently of Spotify metadata checks.
+BeetList can download missing tracks, look for lossless upgrades, and replace incorrect tracks. These jobs use saved playlists and run independently of playlist checks.
 
 ## Choose your sources
 
@@ -141,7 +141,7 @@ When it is Soulseek’s turn for a track, the track joins a queue. By default th
 
 **Incorrect tracks.** Soulseek comes after the lossless providers by default, and the same 2-hour limit applies. The report and **View queued track actions** show the search. BeetList refuses a file with the same recording and length as the copy that you reported, even in another encoding. If your copy is cut off or a longer edit, a file with the right length still waits for your review. A file that is up to about 5 seconds, or 1%, shorter or longer than the track is offered with a length warning, but files with the right length come first. Any other file waits in the usual replacement review, where you can switch between both copies. If you reject it, BeetList asks the sources after Soulseek. If you reject a file from YTPTube and Soulseek comes after it, Soulseek is next. A new report skips an earlier wait. To use a link instead, open the report and select **Add source URL**.
 
-**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words, except the name of its album folder in front of the title, as in “Artist - Album - 03 - Title”. The album can be another one than Spotify’s. Names without extra words come first, then files from the right album. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
+**How a file is chosen.** The file must be a FLAC whose name contains the title and whose path contains the first artist. For a one-word title, the name can’t contain other unknown words, except the name of its album folder in front of the title, as in “Artist - Album - 03 - Title”. The album can be another one than the playlist’s. Names without extra words come first, then files from the right album. Its length must be within 3 seconds or 1% of the saved duration, whichever is larger. CD quality (16-bit/44.1 kHz) comes next. Without a CD-quality match, BeetList accepts 16 or 24 bits at 44.1 or 48 kHz. It skips higher sample rates and names that suggest vinyl or another version, such as a live recording. Peers with a free slot come first, then short queues, then fast connections. BeetList tries up to three peers per attempt, or six when it searches by several names.
 
 **What is checked after the download.** BeetList confirms the size, format, sample rate, bit depth and length, and decodes the whole file. It remembers a file that fails and doesn’t download it again. The attempt history gives the reason, for example that the file is damaged or that the same audio was already turned down. A file that passes waits for your approval, marked **Soulseek**, unless you [turned the review off](#use-soulseek-files-without-review). The [audio checks](#audio-checks) run on it too, but they can’t prove where a file came from.
 
@@ -153,9 +153,9 @@ When it is Soulseek’s turn for a track, the track joins a queue. By default th
 
 If no file is suitable, the attempt history shows how many audio files other users offered and why BeetList passed them over. **No files offered** means that nobody online shared an audio file for the search at that moment, so a later attempt can still find it.
 
-BeetList searches with the title and first artist from Spotify, and then with [names that you added](#search-by-other-names).
+BeetList searches with the title and first artist from the playlist, and then with [names that you added](#search-by-other-names).
 
-**Artists that Soulseek blocks.** The Soulseek server doesn’t answer searches for some artists, such as Adele or Kanye West. If nobody answers a search with the artist, BeetList searches by title alone. slskd stops after about 250 people, so for a common title BeetList also searches with the title and album. The rules for choosing a file stay the same, so it must still name the artist, by the name from Spotify or one that you added.
+**Artists that Soulseek blocks.** The Soulseek server doesn’t answer searches for some artists, such as Adele or Kanye West. If nobody answers a search with the artist, BeetList searches by title alone. slskd stops after about 250 people, so for a common title BeetList also searches with the title and album. The rules for choosing a file stay the same, so it must still name the artist, by the name from the playlist or one that you added.
 
 When at least two people have such files, BeetList remembers the artist as blocked for 30 days. It then starts with the title and tries the artist last. If someone answers that search, the artist no longer counts as blocked. If no file fits, the attempt history says that Soulseek blocks the name. While 30 or more missing tracks wait for Soulseek, BeetList leaves out the extra searches for artists that it doesn’t know as blocked. Some titles are blocked too, and BeetList can’t find those songs on Soulseek.
 
@@ -169,7 +169,7 @@ BeetList doesn’t use Soulseek for downloads that you start with `sync_playlist
 The review is on by default. Under **Settings → Automation → Downloads**, clear **Review Soulseek files before importing them** for missing tracks, or **Review Soulseek files before replacing yours** for lossless upgrades. BeetList then uses a file right away when nothing about it is doubtful. A file still waits for your review when:
 
 - BeetList found it under a name that you added.
-- Its tags name another title, artist, album or recording code (ISRC) than Spotify.
+- Its tags name another title, artist, album or recording code (ISRC) than the playlist.
 - Its file name has other words beside the title, or a number after it, so it can be another version.
 - It would replace a file that another track uses too.
 - It can be a transcode of a lossy file, or its tags suggest vinyl.
@@ -182,19 +182,19 @@ The review says which of these applies. If an import without review fails, the f
 
 ### Search by other names
 
-People may share a track under a romanized, translated or older name. Find the track under **Tracks → Missing** or **Tracks → Quality → Lossy**, select **More → Other names**, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When Spotify’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
+People may share a track under a romanized, translated or older name. Find the track under **Tracks → Missing** or **Tracks → Quality → Lossy**, select **More → Other names**, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the name from the playlist gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When the playlist’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
 
 ## Review a replacement or upgrade
 
 - **Incorrect tracks.** Select **More → Report incorrect track** on the Tracks page, or **View report** for a track that you already reported. Choose the file, submit a replacement request, then listen to or download the staged candidate before selecting **Approve replacement**. A replacement needs at least one synced playlist using that exact copy for the track. If the original was already archived before an interruption, BeetList can finish applying the change after sync is paused.
-- **Lossless upgrades.** Open **Tracks → To review** or the header bell. Compare the staged FLAC with your copy and select **Approve**. Choose whether BeetList looks for them automatically in the [download settings](#choose-your-sources). Upgrade checks can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. The review shows both durations so you can listen before approving. If the file’s own tags name another ISRC than Spotify, the review shows a warning, because it can be another release or another recording. It also shows the album in the tags if that differs.
+- **Lossless upgrades.** Open **Tracks → To review** or the header bell. Compare the staged FLAC with your copy and select **Approve**. Choose whether BeetList looks for them automatically in the [download settings](#choose-your-sources). Upgrade checks can run for tracks in library-only playlists. A pending incorrect-track replacement takes priority over an upgrade for that copy. For an upgrade or replacement, a FLAC that falls outside the duration tolerance can still wait for review if its original tags match the title, artist and either the album or ISRC. The review shows both durations so you can listen before approving. If the file’s own tags name another ISRC than the playlist, the review shows a warning, because it can be another release or another recording. It also shows the album in the tags if that differs.
 
 ### Replace a file that two tracks share
 
-Two Spotify tracks can match the same library file, for example two editions of one song. When you approve a replacement for one of them:
+Two playlist tracks can match the same library file, for example two editions of one song. When you approve a replacement for one of them:
 
-- The reported track gets the new file, saved beside the current one with the Spotify track ID in its name.
-- The other track keeps the current file. BeetList changes the Spotify track ID in that file’s tags to the other track, so both still match on the next sync.
+- The reported track gets the new file, saved beside the current one with the track ID in its name.
+- The other track keeps the current file. BeetList changes the track ID in that file’s tags to the other track, so both still match on the next sync.
 
 If the current file is wrong for both tracks, report the other track after the first replacement is applied. BeetList can’t apply a replacement when more than two tracks share the file.
 
@@ -298,7 +298,7 @@ BeetList can only look for a track in an enabled playlist.
 
 #### Replace a file that several songs use
 
-Spotify often lists the same recording on a single, an album and a compilation, and one file can serve all of them. If you look for a better copy of such a file, BeetList first shows the other songs and searches once for all of them. When the new file is ready, the review asks what it should replace:
+Streaming services often list the same recording on a single, an album and a compilation, and one file can serve all of them. If you look for a better copy of such a file, BeetList first shows the other songs and searches once for all of them. When the new file is ready, the review asks what it should replace:
 
 - **Replace it for all songs that use it** gives every song the new file. This is the suggestion when the recordings match.
 - **Only for this song** keeps the current file for the other song. BeetList offers it when two songs share the file and you haven't added the file to a playlist yourself.

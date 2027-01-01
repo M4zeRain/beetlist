@@ -60,15 +60,15 @@ The song keeps its metadata, cover, lyrics, beets entry and places in playlists.
 
 The originals are under **Tracks → In the trash** with the reason **Converted to Opus**. The space is only free once they are deleted, either by you or after the period for superseded copies. Until then, **Restore** puts a FLAC back into the place of its Opus file.
 
-## Metadata schedules and Spotify quota
+## Metadata schedules and request limits
 
 The default metadata interval is 30 minutes. Use **Settings → Automation** for the default and a playlist’s pencil menu for its own schedule. In YAML, set `poll_interval_seconds: 86400` for daily checks or `0` for manual checks only. Omit the field to inherit the default. The monitor accepts `--interval SECONDS` when no saved default is configured.
 
 - **Check for track changes** checks the snapshot and renews its temporary cover link. The monitor refreshes the track list when the snapshot changes.
-- **Refresh metadata** rereads the full track list and cover information. **Refresh all playlists** queues this work for all enabled playlists, including manual-only ones. Manual metadata requests survive a monitor restart and still honor Spotify cooldowns.
+- **Refresh metadata** rereads the full track list and cover information. **Refresh all playlists** queues this work for all enabled playlists, including manual-only ones. Manual metadata requests survive a monitor restart and still wait if the streaming service asks for a pause.
 - `python app/snapshot_requests.py PLAYLIST_ALIAS` queues a change check from the monitor container when the shared request directory is configured.
 
-Repeated manual requests coalesce. A manual check becomes eligible after the shorter of the playlist’s interval and 5 minutes have elapsed since the previous check. Manual-only playlists use 5 minutes. After you queue a check, the playlist settings show when it will start. When Spotify returns HTTP 429, BeetList stores the retry deadline and reported reason across restarts. Manual checks respect that pause. Saved data and independent audio jobs remain available during the wait.
+Repeated manual requests coalesce. A manual check becomes eligible after the shorter of the playlist’s interval and 5 minutes have elapsed since the previous check. Manual-only playlists use 5 minutes. After you queue a check, the playlist settings show when it will start. When a streaming service asks for a pause, as Spotify does with HTTP 429, the dashboard shows it, and BeetList remembers its end and reason across restarts. Manual checks respect that pause. Each service has its own, so the playlists of others go on. Saved data and independent audio jobs remain available during the wait.
 
 The header shows BeetList’s total Spotify Web API attempts in the past 24 hours, including 429 responses. Expand **Details** on a playlist to see attributed requests and its last check outcome. Token requests and traffic from other clients sit outside this counter.
 
@@ -76,7 +76,7 @@ The header shows BeetList’s total Spotify Web API attempts in the past 24 hour
 
 M3U8 exports keep the source playlist order for matched tracks and include comments identifying the source. Keep the playlist and media directories in the same relative layout wherever your music server reads the export.
 
-BeetList caches the current Spotify cover beside the export, such as `Road Trip.jpg` beside `Road Trip.m3u8`. The dashboard and music server can use the same JPEG. The monitor revalidates an unchanged image URL after 12 hours and keeps the last good copy during fetch failures. A temporary Spotify link or a placeholder can appear on the dashboard when a local cover is unavailable.
+BeetList caches the current cover of a playlist beside the export, such as `Road Trip.jpg` beside `Road Trip.m3u8`. The dashboard and music server can use the same JPEG. The monitor revalidates an unchanged image URL after 12 hours and keeps the last good copy during fetch failures. A temporary link to the service or a placeholder can appear on the dashboard when a local cover is unavailable.
 
 You can supply a JPEG beside the M3U8, or add `<source-playlist-id>.jpg` in `playlist-covers/` beside the settings file. Local covers take precedence. With the [cover management mounts](deployment.md#enable-dashboard-actions) available, **Delete local playlist cover** removes the supplied image and sidecar. Use **Refresh metadata** to fetch an updated cover.
 
@@ -134,13 +134,13 @@ To correct what a library song is called, select **Edit metadata** in **File det
 
 The dashboard only leaves a request. Within about 15 seconds, the monitor changes a copy of the file, checks that it sounds exactly the same, puts it in the place of the old one, and updates beets. It only writes the fields that you change. If the artist or album changes, it also removes hidden tags for the old one, such as the sort name and the MusicBrainz IDs, because players would keep showing the old name otherwise.
 
-- **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
+- **Playlists.** They keep the song. BeetList saves the ID of the playlist track in the file, so it still recognizes a song whose names no longer match.
 - **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
 - **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
 - **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields. BeetList also saves the link to that result, unless you untick it. Each service has its own tick and can save one link. Nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre.
   - Spotify is asked first. **Search MusicBrainz too** adds results from [MusicBrainz](https://musicbrainz.org), a free music database that is often busy. BeetList asks it by itself if Spotify can't answer.
   - BeetList sends only your words or the ID in your link. Each Spotify search counts as one request in the header, and a wait that Spotify asks for holds searches and playlist checks alike.
-- **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
+- **Use Spotify’s metadata**, named after the service of the playlist, fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
 - **Missing covers.** If the file has no cover, both buttons also fill in the album picture from Spotify. Your browser loads it from Spotify’s image server, and the file gets it when you select **Save**. A cover that is there stays. MusicBrainz results have no picture.
 - **Restore earlier metadata** takes back the last change, with the cover, the links and the file name. BeetList keeps one earlier version for each song. If another file has the earlier name by now, the song keeps its present one.
 - **Also rename the file** is off by default. It gives the file the name from the `paths` in your beets settings. Your playlists and lyrics files follow. Music players can treat a renamed file as a new one, and lose its play counts and ratings. On a disk that doesn’t tell upper and lower case apart, a name that differs only in that way stays as it is.
@@ -236,7 +236,7 @@ The first command prints a preview. The second saves the read-only dashboard rep
 
 ## Add your own songs to a playlist
 
-You can put any song of your library at any place in BeetList’s version of a playlist, for example a song that the streaming service doesn’t have. The song appears in the M3U8 export. The playlist on Spotify, its snapshot, and its track counts stay as they were.
+You can put any song of your library at any place in BeetList’s version of a playlist, for example a song that the streaming service doesn’t have. The song appears in the M3U8 export. The playlist on the streaming service, its snapshot, and its track counts stay as they were.
 
 1. On the **Tracks** page, tick **Library → Not in a playlist** or search for the song.
 2. Open **More** beside it and select **Add to playlist**. To add several songs in a row, tick them first and use the bar at the bottom.
@@ -263,8 +263,8 @@ If the file of a song you added disappears, the export leaves it out and the bel
 | Sign | Mark | Meaning |
 | --- | --- | --- |
 | + | **Added by you** | Only in BeetList’s version. Move or remove the song here. |
-| – | **No file yet** | On Spotify, but missing in your library or waiting for review. |
-| ≠ | **Other version** | Your file holds another recording, for example a live version. Its recording code (ISRC) differs from the one on Spotify, and so does the title, the artist, or the length by more than three seconds. What differs is underlined. The same recording from another release isn’t marked. |
+| – | **No file yet** | On the streaming service, but missing in your library or waiting for review. |
+| ≠ | **Other version** | Your file holds another recording, for example a live version. Its recording code (ISRC) differs from the one on the streaming service, and so does the title, the artist, or the length by more than three seconds. What differs is underlined. The same recording from another release isn’t marked. |
 | = | **Same file twice** | More than one song of the playlist uses this file. |
 
 ### Use the command line

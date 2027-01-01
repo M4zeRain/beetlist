@@ -283,7 +283,7 @@ class SharedReplacementTests(unittest.TestCase):
         release_details.save(candidate, {"isrc": {"expected": "USABC0100001", "received": "USXYZ9900009"}, "album": album})
         [copy] = track_replacements.replacement_status(self.config, REPORTED, None)
         self.assertIn("USXYZ9900009", copy["release_warning"])
-        self.assertEqual(copy["other_album"], album)
+        self.assertEqual(copy["other_album"], {**album, "service": "Spotify"})
 
     def damaged_requests(self):
         """Put a request that can't be used ahead of the usable one, in each way a file can be damaged."""

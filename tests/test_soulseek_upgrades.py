@@ -704,7 +704,7 @@ class SoulseekUpgradeTests(unittest.TestCase):
         status = importlib.import_module("status_api")
         with patch.object(status, "MEDIA_DIR", self.original.parent):
             [review] = status.review_queue_response(self.config)[1]["tracks"]
-        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Greatest Hits"})
+        self.assertEqual(review["other_album"], {"expected": "Album", "received": "Greatest Hits", "service": "Spotify"})
         self.assertEqual([warning["code"] for warning in review["comparison"]["warnings"]], ["isrc"])
         self.assertIn("USXYZ9999999", review["comparison"]["warnings"][0]["text"])
         self.assertIn("USABC0100001", review["comparison"]["warnings"][0]["text"])

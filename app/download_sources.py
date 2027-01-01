@@ -11,6 +11,7 @@ import slskd_client
 import soulseek_queue
 import ytptube_fallback
 from fallback_settings import load_fallback_settings, save_fallback_settings
+from music_services import of_song
 from playlist_config import is_settings_database, open_settings
 from quality_goals import load_goals
 
@@ -148,28 +149,34 @@ def connected() -> frozenset[str]:
     return frozenset(source for source, available in found.items() if available)
 
 
-def in_order(sources: tuple[str, ...], handling: str | None) -> tuple[str, ...]:
+def for_song(sources: tuple[str, ...], track_id: object) -> tuple[str, ...]:
+    """Leave out the sources that can't look for a song. The lossless providers find songs by the ID of a service that they know."""
+    return sources if of_song(track_id).lossless else tuple(source for source in sources if source != "lossless")
+
+
+def in_order(sources: tuple[str, ...], handling: str | None, track_id: str | None = None) -> tuple[str, ...]:
     """Return the sources for a song that can stay lossy. Only YTPTube has lossy files.
 
     If its FLAC gets converted, the lossless providers keep their place, because they find it by its exact ID. Soulseek
     can take hours, so it only gets the songs that nobody else has. A provider pause then leads straight to YTPTube.
     """
+    sources = for_song(tuple(sources), track_id)
     if handling == "skip":
         return tuple(source for source in sources if source == "web")
     if handling == "keep":
         return tuple(sorted(sources, key=("web", "lossless", "soulseek").index))
-    return tuple(sorted(sources, key="soulseek".__eq__)) if handling == "convert" else tuple(sources)
+    return tuple(sorted(sources, key="soulseek".__eq__)) if handling == "convert" else sources
 
 
-def plan(config_file: Path, kind: str, handling: str | None = None) -> tuple[str, ...]:
+def plan(config_file: Path, kind: str, handling: str | None = None, track_id: str | None = None) -> tuple[str, ...]:
     """Return the sources to ask, the first one first."""
     available = connected()
-    return in_order(tuple(source for source in load_settings(config_file).enabled(kind) if source in available), handling)
+    return in_order(tuple(source for source in load_settings(config_file).enabled(kind) if source in available), handling, track_id)
 
 
-def around_soulseek(config_file: Path, handling: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def around_soulseek(config_file: Path, handling: str | None = None, track_id: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return a missing track's sources before and after Soulseek, even if that was turned off in the meantime."""
-    order, sources = in_order(tuple(source for source, _ in load_settings(config_file).steps["missing"]), handling), plan(config_file, "missing", handling)
+    order, sources = in_order(tuple(source for source, _ in load_settings(config_file).steps["missing"]), handling, track_id), plan(config_file, "missing", handling, track_id)
     if "soulseek" not in order:
         return sources, ()
     place = order.index("soulseek")
@@ -193,10 +200,10 @@ class MissingSources:
         return self.goals.for_track(track_id)
 
     def plan(self, track_id: str) -> tuple[str, ...]:
-        handling = self.handling(track_id)
-        if handling not in self.plans:
-            self.plans[handling] = tuple(source for source in plan(self.config_file, "missing", handling) if self.soulseek or source != "soulseek")
-        return self.plans[handling]
+        kind = handling, _ = self.handling(track_id), of_song(track_id).key
+        if kind not in self.plans:
+            self.plans[kind] = tuple(source for source in plan(self.config_file, "missing", handling, track_id) if self.soulseek or source != "soulseek")
+        return self.plans[kind]
 
     def asked_before(self, track_id: str) -> set[str] | None:
         """Return the sources that had their turn before Soulseek in this song's round, or None if the order tells."""
@@ -213,10 +220,10 @@ class MissingSources:
         """
         if asked is not None:
             return tuple(asked), tuple(source for source in self.plan(track_id) if source != "soulseek" and source not in asked)
-        handling = self.handling(track_id)
-        if handling not in self.parts:
-            self.parts[handling] = around_soulseek(self.config_file, handling)
-        return self.parts[handling]
+        kind = handling, _ = self.handling(track_id), of_song(track_id).key
+        if kind not in self.parts:
+            self.parts[kind] = around_soulseek(self.config_file, handling, track_id)
+        return self.parts[kind]
 
 
 def library_only() -> bool:

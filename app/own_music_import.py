@@ -337,7 +337,7 @@ def into_library(record: dict, config_file: Path) -> dict:
 
 
 def update_playlists(record: dict, config_file: Path) -> dict:
-    """Fill the gaps in the playlists without asking Spotify."""
+    """Fill the gaps in the playlists without asking the streaming service."""
     enabled = {configured_playlist_id(playlist): playlist for playlist in load_enabled_playlists(config_file)}
     while record["playlists_left"]:
         playlist_id = record["playlists_left"][0]

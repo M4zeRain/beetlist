@@ -164,7 +164,7 @@ def known_song(song: dict, catalog: Catalog, wanted: list[dict]) -> dict | None:
         return {"state": "wanted", "id": request["id"]}
     # BeetList doesn't download for every playlist.
     track = next((track for track in tracks if track["downloads"]), None)
-    return track and {"state": "missing", "title": track["title"], "artist": track["artists"][0], "path": None,
+    return track and {"state": "missing", "title": track["title"], "artist": next(iter(track["artists"]), ""), "path": None,
                       "track_id": track["track_id"], "playlists": track["playlists"]}
 
 

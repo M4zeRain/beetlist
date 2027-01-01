@@ -13,7 +13,7 @@ from audio_formats import AUDIO_EXTS
 import download_order
 from download_staging import STAGING_MARKER, clear_managed_staging
 from library_artwork import embed_provider_cover, embedded_artwork
-from music_services import song_link
+from music_services import of_song, song_link
 from provider_cooldowns import ProvidersPaused, load_cooldowns, record_outcomes
 from provider_outcomes import PROVIDER_COVER_FILENAME, described, read_output, read_provider_outcomes, read_providers
 from runtime_paths import DOWNLOAD_DIR as HOST_DOWNLOAD_DIR
@@ -75,6 +75,8 @@ def download_track(
     review_duration_mismatch: Callable[[Path, DurationMismatch], None] | None = None,
     excluded_providers: Collection[str] = (),
 ) -> list[Path]:
+    if not (service := of_song(spotify_track_id)).lossless:
+        raise RuntimeError(f"The lossless providers don't know the songs of {service.name}.")
     HOST_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     url = song_link(spotify_track_id)
     LOG.debug("Asking the downloader for %s", spotify_track_id)

@@ -84,7 +84,7 @@ class Sources:
         self.known["track"].update(f"track:{track_id}" for track_id in missing)
         if not playlist.get("enabled", True) or playlist_library_only(playlist):
             return []
-        missing = [track_id for track_id in missing if download_sources.in_order(sources, goals.for_track(track_id))]
+        missing = [track_id for track_id in missing if download_sources.in_order(sources, goals.for_track(track_id), track_id)]
         failures = state.get("failures", {})
         return [track_id for track_id in missing if failures.get(track_id, {}).get("count", 0) >= HARD_TO_FIND]
 
