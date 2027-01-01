@@ -172,6 +172,19 @@ class EditLinkTests(EditCase):
         self.edit(1, restore=True)
         self.assertEqual((self.links(), self.tags(self.song, "title")), ({"musicbrainz": EARLIER}, "Song 1"))
 
+    def test_restoring_another_change_does_not_forget_a_link_that_the_file_had(self):
+        self.edit(1, title="Typo")
+        self.save(f"musicbrainz:{EARLIER}", songs={"1": {"album": "Album"}})
+        self.edit(1, restore=True)
+        remembered = self.remembered(1)
+        self.assertEqual((self.tags(self.song, "title"), remembered["links"], remembered["tags"]), ("Song 1", {"musicbrainz": EARLIER}, {"album": "Album"}))
+        # What the earlier change itself set is taken back, also if it was chosen once more.
+        self.save(f"spotify:{SPOTIFY}", songs={"1": {"title": "Wrong"}})
+        self.save(f"spotify:{SPOTIFY}", songs={"1": {"title": "Wrong"}})
+        self.edit(1, restore=True)
+        remembered = self.remembered(1)
+        self.assertEqual((self.links(), remembered["links"], remembered["tags"]), ({"musicbrainz": EARLIER}, {"musicbrainz": EARLIER}, {"album": "Album"}))
+
     def test_a_restart_in_the_middle_goes_on(self):
         with patch.object(song_edit_worker, "update_library", side_effect=OSError):
             song_edit_page.save_edits(self.config, {"songs": {"1": {}}, "links": [f"musicbrainz:{RECORDING}"]})

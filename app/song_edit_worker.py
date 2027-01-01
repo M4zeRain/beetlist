@@ -323,6 +323,17 @@ def change_lyrics(config_file: Path, beets_id: int, path: Path, text: str) -> No
         raise Unfinished("The library is busy.") from error
 
 
+def with_choices(earlier: dict | None, request: dict) -> dict | None:
+    """Return an earlier change that also keeps these choices when it is taken back, except for what it set itself."""
+    if not earlier:
+        return None
+    edits, taken_back = earlier["edits"], earlier.get("links", {})
+    links = {service: entry for service, entry in request["links"].items() if ("recording" if service == "musicbrainz" else "tag") not in taken_back}
+    tags = {name: value for name, value in request["tags"].items() if not {name, "genres" if name == "genre" else name} & earlier["tags"].keys()}
+    added = {name: {**edits.get(name, {}), **values} for name, values in (("links", links), ("tags", tags)) if values}
+    return {**earlier, "edits": {**edits, **added}}
+
+
 def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> dict:
     """Return what beets has to remember for this change, before anything changes."""
     # A change that failed can have left its plan behind.
@@ -340,7 +351,7 @@ def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> di
         changed["links"] = {**saved.get("links", {}), **request["links"]}
         if not earlier["tags"] and not request["cover"] and request["links"].items() <= song_links.read(path).items():
             # The file has all of this already, so the last real change stays the one to take back.
-            changed["same"] = True
+            changed["same"] = with_choices(saved.get("earlier"), request)
     if {"artist", "albumartist"} & request["tags"].keys() and not MediaFile(path).albumartist:
         earlier["library"] = album_artist
     if request["cover"]:
@@ -393,8 +404,9 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
             save_edits(db, beets_id, saved["previous"])
         raise
     kept = {name: value for name, value in saved.items() if value and name not in ("restoring", "previous", "same")}
-    if saved.get("same"):
-        kept = {**{name: value for name, value in kept.items() if name != "earlier"}, **{name: value for name, value in saved["previous"].items() if name == "earlier"}}
+    if "same" in saved:
+        kept.pop("earlier", None)
+        kept.update({"earlier": saved["same"]} if saved["same"] else {})
     # A tag that the file had already may be new to beets, if it missed an earlier change.
     names = dict.fromkeys([*before["tags"], *("genres" if name == "genre" else name for name in request["tags"]), *(song_links.RECORDING_TAGS if "recording" in before.get("links", {}) else ())])
     try:
