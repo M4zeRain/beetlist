@@ -336,8 +336,11 @@ def plan(path: Path, saved: dict, request: dict, album_artist: str | None) -> di
     changed = {**kept_lyrics(saved), "request": request["id"], "previous": saved, "tags": {**saved.get("tags", {}), **request["tags"]}}
     changed.update({name: saved[name] for name in ("cover", "links") if name in saved})
     if request["links"]:
-        earlier["links"] = song_links.earlier(path)
+        earlier["links"] = song_links.earlier(path, request["links"])
         changed["links"] = {**saved.get("links", {}), **request["links"]}
+        if not earlier["tags"] and not request["cover"] and request["links"].items() <= song_links.read(path).items():
+            # The file has all of this already, so the last real change stays the one to take back.
+            changed["same"] = True
     if {"artist", "albumartist"} & request["tags"].keys() and not MediaFile(path).albumartist:
         earlier["library"] = album_artist
     if request["cover"]:
@@ -377,7 +380,7 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
             if request["cover"]:
                 embed_cover(copy, kept_cover(saved["cover"]))
             if request["links"]:
-                song_links.write(copy, saved["links"])
+                song_links.write(copy, request["links"])
         if track_ids != read_ids(copy)[0]:
             write_track_ids(copy, track_ids)
             for track_id in track_ids:
@@ -389,9 +392,11 @@ def change_details(beets_id: int, path: Path, request: dict) -> None:
         with closing(open_library()) as db, db:
             save_edits(db, beets_id, saved["previous"])
         raise
-    kept = {name: value for name, value in saved.items() if value and name not in ("restoring", "previous")}
+    kept = {name: value for name, value in saved.items() if value and name not in ("restoring", "previous", "same")}
+    if saved.get("same"):
+        kept = {**{name: value for name, value in kept.items() if name != "earlier"}, **{name: value for name, value in saved["previous"].items() if name == "earlier"}}
     # A tag that the file had already may be new to beets, if it missed an earlier change.
-    names = dict.fromkeys([*before["tags"], *("genres" if name == "genre" else name for name in request["tags"]), *(song_links.RECORDING_TAGS if "links" in before else ())])
+    names = dict.fromkeys([*before["tags"], *("genres" if name == "genre" else name for name in request["tags"]), *(song_links.RECORDING_TAGS if "recording" in before.get("links", {}) else ())])
     try:
         update_library(beets_id, path, list(names), lambda db: save_edits(db, beets_id, kept), before.get("library") if "restoring" in saved else None)
     except (OSError, sqlite3.Error) as error:
@@ -642,7 +647,7 @@ def write_again(config_file: Path, beets_id: int) -> bool:
     names = []
     if path is not None and exportable_file(path, {}) and (any(saved.get(name) for name in CHOSEN) or kept_lyrics(saved)):
         tags, chosen, settings = saved.get("tags") or {}, kept_lyrics(saved).get("lyrics"), load_lyrics_settings(config_file)
-        names = [*earlier_tags(path, tags), *(["lyrics"] if chosen else []), *(song_links.RECORDING_TAGS if saved.get("links") else [])]
+        names = [*earlier_tags(path, tags), *(["lyrics"] if chosen else []), *(song_links.RECORDING_TAGS if "musicbrainz" in saved.get("links", {}) else [])]
 
         def change(copy: Path) -> None:
             edit_tags(copy, tags)

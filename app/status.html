@@ -922,7 +922,9 @@
     #tags-cover[hidden], #tags-cover [hidden], #tags-library[hidden], #tags-library [hidden], .tags-rename[hidden] { display: none; }
     #tags-library { margin: 0; justify-content: start; }
     .tags-rename { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .6rem; }
-    .tags-rename .muted { display: block; margin-block-start: .15rem; }
+    .tags-rename .muted { display: block; margin-block-start: .15rem; overflow-wrap: anywhere; }
+    #tags-links { display: grid; gap: .6rem; }
+    #tags-links:empty { display: none; }
     #tags-form .tags-rename input { inline-size: 1.05rem; block-size: 1.05rem; min-block-size: 0; margin: .1rem 0 0; padding: 0; accent-color: var(--accent); }
     #match-list { margin: .75rem 0 0; padding-block: 0; padding-inline-start: 0; list-style: none; }
     #match-list li { padding: .2rem 0; }
@@ -1925,7 +1927,7 @@
           <h3 id="help-edit" tabindex="-1">Edit, replace and delete songs</h3>
           <p><strong>Edit metadata</strong>, in <strong>File details</strong> or under <strong>More</strong>, changes the title, artist, album, cover and other fields. For several songs, tick them first, and only fill in what should change. The sound stays the same, playlists keep the song, and a better copy that arrives later gets your changes too.</p>
           <ul>
-            <li><strong>Find metadata</strong> looks the song up on Spotify, and on MusicBrainz if you want. Select a result to fill in the fields. BeetList also saves the link to this result, unless you untick it. Nothing is saved before you select <strong>Save</strong>.</li>
+            <li><strong>Find metadata</strong> looks the song up on Spotify, and on MusicBrainz if you want. Select a result to fill in the fields. BeetList also saves the link to this result, unless you untick it. You find it in <strong>File details</strong> under <strong>Links</strong>. Nothing is saved before you select <strong>Save</strong>.</li>
             <li><strong>Also rename the file</strong> uses the file names from your beets settings. Music players can lose the play counts of a renamed file.</li>
             <li><strong>Restore earlier metadata</strong> takes back the last change, including the file name.</li>
           </ul>
@@ -2508,9 +2510,7 @@
           <button type="button" id="tags-spotify">Use Spotify’s metadata</button>
           <button type="button" id="tags-restore">Restore earlier metadata</button>
         </div>
-        <label class="tags-rename" id="tags-link" hidden><input type="checkbox" aria-describedby="tags-link-help">
-          <span><span></span><span class="muted" id="tags-link-help">File details then has it under Links. A better copy of the song gets it too.</span></span>
-        </label>
+        <div id="tags-links"></div>
         <label class="tags-rename" id="tags-rename" hidden><input type="checkbox" aria-describedby="tags-rename-help">
           <span>Also rename the file<span class="muted" id="tags-rename-help">The new name comes from your beets settings, and your playlists follow. Music players can lose play counts and ratings of a renamed file.</span></span>
         </label>
@@ -4204,7 +4204,7 @@
           value.append(sourceText(metadata.source));
           trackFileFields.append(element("dt", "Source"), value);
         }
-        if (data.links.length) {
+        if (data.links?.length) {
           const value = element("dd");
           // Several tracks of a playlist service can use one file, and their albums tell them apart.
           const several = data.links.filter(link => link.name === data.links[0].name).length > 1;
@@ -9896,7 +9896,7 @@
     const tagsSpotify = document.querySelector("#tags-spotify");
     const tagsRestore = document.querySelector("#tags-restore");
     const tagsRename = document.querySelector("#tags-rename");
-    const tagsLink = document.querySelector("#tags-link");
+    const tagsLinks = document.querySelector("#tags-links");
     const tagsSave = document.querySelector("#tags-save");
     for (const part of document.querySelectorAll("[data-uploads]")) part.hidden = !uploadsEnabled;
     for (const part of document.querySelectorAll("[data-links]")) part.hidden = !linksEnabled;
@@ -10033,7 +10033,7 @@
       tagsRestore.hidden = !library || !restorable;
       tagsRestore.textContent = "Restore earlier metadata" + (single ? "" : ` (${number.format(restorable)})`);
       tagsLibrary.hidden = [tagsFind, tagsSpotify, tagsRestore].every(button => button.hidden);
-      tagsLink.hidden = true;
+      tagsLinks.replaceChildren();
       tagsRename.hidden = !library;
       tagsRename.querySelector("input").checked = false;
       tagsRename.querySelector("span").firstChild.data = single ? "Also rename the file" : "Also rename the files";
@@ -10110,13 +10110,19 @@
       throw new Error("No answer");
     }
 
-    // A chosen result says which entry of a service the song is. Each service can have one.
-    function offerLink(current, result, service) {
-      current.links = { ...current.links, [service]: result };
-      const names = Object.keys(current.links);
-      tagsLink.querySelector("span > span").textContent = names.length === 1 ? `Also save the link to this song on ${names[0]}` : `Also save the links to this song on ${names.join(" and ")}`;
-      if (tagsLink.hidden) tagsLink.querySelector("input").checked = true;
-      tagsLink.hidden = false;
+    // A chosen result says which entry of a service the song is. Each service can have one, and its last result counts.
+    // The track of a playlist has no result to save, because BeetList knows its entry already.
+    function offerLink(found, service) {
+      tagsLinks.querySelector(`[data-service="${service}"]`)?.remove();
+      if (!found.id) return;
+      const row = element("label", undefined, "tags-rename");
+      row.dataset.service = service;
+      const input = element("input");
+      Object.assign(input, { type: "checkbox", checked: true, value: found.id });
+      const text = element("span", `Also save the link on ${service}`);
+      text.append(element("span", [found.title, found.album, found.year].filter(Boolean).join(" · "), "muted"));
+      row.append(input, text);
+      tagsLinks.append(row);
     }
 
     // Fill in what a service knows, and say which fields that changes. A file with a cover keeps it.
@@ -10131,9 +10137,9 @@
         input.dispatchEvent(new Event("input"));
       }
       const changed = inputs.filter((input, index) => input.value !== before[index]).map(input => tagNames[input.name].toLowerCase());
-      if (found.id) offerLink(current, found.id, service);
+      offerLink(found, service);
       const tell = (names, rest = "") => {
-        tagsResult.textContent = names.length ? `Filled in from ${service}: ${names.join(", ")}. ${rest}Select Save to use it.` : `${service} has the same metadata.${rest && ` ${rest.trim()}`}${found.id ? " Select Save to keep the link." : ""}`;
+        tagsResult.textContent = names.length ? `Filled in from ${service}: ${names.join(", ")}. ${rest}Select Save to use it.` : `${service} has the same metadata.${rest && ` ${rest.trim()}`}`;
       };
       const filling = current.filling = {};
       // The picture of an earlier result belongs to another album. One that the user chose stays.
@@ -10515,7 +10521,7 @@
       }
       const { cover } = current;
       const rename = current.library && tagsRename.querySelector("input").checked;
-      const links = tagsLink.querySelector("input").checked && !tagsLink.hidden ? Object.values(current.links) : [];
+      const links = [...tagsLinks.querySelectorAll("input:checked")].map(input => input.value);
       if (!cover && !rename && !links.length && !Object.keys(changes).length) return tagsDialog.close();
       if (cover && current.library || rename || links.length) for (const song of songs) changes[song.id] ??= {};
       if (current.library) return saveSongTags(current, { songs: changes, rename, links });

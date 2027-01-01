@@ -134,6 +134,44 @@ class EditLinkTests(EditCase):
         song_edit_worker.process_edits(self.config)
         self.assertEqual((self.links(), self.item(1, "mb_trackid")), ({"spotify": SPOTIFY, "musicbrainz": RECORDING}, RECORDING))
 
+    def test_a_spotify_link_leaves_the_recording_alone(self):
+        later = "22222222-2222-4333-8444-555555555555"
+        self.save(f"musicbrainz:{RECORDING}")
+        # Another program corrects the file, and beets knows an ID that the file doesn't have.
+        audio = MediaFile(self.song)
+        audio.mb_trackid, audio.mb_releasetrackid = later, later
+        audio.save()
+        self.save(f"spotify:{SPOTIFY}")
+        self.assertEqual((MediaFile(self.song).mb_trackid, MediaFile(self.song).mb_releasetrackid, self.item(1, "mb_trackid")), (later, later, RECORDING))
+        self.edit(1, restore=True)
+        self.assertEqual((MediaFile(self.song).mb_trackid, self.item(1, "mb_trackid"), self.links()), (later, RECORDING, {"musicbrainz": later}))
+
+    def test_restoring_a_spotify_link_keeps_a_recording_that_came_later(self):
+        plain = self.library_song(2, "Artist/Song 2.flac")
+        track_files.publish_track_files(self.config)
+        self.assertEqual(song_edit_page.save_edits(self.config, {"songs": {"2": {}}, "links": [f"spotify:{SPOTIFY}"]})[0], 200)
+        song_edit_worker.process_edits(self.config)
+        audio = MediaFile(plain)
+        audio.mb_trackid = RECORDING
+        audio.save()
+        self.edit(2, restore=True)
+        self.assertEqual(song_links.read(plain), {"musicbrainz": RECORDING})
+
+    def test_a_better_copy_without_a_recording_leaves_what_beets_knows(self):
+        self.save(f"spotify:{SPOTIFY}")
+        write_song(self.song, title="Song 1", artist="Artist")
+        with replacement_apply.open_library() as db:
+            replacement_apply.start_over(db, 1)
+        song_edit_worker.process_edits(self.config)
+        self.assertEqual((self.links(), self.item(1, "mb_trackid")), ({"spotify": SPOTIFY}, EARLIER))
+
+    def test_choosing_the_same_result_again_keeps_the_way_back(self):
+        self.save(f"spotify:{SPOTIFY}", songs={"1": {"title": "Wrong"}})
+        self.save(f"spotify:{SPOTIFY}")
+        self.assertTrue(state_store.load_library_songs()[1]["restorable"])
+        self.edit(1, restore=True)
+        self.assertEqual((self.links(), self.tags(self.song, "title")), ({"musicbrainz": EARLIER}, "Song 1"))
+
     def test_a_restart_in_the_middle_goes_on(self):
         with patch.object(song_edit_worker, "update_library", side_effect=OSError):
             song_edit_page.save_edits(self.config, {"songs": {"1": {}}, "links": [f"musicbrainz:{RECORDING}"]})
@@ -204,6 +242,26 @@ class ShownLinkTests(EditCase):
         # The next report reads them again.
         track_files.publish_track_files(self.config)
         self.assertEqual({"tracks", "chosen"}, set(next(iter(state_store.load_track_file_report().values()))["metadata"]["links"]))
+
+    def test_a_damaged_report_shows_what_is_left(self):
+        for links in ({"tracks": None}, {"tracks": [5], "chosen": {"spotify": 5}}, {"chosen": ["x"]}, {"chosen": {"other": SPOTIFY}}, "x"):
+            with self.subTest(links=links):
+                self.assertEqual([link["name"] for link in song_links.shown({"links": links, "tags": {"mb_trackid": RECORDING}}, {FIRST: {"album": 5}})], ["Spotify", "MusicBrainz"])
+
+    def test_a_changed_file_goes_before_details_that_only_lack_something(self):
+        for number in (1, 2, 3):
+            self.library_song(number, f"Artist/Song {number}.flac")
+        track_files.publish_track_files(self.config)
+        report = state_store.load_track_file_report()
+        for details in report.values():
+            del details["metadata"]["links"]
+        state_store.save_track_file_report(report)
+        os.utime(self.media / "Artist/Song 3.flac", (5, 5))
+        with patch.object(track_files, "LIBRARY_READ_SECONDS", 0):
+            track_files.publish_track_files(self.config)
+        found = {details["library_path"]: details.get("metadata") for details in state_store.load_track_file_report().values()}
+        self.assertTrue(all(found.values()))
+        self.assertIn("links", found["Artist/Song 3.flac"])
 
     def test_a_damaged_playlist_only_takes_its_links_away(self):
         self.library_song(1, "Artist/Song 1.flac", mb_trackid=RECORDING)

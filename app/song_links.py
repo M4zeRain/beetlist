@@ -80,14 +80,21 @@ def write(path: Path, links: dict[str, str]) -> None:
             audio.save()
 
 
-def earlier(path: Path) -> dict:
-    """Return what `restore` needs to take new links back."""
-    audio = MediaFile(path)
-    return {"tag": tag_values(MutagenFile(path).tags or {}, TAG), "recording": {name: getattr(audio, name) or None for name in RECORDING_TAGS}}
+def earlier(path: Path, links: dict[str, str]) -> dict:
+    """Return what `restore` needs to take these links back. What they don't touch isn't part of it."""
+    audio, saved = MediaFile(path), {}
+    if links.keys() - {"musicbrainz"}:
+        saved["tag"] = tag_values(MutagenFile(path).tags or {}, TAG)
+    if "musicbrainz" in links:
+        saved["recording"] = {name: getattr(audio, name) or None for name in RECORDING_TAGS}
+    return saved
 
 
 def restore(path: Path, saved: dict) -> None:
-    write_values(path, {TAG: saved["tag"]})
+    if "tag" in saved:
+        write_values(path, {TAG: saved["tag"]})
+    if "recording" not in saved:
+        return
     audio = MediaFile(path)
     for name, value in saved["recording"].items():
         if value:
@@ -99,14 +106,16 @@ def restore(path: Path, saved: dict) -> None:
 
 def shown(metadata: dict, tracks: dict[str, dict]) -> list[dict]:
     """Return the links of a file for the page. The saved playlists know the albums of their tracks."""
-    saved = metadata.get("links") if isinstance(metadata.get("links"), dict) else {}
-    tags, picked = metadata.get("tags") if isinstance(metadata.get("tags"), dict) else {}, saved.get("chosen") or {}
-    entries = [("spotify", track_id, False) for track_id in dict.fromkeys([*tracks, *saved.get("tracks", [])])]
-    entries += [(service, entry, True) for service, entry in picked.items() if service != "musicbrainz"]
+    def part(of: dict, name: str, kind: type):
+        return of[name] if isinstance(of.get(name), kind) else kind()
+
+    saved, tags = part(metadata, "links", dict), part(metadata, "tags", dict)
+    entries = [("spotify", track_id, False) for track_id in [*tracks, *part(saved, "tracks", list)]]
+    entries += [(service, entry, True) for service, entry in part(saved, "chosen", dict).items() if service in IDS and service != "musicbrainz"]
     entries.append(("musicbrainz", str(tags.get("mb_trackid") or "").casefold(), False))
     found = {}
     for service, entry, by_user in entries:
-        if IDS[service].fullmatch(entry):
+        if isinstance(entry, str) and IDS[service].fullmatch(entry):
             album = tracks.get(entry, {}).get("album") if service == "spotify" else ""
             found.setdefault((service, entry), {"name": NAMES[service], "url": ADDRESSES[service] + entry, "album": album if isinstance(album, str) else "", "chosen": by_user})
     return list(found.values())

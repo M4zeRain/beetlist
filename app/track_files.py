@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 from hashlib import sha256
 from io import BytesIO
+from itertools import chain
 from math import isfinite
 import os
 from pathlib import Path
@@ -214,7 +215,9 @@ def _publish_track_files(config_file: Path) -> None:
     report = {}
     previews = set()
     reading_ends = None
-    for saved_path in [*sorted(paths), *others]:
+    # Details that only lack something new come last, so that a changed file doesn't wait for them.
+    incomplete, seen = [], set()
+    for saved_path in chain([*sorted(paths), *others], incomplete):
         path = root / saved_path if not Path(saved_path).is_absolute() else Path(saved_path)
         try:
             resolved = path.resolve(strict=True)
@@ -231,8 +234,13 @@ def _publish_track_files(config_file: Path) -> None:
         cached = previous.get(saved_path)
         metadata = cached["metadata"] if is_current(cached, library_path, fingerprint) else None
         # Details from an earlier version lack the source, the lyrics or the links. They stay until the file's turn comes.
+        complete = metadata is not None and {"source", "lyrics", "links"} <= metadata.keys()
+        if metadata is not None and not complete and saved_path not in seen:
+            seen.add(saved_path)
+            incomplete.append(saved_path)
+            continue
         can_wait = saved_path not in paths or metadata is not None
-        if (metadata is None or not {"source", "lyrics", "links"} <= metadata.keys()) and (not can_wait or reading_ends is None or time.monotonic() < reading_ends):
+        if not complete and (not can_wait or reading_ends is None or time.monotonic() < reading_ends):
             if can_wait and reading_ends is None:
                 reading_ends = time.monotonic() + LIBRARY_READ_SECONDS
             metadata = audio_metadata(resolved) or metadata

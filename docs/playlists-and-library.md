@@ -121,10 +121,10 @@ Select **File details** on a row, or under **More**, to inspect a saved copy. Be
 
 **Links** opens the song’s entries on Spotify and MusicBrainz, as far as BeetList knows them:
 
-- **Spotify:** the playlist tracks that use the file, and the result that you chose for it. If there are several, the album is beside each one.
+- **Spotify:** the playlist tracks that use the file, and the result that you chose for it. If there are several, the album or **the result you chose** is beside each one, as far as it is known.
 - **MusicBrainz:** the recording that the file names in its tags, or that you chose.
 - When you choose a result in [**Find metadata**](#edit-metadata) or [**Find a song**](#find-a-song), BeetList saves its entry. MusicBrainz recordings go into the usual tag, which beets and many music servers read. Spotify links go into the tag `BEETLIST_LINKS`. They never decide which playlist track a file belongs to, so you can also choose a result only for its names.
-- The links stay when you change names by hand, and a better copy gets them too.
+- The links stay when you change names by hand, and an upgrade or a replacement gets them too. A file of your own that you import in its place keeps what you chose for it there.
 
 Select **More → Copy file path** on a row to copy the path relative to the music library’s root. A track with several copies has one **Copy path** entry for each. Paths become available when the monitor next refreshes the track file report.
 
@@ -137,7 +137,7 @@ The dashboard only leaves a request. Within about 15 seconds, the monitor change
 - **Playlists.** They keep the song. BeetList saves the Spotify track ID in the file, so it still recognizes a song whose names no longer match.
 - **Better copies.** BeetList remembers what you changed. A lossless upgrade or a replacement gets your fields too. The separate file that **Only for this song** creates keeps its own metadata.
 - **Albums.** If a file doesn’t name an album artist, beets keeps the one it knows. A song on a compilation stays there when you correct its artist.
-- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields. BeetList also saves the link to that result, unless you untick **Also save the link**. Nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre.
+- **Find metadata** searches your streaming service for the song, with the title and artist in the window. You can change the words, or paste a Spotify or MusicBrainz link to the song. Results that fit come first, starting with those as long as your file. Selecting one fills in the fields. BeetList also saves the link to that result, unless you untick it. Each service has its own tick and can save one link. Nothing is saved before you select **Save**. It works for one song at a time, and also for imports. It doesn't change the genre.
   - Spotify is asked first. **Search MusicBrainz too** adds results from [MusicBrainz](https://musicbrainz.org), a free music database that is often busy. BeetList asks it by itself if Spotify can't answer.
   - BeetList sends only your words or the ID in your link. Each Spotify search counts as one request in the header, and a wait that Spotify asks for holds searches and playlist checks alike.
 - **Use Spotify’s metadata** fills in the title, artist, album, track, disc and year of a playlist track. Nothing is saved before you select **Save**.
