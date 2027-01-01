@@ -52,7 +52,7 @@ In YAML, set `quality: lossy` and, if you want, `lossless_downloads: convert`, `
 A FLAC that only lossy playlists use can become an Opus file of about 160 kbps. This needs [trash automation](deployment.md#enable-dashboard-actions), because the originals go to the trash.
 
 - **A whole playlist:** select **Convert to Opus** in the pencil menu of a playlist that is saved as **Lossy**. BeetList first says how many files it converts and about how much space they take afterwards. It leaves out songs that you added yourself.
-- **Single files:** select **Choose files** there, or open **Tracks → Can be converted**. Convert one file with its button, or tick several and use the bar at the bottom.
+- **Single files:** select **Choose files** there, or open **Tracks → Quality → Can be converted**. Convert one file with its button, or tick several and use the bar at the bottom.
 
 BeetList leaves a file alone while a lossless playlist has the song, a new file waits for your review, the track is reported as incorrect, or a search for a better copy runs. It checks this again right before it converts each file. If something is in the way, the row on **Tracks** says what.
 
@@ -88,7 +88,28 @@ For a singleton with a known MusicBrainz release ID, the [release artwork tool](
 
 BeetList also looks for [lyrics](#lyrics). The **Tracks** page shows the file format of each copy, its lyrics sidecars, and whether it has embedded lyrics.
 
-The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. **Possible transcodes** and **Possible vinyl** come from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library). Search by title, artist, or album, and select **Missing**, **Incorrect**, **Lossy**, **Possible transcodes**, **Possible vinyl**, **Looking**, **To review**, **Marked as fine**, **Can be converted**, **Added by you**, **Not in a playlist**, **Leaving the library**, or **In the trash** to narrow the list. The number on each button follows your search. Expand **Filters** for playlist, artist, album, and file format, or to find files with or without lyrics, without a cover, with only a thumbnail as cover, or with missing metadata. These last three only cover files that BeetList has read, and the page says how many it hasn’t. **Marked as fine** and **In the trash** have a second choice beside **Sort by** that narrows them down. **Sort by** also has the file size and the length. **Browse tracks** in playlist settings opens the page for one playlist in its own order. The address keeps the search and filters, so you can bookmark a list. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
+### Find and filter tracks
+
+The **Tracks** page lists every track in your saved playlists, and the songs of your library that no playlist uses. Search by title, artist, or album, and open a panel to tick what you want to see:
+
+| Panel | Choices |
+| --- | --- |
+| **Status** | **Missing**, **Incorrect**, **No decision yet**, **Looking**, **To review**, **Marked as fine**, **Fine for a lossy playlist** |
+| **Quality** | **Lossless**, and among those **Possible transcodes** and **Possible vinyl** from the [library check](downloads-and-review.md#find-possible-transcodes-in-your-library); **Lossy**; **Can be converted** |
+| **Library** | **Added by you**, **Not in a playlist**, **Leaving the library** |
+| **Playlist**, **File format** | What your library has |
+| **Artist and album** | Two search fields |
+| **Details** | Files with or without lyrics, without a cover, with only a thumbnail as cover, or without certain metadata |
+
+- Several ticks in one panel show more tracks, and ticks in different panels show fewer. So you can list the files that are lossy or possible transcodes, and only those of two playlists. In **Details**, each heading counts as a panel.
+- The number beside a choice says how many tracks it has with your ticks in the other panels.
+- If a track has several files, everything about the file must be true for the same one.
+- **No decision yet** has the lossy files and those with a warning from the library check that you haven’t marked as fine and that BeetList isn’t told to look for. If automatic upgrades are on, BeetList may still replace some of them.
+- **Quality** is about the file itself, so a lossy file stays under **Lossy** after you mark it as fine.
+- **Details** only covers files that BeetList has read, and the page says how many it hasn’t.
+- The buttons below the panels are shortcuts. **Clear filters** unticks everything.
+
+**Sort by** has the quality, the date, the file size, and the length too. **Browse tracks** in playlist settings opens the page for one playlist in its own order. With several playlists ticked, songs can’t be moved or sorted in playlist order. The address keeps the search and filters, so you can bookmark a list. Bookmarks from older versions still work. A long list has page controls above and below it. To open a certain page, type its number and press Enter.
 
 Tick several tracks to look for better copies, mark files as fine, stop looking, or search now in one step. BeetList checks every track again before it acts, and says how many it skipped and why.
 
@@ -148,7 +169,7 @@ The lyrics plugin of beets isn't needed. During BeetList's imports, it saves lyr
 
 ## Delete songs
 
-On **Tracks**, songs under **Not in a playlist** have **Delete file** in their **More** menu. For several songs, select them and use the bar at the bottom. BeetList removes the audio file, its own `.lrc` and `.txt` files, and the beets entry. The album entry goes with its last song.
+On **Tracks**, songs under **Library → Not in a playlist** have **Delete file** in their **More** menu. For several songs, select them and use the bar at the bottom. BeetList removes the audio file, its own `.lrc` and `.txt` files, and the beets entry. The album entry goes with its last song.
 
 With [trash automation](deployment.md#enable-dashboard-actions), deleted songs go to the `orphaned/` directory of the trash and appear under **Tracks → In the trash** as **Deleted by you**. They follow the deletion period for orphans in trash. Without it, songs can only be deleted permanently. Either way, the monitor needs write access to the library, which the [starter stack](../compose.starter.yaml) mounts read-only.
 
@@ -170,9 +191,9 @@ A new choice doesn't move older songs without warning. Songs that were kept unti
 
 If you go back to an older version of BeetList, it doesn't know your choice or the songs you kept. As soon as you save a choice, keep, restore or import a song, BeetList also saves a grace period of 36,500 days for the older version, so that nothing moves there by itself until you change it. A song that you added to a playlist before its import had finished can be missing from the playlist file there. Its audio file stays in the library.
 
-On **Tracks**, **Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Select **Keep in library** to keep a song without a playlist. If it later joins a playlist and is removed again, the setting applies again.
+On **Tracks**, **Library → Leaving the library** lists the songs that were removed from their last playlist, with the day they move to the trash. Select **Keep in library** to keep a song without a playlist. If it later joins a playlist and is removed again, the setting applies again.
 
-**In the trash** lists the files that left your library, with the reason, the size, and the day they are deleted. You can narrow it down to one reason, and search and sort both lists. The playlist filter doesn't apply to the trash, and **All** doesn't count its files. Both lists appear once the monitor has saved a trash report. **Activity → View orphans and trash** opens the trash too.
+**In the trash** lists the files that left your library, with the reason, the size, and the day they are deleted. **Reason** narrows it down, and you can search and sort both lists. Files in the trash are in no other list, and only the filters for the file format, artist and album apply to them. Both lists appear once the monitor has saved a trash report. **Activity → View orphans and trash** opens the trash too.
 
 ### Restore or delete files in the trash
 
@@ -210,7 +231,7 @@ The first command prints a preview. The second saves the read-only dashboard rep
 
 You can put any song of your library at any place in BeetList’s version of a playlist, for example a song that the streaming service doesn’t have. The song appears in the M3U8 export. The playlist on Spotify, its snapshot, and its track counts stay as they were.
 
-1. On the **Tracks** page, select **Not in a playlist** or search for the song.
+1. On the **Tracks** page, tick **Library → Not in a playlist** or search for the song.
 2. Open **More** beside it and select **Add to playlist**. To add several songs in a row, tick them first and use the bar at the bottom.
 3. Choose the playlist, then the start, the end or the song that comes before yours, or type the number your song should have. The preview shows the new numbers.
 

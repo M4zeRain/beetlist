@@ -182,7 +182,7 @@ The review says which of these applies. If an import without review fails, the f
 
 ### Search by other names
 
-People may share a track under a romanized, translated or older name. Find the track under **Tracks → Missing** or **Tracks → Lossy**, select **More → Other names**, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When Spotify’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
+People may share a track under a romanized, translated or older name. Find the track under **Tracks → Missing** or **Tracks → Quality → Lossy**, select **More → Other names**, enter the title, the artist or both, and select **Save and search**. An artist name applies to every track by that artist. If the Spotify name gives no usable file, BeetList tries both added names together, then each one alone. The same rules decide which files fit. When Spotify’s title says that the track is a remix, a live recording or another version, the file name must say it too, even if your title leaves it out. You can change the names while a search runs, and BeetList searches again afterwards. When one of your names finds the file, the review shows it as **Found as**. This needs settings in SQLite, and the button appears once BeetList has used slskd.
 
 ## Review a replacement or upgrade
 
@@ -208,7 +208,7 @@ The lossy inventory uses format, bit depth, and sample rate reported by beets fo
 
 Set the default audio interval, the longest wait between retries, and history limits under **Settings → Automation → Audio jobs**. The default interval is 30 minutes, or set `--audio-interval SECONDS` when running the monitor without an interval in SQLite. A newly added missing track in an enabled sync playlist is queued after its metadata check.
 
-Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** on **Tracks** when you choose **Missing** and a sync-enabled playlist. These actions skip the local wait for eligible work. Manual missing-download and upgrade requests survive a monitor restart until the monitor finishes handling them. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two track-specific failures and wait from the third onward. Track-specific upgrade failures wait too. **Longest wait between retries** under **Settings → Automation → Audio jobs** sets this wait, from 1 to 90 days, with a default of 7. A shorter limit also applies to tracks that are already waiting. A longer one applies from the next failure. When the lossless providers report only temporary failures and no alternate audio is staged or imported, BeetList starts with a 30-minute wait. Repeat temporary failures double that wait up to the same limit. BeetList also honors longer waits reported by the provider. The same 30-minute wait applies when a provider times out, even if the others answered. Temporary failures do not count toward a missing track’s three failures. A manual upgrade check tries one eligible track, starting with the least recently tried. To retry a specific copy, select **Search now** beside it under **Tracks → Lossy**. The requested copy must be used by at least one enabled playlist, including **Library only**. Successful downloads still wait for review.
+Use **Retry missing downloads**, **Retry incorrect tracks**, or **Check lossless upgrades** in playlist settings for a manual pass. You can also select **Retry missing downloads** on **Tracks** when you choose only **Missing** and one sync-enabled playlist. These actions skip the local wait for eligible work. Manual missing-download and upgrade requests survive a monitor restart until the monitor finishes handling them. A manual failure still counts toward the next retry window. Missing tracks return to the queue on the next audio pass after the first two track-specific failures and wait from the third onward. Track-specific upgrade failures wait too. **Longest wait between retries** under **Settings → Automation → Audio jobs** sets this wait, from 1 to 90 days, with a default of 7. A shorter limit also applies to tracks that are already waiting. A longer one applies from the next failure. When the lossless providers report only temporary failures and no alternate audio is staged or imported, BeetList starts with a 30-minute wait. Repeat temporary failures double that wait up to the same limit. BeetList also honors longer waits reported by the provider. The same 30-minute wait applies when a provider times out, even if the others answered. Temporary failures do not count toward a missing track’s three failures. A manual upgrade check tries one eligible track, starting with the least recently tried. To retry a specific copy, select **Search now** beside it under **Tracks → Quality → Lossy**. The requested copy must be used by at least one enabled playlist, including **Library only**. Successful downloads still wait for review.
 
 ### Paused providers
 
@@ -225,7 +225,7 @@ BeetList starts an audio pass when the first provider returns. Queued upgrades r
 
 When BeetList finds the same track resolved in another enabled playlist, it checks the local library and updates the missing entry and export if it finds a match. This also applies to playlists in **Library only** mode and tracks waiting out a download cooldown.
 
-Under **Tracks → Missing**, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist that tries next, or to the one you chose under **Filters**. **Provider verification failed** means the provider's check did not complete, with the pause that followed when it was reported. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. With a playlist chosen, the page shows its queued and active downloads, then how the download check ended and how many tracks are still missing. If a refresh fails, the page keeps the last loaded rows and tries again.
+Under **Tracks → Missing**, expand **Latest recorded download** for provider outcomes from the latest retained attempt across playlists. The failed-attempt count and retry time belong to the playlist that tries next, or to the one you ticked under **Playlist**. **Provider verification failed** means the provider's check did not complete, with the pause that followed when it was reported. **Provider verification paused** means the downloader reported a temporary pause in verification. **Skipped during provider cooldown** includes the time remaining when the worker skipped the provider. With a playlist chosen, the page shows its queued and active downloads, then how the download check ended and how many tracks are still missing. If a refresh fails, the page keeps the last loaded rows and tries again.
 
 Select **Live activity** in the header to see which provider BeetList is trying, how the others answered, and when the downloader will stop. One time limit of 8 minutes covers all lossless providers together. After that, BeetList asks the next source. Measured transfer data appears when the worker provides it. A Soulseek search or download has its own section, because it can run at the same time. In Activity:
 
@@ -262,15 +262,15 @@ A warning is a reason to listen closely. It doesn't prove where a file came from
 
 ### Decide for each lossy file
 
-Files under **Tracks → Lossy** have the same choices as possible transcodes:
+Files under **Tracks → Quality → Lossy** have the same choices as possible transcodes:
 
 | Choice | What BeetList does |
 | --- | --- |
 | None | Follows **Lossless upgrades** under **Settings → Automation → Downloads**. It leaves files that you imported alone, unless you allowed upgrades for them during the import. |
 | **Look for a better copy** | Looks for a FLAC before it turns to your other lossy files, also with **Only when I ask** and for files that you imported. With **Never**, you can’t select it, and files that you already chose wait until you turn upgrades on. |
-| **This copy is fine** | Keeps the file and never looks for a better one. The file moves from **Lossy** to **Marked as fine**, and a running search ends. |
+| **This copy is fine** | Keeps the file and never looks for a better one. The file is then listed under **Status → Marked as fine** and no longer under **No decision yet**, and a running search ends. |
 
-Files that are only in [lossy playlists](playlists-and-library.md#choose-lossless-or-lossy-files) aren't upgraded either. They are under **Marked as fine**, where **What it is → Lossy because of a playlist** shows only them. **Look for a better copy** and **Search now** still work for each of them.
+Files that are only in [lossy playlists](playlists-and-library.md#choose-lossless-or-lossy-files) aren't upgraded either. They are under **Status → Fine for a lossy playlist**. **Look for a better copy** and **Search now** still work for each of them.
 
 **More → Look in the usual order** takes back a request while automatic upgrades go on. **Stop looking** and **Undo** also return a file to the setting. **Search now** starts a search at once, but not for a file that you marked as fine.
 
@@ -282,12 +282,12 @@ A FLAC made from an MP3 is no better than the MP3. Turn on **Settings → Automa
 
 The monitor measures one FLAC at a time, at low priority and after staged reviews. The first pass can take a few hours. Later passes only measure new files and files whose audio changed. If a BeetList update changes how cutoffs are found, all files are measured once more, after new ones. Until then, each file keeps its earlier result. A file that can't be read is tried again after a day. The check never changes your files and never marks anything by itself.
 
-**Tracks → Possible transcodes** and **Possible vinyl** list the files with a warning. **Sort by → Worst quality first** starts with those that lose the most:
+**Tracks → Quality → Possible transcodes** and **Possible vinyl** list the files with a warning. Tick **Status → No decision yet** as well to leave out those you already decided about. **Sort by → Worst quality first** starts with those that lose the most:
 
 - **Look for a better copy** queues a search for the track. It starts within about 15 seconds unless other audio work is running.
 - To replace several, tick them or **Select all**, then select **Look for a better copy** in the bar at the bottom. BeetList then searches for one track per automatic check, after the lossy tracks.
-- **This copy is fine** moves the file to **Marked as fine** until its audio changes. There, **What it is** shows only lossy files, possible transcodes or possible vinyl.
-- **Stop looking** ends the search. **Looking** lists every file that you want a better copy of.
+- **This copy is fine** lists the file under **Status → Marked as fine** until its audio changes.
+- **Stop looking** ends the search. **Status → Looking** lists every file that you want a better copy of.
 - **More → Show spectrum** draws its frequencies, which helps to tell a transcode from a recording that simply has little treble.
 
 A better copy must sound at least 85% similar to yours and have no transcode or vinyl warning. BeetList passes over other files without asking you. The download history then says **No better copy found** and gives a reason for each file, such as **it is a possible transcode too**. If the audio differs from your copy, your copy may be the wrong recording. In that case, report it as an incorrect track.

@@ -296,7 +296,7 @@ class SongDeletionTests(DeletionCase):
         (self.requests / name).write_text(json.dumps(job))
 
     def unused(self):
-        [row] = track_manager.manager_response(self.config, {"show": "unused"})[1]["tracks"]
+        [row] = track_manager.manager_response(self.config, {"library": "unused"})[1]["tracks"]
         return row["actions"]
 
     def test_the_new_file_of_an_unfinished_change_stays(self):

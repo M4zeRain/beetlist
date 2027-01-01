@@ -656,13 +656,14 @@ class DashboardTests(ChoiceCase):
     def connect(self, **sources):
         importlib.import_module("download_order").remember(automatic_upgrades=True, **{"lossless": True, "soulseek": True, "web": True, **sources})
 
-    def test_a_file_that_stays_lossy_is_not_listed_as_lossy(self):
-        self.assertEqual(self.titles(show="lossy"), ["Song B"])
-        rows = self.rows(show="fine", reason="playlist")
+    def test_a_file_that_stays_lossy_needs_no_decision(self):
+        self.assertEqual(self.titles(quality="lossy"), ["Song A", "Song B"])
+        self.assertEqual(self.titles(quality="lossy", status="undecided"), ["Song B"])
+        rows = self.rows(status="by_playlist")
         self.assertEqual(list(rows), ["Song A"])
         self.assertEqual(rows["Song A"]["stays_lossy"], ["First"])
         self.assertNotIn("stays_lossy", self.rows()["Song C"])
-        self.assertEqual(self.ask(show="fine")["reasons"], {"all": 1, "lossy": 0, "transcode": 0, "vinyl": 0, "playlist": 1})
+        self.assertEqual(self.titles(status="fine"), [])
 
     def test_the_user_can_still_look_for_a_better_copy_of_it(self):
         row = self.rows()["Song A"]
@@ -716,11 +717,11 @@ class DashboardTests(ChoiceCase):
         self.connect(web=False)
         set_goal(self.config, "one", downloads="skip")
         self.save("two", missing=[self.track("E")])
-        rows = self.rows(show="missing")
+        rows = self.rows(status="missing")
         self.assertEqual((rows["Song D"]["missing"]["paused"], rows["Song E"]["missing"]["paused"]), ("no_source", None))
         # Once a lossless playlist has it too, every source counts again.
         self.save("two", missing=[self.track("D")])
-        self.assertIsNone(self.rows(show="missing")["Song D"]["missing"]["paused"])
+        self.assertIsNone(self.rows(status="missing")["Song D"]["missing"]["paused"])
         self.assertNotIn("no_source", status_api.missing_tracks_response(self.config, "one")[1])
 
     def test_a_review_of_a_reported_file_says_that_it_becomes_opus(self):

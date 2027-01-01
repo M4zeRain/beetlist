@@ -105,10 +105,10 @@ class PageTests(EditCase):
 
     def test_a_song_cannot_be_deleted_during_a_change(self):
         with patch.object(track_manager.song_deletion, "snapshot_request_file", song_edits.snapshot_request_file):
-            [row], *_ = track_manager.track_rows(self.config)
+            [row], *_ = track_manager.track_rows(track_manager.Library(self.config))
             self.assertIn("delete", row["actions"])
             self.ask(1, title="Better")
-            [row], *_ = track_manager.track_rows(self.config)
+            [row], *_ = track_manager.track_rows(track_manager.Library(self.config))
         self.assertEqual((row["edit"], {"delete", "edit"} & row["actions"]), ("editing", set()))
 
     def test_a_dashboard_that_cannot_ask_the_monitor(self):

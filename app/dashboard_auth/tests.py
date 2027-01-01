@@ -1636,7 +1636,7 @@ class DashboardAuthTests(TestCase):
             self.assertEqual(post(listing, body, token).status_code, 400)
         self.assertEqual(post(listing, {"action": "look", "ids": ["0" * 64]}, token).json(), {"statuses": {}})
 
-        report = self.client.get("/api/manager/tracks?show=transcode", secure=True).json()
+        report = self.client.get("/api/manager/tracks?quality=transcode", secure=True).json()
         self.assertEqual([(row["title"], row["actions"]) for row in report["tracks"]], [("Fake", ["look", "fine", "report"])])
         self.assertNotIn(str(root), json.dumps(report))
         self.assertEqual(self.client.get("/api/manager/tracks?show=bad", secure=True).status_code, 400)

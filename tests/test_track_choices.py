@@ -61,7 +61,7 @@ class LossyChoiceTests(ChoiceCase):
         row = self.one()
         self.assertEqual((row["flags"], {"look", "fine", "stop", "search", "undo"} & set(row["actions"])), (["fine"], {"undo"}))
         counts = self.ask()["counts"]
-        self.assertEqual((counts["lossy"], counts["fine"], counts["looking"]), (1, 1, 0))
+        self.assertEqual((counts["status"]["undecided"], counts["status"]["fine"], counts["status"]["looking"]), (1, 1, 0))
         self.assertTrue(row["files"][0]["lossy"])
         self.act("undo", "A")
         self.assertEqual(self.one()["flags"], ["lossy"])
@@ -177,12 +177,12 @@ class FineFilterTests(ChoiceCase):
         self.flag("d.flac")
         for name in "bc":
             better_copies.accept(self.config, self.media / f"{name}.flac", f"flac:{name}.flac")
-        report = self.ask(show="fine")
-        self.assertEqual(report["reasons"], {"all": 3, "lossy": 1, "transcode": 1, "vinyl": 1, "playlist": 0})
+        report = self.ask(status="fine")
+        self.assertEqual((report["total"], report["counts"]["quality"]), (3, {"lossless": 2, "transcode": 1, "vinyl": 1, "lossy": 1}))
         for kind, title in (("lossy", "Song A"), ("transcode", "Song B"), ("vinyl", "Song C")):
-            self.assertEqual(self.titles(show="fine", reason=kind), [title])
-        self.assertEqual(self.titles(show="fine", sort="quality"), ["Song A", "Song B", "Song C"])
-        self.assertEqual(track_manager.manager_response(self.config, {"show": "fine", "reason": "orphan"})[0], 400)
+            self.assertEqual(self.titles(status="fine", quality=kind), [title])
+        self.assertEqual(self.titles(status="fine", sort="quality"), ["Song A", "Song B", "Song C"])
+        self.assertEqual(track_manager.manager_response(self.config, {"status": "fine", "reason": "orphan"})[0], 400)
 
     def test_only_the_file_that_is_fine_decides_the_kind(self):
         self.save("one", self.track("A", "a.mp3"))
@@ -191,13 +191,13 @@ class FineFilterTests(ChoiceCase):
         self.song(1, "a.mp3")
         self.flag("a.flac")
         better_copies.accept(self.config, self.media / "a.flac", "flac:a.flac")
-        self.assertEqual(self.ask(show="fine")["reasons"], {"all": 1, "lossy": 0, "transcode": 1, "vinyl": 0, "playlist": 0})
+        self.assertEqual(self.ask(status="fine")["counts"]["quality"], {"lossless": 1, "transcode": 1, "vinyl": 0, "lossy": 0})
 
     def test_lossy_files_can_be_fine_without_a_library_check(self):
         self.save("one", self.track("A", "a.mp3"))
         self.lossy("a.mp3")
         self.song(1, "a.mp3", choice="fine")
-        self.assertEqual(self.ask()["counts"]["fine"], 1)
+        self.assertEqual(self.ask()["counts"]["status"]["fine"], 1)
 
 
 class FileCase(ChoiceCase):
@@ -226,23 +226,23 @@ class FileFilterTests(FileCase):
 
     def test_covers_and_metadata(self):
         self.assertEqual((self.letters(cover="missing"), self.letters(cover="thumbnail")), ("C", "B"))
-        self.assertEqual([self.letters(lacks=field) for field in ("any", "title", "artist", "album", "year")], ["BC", "", "C", "BC", "BC"])
+        self.assertEqual([self.letters(lacks=field) for field in ("title,artist,album", "title", "artist", "album", "year")], ["BC", "", "C", "BC", "BC"])
 
     def test_filters_combine_and_count(self):
         self.assertEqual(self.letters(lyrics="no", lacks="album", q="song", playlist="one"), "C")
         report = self.ask(lyrics="no")
-        self.assertEqual((report["counts"]["all"], report["unread"]), (1, 1))
+        self.assertEqual((report["total"], report["unread"]), (1, 1))
         self.assertNotIn("unread", self.ask())
 
     def test_only_tracks_of_the_view_count_as_unread(self):
-        self.assertEqual([self.ask(show=show, lyrics="no")["unread"] for show in ("", "missing", "lossy")], [1, 0, 0])
+        self.assertEqual([self.ask(lyrics="no", **view)["unread"] for view in ({}, {"status": "missing"}, {"quality": "lossy"})], [1, 0, 0])
 
     def test_unknown_values_are_refused(self):
         for params in ({"lyrics": "maybe"}, {"cover": "x"}, {"lacks": "path"}):
             self.assertEqual(track_manager.manager_response(self.config, params)[0], 400, params)
 
     def test_the_trash_has_no_such_details(self):
-        self.assertEqual(self.ask(show="trash", lyrics="no")["tracks"], [])
+        self.assertEqual(track_manager.manager_response(self.config, {"show": "trash", "lyrics": "no"})[0], 400)
 
     def test_sorting_by_size_and_length_puts_unknown_ones_last(self):
         self.assertEqual([self.letters(sort=name) for name in ("largest", "smallest", "longest", "shortest")], ["BCAD", "DACB", "ACBD", "BCAD"])

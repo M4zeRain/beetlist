@@ -17,6 +17,7 @@ import notices
 import soulseek_queue
 import state_store
 import status_api
+import track_filters
 import track_manager
 import upgrade_review
 from snapshot_requests import upgrade_retry_file
@@ -51,16 +52,16 @@ class TrackManagerTests(TrackManagerCase):
             return report
 
         self.assertEqual({row["title"] for row in ask()["tracks"] if row["new"]}, {"Song A", "Song M", "loose"})
-        report = ask(new="1", show="transcode")
-        self.assertEqual(([row["title"] for row in report["tracks"]], report["counts"]["transcode"], report["counts"]["all"]), (["loose", "Song A"], 2, 3))
-        self.assertEqual(len(ask(show="transcode")["tracks"]), 3)
-        self.assertEqual([row["title"] for row in ask(new="1", show="missing")["tracks"]], ["Song M"])
+        report = ask(new="1", quality="transcode")
+        self.assertEqual(([row["title"] for row in report["tracks"]], report["counts"]["quality"]["transcode"], ask(new="1")["total"]), (["loose", "Song A"], 2, 3))
+        self.assertEqual(len(ask(quality="transcode")["tracks"]), 3)
+        self.assertEqual([row["title"] for row in ask(new="1", status="missing")["tracks"]], ["Song M"])
         [notice] = [row for row in notices.notices_response(self.config, accounts)[1]["notices"] if row["kind"] == "library_check"]
         self.assertEqual(notice["count"], 2)
         notices.dismiss(self.config, accounts, notice["keys"])
-        self.assertEqual(ask(new="1", show="transcode")["tracks"], [])
+        self.assertEqual(ask(new="1", quality="transcode")["tracks"], [])
         # The page asks for the rows that it shows by their IDs, so they stay until the next search.
-        listed = ask(new="1", show="transcode", ids=f"track:{track_id('A')}")["tracks"]
+        listed = ask(new="1", quality="transcode", ids=f"track:{track_id('A')}")["tracks"]
         self.assertEqual([(row["title"], row["new"]) for row in listed], [("Song A", False)])
         self.assertFalse(any(row["new"] for row in self.ask()["tracks"]))
         (accounts / notices.FILE_NAME).write_text("damaged")
@@ -114,7 +115,7 @@ class TrackManagerTests(TrackManagerCase):
     def test_a_shared_flac_has_one_search_from_either_song(self):
         self.save("one", self.track("A", "a.flac"), self.track("B", "a.flac"))
         self.flag("a.flac")
-        rows = self.rows(show="transcode")
+        rows = self.rows(quality="transcode")
         self.assertEqual(set(rows), {"Song A", "Song B"})
         for title, other in (("Song A", "Song B"), ("Song B", "Song A")):
             row = rows[title]
@@ -172,21 +173,21 @@ class TrackManagerTests(TrackManagerCase):
     def test_missing_in_one_playlist_only(self):
         self.save("one", self.track("A", "a.flac"))
         self.save("two", missing=[self.track("A")])
-        [row] = self.ask(show="missing")["tracks"]
+        [row] = self.ask(status="missing")["tracks"]
         self.assertEqual((row["status"], [file["library_path"] for file in row["files"]]), ("mixed", ["a.flac"]))
-        self.assertEqual(self.titles(show="missing", playlist="one"), [])
-        self.assertEqual(self.titles(show="missing", playlist="two"), ["Song A"])
+        self.assertEqual(self.titles(status="missing", playlist="one"), [])
+        self.assertEqual(self.titles(status="missing", playlist="two"), ["Song A"])
 
     def test_a_missing_track_takes_other_names_once_soulseek_is_used(self):
         def offered(playlist=""):
-            [row] = self.ask(show="missing", playlist=playlist)["tracks"]
+            [row] = self.ask(status="missing", playlist=playlist)["tracks"]
             return "names" in row["actions"], row.get("names_url")
 
         self.save("one", missing=[self.track("A")])
         self.assertEqual(offered(), (False, None))
         state_store._write_json(soulseek_queue.state_path(), {"queue": [{"track_id": track_id("A"), "kind": "missing"}]})
         self.assertEqual(offered(), (True, f"/api/tracks/{track_id('A')}/names"))
-        [row] = self.ask(show="missing")["tracks"]
+        [row] = self.ask(status="missing")["tracks"]
         self.assertEqual(row["work"]["soulseek"], {"phase": "queued", "percent": None})
         self.save("one", missing=[self.track("A", duration_ms=None)])
         self.assertEqual(offered(), (False, None))
@@ -236,7 +237,7 @@ class TrackManagerTests(TrackManagerCase):
         (folder / "candidate.flac").write_bytes(b"fLaC")
         state_store._write_json(folder / "retry.json", {"status": "staged", "spotify_track_id": track_id("A"),
                                                         "current_path": str(self.media / "a.mp3"), "candidate": "candidate.flac"})
-        [row] = self.ask(show="review")["tracks"]
+        [row] = self.ask(status="review")["tracks"]
         self.assertEqual((row["review_ids"], row["actions"]), ([f"upgrade:{track_id('A')}"], ["report"]))
 
     def test_a_copy_marked_as_fine_leaves_the_warnings(self):
@@ -268,13 +269,18 @@ class TrackManagerTests(TrackManagerCase):
         for scope in ({}, {"q": "song c"}, {"playlist": "two"}, {"artist": "artist"}, {"format": "mp3"}):
             counts = self.ask(**scope)["counts"]
             # Without a trash report and a lossy playlist, those have nothing to count.
-            self.assertEqual(set(counts), {"all", *track_manager.FILTERS} - {"leaving", "trash", "convertible"})
-            for show, count in counts.items():
-                with self.subTest(scope=scope, show=show):
-                    report = self.ask(**scope, show="" if show == "all" else show)
-                    self.assertEqual((report["total"], len(report["tracks"])), (count, count))
-        self.assertEqual(self.ask()["counts"], {"all": 7, "missing": 1, "incorrect": 0, "lossy": 2, "transcode": 1, "vinyl": 1,
-                                                "looking": 1, "review": 0, "fine": 1, "added": 0, "unused": 0})
+            self.assertEqual({group: set(values) for group, values in track_filters.GROUPS.items()} | {"library": {"added", "unused"}},
+                             {group: set(counts[group]) | ({"convertible"} if group == "quality" else {"by_playlist"} if group == "status" else set())
+                              for group in track_filters.GROUPS})
+            for group in track_filters.GROUPS:
+                for value, count in counts[group].items():
+                    with self.subTest(scope=scope, group=group, value=value):
+                        report = self.ask(**scope, **{group: value})
+                        self.assertEqual((report["total"], len(report["tracks"])), (count, count))
+        report = self.ask()
+        self.assertEqual((report["total"], report["counts"]["status"]), (7, {"missing": 1, "incorrect": 0, "undecided": 3, "looking": 1, "review": 0, "fine": 1}))
+        self.assertEqual(report["counts"]["quality"], {"lossless": 4, "transcode": 2, "vinyl": 1, "lossy": 2})
+        self.assertEqual(report["counts"]["library"], {"added": 0, "unused": 0})
 
     def test_worst_quality_first(self):
         self.library()
@@ -302,7 +308,7 @@ class TrackManagerTests(TrackManagerCase):
         self.flag("a.flac")
         self.lossy("b.mp3")
         self.assertEqual(self.ask(ids_only="1")["actions"], {f"track:{track_id('A')}": ["look", "fine"], f"track:{track_id('B')}": ["search"]})
-        self.assertEqual(list(self.ask(ids_only="1", show="lossy")["actions"]), [f"track:{track_id('B')}"])
+        self.assertEqual(list(self.ask(ids_only="1", quality="lossy")["actions"]), [f"track:{track_id('B')}"])
 
     def test_the_track_that_is_being_worked_on(self):
         self.save("one", self.track("A", "a.mp3"), self.track("B", "b.mp3"), missing=[self.track("C")])
@@ -319,7 +325,7 @@ class TrackManagerTests(TrackManagerCase):
 
     def test_ids_return_rows_that_left_the_filter(self):
         self.library()
-        report = self.ask(show="lossy", ids=f"track:{track_id('F')},track:{track_id('A')},track:gone")
+        report = self.ask(quality="lossy", ids=f"track:{track_id('F')},track:{track_id('A')},track:gone")
         self.assertEqual([row["title"] for row in report["tracks"]], ["Song F", "Song A"])
 
     def test_a_track_without_an_id_and_a_playlist_that_repeats_a_track(self):
@@ -332,19 +338,21 @@ class TrackManagerTests(TrackManagerCase):
     def test_a_broken_report_only_disables_its_filters(self):
         self.library()
         library_checks.report_path().write_text("{")
-        counts = self.ask()["counts"]
-        self.assertEqual([counts[name] for name in ("transcode", "vinyl", "fine")], [None] * 3)
-        self.assertEqual((counts["all"], counts["lossy"], counts["missing"]), (7, 2, 1))
+        report = self.ask()
+        counts = report["counts"]
+        self.assertEqual([counts["quality"]["transcode"], counts["quality"]["vinyl"], counts["status"]["fine"], counts["status"]["undecided"]], [None] * 4)
+        self.assertEqual((report["total"], counts["quality"]["lossy"], counts["status"]["missing"]), (7, 2, 1))
         (state_store.STATE_DIR / ".audio-quality.json").write_text("{")
-        self.assertEqual(self.ask()["counts"]["lossy"], 2)
+        self.assertEqual(self.ask()["counts"]["quality"]["lossy"], 2)
         (state_store.STATE_DIR / ".track-files.json").write_text("{")
         counts = self.ask()["counts"]
-        self.assertEqual((counts["all"], counts["lossy"]), (7, None))
+        self.assertEqual((self.ask()["total"], counts["quality"]["lossy"]), (7, None))
         with patch.object(track_manager, "listed_findings", side_effect=OSError), \
                 patch.object(track_manager, "review_queue_response", return_value=(503, {})), \
                 patch.object(track_manager, "audio_queue_response", return_value=(503, {})):
-            counts = self.ask()["counts"]
-        self.assertEqual((counts["looking"], counts["review"], counts["all"]), (None, None, 7))
+            report = self.ask()
+        counts = report["counts"]
+        self.assertEqual((counts["status"]["looking"], counts["status"]["review"], report["total"]), (None, None, 7))
 
     def test_one_damaged_file_does_not_close_the_list(self):
         self.library()
@@ -361,14 +369,15 @@ class TrackManagerTests(TrackManagerCase):
         ):
             with self.subTest(path=path.name[:20], text=text):
                 path.write_text(text)
-                for show in ("", *track_manager.FILTERS):
-                    self.assertEqual(track_manager.manager_response(self.config, {"show": show, "sort": "quality", "format": "mp3"})[0], 200)
+                for group, values in track_filters.GROUPS.items():
+                    self.assertEqual(track_manager.manager_response(self.config, {group: ",".join(values), "sort": "quality", "format": "mp3"})[0], 200)
+                self.assertEqual(track_manager.manager_response(self.config, {"show": "trash", "sort": "quality", "format": "mp3"})[0], 200)
                 self.assertLessEqual({f"Song {letter}" for letter in titles}, set(self.titles()))
                 path.write_text(saved[path]) if path in saved else path.unlink()
         library_checks.report_path().unlink()
         library_checks.report_path().mkdir()
         counts = self.ask()["counts"]
-        self.assertEqual((counts["all"], counts["lossy"], counts["transcode"], counts["looking"]), (7, 2, None, None))
+        self.assertEqual((self.ask()["total"], counts["quality"]["lossy"], counts["quality"]["transcode"], counts["status"]["looking"]), (7, 2, None, None))
 
     def test_a_damaged_replacement_only_blocks_its_own_file(self):
         self.save("one", self.track("A", "a.mp3"), self.track("B", "b.mp3"), self.track("C", "c.flac"), self.track("D", "d.flac"))
@@ -399,13 +408,15 @@ class TrackManagerTests(TrackManagerCase):
             with self.subTest(text):
                 state.write_text(text)
                 report = self.ask()
-                self.assertEqual((report["unreadable"], report["counts"]["missing"], report["counts"]["incorrect"], report["counts"]["all"]),
+                self.assertEqual((report["unreadable"], report["counts"]["status"]["missing"], report["counts"]["status"]["incorrect"], report["total"]),
                                  (["Two"], None, None, 1))
                 self.assertEqual(self.ask(playlist="two")["unreadable"], ["Two"])
+                # Only the playlist itself loses its number.
+                self.assertEqual(report["counts"]["playlist"], {"one": 1, "two": None, "paused": 0})
                 report = self.ask(playlist="one")
-                self.assertEqual((report["unreadable"], report["counts"]["missing"]), ([], 0))
+                self.assertEqual((report["unreadable"], report["counts"]["status"]["missing"]), ([], 0))
         state.write_text('{"resolved": 5}')
-        self.assertEqual(self.ask()["counts"]["all"], 1)
+        self.assertEqual(self.ask()["total"], 1)
 
     def test_the_local_preview_serves_the_list(self):
         self.save("one", self.track("A", "a.flac"))
@@ -538,7 +549,7 @@ class TrackManagerTests(TrackManagerCase):
                 self.flag("a.flac")
                 self.act("look", f"track:{track_id('A')}")
                 self.save("one", *(self.track(letter, "a.flac") for letter in others))
-                self.assertEqual(self.ask()["counts"]["looking"], max(1, len(others)))
+                self.assertEqual(self.ask()["counts"]["status"]["looking"], max(1, len(others)))
                 row = self.rows()[title]
                 self.assertEqual((row["flags"], row["reason"]), (["transcode", "looking", *([] if others else ["unused"])], "old_search"))
                 self.assertEqual(row["actions"], ["stop", "report"] if others else ["stop"])

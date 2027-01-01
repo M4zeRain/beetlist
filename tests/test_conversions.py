@@ -671,7 +671,7 @@ class RestoreTests(ConversionCase):
 
 class PageTests(ConversionCase):
     def titles(self, **params):
-        code, report = track_manager.manager_response(self.config, {"show": "convertible", **params})
+        code, report = track_manager.manager_response(self.config, {"quality": "convertible", **params})
         self.assertEqual(code, 200, report)
         return sorted(row["title"] for row in report["tracks"])
 
@@ -680,10 +680,10 @@ class PageTests(ConversionCase):
 
     def test_the_view_is_only_there_with_a_lossy_playlist(self):
         self.save(self.song(1, "Song.flac"))
-        self.assertNotIn("convertible", self.counts())
+        self.assertNotIn("convertible", self.counts()["quality"])
         self.assertNotIn("convert", self.row()["actions"])
         set_goal(self.config, "one")
-        self.assertEqual((self.counts()["convertible"], self.titles()), (1, ["Song"]))
+        self.assertEqual((self.counts()["quality"]["convertible"], self.titles()), (1, ["Song"]))
         self.assertIn("convert", self.row()["actions"])
 
     def test_a_song_of_a_lossless_playlist_is_not_offered(self):
@@ -715,11 +715,11 @@ class PageTests(ConversionCase):
         songs = state_store.load_library_songs()
         songs[1]["own"] = {"upgrades": False}
         state_store.save_library_songs(songs)
-        code, report = track_manager.manager_response(self.config, {"show": "convertible", "ids_only": "1"})
+        code, report = track_manager.manager_response(self.config, {"quality": "convertible", "ids_only": "1"})
         self.assertEqual((code, report["own"]), (200, [self.row("First")["id"]]))
         self.assertEqual(self.convert("First", "Second", code=409, shared=False)["conversion"]["own"], 1)
         self.save(self.media / "First.flac", self.media / "First.flac")
-        report = track_manager.manager_response(self.config, {"show": "convertible", "ids_only": "1"})[1]
+        report = track_manager.manager_response(self.config, {"quality": "convertible", "ids_only": "1"})[1]
         self.assertEqual((len(report["own"]), report["own_files"]), (2, 1))
 
     def test_a_failure_is_only_told_where_the_user_can_try_again(self):
@@ -758,7 +758,7 @@ class PageTests(ConversionCase):
         self.work()
         self.report()
         code, report = track_manager.manager_response(self.config, {"show": "trash", "reason": "converted"})
-        self.assertEqual((code, report["reasons"]["converted"], [row["title"] for row in report["tracks"]]), (200, 1, ["Song"]))
+        self.assertEqual((code, report["counts"]["reason"]["converted"], [row["title"] for row in report["tracks"]]), (200, 1, ["Song"]))
 
 
 if __name__ == "__main__":
